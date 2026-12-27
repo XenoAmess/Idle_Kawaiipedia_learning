@@ -169,10 +169,22 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   }
   // Price the largest eligible curve first. Reserve the end of the result
   // for the actual inventory transaction and fall back to the priced three.
-  const leader=finalists.find(p=>p.share>=0.9 && p.share<=1 && p.amount===3 &&
-    p.screen>=0 && p.gain>=0 && p.used>=(rate?72:48));
+  const cappedId=rate && first.rateCapped;
+  const cappedUnit=cappedId && baseline.units.find(u=>u.id===cappedId && u.base.critRate>=100);
+  const excluded=cappedUnit ? cappedUnit.dps*30 : 0;
+  const pool=base-excluded;
+  const nativeDamage=p=>baseline.units.find(u=>u.id===p.id).dps*30;
+  const leader=finalists.find(p=>p.id!==cappedId && pool>0 && nativeDamage(p)>=.9*pool &&
+    p.share<=1 && p.amount===3 && p.screen>=0 && p.gain>=0 && p.used>=(rate?72:48));
   const recent=rounds.slice(-3);
-  const primary=leader && recent.length===3 && recent.every(r=>r.damage>0 && r.byUnit[leader.id]>=r.damage*0.9);
+  const primary=leader && recent.length===3 && recent.every(r=>{
+    const eligible=r.damage-(cappedUnit?r.byUnit[cappedId]:0);
+    return eligible>0 && r.byUnit[leader.id]>=eligible*.9;
+  });
+  const capped=cappedUnit && leader && {
+    id:cappedId,rate:cappedUnit.base.critRate,native:[base,excluded,nativeDamage(leader)],
+    rounds:rounds.map(r=>r.rateCapped===cappedId?[r.damage,r.byUnit[cappedId],r.byUnit[leader.id]]:null)
+  };
   if (allowPower && expand && limit===3 && primary && first.phase==='result' &&
       stock>=4 && (rate || ['attack_up','crit_mult_up'].includes(item))) {
     const rivalGain=rivalFor(leader,finalists).gain;
@@ -253,7 +265,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         const expectedGain=Math.round(ratio*leader.share*base);
         leader.largeRate={...price,expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
           ...(tail || amount===12?{smallGain:gain[0],secondGain:gain[1]-gain[0]}:{}),
-          curve:{screen,gain,intervals,step,...(tail?{tail:true}:{}),...(midpoints?{midpoints}:{}),...(quarters?{quarters}:{})}};
+          curve:{screen,gain,intervals,step,...(capped?{capped}:{}),...(tail?{tail:true}:{}),...(midpoints?{midpoints}:{}),...(quarters?{quarters}:{})}};
       } else {
         leader.largePower={...price,smallGain:gain[0],secondGain:gain[1]-gain[0],
           curve:{screen,gain,step}};

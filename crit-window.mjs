@@ -11,10 +11,10 @@ export class CriticalWindow {
       this.current=undefined;
       return;
     }
-    const same=previous && ['endTick','epoch','formation','equipped','progress'].every(k=>previous[k]===s[k]);
+    const same=previous && ['endTick','epoch','formation','equipped','progress','rateCapped'].every(k=>previous[k]===s[k]);
     if (s.phase==='battle') {
       const {endTick,epoch,formation,equipped,progress,battleLeft,rateWindow}=s;
-      if (!same) this.current={endTick,epoch,formation,equipped,progress,points:[]};
+      if (!same) this.current={endTick,epoch,formation,equipped,progress,rateCapped:s.rateCapped,points:[]};
       const {points}=this.current;
       if (rateWindow && battleLeft>0 && battleLeft<=10 && battleLeft<(points.at(-1)?.left??11))
         points.push({left:battleLeft,values:rateWindow});

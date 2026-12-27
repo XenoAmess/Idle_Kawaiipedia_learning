@@ -91,3 +91,8 @@ test('retain large intervals only with matching coverage, preserving the origina
     r.a.curve.forEach((x,i)=>assert.ok(Math.abs(x-series[i])<1e-12));
   }
 });
+
+test('changing a capped contributor invalidates any in-progress rate series',()=>{
+  assert.equal(opening({rateCapped:'b'}).observe(done,sample),undefined);
+  assert.equal(opening().observe({...done,rateCapped:'a'},sample),undefined);
+});

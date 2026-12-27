@@ -102,18 +102,21 @@ async function run(t,rate,delay,interruptions=false,nearCap=false) {
         native:{10:.06,30:.06,60:.06},blocks:[now,now+160].map(seedStart=>({seedStart,firstTen:stats,full:stats}))};
     }
     s.critReturns.a=used.crit_rate_up>=4500 ? 0 : .0002;
+    s.rateCapped=used.crit_rate_up>=4500?'a':undefined;
+    const id=s.rateCapped?'b':'a';
+    const delta=s.critReturns[id];
     const stack=stock.crit_rate_up;
     const horizon=stack>=48?stack*2:48;
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
-      .filter(n=>n<=Math.min(horizon,4500-used.crit_rate_up)).map(n=>.0002*n);
+      .filter(n=>n<=Math.min(horizon,4500-uses[id].crit_rate_up)).map(n=>delta*n);
     const curve={primary:series(3),midpoints:series(9),lower:series(15),upper:series(21)};
-    for(let amount=Math.max(stack,4);amount<=Math.min(horizon,stack>=48?stack+48:47,4500-used.crit_rate_up);amount++) {
+    for(let amount=Math.max(stack,4);amount<=Math.min(horizon,stack>=48?stack+48:47,4500-uses[id].crit_rate_up);amount++) {
       if (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) continue;
       const step=Math.floor(amount/4);
-      (curve.tails??=[]).push({amount,values:[step,2*step,amount].map(n=>.0002*n)});
+      (curve.tails??=[]).push({amount,values:[step,2*step,amount].map(n=>delta*n)});
     }
-    for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,s.critReturns.a,curve]}});
-    d.record({...s,rateCurves:{a:curve}},{event:'round',damage:1000,endTick:s.endTick});
+    for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{[id]:[i*(id==='a'?200:2),delta,curve]}});
+    d.record({...s,rateCurves:{[id]:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];
     let e=await d.attempt(api,s,now,()=>false,hints);
     if(e?.event==='elixir-deferred' && e.item==='speed_up'){
@@ -182,7 +185,9 @@ test('a capped leader cannot consume the other two units’ critical allowance',
   const r=await run(t,8,60000,true,true);
   assert.equal(r.critical.a,12);
   assert.equal(r.critical.c,0);
-  assert.ok(r.critical.b>=48);
+  assert.equal(r.critical.b,784);
+  assert.equal(r.stock.crit_rate_up,0);
+  assert.ok(r.mean.crit_rate_up<=65);
   assert.equal(r.critical.a+r.critical.b,r.spent.crit_rate_up);
   assert.equal(r.stock.crit_rate_up+r.spent.crit_rate_up,796);
 });

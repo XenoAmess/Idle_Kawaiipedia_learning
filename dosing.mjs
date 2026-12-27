@@ -210,7 +210,7 @@ export class Dosing {
     }
     const rateCurves=Object.fromEntries(Object.entries(estimates || {}).filter(([,v])=>v.curve)
       .map(([id,v])=>[id,v.curve]));
-    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns,rateCurves,rateSeries:estimates,
+    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns,rateCurves,rateSeries:estimates,rateCapped:s.rateCapped,
       combatCounts:s.combatCounts,
       ranks:sample.opening?.ranks ?? s.ranks, favoriteTimes:sample.opening?.favoriteTimes ?? s.favoriteTimes });
     if (this.rounds.length > 6) this.rounds.shift();

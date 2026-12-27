@@ -353,8 +353,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const reason = focused ? 'player' : lock.mini ? 'mini' : state.isResultPaused ? 'result-paused' :
       performance.now() < lock.idleAt ? 'grace' : blocked() ? 'not-ready' :
       shown(element('#se-settings-overlay.is-open')) ? 'settings' : view === 'other' ? 'dialog' : null;
+    // A carry at the permanent base cap cannot use another critical bottle.
+    // Keep actual contributions intact. Exclude that carry only when deciding
+    // whose curves to measure, never for damage or the other three items.
+    const battle=state.battlePhase==='battle';
+    const total=battle?state.totalDamage:state.lastBattleDamage?.total;
+    const damageOf=id=>battle?state.battleDamageByUnit?.[id]?.damage:state.lastBattleDamage?.byUnit?.[id];
+    const rateCapped=!reason && state.battleMode==='normal' && total>0 && getBaseStats
+      ? owned.find(u=>damageOf(u.id)>=total*.9 && getBaseStats(u).critRate>=100)?.id : undefined;
+    const rateTotal=rateCapped?total-damageOf(rateCapped):total;
     return {
-      view, epoch: lock.epoch, paused: !!blocked(), focused, reason,
+      view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
       // Snap to the native 60 Hz step before converting to the existing decisecond key.
       endTick: Math.round((Math.round(state.damageClockSeconds * 60) + Math.round(state.battleTimer * 60))/6),
@@ -376,11 +385,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         view==='home' && !state.skillRun && !state.battleFever && calculateStats && state.totalDamage>0 ?
         Object.fromEntries(owned.flatMap(u=>{
           const damage=state.battleDamageByUnit?.[u.id]?.damage;
-          return damage>=state.totalDamage*0.005 ? [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,state.totalDamage)]]] : [];
+          return rateTotal>0 && u.id!==rateCapped && damage>=rateTotal*0.005 ?
+            [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,rateTotal)]]] : [];
         })) : null,
       rateCurves: state.battlePhase==='result' && state.battleMode==='normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.flatMap(u=>{
-          const curve=rateCurve(u,state.lastBattleDamage?.byUnit?.[u.id],state.lastBattleDamage?.total);
+          if (u.id===rateCapped) return [];
+          const curve=rateCurve(u,damageOf(u.id),rateTotal);
           return curve ? [[u.id,curve]] : [];
         })) : null,
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
@@ -729,6 +740,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
         s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels ||
         s.progress !== plan.progress) return null;
+    if (plan.curve?.capped && (s.rateCapped!==plan.curve.capped.id || item!=='crit_rate_up')) return null;
     if (item==='speed_up' && amount>1 && (!speedCheck(plan.speedProof,s,Date.now(),frameFailure) ||
         getBaseStats(u).speed!==plan.speedProof.speed || s.waiting?.some(([,sec])=>sec<=30))) return null;
     const field = fields[item];

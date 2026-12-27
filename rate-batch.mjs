@@ -2,12 +2,28 @@
 // comparison, so a rare critical roll alone cannot authorize twelve bottles.
 export function confirmedRateBatch(plan) {
   const {item,amount,stock,used,share,observedShare,expectedGain,rivalGain,curve}=plan;
+  // Recompute eligibility from absolute contributions. A temporary buff,
+  // a missing round or a different capped carry cannot qualify a successor.
+  const capped=curve?.capped;
+  let dominantRate=share>=.9 && share<=1 && observedShare>=.9 && observedShare<=1;
+  if (capped!=null) {
+    const eligible=row=>Array.isArray(row) && row.length===3 && row.every(Number.isFinite) &&
+      row[0]>0 && row[1]>=.9*row[0] && row[1]<row[0] &&
+      row[2]>=.9*(row[0]-row[1]) && row[2]<=row[0]-row[1];
+    if (item!=='crit_rate_up' || typeof capped.id!=='string' || !capped.id || capped.id===plan.id ||
+        !Number.isFinite(capped.rate) || capped.rate<100 ||
+        !eligible(capped.native) || share!==capped.native[2]/capped.native[0] ||
+        !Array.isArray(capped.rounds) || capped.rounds.length<3 || capped.rounds.length>6 ||
+        !capped.rounds.every(row=>eligible(row) && row.every(Number.isSafeInteger))) return false;
+    const sum=i=>capped.rounds.reduce((n,row)=>n+row[i],0);
+    dominantRate=observedShare===sum(2)/sum(0);
+  }
   if (curve?.tail===true) {
     const step=Math.floor(amount/4);
     if (item!=='crit_rate_up' || !Number.isSafeInteger(amount) || amount<4 || amount>5000 ||
         (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) ||
         stock!==amount || curve.step!==step || !Number.isSafeInteger(used) || used<72 ||
-        !(share>=.9 && share<=1 && observedShare>=.9 && observedShare<=1) ||
+        !dominantRate ||
         !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
         expectedGain<8*(amount/3)*rivalGain || curve.midpoints!=null || curve.quarters!=null ||
         !Array.isArray(curve.intervals) || curve.intervals.length!==3 ||
@@ -39,7 +55,7 @@ export function confirmedRateBatch(plan) {
     // can produce a jump, but no segment may be flat or depend on one roll
     // for its entire expected benefit. Rival gains refer to three bottles.
     if (!Number.isSafeInteger(stock) || stock<amount || !Number.isSafeInteger(used) || used<72 ||
-        !(share>=0.9 && share<=1 && observedShare>=0.9 && observedShare<=1) ||
+        !dominantRate ||
         !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
         expectedGain<8*(amount/3)*rivalGain || !Array.isArray(curve?.intervals) || curve.intervals.length!==3 ||
         !curve.intervals.every(row=>Array.isArray(row) && row.length===last+1 &&

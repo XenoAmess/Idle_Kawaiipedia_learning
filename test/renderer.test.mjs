@@ -944,3 +944,44 @@ test('replay 2, 2 and 4 new critical bottles at settlement with the real interva
   assert.deepEqual(receipts,[[3,10],[10,2],[16,4]]);
   assert.equal(items.crit_rate_up,0);
 });
+
+test('only a permanently capped carry can leave the critical denominator, never the absolute damage',t=>{
+  const {state,lock}=setup(t);
+  const a={id:'a',constellation:1,position:1,element:'water',baseCritRate:10,permanentItemUses:{crit_rate_up:4500}};
+  const b={...a,id:'b',position:2,permanentItemUses:{crit_rate_up:100}};
+  Object.assign(state,{battlePhase:'result',damageClockSeconds:10,battleTimer:0,resultTimer:8,fever:{},
+    units:{a,b},equipment:{byUnit:{}},itemInventory:{crit_rate_up:24},
+    lastBattleDamage:{byUnit:{a:990,b:9,c:1},total:1000},challengeProgress:{stages:{}}});
+  const base=u=>({critRate:u.baseCritRate+u.permanentItemUses.crit_rate_up/50,critMult:3});
+  let calls=0;
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,base,null,null,null,null,null,null,
+    (id,item,n)=>{calls++;state.itemInventory[item]-=n;state.units[id].permanentItemUses[item]+=n;return true;},
+    stats=>stats);
+  lock.idleAt=0;
+  const s=api.snapshot();
+  assert.equal(s.rateCapped,'a');
+  assert.equal(s.contributions.a,990);
+  assert.equal(s.rateCurves.b.primary.length,5);
+  assert.equal(s.rateCurves.a,undefined);
+  const capped={id:'a',rate:100,native:[3000000,2970000,27000],rounds:Array(3).fill([1000,990,9])};
+  const curve={capped,step:6,screen:[60,120,240],gain:[60,120,240],
+    intervals:Array(3).fill([3,6,12,24].map(n=>n/2700))};
+  const plan={...s,id:'b',item:'crit_rate_up',amount:24,stock:24,used:100,screen:240,gain:240,
+    share:.009,observedShare:.009,expectedGain:240,rivalGain:3,curve};
+  const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  assert.ok(guard(plan));
+  for (const bad of [{id:'b'},{rate:99.9999},{native:[3000000,2970000,26000]},
+    {rounds:capped.rounds.slice(1)},{rounds:[...capped.rounds,null]},
+    {rounds:[...capped.rounds,[1000,990,8]]},{rounds:[[1000,1000,9],...capped.rounds]}])
+    assert.equal(guard({...plan,curve:{...curve,capped:{...capped,...bad}}}),false);
+  for (const diff of [{share:.9},{observedShare:.9},{curve:{...curve,capped:undefined}},{item:'attack_up'}])
+    assert.equal(guard({...plan,...diff}),false);
+  assert.equal(api.dose({...plan,curve:{...curve,capped:{...capped,id:'other'}}}),null);
+  a.baseCritRate=9.98;
+  assert.equal(api.snapshot().rateCapped,undefined);
+  assert.equal(api.dose(plan),null);
+  a.baseCritRate=10;
+  assert.ok(api.dose(plan).verified);
+  assert.equal(calls,1);
+  assert.equal(a.permanentItemUses.crit_rate_up,4500);
+});
