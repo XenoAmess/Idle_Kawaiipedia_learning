@@ -23,6 +23,39 @@ test('filter by confirmed clears, observed shortfalls and guaranteed reward size
   assert.deepEqual(ids(2e12),[4,5]);
 });
 
+test('stress a larger cleared reward against recent forecast errors while retaining the fallback',async()=>{
+  const seals=[[1],[1],[1],[12,777e6],[1],[3],[1,669e6],[0]];
+  const live={...s,seals,nextSeal:8,nextHp:5e9};
+  const history=[0.989,1.331,1.130,0.881,1.033,0.764,0.793,1.142,1.056,0.936,0.863];
+  const forecast=884e6;
+  const targets=repeatTargets(live,800e6,history,forecast);
+  assert.deepEqual(targets.map(x=>x.id),[4,5,7]);
+  assert.deepEqual(targets.at(-1).stress,{control:800e6,covered:9,total:11,weight:9/13,fallback:4});
+  for (const args of [
+    [live,800e6,history], [live,800e6,history.slice(-7),forecast],
+    [live,800e6,history,760e6], [live,800e6,[...history,0.6],forecast],
+    [live,800e6,[...Array(7).fill(0.6),1],forecast],
+    [{...live,seals:seals.slice(0,6)},800e6,history,forecast],
+    [{...live,repeat:repeat.filter(x=>x.item!=='attack_up'||x.id>=7)},800e6,history,forecast]
+  ]) assert.ok(!repeatTargets(...args).some(t=>t.id===7 || t.id>10));
+  const priced=async win=>{
+    const unit={name:'A',id:'a',rawAttack:100,uses:{attack_up:0},dps:3,base:{critRate:20,critMult:3}};
+    const api={read:async()=>live,simulate:async(_,n,p)=>({epoch:1,units:[unit],
+      damage:!p?100:p.rewardStage===4?103:win})};
+    return valueRewards(api,live,targets);
+  };
+  const [best]=await priced(110);
+  assert.equal(best.id,7);
+  assert.equal(best.gain,best.winGain*9/13);
+  assert.equal((await priced(104))[0].id,4);
+  const strategy=Object.assign(new Policy(),{ratios:history,forecast,damage:[210e6,240e6]});
+  assert.ok(!strategy.repeats(live).some(t=>t.id===7));
+  strategy.damage.push(255e6);
+  assert.ok(strategy.repeats(live).some(t=>t.id===7));
+  strategy.observeChallenge({damage:450e6,forecast});
+  assert.ok(!strategy.repeats(live).some(t=>t.id===7));
+});
+
 test('reward preview prices unowned inventory and ignores stale sessions and zero-roll noise',async()=>{
   const unit={name:'A',id:'a',rawAttack:100,uses:{attack_up:0},dps:3,base:{critRate:20,critMult:3}};
   const api={read:async()=>s,simulate:async(_,n,plan)=>{

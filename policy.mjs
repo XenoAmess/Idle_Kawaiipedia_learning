@@ -64,7 +64,7 @@ export class Policy {
   }
   repeats(s) {
     if (!this.damage.length) return [];
-    const targets=repeatTargets(s,this.estimate(),this.ratios);
+    const targets=repeatTargets(s,this.estimate(),this.ratios,this.damage.length>=3?this.forecast:undefined);
     if (this.damage.length>=(this.forecast?3:5)) return targets;
     // For scarce drops only, require even one normal 10s round to greatly exceed the full boss HP.
     return targets.filter(t=>s.items?.[t.item]<=6 && s.seals[t.id-1]?.[0]>=2 &&

@@ -1,8 +1,9 @@
 import { choices, priority } from './elixirs.mjs';
 
-// Predict only the guaranteed drop. A 100x overkill bonus is random.
-export function repeatTargets(s, estimate, ratios = []) {
-  const observed = ratios.filter(x => Number.isFinite(x) && x > 0).slice(-12).sort((a,b)=>a-b);
+// Price the listed drop on success. Ignore random overkill bonuses.
+export function repeatTargets(s, estimate, ratios = [], forecast) {
+  const history = ratios.filter(x => Number.isFinite(x) && x > 0).slice(-12);
+  const observed = [...history].sort((a,b)=>a-b);
   const margin = observed.length >= 4 ?
     Math.min(0.65, observed[Math.floor(observed.length * 0.2)] * 0.9) : 0.5;
   const best = new Map();
@@ -10,7 +11,23 @@ export function repeatTargets(s, estimate, ratios = []) {
     if (stage.id > 10 || !(s.seals[stage.id-1]?.[0] > 0) || !(estimate*margin >= stage.hp)) continue;
     if ((best.get(stage.item)?.count || 0) < stage.count) best.set(stage.item,stage);
   }
-  return [...best.values()];
+  const targets=[...best.values()];
+  // Keep the safe fallback. For a larger award replay recent forecast errors with a haircut.
+  // Two extra misses penalize small windows. This weight ranks alternatives, not win odds.
+  const control=Math.min(forecast,estimate);
+  if (history.length<8 || !Number.isFinite(control)) return targets;
+  for (const stage of s.repeat || []) {
+    const fallback=best.get(stage.item);
+    if (!fallback || stage.id>10 || stage.count<=fallback.count || !(stage.hp>0) ||
+        !(s.seals[stage.id-1]?.[0]>0 && s.seals[stage.id-1][1]>=stage.hp) ||
+        control<stage.hp*1.2) continue;
+    const covers=ratio=>control*ratio*0.9>=stage.hp;
+    const covered=history.filter(covers).length;
+    const weight=covered/(history.length+2);
+    if (covers(history.at(-1)) && covered>=history.length*0.75 && weight*stage.count>=2*fallback.count)
+      targets.push({...stage,stress:{control,covered,total:history.length,weight,fallback:fallback.id}});
+  }
+  return targets;
 }
 
 export async function valueRewards(api, s, targets) {
@@ -18,7 +35,7 @@ export async function valueRewards(api, s, targets) {
   const baseline = await api.simulate([],8);
   if (!baseline || baseline.epoch !== s.epoch) return [];
   const values = [];
-  for (const {item,count,id} of targets) {
+  for (const {item,count,id,stress} of targets) {
     const shortlist = choices(baseline.units,{[item]:count},item);
     const candidates = [...new Set([...shortlist.slice(0,2),shortlist.at(-1)])].filter(Boolean);
     let best;
@@ -36,7 +53,7 @@ export async function valueRewards(api, s, targets) {
       }
       if (gain > (best?.gain || 0)) best = {id,item,count,gain,recipient:plan.name};
     }
-    if (best) values.push(best);
+    if (best) values.push(stress?{...best,stress,winGain:best.gain,gain:best.gain*stress.weight}:best);
   }
   const end = await api.read();
   if (end.epoch !== s.epoch || end.paused || end.focused || end.view !== 'home' ||
