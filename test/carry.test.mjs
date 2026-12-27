@@ -181,3 +181,18 @@ test('missing gauge state cannot produce a carry forecast',()=>{
   const snapshot={world:{units:{a:{id:'a'}}}};
   assert.throws(()=>projectCombat(null,{snapshot,clock:1}),/Missing live/);
 });
+
+test('a minute follows the same combat clock through the 10 and 30 second boundaries',()=>{
+  const snapshot={world:{units:{x:{id:'x',position:0}}},stats:{},rows:[]};
+  const data={snapshot,clock:4000,dynamic:{x:{atkGauge:.1,activeBuffs:[]}}};
+  const idle=()=>{};
+  const engine={collectionBonuses:idle,achievementBonuses:idle,starStatMultiplier:idle,
+    pinUnitBonuses:idle,satelliteDamageMultiplier:idle,getEquipmentModifiers:idle,
+    seededRandom:idle,nextAbilitySurgeAt:idle,comparisonDice:idle,
+    simulateCombatSecond:(_u,_p,_s,_r,t)=>t<=14000?1:t<=34000?2:3};
+  const r=projectCombat(engine,data,{seconds:60,samples:2,split:true,hz:60});
+  assert.deepEqual(r.firstTen,[600,600]);
+  assert.deepEqual(r.firstThirty,[3000,3000]);
+  assert.deepEqual(r.results,[8400,8400]);
+  assert.throws(()=>projectCombat(engine,data,{seconds:60,samples:2,split:true,carry:false}),/split/);
+});

@@ -92,11 +92,12 @@ export function frameGauge(unit,hz) {
 export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false,
                                           split=false,seedStart=0}={}) {
   if (![1,60].includes(hz)) throw new Error('Invalid replay tick rate');
-  if (split && seconds!==30) throw new Error('A 10s split requires a 30s replay');
+  const minute=carry && split && seconds===60;
+  if (split && seconds!==30 && !minute) throw new Error('Invalid combat split');
   if (!Number.isSafeInteger(seedStart) || seedStart<0 || !Number.isSafeInteger(seedStart+samples))
     throw new Error('Invalid replay seed offset');
   const {snapshot:{world,stats,rows},dynamic,clock}=data;
-  if (![10,30].includes(seconds) || !Number.isInteger(samples) || samples<1 || samples>160)
+  if ((!minute && ![10,30].includes(seconds)) || !Number.isInteger(samples) || samples<1 || samples>160)
     throw new Error('Invalid combat horizon');
   const roster=Object.values(world.units);
   if (!roster.length || (carry && (!Number.isFinite(clock) || roster.some(u=>
@@ -113,7 +114,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const update=(u,t)=>engine.refreshEquipmentStats(u,stats[u.id],{},
     bonuses.get(Math.floor(u.position/5))?.multipliers || {},t);
   const results=[];
-  const firstTen=[];
+  const firstTen=[],firstThirty=[];
   const dealt=byUnit?new Map():undefined;
   const warmup=carry?0:15;
   const control=carry ? null : template.map(u=>({...u}));
@@ -134,13 +135,14 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
         i>warmup*hz?dealt:undefined);
       if (i>warmup*hz) damage+=total;
       if (split && i===(warmup+10)*hz) firstTen.push(damage);
+      if (minute && i===30*hz) firstThirty.push(damage);
     }
     if (!(damage>0 && Number.isFinite(damage))) throw new Error('Invalid combat simulation');
     results.push(damage);
   }
   return {mean:Math.round(results.reduce((a,b)=>a+b,0)/samples),
     median:Math.round(median(results)),samples,seconds,carry,results,
-    ...(split?{firstTen}:{}),
+    ...(split?{firstTen}:{}),...(minute?{firstThirty}:{}),
     ...(byUnit?{damageByUnit:Object.fromEntries([...dealt].map(([id,total])=>[id,total/samples]))}:{})};
 }
 

@@ -49,3 +49,24 @@ test('reject a new control period, different members, mismatched swaps and incom
   await assert.rejects(run(data,audit,100),/seeds/);
   await assert.rejects(run(data,audit),/Incomplete/);
 });
+
+test('minute replay subtracts cumulative damage per seed for each interval',async()=>{
+  const {data,audit,events}=fixture();
+  const run=edit=>rowPhase({},data,audit,39000,events,()=>{},(_,phase,settings)=>{
+    assert.equal(settings.seconds,60);
+    assert.equal(settings.carry,true);
+    const changed=phase.snapshot.world.units.a.position===1;
+    const out={firstTen:Array(24).fill(changed?90:100),
+      firstThirty:Array(24).fill(changed?310:300),results:Array(24).fill(changed?670:600)};
+    edit?.(out);
+    return out;
+  },true);
+  const r=await run();
+  assert.equal(r.firstTen.gain,-.1);
+  assert.equal(r.middle.gain,.1);
+  assert.equal(r.last.gain,.2);
+  assert.equal(r.full.gain,70/600);
+  assert.equal(r.actual,910);
+  await assert.rejects(run(a=>a.firstThirty.pop()),/Incomplete/);
+  await assert.rejects(run(a=>a.firstThirty[4]=999),/positive/);
+});
