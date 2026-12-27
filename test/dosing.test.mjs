@@ -319,6 +319,16 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(api.dose(power),null);
   assert.equal(state.itemInventory.attack_up,68);
   assert.equal(calls,8);
+  state.itemInventory.attack_up=5;
+  const tail={...power,...api.snapshot(),amount:5,stock:5,used:135,screen:480,gain:500,
+    curve:{step:1,screen:[96,192,480],gain:[100,200,500]}};
+  for (const bad of [{stock:6},{used:134},{amount:4},{share:.89},{endTick:0},{curve:null},
+    {curve:{...tail.curve,step:2}},{curve:{...tail.curve,gain:[100,200,401]},gain:401}])
+    assert.equal(api.dose({...tail,...bad}),null);
+  assert.equal(api.dose(tail).verified,true);
+  assert.equal(api.dose(tail),null);
+  assert.equal(state.itemInventory.attack_up,0);
+  assert.equal(calls,9);
 });
 
 test('speed proof requires two fresh distinct blocks and a live comparison before use',async()=>{

@@ -31,9 +31,11 @@ test('use only screened identities once, reprice the carry and its rivals after 
   d.record(result,{event:'round',damage:100});
   const e=await d.attempt(api,result,52000);
   assert.ok(e.verified);
-  assert.equal(e.amount,36);
+  assert.equal(e.amount,47);
+  assert.equal(e.after.stock,0);
+  for (const n of [8,40]) assert.deepEqual(calls.filter(([m,id])=>m===n && id==='a').map(c=>c[2]),[3,11,22,47]);
   assert.equal(e.prescreen.saved,2);
-  assert.equal(e.gain,3600);
+  assert.equal(e.gain,4700);
   assert.equal(e.rivalGain,9);
   for(const n of [8,40])assert.deepEqual(calls.filter(([m,,a])=>m===n && a===3).map(([,id])=>id).sort(),['a','b','e']);
 });

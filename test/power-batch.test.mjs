@@ -52,7 +52,7 @@ test('compare and persist real high-stock plans only on the regular rotation',as
 });
 
 test('size the first comparison to real stock and check all three power increments before spending',async()=>{
-  for (const [item,stock,amount] of [['attack_up',43,36],['crit_mult_up',93,48],['attack_up',240,120],['crit_mult_up',12,12],['attack_up',20,12]]) {
+  for (const [item,stock,amount] of [['attack_up',43,43],['crit_mult_up',93,48],['attack_up',240,120],['crit_mult_up',12,12],['attack_up',20,20],['crit_mult_up',5,5],['attack_up',9,9],['crit_mult_up',6,6],['attack_up',4,4]]) {
     const state={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:0,
       endTick:100,levels:10,items:{[item]:stock,crit_rate_up:200},contributions:{a:98,b:2},
       combatCounts:stock===43?{a:{attacks:7}}:undefined};
@@ -67,8 +67,8 @@ test('size the first comparison to real stock and check all three power incremen
     },dose:async p=>{
       assert.equal(confirmedPowerBatch(p),true);
       assert.equal(d.saved.pending.amount,amount);
-      for(const diff of [{stock:amount-1},{observedShare:.89},{gain:500},
-        {curve:{...p.curve,step:2}},{rivalGain:1000},{amount:60}])
+      for(const diff of [{stock:amount-1},{observedShare:.89},{gain:p.gain+1},
+        {curve:{...p.curve,step:p.curve.step+1}},{rivalGain:1000},{amount:60}])
         assert.equal(confirmedPowerBatch({...p,...diff}),false);
       return {verified:true};
     }};
@@ -76,7 +76,8 @@ test('size the first comparison to real stock and check all three power incremen
     assert.equal(d.allowDuringCollection(state,200000,{missing:0}),false);
     assert.equal(d.allowDuringCollection({...state,focused:true},200000,{missing:2}),false);
     assert.equal((await d.attempt(api,state,200000)).amount,amount);
-    assert.deepEqual(sizes,[...new Set([3,amount/4,amount/2,amount])]);
+    const step=Math.floor(amount/4);
+    assert.deepEqual(sizes,[...new Set([3,step,step*2,amount])]);
   }
 });
 

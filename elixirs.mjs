@@ -75,7 +75,7 @@ function sameOpening(a,b) {
 // Predict the shortlist during the last battle. Transfer only identifiers
 // across level-ups. Every score used to spend is measured at settlement.
 export async function screenPower(api,s,item,stopped) {
-  if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<12 ||
+  if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4 ||
       s.phase!=='battle' || !sameOpening(s,s)) return;
   const tick=performance.now();
   const base=await api.simulate([],8);
@@ -171,7 +171,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const recent=rounds.slice(-3);
   const primary=leader && recent.length===3 && recent.every(r=>r.damage>0 && r.byUnit[leader.id]>=r.damage*0.9);
   if (allowPower && expand && limit===3 && primary && first.phase==='result' &&
-      (rate?stock>=24:stock>=12 && ['attack_up','crit_mult_up'].includes(item))) {
+      (rate?stock>=24:stock>=4 && ['attack_up','crit_mult_up'].includes(item))) {
     const rivalGain=rivalFor(leader,finalists).gain;
     const available=recent.map(r=>r.rateCurves?.[leader.id]);
     const room=rate ? Math.min(3*2**(Math.min(...available.map(row=>row?.length??0))-1),
@@ -188,13 +188,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       amount/=2;
     }
     const ready=rate ? amount>=24 && leader.expectedGain>=8*rivalGain :
-      amount>=12 && leader.gain>=4*rivalGain;
+      amount>=4 && leader.gain>=4*rivalGain;
     const live=ready && rivalGain>0 && await api.read();
     leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=4.2) {
       leader.batchReview.started=true;
       const screen=[],gain=[];
-      for (const n of [amount/4,amount/2,amount]) {
+      const step=Math.floor(amount/4);
+      for (const n of [step,2*step,amount]) {
         if (n===leader.amount) {
           screen.push(leader.screen);
           gain.push(leader.gain);
@@ -215,7 +216,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           curve:{screen,gain,intervals}};
       } else {
         leader.largePower={...price,smallGain:gain[0],secondGain:gain[1]-gain[0],
-          curve:{screen,gain,step:amount/4}};
+          curve:{screen,gain,step}};
       }
     }
   }

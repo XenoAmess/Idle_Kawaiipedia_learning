@@ -246,7 +246,7 @@ export class Dosing {
         !backlog(s,this.saved,now) || s.endTick===this.screenTick ||
         s.waiting?.some(([,seconds])=>seconds<=15) || stopped()) return;
     const item=this.due({...s,phase:'result'},now,Math.ceil(s.battleLeft*1000)+500);
-    if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<12) return;
+    if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4) return;
     this.screenTick=s.endTick;
     this.prepared=undefined;
     try {
@@ -317,7 +317,7 @@ export class Dosing {
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
-      ...(plan.amount>=12?{screen:plan.screen,gain:plan.gain}:{}),
+      ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,
         gainPercent:plan.gainPercent,horizons:plan.horizons}:{}),
       smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});

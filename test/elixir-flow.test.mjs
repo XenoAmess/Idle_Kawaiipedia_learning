@@ -39,8 +39,12 @@ test('rising supply can accelerate a low stock rotation after restart',()=>{
   assert.equal(doseTarget('crit_rate_up',256,20,120),96);
   assert.equal(doseTarget('crit_rate_up',256,20,40),24);
   assert.equal(doseTarget('crit_rate_up',256,20,23),0);
-  assert.equal(doseTarget('crit_mult_up',17,0),12);
-  assert.equal(doseTarget('attack_up',11,0),0);
+  assert.equal(doseTarget('crit_mult_up',17,0),17);
+  assert.equal(doseTarget('attack_up',11,0),11);
+  assert.equal(doseTarget('attack_up',3,2),0);
+  assert.equal(doseTarget('attack_up',117,22.6),117);
+  assert.equal(doseTarget('crit_mult_up',113,22.6),113);
+  assert.equal(doseTarget('attack_up',80,4,40),36);
   assert.equal(doseTarget('speed_up',400,30),0);
 });
 
