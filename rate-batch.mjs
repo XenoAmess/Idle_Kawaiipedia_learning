@@ -55,7 +55,7 @@ export function confirmedRateBatch(plan) {
     // can produce a jump, but no segment may be flat or depend on one roll
     // for its entire expected benefit. Rival gains refer to three bottles.
     const learning=capped && used<72;
-    const minimum=learning && measuredDozen ? 12 : learning && amount===24 ? 48 : 72;
+    const minimum=learning && measuredDozen ? 12 : learning && amount===24 ? 24 : 72;
     if (!Number.isSafeInteger(stock) || stock<amount || !Number.isSafeInteger(used) || used<minimum ||
         !dominantRate ||
         !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
@@ -92,8 +92,10 @@ export function confirmedRateBatch(plan) {
     }
     if (learning) {
       if (curve.step!==amount/4 || Math.abs(plan.screen-plan.gain)>plan.gain*.35) return false;
+      const early=amount===24 && used<48;
+      const target=expectedGain/4;
       return [curve.screen,curve.gain].every(([a,b,c])=>
-        [a,b-a,(c-b)/2].every(v=>v>=expectedGain/8 && v<=expectedGain/2));
+        [a,b-a,(c-b)/2].every(v=>v>=target*(early ? .8 : .5) && v<=target*(early ? 1.2 : 2)));
     }
     if (Math.abs(plan.screen-plan.gain)<=plan.gain*0.35) return true;
     // A single critical hit in the first six can inflate the small panel.

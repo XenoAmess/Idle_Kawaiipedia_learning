@@ -47,7 +47,7 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false) {
       if (item==='crit_rate_up') {
         assert.ok(p.used+amount<=4500);
         if (fresh && p.id==='b' && p.used<72) {
-          assert.ok(amount<=(p.used<12?3:p.used<48?12:24));
+          assert.ok(amount<=(p.used<12?3:p.used<24?12:24));
           if (amount>3) assert.ok(confirmedRateBatch(p));
         }
         critical[p.id]+=amount;
@@ -199,6 +199,7 @@ test('a capped leader cannot consume the other two units’ critical allowance',
 test('a fresh second recipient grows from three bottles to a measured batch after the carry caps',async t=>{
   const r=await run(t,8,60000,true,true,true);
   assert.deepEqual(r.critical,{a:12,b:784,c:0});
-  assert.ok(r.atHour.crit_rate_up<=40);
+  assert.ok(r.atHour.crit_rate_up<=8);
+  assert.ok(r.mean.crit_rate_up<=336);
   assert.equal(r.stock.crit_rate_up,0);
 });

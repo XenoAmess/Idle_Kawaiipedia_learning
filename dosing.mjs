@@ -72,6 +72,30 @@ function reuseSmaller(original,large) {
   if (rate && amount===24 && original.expansion) original.dozen=point(12);
 }
 
+// A measured 24 contains 6 and 12. Combine these with the original 3,
+// then compute a fresh expectation from the actual twelve-bottle windows.
+function cappedDozen(original,large,rounds) {
+  const curve=large.curve;
+  if (large.amount!==24 || !curve?.capped || curve.step!==6 || original.amount!==3 ||
+      ![curve.screen,curve.gain].every(row=>Array.isArray(row) && row.length===3)) return;
+  const base=original.damage-original.gain;
+  if (!(base>0 && large.damage-large.gain===base)) return;
+  const recent=rounds.slice(-3);
+  const intervals=recent.map(r=>r.rateCurves?.[original.id]?.slice(0,3));
+  if (!intervals.every(row=>row?.length===3)) return;
+  const damage=recent.map(r=>r.byUnit[original.id]);
+  const ratio=intervals.reduce((n,row,i)=>n+damage[i]*row[2],0)/damage.reduce((a,b)=>a+b,0);
+  const expectedGain=Math.round(ratio*original.share*base);
+  const screen=[original.screen,...curve.screen.slice(0,2)];
+  const gain=[original.gain,...curve.gain.slice(0,2)];
+  const plan={...original,amount:12,stock:large.stock,rivalGain:large.rivalGain,
+    screen:screen[2],gain:gain[2],smallGain:gain[0],secondGain:gain[1]-gain[0],
+    damage:base+gain[2],gainPercent:+(gain[2]/base*100).toFixed(3),
+    expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
+    curve:{screen,gain,intervals,step:3,capped:curve.capped}};
+  if (confirmedRateBatch(plan)) return plan;
+}
+
 // A short run of normal battles can be very noisy. Limit its influence over the 40-sample estimate.
 export function selectRecipient(finalists, rounds) {
   if (rounds.length < 3) return;
@@ -106,6 +130,8 @@ export function selectRecipient(finalists, rounds) {
       return candidate;
     }
     original.rateReview={...original.rateReview,declinedLarge:largeRate.curve};
+    const dozen=cappedDozen(original,largeRate,rounds);
+    if (dozen) return dozen;
     reuseSmaller(original,largeRate);
     best=original;
   }

@@ -320,7 +320,7 @@ test('price the exact critical remainder only with matching measured windows and
 test('the new recipient must build a dose history and prove every early increment on both panels',()=>{
   const guard=Function('return ('+confirmedRateBatch.toString()+')')();
   const capped={id:'a',rate:100,native:[3000000,2970000,27000],rounds:Array(3).fill([1000,990,9])};
-  for (const [amount,used] of [[12,12],[24,48],[48,72]]) {
+  for (const [amount,used] of [[12,12],[24,24],[48,72]]) {
     const step=amount/4;
     const gain=[step,step*2,amount].map(n=>10*n);
     const intervals=Array(3).fill([3,6,12,24,48].filter(n=>n<=amount).map(n=>n/2700));
@@ -336,4 +336,25 @@ test('the new recipient must build a dose history and prove every early incremen
       assert.equal(guard({...plan,curve:{...curve,gain:[gain[0],gain[0]*1.4,gain[2]]}}),false);
     }
   }
+});
+
+test('an early unreliable 24 can fall back to a directly measured 12 with a separate expectation',()=>{
+  const capped={id:'a',rate:100,native:[3000000,2970000,27000],rounds:Array(3).fill([1000,990,9])};
+  const rows=capped.rounds.map(()=>({byUnit:{a:990,b:9,c:1},damage:1000,rateCapped:'a',
+    rateCurves:{b:[3,6,12,24].map(n=>n/2700)}}));
+  const original={item:'crit_rate_up',id:'b',amount:3,used:24,damage:3000030,gain:30,screen:30,
+    share:.009,expectedGain:30};
+  const curve={capped,step:6,screen:[60,120,288],gain:[60,120,288],intervals:rows.map(r=>r.rateCurves.b)};
+  const largeRate={amount:24,stock:100,screen:288,gain:288,expectedGain:240,damage:3000288,rivalGain:3,curve};
+  const pick=(trial=largeRate,samples=rows)=>selectRecipient([{...original,largeRate:trial}],samples);
+  const smaller=pick();
+  assert.ok(confirmedRateBatch(smaller));
+  assert.equal(smaller.amount,12);
+  assert.equal(smaller.expectedGain,120);
+  assert.equal(smaller.damage,3000120);
+  assert.deepEqual(smaller.curve.gain,[30,60,120]);
+  assert.equal(pick({...largeRate,damage:3000289}).amount,3);
+  assert.equal(pick({...largeRate,curve:{...curve,screen:[60,61,288]}}).amount,3);
+  assert.equal(pick(largeRate,[...rows.slice(1),{...rows[0],rateCurves:{}}]).amount,3);
+  assert.equal(selectRecipient([{...original,used:48,largeRate}],rows).amount,24);
 });

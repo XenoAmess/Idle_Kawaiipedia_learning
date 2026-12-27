@@ -195,7 +195,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // Prove repeatability in smaller steps on a new recipient. Do not
     // jump from pricing a dozen to a high-volume stack.
     const learning=cappedUnit && leader.used<72;
-    const ceiling=learning ? Math.min(room,leader.used<48?12:24) : room;
+    const ceiling=learning ? Math.min(room,leader.used<24?12:24) : room;
     let amount=doseTarget(item,stock,supply,ceiling);
     let intervals;
     // A temporary cap at the high end should not discard the supported
