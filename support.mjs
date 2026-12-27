@@ -66,6 +66,59 @@ export function supportPlans(units,dps,protectedIds=[]) {
   return plans;
 }
 
+// A few high-scoring supports can compete for the same target. Evaluate
+// the actual joint layout, not a sum of individual gains. Keep the search
+// small and reject collisions and rows losing their original element.
+export function combinedSupports(units,finalists) {
+  if (finalists.length>4) throw new Error('Expected at most four support finalists');
+  const start=new Map(units.map(u=>[u.id,u.position]));
+  const rows=elementRows(units,start);
+  const result=[];
+  const seen=new Set();
+  for (let mask=1;mask<1<<finalists.length;mask++) {
+    const group=finalists.filter((_,i)=>mask&(1<<i));
+    if (group.length<2 || group.some(p=>p.swaps.length!==1)) continue;
+    const swaps=group.map(p=>p.swaps[0]);
+    const ids=swaps.flat();
+    if (new Set(ids).size!==ids.length || ids.some(id=>!start.has(id))) continue;
+    const positions={},elements={};
+    for (const [i,[a,b]] of swaps.entries()) {
+      positions[a]=start.get(b);
+      positions[b]=start.get(a);
+      for (const id of [a,b]) {
+        const color=group[i].elements[id];
+        if (color!==undefined) elements[id]=color;
+      }
+    }
+    const changed=units.map(u=>({...u,element:elements[u.id]??u.element}));
+    if (!changed.every(u=>u.elementOptions.includes(u.element))) continue;
+    const after=elementRows(changed,new Map(units.map(u=>[u.id,positions[u.id]??u.position])));
+    if (after.size!==rows.size || [...rows].some(([i,c])=>after.get(i)!==c)) continue;
+    const key=JSON.stringify([Object.entries(positions).sort(),Object.entries(elements).sort()]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({swaps,positions,elements,rows:rows.size,names:group.map(p=>p.names)});
+  }
+  return result;
+}
+
+// Reconsider past support assignments on a copy. Keep the ordinary
+// protected search separate so historical candidates cannot crowd it out.
+export async function revisitSupports(snapshot,protectedIds,workers=withReplayWorkers) {
+  if (!snapshot.reference) throw new Error('Expected verified roster');
+  const units=Object.values(snapshot.world.units);
+  const locked=new Set(protectedIds);
+  const plans=supportPlans(units,snapshot.reference.dps).filter(p=>
+    p.rows===snapshot.rows.length && p.swaps[0].some(id=>locked.has(id)));
+  return workers(snapshot,async send=>{
+    const singles=await screenRepairs(snapshot,plans,send);
+    const combinations=combinedSupports(units,singles.slice(0,4));
+    const joint=combinations.length ? await screenRepairs(snapshot,combinations,send) : [];
+    const results=[...singles,...joint].sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
+    return {time:snapshot.time,screened:plans.length,combined:combinations.length,results};
+  },{count:2});
+}
+
 // Two swaps can each preserve a row while jointly removing its last non-light member.
 export function jointOptions(units,dps,pairs,{explore=false}={}) {
   const leads=[...units].sort((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
@@ -213,16 +266,23 @@ async function screenSupports(snapshot,options,simulate) {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
+  const revisit=process.argv[2]==='--revisit';
+  if (revisit && process.argv.length>4) throw new Error('Use --revisit [SNAPSHOT]');
+  const file=revisit && process.argv[3] || path.join(local,'combat.json');
+  const snapshot=JSON.parse(fs.readFileSync(file,'utf8'));
   const explore=process.argv.includes('--explore');
   const protectedIds=fs.readdirSync(local).filter(f=>/^formation-(?:trial|group(?:-\d+)?)\.json$/.test(f))
     .flatMap(f=>{
       const data=JSON.parse(fs.readFileSync(path.join(local,f),'utf8'));
+      if (revisit && (data.pending || (data.pairs && data.applied!==data.pairs.length)))
+        throw new Error('Check earlier support trial');
       return (data.pair || data.pairs.flat()).map(u=>u.id);
     });
   const index=process.argv.indexOf('--extend');
   const extend=index<0 ? undefined : process.argv.slice(index+1);
   const joint=!!extend || process.argv.includes('--joint');
   const elements=process.argv.includes('--elements');
-  console.log(JSON.stringify(await compareSupports(null,snapshot,{explore,protectedIds,joint,extend,elements}),null,2));
+  const result=revisit ? await revisitSupports(snapshot,protectedIds) :
+    await compareSupports(null,snapshot,{explore,protectedIds,joint,extend,elements});
+  console.log(JSON.stringify(result,null,2));
 }

@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 02:13。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 234176，241 人，47 行生效。第 9 封印已首通。星星和装备目标均为 Melancia，玩家取消或改选优先。优先核实 `.local/row-trial-11.json` 是否存在或 pending，切勿重复提交。若还没执行，先看 `.local/triple241-0.json` 及 FEVER 后独立快照复核 `.local/triple241-confirm-0.json`，对应 `.local/support241-combo.json` 下标 6，三对合并，新的报告在前。必须同轮次、完整通过两次审批及临场三档。若已应用，核对全部位置和旧倍率、实战收益与第十封印。维护用 `.\play.ps1 -Reload`，勿重复启动。
+最后核对时间为上海时间 2026-12-28 02:20。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 209148，241 人，47 行生效。第 11 次阵型实验已成功，241 人全部回读，三对支援不可重复提交。第 10 封印已实战首通，速度余 6 瓶。第 11 关为剧情，先研究。Melancia 单挑仍第 9 阶。46 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。检查 `.local/revisit241.json`，未完成的优先实验是新开第二装备定向位的原生概率对照，先判断对 Melancia 既有圣物进度的代价。核对新 LR 和进度变化后重新评估当前主力。维护用 `.\play.ps1 -Reload`，勿重复启动。
 
 ## 下一步
 

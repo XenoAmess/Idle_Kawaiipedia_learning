@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reaches, supportPairs, supportPlans, compareSupports, extensions, jointOptions, compareJoint } from '../support.mjs';
+import { reaches, supportPairs, supportPlans, combinedSupports, revisitSupports, compareSupports, extensions, jointOptions, compareJoint } from '../support.mjs';
 
 test('respect diagonal, horizontal and row targets, including grid edges',()=>{
   assert.ok(reaches('row up_left up up_right',32,28));
@@ -131,4 +131,50 @@ test('exploration may break a secondary row but never moves protected units or b
   assert.ok(pairs.some(([x,y])=>x==='1' && y==='12'));
   assert.ok(!pairs.flat().includes('14'));
   assert.deepEqual(supportPairs(units,dps,{explore:true,protectedIds:['12']}),[]);
+});
+
+test('enumerate the eleven combinations of four disjoint exchanges, rejecting collisions and duplicates',()=>{
+  const units=Array.from({length:10},(_,i)=>({id:String(i),position:i,element:'water',elementOptions:['water']}));
+  const plans=[0,1,2,3].map(i=>({names:['u'+i,'u'+(i+5)],swaps:[[String(i),String(i+5)]],elements:{}}));
+  const list=combinedSupports(units,plans);
+  assert.equal(list.length,11);
+  assert.equal(list.filter(p=>p.swaps.length===3).length,4);
+  assert.equal(list.at(-1).rows,2);
+  assert.equal(list.at(-1).positions['8'],3);
+  assert.equal(combinedSupports(units,[plans[0],plans[1],plans[0]]).length,1);
+  assert.deepEqual(combinedSupports(units,[plans[0],{...plans[1],swaps:[['0','6']]}]),[]);
+  assert.deepEqual(combinedSupports(units,[plans[0],{...plans[1],elements:{1:'dark'}}]),[]);
+  assert.throws(()=>combinedSupports(units,[...plans,plans[0]]),/four/);
+});
+
+test('two individually valid exchanges must not jointly remove the last color from a row',()=>{
+  const units=['fire','fire','light','light','light','fire','fire','fire','light','light']
+    .map((element,i)=>({id:String(i),position:i,element,elementOptions:[element]}));
+  const plans=[0,1].map(i=>({swaps:[[String(i),String(i+8)]],elements:{}}));
+  assert.deepEqual(combinedSupports(units,plans),[]);
+  units[2].element='fire';
+  units[2].elementOptions=['fire'];
+  assert.equal(combinedSupports(units,plans).length,1);
+});
+
+test('only the offline history comparison can include an earlier support and its legal recoloring',async()=>{
+  const units=Array.from({length:10},(_,position)=>{
+    const element=position<5?'fire':'water';
+    return {id:String(position),name:'U'+position,position,element,
+      elementOptions:position%5===0?['fire','water']:[element],
+      trait:{target:position===5?'right':'self'}};
+  });
+  const dps=Object.fromEntries(units.map(u=>[u.id,[1,2].includes(u.position)?500:10]));
+  const data={world:{units},rows:[[0,{}],[1,{}]],reference:{damage:100,dps}};
+  const original=structuredClone(data);
+  const workers=(s,run,{count})=>{
+    assert.equal(count,2);
+    return run(async p=>p.swaps?{damage:105}:s.reference);
+  };
+  assert.equal((await revisitSupports(data,['4'],workers)).screened,0);
+  const result=await revisitSupports(data,['5'],workers);
+  assert.equal(result.screened,1);
+  assert.deepEqual(result.results[0].elements,{0:'water',5:'fire'});
+  assert.equal(result.combined,0);
+  assert.deepEqual(data,original);
 });
