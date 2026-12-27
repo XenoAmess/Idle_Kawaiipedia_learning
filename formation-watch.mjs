@@ -80,22 +80,34 @@ export function splitRepairs(fill) {
   // single swaps. Rank these separately when there are alternatives.
   const split=fill.length>32 && fill.some(p=>p.swaps.length>1);
   const singles=split ? fill.filter(p=>p.swaps.length===1) : [];
-  return {singles,others:split ? fill.filter(p=>p.swaps.length!==1) : fill};
+  const others=split ? fill.filter(p=>p.swaps.length!==1) : fill;
+  // A large three-pair search can monopolize the two-sample shortlist.
+  // Finish the smaller two-pair search once, with its own cutoff.
+  if (others.length>500 && others.some(p=>p.swaps.length===3)) {
+    const doubles=others.filter(p=>p.swaps.length===2);
+    if (doubles.length && doubles.length<=1000)
+      return {singles,doubles,others:others.filter(p=>p.swaps.length!==2)};
+  }
+  return {singles,others};
 }
 
-export async function analyzeFormation(data) {
+export async function analyzeFormation(data,notify) {
   const {support,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data));
-  const {singles,others}=splitRepairs(fill);
+  const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
   const results=await withReplayWorkers(data,async send=>{
     const passed=[];
-    for (const group of [paired,singles,plans,donors,mixed,earlier]) {
-      if (group.length) passed.push(...await screenRepairs(data,group,send));
+    for (const group of [paired,singles,doubles,plans,donors,mixed,earlier]) {
+      if (!group.length) continue;
+      const results=await screenRepairs(data,group,send);
+      passed.push(...results);
+      if (group===doubles) notify?.({partial:true,time:data.time,roster:Object.keys(data.world.units).length,
+        doubles:doubles.length,fill:fill.length,results});
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
-    support:support.length,choices:choices.length,fill:fill.length,singles:singles.length,
+    support:support.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,paired:paired.length,results};
 }
 
@@ -130,11 +142,12 @@ export class FormationWatch {
     const child=this.child;
     this.child=undefined;
     this.pending=undefined;
+    this.partial=undefined;
     child?.kill();
   }
   async poll(api,s,now,log,allow=true) {
     const layout=identity(s);
-    if ((this.child || this.pending) && (layout!==this.layout || this.epoch!==s.epoch)) {
+    if ((this.child || this.pending || this.partial) && (layout!==this.layout || this.epoch!==s.epoch)) {
       this.close();
       // Wait for a fresh poll, not a fixed delay that can give the next
       // battle to a two-minute speed scan. free() still gates player grace.
@@ -144,6 +157,14 @@ export class FormationWatch {
       return;
     }
     try {
+      if (this.partial && free(s)) {
+        const {snapshot,report}=this.partial;
+        this.partial=undefined;
+        this.save('row-first-snapshot',snapshot);
+        this.save('row-first',report);
+        log({event:'row-first',roster:report.roster,fill:report.fill,doubles:report.doubles,
+          passed:report.results.length,gain:report.results[0]?.gains['30s@160']});
+      }
       if (this.pending && free(s)) {
         const {snapshot,report}=this.pending;
         this.pending=undefined;
@@ -153,7 +174,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
-          choices:report.choices,fill:report.fill,singles:report.singles,donors:report.donors,
+          choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
           mixed:report.mixed,earlier:report.earlier,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
@@ -174,10 +195,15 @@ export class FormationWatch {
       const child=this.child=this.spawn();
       this.next=now+120000;
       const fail=error=>log({event:'row-review-error',message:String(error).slice(0,120)});
-      child.once('message',report=>{
+      child.on('message',report=>{
         if (this.child!==child) return;
         if (report.error || report.time!==data.time) return fail(report.error || 'Wrong snapshot');
-        this.pending={snapshot:data,report};
+        if (report.partial) {
+          if (report.roster!==s.roster || !Array.isArray(report.results) ||
+              !report.results.every(p=>p.swaps?.length===2 && p.gains?.['60s@160']>0))
+            return fail('Invalid partial row review');
+          this.partial={snapshot:data,report};
+        } else this.pending={snapshot:data,report};
       });
       child.on('error',e=>fail(e.message));
       child.once('exit',code=>{
@@ -198,7 +224,7 @@ export class FormationWatch {
 if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   process.once('message',async data=>{
-    try {process.send(await analyzeFormation(data));}
+    try {process.send(await analyzeFormation(data,report=>process.send(report)));}
     catch (error) {process.send({error:error.message});}
     finally {process.disconnect();}
   });

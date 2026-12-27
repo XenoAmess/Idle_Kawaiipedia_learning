@@ -318,3 +318,37 @@ test('complete two adjacent full rows with one additional loan even after the ne
   dps[26]=999;
   assert.deepEqual(reviewPlans(data).paired,[]);
 });
+
+test('reserve two-pair candidates in a large mixed pool without checking them twice',()=>{
+  const make=(n,size)=>Array.from({length:n},()=>({swaps:Array(size).fill(['a','b'])}));
+  const singles=make(2,1),doubles=make(126,2),others=make(900,3);
+  assert.deepEqual(splitRepairs([...singles,...doubles,...others]),{singles,doubles,others});
+  assert.equal(splitRepairs([...doubles,...others.slice(0,100)]).doubles,undefined);
+  assert.equal(splitRepairs([...make(1001,2),...others]).doubles,undefined);
+});
+
+test('publish early findings separately and still wait for a matching final review',async()=>{
+  const f=trial();
+  await f.poll();
+  const result={swaps:[['a','b'],['c','d']],gains:{'30s@160':.01,'60s@160':.02}};
+  const msg={partial:true,time:f.sent[0].time,roster:1,fill:5000,doubles:460,results:[result]};
+  f.child.emit('message',{...msg,results:[{...result,gains:{}}]});
+  assert.equal(f.watch.partial,undefined);
+  f.child.emit('message',msg);
+  await f.poll(60000);
+  assert.deepEqual(f.saved.map(([key])=>key),['row-first-snapshot','row-first']);
+  assert.equal(f.watch.complete,undefined);
+  assert.equal(f.watch.child,f.child);
+  assert.equal(f.logs.at(-1).passed,1);
+  f.complete();
+  await f.poll(80000);
+  assert.deepEqual(f.saved.slice(2).map(([key])=>key),['row-review-snapshot','row-review']);
+  assert.ok(f.watch.complete);
+  const second=trial();
+  await second.poll();
+  second.child.emit('message',msg);
+  second.s.epoch++;
+  await second.poll(60000);
+  assert.deepEqual(second.saved,[]);
+  assert.equal(second.watch.partial,undefined);
+});
