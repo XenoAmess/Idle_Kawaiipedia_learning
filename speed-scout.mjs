@@ -28,8 +28,9 @@ export function passesFrames(test) {
 
 export async function scout(snapshot,measure,frames) {
   const {reference,world,referenceSamples=40}=snapshot;
-  if (!reference || !sameForecast(reference,await measure(null,30,referenceSamples)))
-    throw new Error('Speed replay mismatch');
+  const control=reference && await measure(null,30,referenceSamples);
+  if (!reference || !sameForecast(reference,control))
+    throw new Error('Speed replay mismatch: reference '+reference?.damage+', replay '+control?.damage);
   const roster=Object.values(world.units);
   const bases=new Map();
   const run=async (list,key,seconds,n)=>{
@@ -126,9 +127,18 @@ export class SpeedScout {
     if (!data) return;
     const baseline=await api.simulate([],8);
     if (!baseline || baseline.epoch!==s.epoch) return;
+    // Favorite time and other combat inputs can change within a tick
+    // without invalidating the long-lived team identity.
+    const after=await api.capture();
+    if (!after) return;
+    if (JSON.stringify(data)!==JSON.stringify(after)) {
+      this.next=now+15000;
+      log({event:'speed-preview-discarded',reason:'snapshot',roster:s.roster});
+      return;
+    }
     const end=await api.read();
     if (end.paused || end.focused || end.view!=='home' || end.phase!=='battle' ||
-        end.mode!=='normal' || end.fever.running || s.endTick!==end.endTick || !sameTeam(s,end)) return;
+        end.mode!=='normal' || end.fever.running || end.skillActive || s.endTick!==end.endTick || !sameTeam(s,end)) return;
     const team=Object.fromEntries(teamKeys.map(k=>[k,s[k]]));
     data.reference={damage:baseline.damage,dps:Object.fromEntries(baseline.units.map(u=>[u.id,u.dps]))};
     data.referenceSamples=8;

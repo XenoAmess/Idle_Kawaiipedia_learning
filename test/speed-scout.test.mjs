@@ -167,3 +167,23 @@ test('never start a scout at a busy screen, near settlement, or while the player
   await worker.start(api,s,2);
   assert.equal(calls,1);
 });
+
+test('discard changing combat inputs even within the same formation before launching speed workers',async()=>{
+  const s={view:'home',phase:'battle',mode:'normal',battleLeft:8,fever:{},items:{speed_up:1},
+    epoch:1,endTick:20,formation:'f',progress:'p',equipped:'e',roster:211};
+  const events=[];
+  let captures=0;
+  const changed={capture:async()=>({favoriteSeconds:++captures}),
+    simulate:async()=>({epoch:1}),read:async()=>assert.fail('stale snapshot')};
+  const worker=new SpeedScout();
+  await worker.start(changed,s,1000,e=>events.push(e));
+  assert.equal(captures,2);
+  assert.equal(worker.next,16000);
+  assert.equal(worker.child,undefined);
+  assert.deepEqual(events,[{event:'speed-preview-discarded',reason:'snapshot',roster:211}]);
+  await worker.start({...changed,capture:async()=>({favoriteSeconds:3}),
+    read:async()=>({...s,skillActive:true})},s,16000,e=>events.push(e));
+  assert.equal(worker.child,undefined);
+  await assert.rejects(scout({reference:{damage:19,dps:{}}},async()=>({damage:18,dps:{}})),
+    /reference 19, replay 18/);
+});
