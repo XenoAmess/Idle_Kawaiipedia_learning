@@ -55,6 +55,16 @@ export function previewPlans(units,stock,item,hints) {
   return picks;
 }
 
+export function rivalFor(plan,finalists) {
+  let rival={gain:0};
+  for (const other of finalists) {
+    if (other.id===plan.id) continue;
+    const gain=plan.item==='crit_rate_up' ? Math.max(other.gain,other.expectedGain || 0) : other.gain;
+    if (gain>rival.gain) rival={name:other.name,id:other.id,gain,simulated:other.gain,expected:other.expectedGain};
+  }
+  return rival;
+}
+
 export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
@@ -97,9 +107,16 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   if (expand && limit===3 && ((item==='attack_up' && stock>=6) ||
       ((item==='crit_mult_up' || rate) && stock>=12))) {
     const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
-    const rateRoom=!rate || (best.expectedGain>0 && best.amount===3 &&
-      baseline.units.find(u=>u.id===best.id).base.critRate<=99.88);
-    if (rateRoom && best.used>=9 && best.gain>0 && best.screen>0) {
+    if (rate) for (const p of finalists) {
+      const rival=rivalFor(p,finalists);
+      const reason=p.used<9 ? 'usage' :
+        p.amount!==3 || !(baseline.units.find(u=>u.id===p.id).base.critRate<=99.88) ? 'cap' :
+        !(p.gain>0 && p.screen>0 && p.expectedGain>0) ? 'nonpositive' :
+        !(p.expectedGain>=rival.gain*1.5) ? 'rival' :
+        p!==best ? 'other simulation leader' : 'tested';
+      p.rateReview={reason,rival};
+    }
+    if (best.used>=9 && best.gain>0 && best.screen>0 && (!rate || best.rateReview.reason==='tested')) {
       const extra = {...best,amount:6};
       const screen=(await sample(8,extra)).damage-start.damage;
       const damage=(await sample(40,extra)).damage;

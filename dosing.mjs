@@ -1,4 +1,4 @@
-import { compareElixirs } from './elixirs.mjs';
+import { compareElixirs,rivalFor } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 
 // Restore the rotation for installations that already used elixirs before streak tracking.
@@ -40,8 +40,9 @@ export function selectRecipient(finalists, rounds) {
   const {expansion, ...small}=best;
   const nextGain=expansion.gain-small.gain;
   const rate=small.item==='crit_rate_up';
-  const rival=Math.max(0,...finalists.filter(p=>p.id!==small.id)
-    .map(p=>rate ? Math.max(p.gain,p.expectedGain || 0) : p.gain));
+  const rival=rivalFor(small,finalists).gain;
+  if (rate && small.rateReview) small.rateReview={...small.rateReview,
+    screen6:expansion.screen,gain6:expansion.gain,secondGain:nextGain};
   if (rate && (!(small.screen>0 && small.gain>0 && small.expectedGain>=rival*1.5) ||
       small.observedShare<0.2 || expansion.expectedGain!==2*small.expectedGain)) return small;
   if (!['attack_up','crit_mult_up','crit_rate_up'].includes(small.item) || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||

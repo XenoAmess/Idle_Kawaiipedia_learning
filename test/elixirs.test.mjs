@@ -5,6 +5,35 @@ import { selectRecipient } from '../dosing.mjs';
 
 const unit = {id:'a',dps:200,uses:{attack_up:2},rawAttack:100,base:{critRate:20,critMult:3,speed:100}};
 
+test('skip two expansion simulations if the strongest rival already disqualifies the rate batch',async()=>{
+  const units=[{...unit,uses:{crit_rate_up:9},name:'Mina',dps:76277309},
+    {...unit,id:'b',name:'Melancia',dps:26457567,uses:{crit_rate_up:55}}];
+  const rounds=Array(3).fill({byUnit:{a:670,b:240},damage:1000,
+    critReturns:{a:3367620/(90*units[0].dps),b:0.0001}});
+  for (const gain of [2411888,2260000,2245080]) {
+    const calls=[];
+    const api={
+      read:async()=>({view:'home',epoch:1,mode:'normal',fever:{},levels:2,items:{crit_rate_up:68}}),
+      simulate:async(_,n,p)=>{
+        calls.push([n,p?.amount]);
+        const delta=p?.id==='a'?2272158*p.amount/3:p?gain:0;
+        return {epoch:1,units,damage:3343211358+delta};
+      }
+    };
+    const {finalists}=await compareElixirs(api,'crit_rate_up',3,rounds,true);
+    const plan=selectRecipient(finalists,rounds);
+    assert.equal(plan.id,'a');
+    assert.equal(plan.amount,3);
+    assert.equal(plan.expectedGain,3367620);
+    assert.equal(plan.rateReview.rival.name,'Melancia');
+    assert.equal(plan.rateReview.rival.gain,gain);
+    assert.equal(plan.rateReview.reason,gain>2245080?'rival':'tested');
+    assert.equal(calls.length,gain>2245080?6:8);
+    if (gain===2245080) assert.equal(plan.rateReview.secondGain,2272158);
+    else assert.ok(!calls.some(([,n])=>n===6));
+  }
+});
+
 test('crit rate expansion requires cap room, a repeated recipient and both measured and simulated margins',async()=>{
   const rounds=Array(3).fill({byUnit:{a:500,b:20},damage:1000,critReturns:{a:0.001,b:0.001}});
   const api=(stock,critRate,used)=>({
