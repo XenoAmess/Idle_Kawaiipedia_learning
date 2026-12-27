@@ -1,3 +1,4 @@
+import { combatCounts } from './combat-counts.mjs';
 import { slotImpact } from './board-layout.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
@@ -14,7 +15,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -328,6 +329,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       } : null,
       enemyRare: state.currentEnemy?.rare, reelBoost: state.battleReelBoost,
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
+      combatCounts: !reason && view==='home' ? readCounts(state,history) : undefined,
       contributions: state.battlePhase === 'result' && state.battleMode === 'normal'
         ? Object.fromEntries(Object.entries(state.lastBattleDamage?.byUnit || {}).map(([id,n])=>[id,Math.round(n)])) : null,
       // Sample only current contributors on existing polls. Damage is cumulative
@@ -1224,9 +1226,11 @@ export async function bind(cdp) {
   const factory=estimate?.objectId && (await moduleVars(estimate))
     .find(p=>p.name==='formationEstimator' && p.value?.type==='function')?.value;
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
+  const history=vars.find(p=>p.name==='damageLogState')?.value?.objectId;
+  args.push(history?{objectId:history}:{value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()});}`
+    functionDeclaration: `function(...args){const history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history);}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {

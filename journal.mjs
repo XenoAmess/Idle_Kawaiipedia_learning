@@ -27,7 +27,7 @@ export function publishStatus(file,status) {
 }
 
 export function publicStatus(s,job) {
-  const {equipped,beforeAutoEquip,beforeCollection,beforeMilestone,worn,recommendations,formation,contributions,repeat,critReturns,rateWindow,rateCurves,ranks,positions,progress,favoriteTimes,...state}=s;
+  const {equipped,beforeAutoEquip,beforeCollection,beforeMilestone,worn,recommendations,formation,contributions,combatCounts,repeat,critReturns,rateWindow,rateCurves,ranks,positions,progress,favoriteTimes,...state}=s;
   const menus = {gear:'gear',bulk:'gear',invite:'invite',seals:'challenge'};
   const owner = menus[s.view];
   if (!state.reason && job !== undefined && owner &&
@@ -47,7 +47,9 @@ export class Journal {
   key = '';
 
   study(report,now) {
-    const show = r=>r.count ? r.count + ' 场占比 ' + pct(r.share) : '无同条件场次';
+    const show = r=>r.count ? r.count + ' 场占比 ' + pct(r.share) +
+      (r.counts?'，攻击 '+r.counts.attacks+' 次，暴击 '+r.counts.crits+' 次，额外攻击 '+r.counts.echoCount+' 次':'') :
+      '无同条件场次';
     const stop = {interrupted:'玩家接管或暂停',expired:'观测过期',formation:'阵容变化',gear:'换装',
       progress:'永久属性或收集变化',level:'角色升级',complete:'收齐样本',
       'short-baseline':'用药前同等级场次不足 3 场，无法完整对照'};

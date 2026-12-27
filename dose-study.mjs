@@ -17,7 +17,11 @@ function summary(rows) {
   const own = rows.reduce((n,r)=>n+r.own,0);
   const team = rows.reduce((n,r)=>n+r.team,0);
   const adjusted = rows.map(r=>r.own/(1 + Math.floor(r.favoriteSeconds/60)/3000));
-  return { count:rows.length, share:team ? own/team : null,
+  // Missing buckets are unknown, never zero attacks. Keep only totals
+  // for the studied recipient and only with complete coverage.
+  const counts=rows.length && rows.every(r=>r.counts) ? Object.fromEntries(
+    ['attacks','crits','echoCount'].map(k=>[k,rows.reduce((sum,r)=>sum+r.counts[k],0)])) : undefined;
+  return { count:rows.length, share:team ? own/team : null,...(counts?{counts}:{}),
     favoriteSeconds:rows.map(r=>r.favoriteSeconds),
     personalMedianWithoutFavorite:adjusted.every(Number.isFinite) ? median(adjusted) : null,
     personalMedian:median(rows.map(r=>r.own)), teamMedian:median(rows.map(r=>r.team)) };
@@ -28,7 +32,7 @@ export function beginStudy(s, plan, progress, rounds) {
   const rank = s.ranks?.[id];
   if (!rank || !progress) return;
   const before = rounds.filter(r=>r.ranks?.[id] === rank).slice(-3).map(r=>({
-    own:r.byUnit[id] || 0,team:r.damage,favoriteSeconds:r.favoriteTimes?.[id] ?? 0
+    own:r.byUnit[id] || 0,team:r.damage,favoriteSeconds:r.favoriteTimes?.[id] ?? 0,counts:r.combatCounts?.[id]
   }));
   return { id,name,item,amount,rank,epoch:s.epoch,endTick:s.endTick,lastTick:s.endTick,play:s.play,
     formation:s.formation,equipped:s.equipped,progress,before:summary(before),after:[] };
@@ -55,7 +59,8 @@ export function observeStudy(study, s, sample) {
   else if ((sample?.event === 'round' || autoEquip || collectionDrop || milestone) && s.endTick > study.lastTick && s.contributions) {
     study.lastTick = s.endTick;
     const times=sample.opening?.favoriteTimes ?? s.favoriteTimes;
-    study.after.push({ own:s.contributions[id] || 0, team:sample.damage, favoriteSeconds:times?.[id] ?? 0 });
+    study.after.push({ own:s.contributions[id] || 0, team:sample.damage, favoriteSeconds:times?.[id] ?? 0,
+      ...(s.combatCounts?.[id]?{counts:s.combatCounts[id]}:{}) });
     if (study.after.length >= 3) reason=before.count>=3 ? 'complete' : 'short-baseline';
   }
   if (autoEquip) reason ??= 'gear';

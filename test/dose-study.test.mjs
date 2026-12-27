@@ -191,3 +191,19 @@ test('only credit the final pre-level fight with matching opening and settlement
     }
   }
 });
+
+test('sum attack history for only the recipient and omit incomplete groups',()=>{
+  const beforeCounts={attacks:6,crits:5,echoCount:4};
+  const afterCounts={attacks:8,crits:6,echoCount:5};
+  for(const missing of ['none','before','after']){
+    const d=new Dosing();
+    const row=counts=>({...s,combatCounts:counts?{a:counts,b:{attacks:100}}:undefined});
+    for(let i=0;i<3;i++)d.record(row(i===1&&missing==='before'?null:beforeCounts),normal);
+    d.saved.study=beginStudy(s,plan,'p',d.rounds);
+    let report;
+    for(let i=0;i<3;i++)report=d.record({...row(i===0&&missing==='after'?null:afterCounts),endTick:400+i*100},normal);
+    assert.equal(report.reason,'complete');
+    assert.deepEqual(report.before.counts,missing==='before'?undefined:{attacks:18,crits:15,echoCount:12});
+    assert.deepEqual(report.after.counts,missing==='after'?undefined:{attacks:24,crits:18,echoCount:15});
+  }
+});
