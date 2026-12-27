@@ -5,12 +5,16 @@ export function selectRecipient(finalists, rounds) {
   if (rounds.length < 3) return;
   const contenders = [];
   for (const plan of finalists) {
-    if (!(plan.screen > 0 && plan.gain > 0 && plan.share > 0)) continue;
+    if (!(plan.share > 0)) continue;
+    const rate = plan.item === 'crit_rate_up';
+    if (rate ? !(plan.screen >= 0 && plan.gain >= 0 && plan.expectedGain > 0) :
+        !(plan.screen > 0 && plan.gain > 0)) continue;
     const actual = rounds.map(r=>r.byUnit[plan.id] || 0);
     const observedShare = actual.reduce((a,b)=>a+b,0) / rounds.reduce((n,r)=>n+r.damage,0);
     if (!(observedShare > 0)) continue;
     const weight = Math.max(0.8, Math.min(1.2, 0.8 + 0.2 * observedShare / plan.share));
-    contenders.push({...plan, observedShare, actual, score:plan.gain * weight / plan.amount});
+    const gain = rate ? plan.expectedGain : plan.gain;
+    contenders.push({...plan, observedShare, actual, score:gain * weight / plan.amount});
   }
   return contenders.sort((a,b)=>b.score-a.score)[0];
 }
@@ -31,7 +35,7 @@ export class Dosing {
       this.epoch = s.epoch;
     }
     if (sample?.event !== 'round' || !s.contributions) return;
-    this.rounds.push({ damage:sample.damage, byUnit:s.contributions });
+    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns:s.critReturns });
     if (this.rounds.length > 6) this.rounds.shift();
   }
   pick(s, now) {
@@ -47,7 +51,7 @@ export class Dosing {
     if (!item || !api.canDose || stopped()) return;
     this.next = now + 12000;
     let comparison;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3); }
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds); }
     catch (err) { return {event:'elixir-deferred',item,reason:err.message.slice(0,140)}; }
     if (stopped()) return;
     const plan = selectRecipient(comparison.finalists || [],this.rounds);

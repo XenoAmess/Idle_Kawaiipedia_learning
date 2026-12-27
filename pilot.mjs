@@ -120,7 +120,7 @@ async function run() {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
           }
-          const { equipped, formation, contributions, repeat, ...publicState } = s;
+          const { equipped, formation, contributions, repeat, critReturns, ...publicState } = s;
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
           const req = policy.decide(s, now);
@@ -192,7 +192,7 @@ else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
-    const { equipped, formation, contributions, repeat, ...state } = await api.read();
+    const { equipped, formation, contributions, repeat, critReturns, ...state } = await api.read();
     console.log(JSON.stringify({ running: running(), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
 } else throw new Error('Use status, run or stop');

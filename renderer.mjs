@@ -2,7 +2,7 @@
 // Keep a single focus observer per page, including across controller restarts.
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
   estimateDps, getBaseStats, getRowBonuses, performSwap,
-  soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir) {
+  soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -40,6 +40,22 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (dialogs.length || modalOpen() || state.challengeSelecting) return 'other';
     return 'home';
   }
+  function critMarginal(u) {
+    if (!calculateStats || !getBaseStats || !u.permanentItemUses) return;
+    const base = getBaseStats(u);
+    if (base.critRate >= 100) return 0;
+    const uses = {...u.permanentItemUses,crit_rate_up:(u.permanentItemUses.crit_rate_up || 0)+1};
+    const changed = getBaseStats({...u,permanentItemUses:uses});
+    // Favorite boosts apply to attack and speed. Both cancel in the critical expectation ratio.
+    const expectation = stats => {
+      const {critRate,critMult} = calculateStats(stats,u.equipmentCombat || {},{},
+        u.rowElementBonus?.multipliers || {},u.activeBuffs || [],u.relicBonuses,
+        u.starMultiplier,u.achievementBonuses,u.pinBonuses);
+      return 1 + critRate * (critMult-1) / 100;
+    };
+    const delta = expectation(changed)/expectation(base) - 1;
+    if (Number.isFinite(delta)) return Math.max(0,delta);
+  }
   function snapshot() {
     const view = screen();
     const rows = invitations();
@@ -70,6 +86,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
       contributions: state.battlePhase === 'result' && state.battleMode === 'normal'
         ? Object.fromEntries(Object.entries(state.lastBattleDamage?.byUnit || {}).map(([id,n])=>[id,Math.round(n)])) : null,
+      critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
+        !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
       equipped: owned.map(u => {
@@ -180,6 +198,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { damage, epoch, units: units.map(u => ({
       id:u.id, name:u.name, pos:u.position, element:u.element, target:u.trait?.target || '',
       dps: Math.round(result.get(u.id) || 0), rawAttack:u.baseAttack, base:getBaseStats(u),
+      critMarginal: !elixir && !swaps.length ? critMarginal(u) : undefined,
       uses:{...u.permanentItemUses}
     })) };
   }
@@ -285,6 +304,8 @@ export async function bind(cdp) {
     args.push(objectId ? { objectId } : { value: null });
   }
   args.push(useId ? { objectId:useId } : { value:null });
+  const calculateId = vars.find(p=>p.name==='calculateEquipmentStats')?.value?.objectId;
+  args.push(calculateId ? {objectId:calculateId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
   });

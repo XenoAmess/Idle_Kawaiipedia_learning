@@ -10,4 +10,4 @@
 
 ## 恢复动作
 
-运行 `node --test` 和 `node pilot.mjs status`。首批分配已读档验证。核对 `.local/events.jsonl` 中的 `elixir`、`elixir-deferred`、`round.recipient` 及 `.local/doses.json`。对照用药前后实战，避免将同一场结算计入用药后的样本。复查 `seal-prices` 和 `outcome.inventoryConfirmed`。小批量暴击率应对固定种子出现零变化的情况做期望校正。
+运行 `node --test` 和 `node pilot.mjs status`。首批分配已读档验证。核对 `.local/events.jsonl` 中的 `elixir`、`elixir-deferred`、`round.recipient` 及 `.local/doses.json`。首批用药后仅两场未换装，随后卫星升阶。为后续用药补上按阵容及装备分组的观察记录。复查 `seal-prices` 和 `outcome.inventoryConfirmed`。暴击率期望校正已接入，实用时核对原生统计。

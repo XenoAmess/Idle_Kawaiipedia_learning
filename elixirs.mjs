@@ -11,7 +11,7 @@ export function priority(u,item) {
   const expected = 1+critRate*(critMult-1)/100;
   switch (item) {
     case 'attack_up': return u.dps*100/(u.rawAttack+100*u.uses.attack_up);
-    case 'crit_rate_up': return critRate >= 100 ? 0 : u.dps*0.0002*(critMult-1)/expected;
+    case 'crit_rate_up': return critRate >= 100 ? 0 : u.dps*(u.critMarginal ?? (0.0002*(critMult-1)/expected));
     case 'crit_mult_up': return u.dps*critRate*0.0001/expected;
     case 'speed_up': return u.dps/speed;
     default: return 0;
@@ -30,7 +30,21 @@ export function choices(units, inventory, item) {
   }));
 }
 
-export async function compareElixirs(api, item, limit = Infinity) {
+export function measuredCritical(units, rounds) {
+  return units.map(u=>{
+    let damage = 0, gain = 0;
+    for (const r of rounds) {
+      const delta = r.critReturns?.[u.id];
+      if (!Number.isFinite(delta)) continue;
+      const dealt = r.byUnit[u.id] || 0;
+      damage += dealt;
+      gain += delta*dealt;
+    }
+    return damage ? {...u, critMarginal:gain/damage} : u;
+  });
+}
+
+export async function compareElixirs(api, item, limit = Infinity, rounds = []) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation;
@@ -43,10 +57,13 @@ export async function compareElixirs(api, item, limit = Infinity) {
   }
   const start = await sample(8);
   const stock = first.items[item];
-  const plans = choices(start.units, { [item]:Math.min(limit,stock) }, item);
+  const rate = item === 'crit_rate_up';
+  const units = rate ? measuredCritical(start.units,rounds) : start.units;
+  const plans = choices(units, { [item]:Math.min(limit,stock) }, item);
   if (!plans.length) return {item,available:false};
   for (const p of plans) p.screen = (await sample(8,p)).damage - start.damage;
-  const finalists = plans.sort((a,b)=>b.screen-a.screen).slice(0,3);
+  // For tiny critical-rate increments retain the highest expected values even with zero changed rolls.
+  const finalists = (rate ? plans : plans.sort((a,b)=>b.screen-a.screen)).slice(0,3);
   const baseline = await sample(40);
   const base = baseline.damage;
   for (const plan of finalists) {
@@ -57,6 +74,13 @@ export async function compareElixirs(api, item, limit = Infinity) {
     plan.damage = sim.damage;
     plan.gain = sim.damage - base;
     plan.gainPercent = +(plan.gain/base*100).toFixed(3);
+    if (rate) {
+      const marginal = units.find(u=>u.id===plan.id).critMarginal;
+      if (Number.isFinite(marginal)) {
+        plan.expectedGain = Math.round(unit.dps * 30 * marginal * plan.amount);
+        plan.expectedPercent = +(plan.expectedGain/base*100).toFixed(4);
+      }
+    }
   }
   const end = await api.read();
   if (busy(end) || end.items[item] !== first.items[item] || end.levels !== first.levels)

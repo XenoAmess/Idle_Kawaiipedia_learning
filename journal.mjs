@@ -30,7 +30,8 @@ export class Journal {
       const result = {observed:'状态变化已确认',interrupted:'用户接管，停止归因',unconfirmed:'未能确认'}[entry.result];
       this.actions.push('- ' + time + ' ' + label[entry.action] + ' · ' + result +
         (entry.action === 'elixir' ? '，' + entry.name + ' ' + entry.item + ' ×' + entry.amount +
-          '，库存 ' + entry.before.stock + ' → ' + entry.after.stock + '，模拟全队增幅 ' + entry.gainPercent + '%' :
+          '，库存 ' + entry.before.stock + ' → ' + entry.after.stock + '，模拟全队增幅 ' + entry.gainPercent + '%' +
+          (entry.expectedPercent == null ? '' : '，暴击期望估计 ' + entry.expectedPercent + '%') :
           entry.damage ? '，实战伤害 ' + n(entry.damage) : '') +
         (entry.action === 'solo' && entry.equipped != null ? '，装备阶数 ' + entry.before + ' → ' + entry.equipped : '') +
         (entry.won != null ? (entry.won ? '，获胜' : '，未突破') : ''));
