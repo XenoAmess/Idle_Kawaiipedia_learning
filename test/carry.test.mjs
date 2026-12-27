@@ -4,6 +4,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { frameGauge,initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
+import { planFormation } from '../formation-frames.mjs';
+
+test('a formation copy recomputes rows without modifying the reference',()=>{
+  const units=Object.fromEntries([...'abcdef'].map((id,position)=>[id,
+    {id,name:id,position,element:position===5?'wind':'water'}]));
+  const snapshot={world:{units},rows:[[0,{multipliers:{attack:2}}]],reference:{damage:1}};
+  const copy=structuredClone(snapshot);
+  const {next,swaps}=planFormation(snapshot,['b','f']);
+  assert.deepEqual(swaps,[['b','f']]);
+  assert.deepEqual(next.rows,[]);
+  assert.equal(next.world.units.f.position,1);
+  assert.equal(next.reference,undefined);
+  assert.deepEqual(snapshot,copy);
+  for (const names of [[],['b'],['a','x'],['b','f','a','f']])
+    assert.throws(()=>planFormation(snapshot,names));
+  units.a.name='b';
+  assert.throws(()=>planFormation(snapshot,['b','f']),/ambiguous/);
+});
+
+test('frame warmup resets attack progress per sample and only counts measured damage',()=>{
+  const snapshot={world:{units:{a:{id:'a',position:0,currentSpeed:1500}}},stats:{},rows:[]};
+  const noop=()=>{};
+  const engine={collectionBonuses:noop,achievementBonuses:noop,starStatMultiplier:noop,
+    pinUnitBonuses:noop,satelliteDamageMultiplier:noop,getEquipmentModifiers:noop,
+    resetEquipmentSpecials:u=>u,seededRandom:noop,nextAbilitySurgeAt:noop,comparisonDice:noop,
+    simulateCombatSecond([u],positions,update,random,clock,surge,dice,dealt) {
+      if (clock<17) assert.equal(u.atkGauge,0);
+      u.atkGauge+=u.currentSpeed/1000;
+      if (u.atkGauge>=1) u.atkGauge--;
+      if (clock<=15000) assert.equal(dealt,undefined);
+      if (dealt) dealt.set(u.id,(dealt.get(u.id)||0)+2);
+      return 2;
+    }};
+  const params={seconds:10,samples:3,hz:60,carry:false};
+  const result=projectCombat(engine,{snapshot},{...params,byUnit:true});
+  assert.deepEqual(result.results,[1200,1200,1200]);
+  assert.deepEqual(result.damageByUnit,{a:1200});
+  assert.equal(projectCombat(engine,{snapshot},params).damageByUnit,undefined);
+});
 
 test('divide attack progress across frames without scaling shared speed or spent attacks',()=>{
   const u={atkGauge:0.2,currentSpeed:2000};
@@ -21,7 +60,7 @@ test('divide attack progress across frames without scaling shared speed or spent
   assert.ok(Math.abs(u.atkGauge-0.7)<1e-9);
   assert.throws(()=>{u.atkGauge+=1;},/Unexpected gauge/);
   assert.throws(()=>projectCombat(null,null,{hz:0}),/tick rate/);
-  assert.throws(()=>projectCombat(null,null,{hz:60,carry:false}),/tick rate/);
+  assert.throws(()=>projectCombat(null,null,{hz:10,carry:false}),/tick rate/);
 });
 
 test('a measured surge can already be ready, and later draws stay aligned',()=>{

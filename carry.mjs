@@ -89,8 +89,8 @@ export function frameGauge(unit,hz) {
 }
 
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
-export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1}={}) {
-  if (![1,60].includes(hz) || (hz!==1 && !carry)) throw new Error('Invalid replay tick rate');
+export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false}={}) {
+  if (![1,60].includes(hz)) throw new Error('Invalid replay tick rate');
   const {snapshot:{world,stats,rows},dynamic,clock}=data;
   if (![10,30].includes(seconds) || !Number.isInteger(samples) || samples<1 || samples>160)
     throw new Error('Invalid combat horizon');
@@ -109,13 +109,14 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const update=(u,t)=>engine.refreshEquipmentStats(u,stats[u.id],{},
     bonuses.get(Math.floor(u.position/5))?.multipliers || {},t);
   const results=[];
+  const dealt=byUnit?new Map():undefined;
   const warmup=carry?0:15;
   const control=carry ? null : template.map(u=>({...u}));
   for (let sample=0;sample<samples;sample++) {
     const units=control || template.map(u=>({...u,...structuredClone(dynamic[u.id])}));
-    if (hz!==1) for (const u of units) frameGauge(u,hz);
     if (control) for (const u of units) Object.assign(engine.resetEquipmentSpecials(u),
       {activeBuffs:[],atkGauge:0,traitReadyAtMs:0,abilityUntilMs:0,traitPotencyBonus:0});
+    if (hz!==1 && (!control || sample===0)) for (const u of units) frameGauge(u,hz);
     const positions=new Map(units.map(u=>[u.position,u]));
     const random=engine.seededRandom('formation:'+sample);
     const start=carry?clock:0;
@@ -123,14 +124,16 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
     const dice=engine.comparisonDice(units,sample);
     let damage=0;
     for (let i=1;i<=(warmup+seconds)*hz;i++) {
-      const total=engine.simulateCombatSecond(units,positions,update,random,start+i*1000/hz,surge,dice);
+      const total=engine.simulateCombatSecond(units,positions,update,random,start+i*1000/hz,surge,dice,
+        i>warmup*hz?dealt:undefined);
       if (i>warmup*hz) damage+=total;
     }
     if (!(damage>0 && Number.isFinite(damage))) throw new Error('Invalid combat simulation');
     results.push(damage);
   }
   return {mean:Math.round(results.reduce((a,b)=>a+b,0)/samples),
-    median:Math.round(median(results)),samples,seconds,carry,results};
+    median:Math.round(median(results)),samples,seconds,carry,results,
+    ...(byUnit?{damageByUnit:Object.fromEntries([...dealt].map(([id,total])=>[id,total/samples]))}:{})};
 }
 
 async function capture(seconds) {
