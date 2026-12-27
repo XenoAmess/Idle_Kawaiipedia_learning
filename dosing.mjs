@@ -303,6 +303,12 @@ export class Dosing {
   reserve(s, now) {
     // The next settlement is the remaining result time plus one 10-second normal battle.
     const untilNext = Math.max(0,Math.min(10,s.resultLeft || 0)) * 1000 + 10000;
+    if (this.rounds.length===1 && backlog(s,this.saved,now)) {
+      // An automatic gear swap here discards the first sample. Only
+      // reserve it for a measured batch due at the third settlement.
+      const item=this.due(s,now,untilNext+20000);
+      return !!item && item!=='speed_up' && s.items[item]>=4;
+    }
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
   async prepare(api,s,now,stopped) {

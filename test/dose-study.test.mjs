@@ -207,3 +207,31 @@ test('sum attack history for only the recipient and omit incomplete groups',()=>
     assert.deepEqual(report.after.counts,missing==='after'?undefined:{attacks:24,crits:18,echoCount:15});
   }
 });
+
+test('reserve the first clean sample only for a priced batch due two settlements ahead',()=>{
+  const d=new Dosing({last:1000000,quickDoses:0});
+  const state={...s,phase:'result',mode:'normal',view:'home',resultLeft:9,gear:1,invites:[],fever:{},
+    items:{attack_up:10,crit_mult_up:0,crit_rate_up:0,speed_up:0}};
+  const policy=new Policy();
+  d.track({...state,items:{...state.items,attack_up:4}},7,900000);
+  d.track(state,7,955000);
+  const now=1016500;
+  assert.equal(d.reserve(state,now),false);
+  d.record(state,normal);
+  const reserve=d.reserve(state,now);
+  assert.equal(reserve,true);
+  assert.equal(policy.decide(state,now).action,'gear');
+  assert.equal(policy.decide(state,now,reserve),undefined);
+  assert.equal(policy.decide({...state,invites:[5]},now,reserve).action,'invite');
+  assert.equal(policy.decide({...state,fever:{ready:true}},now,reserve).action,'fever');
+  assert.equal(d.pick(state,now),undefined);
+  for (const diff of [{invites:[5]},{paused:true},{focused:true},{items:{speed_up:50}},{items:{attack_up:2}}])
+    assert.equal(d.reserve({...state,...diff},now),false);
+  d.saved.quickDoses=2;
+  assert.equal(d.reserve(state,now),false);
+  d.saved.quickDoses=0;
+  d.record({...state,endTick:400},normal);
+  assert.equal(d.pick(state,now+20000),undefined);
+  d.record({...state,endTick:500},normal);
+  assert.equal(d.pick(state,now+40000),'attack_up');
+});
