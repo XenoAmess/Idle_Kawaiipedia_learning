@@ -43,7 +43,7 @@ export class Policy {
     return this.forecast ? Math.round(this.forecast * 0.7 + observed * 0.3) : observed;
   }
 
-  decide(s, now) {
+  decide(s, now, reserveDose = false) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
@@ -89,6 +89,7 @@ export class Policy {
     if (s.phase !== 'result' || s.skillActive) return;
     if (s.resultLeft < 5 && (s.invites.length || (now-this.lastGear > 300000 && this.gearId !== s.gear))) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
+    if (reserveDose) return;
     if (now - this.lastGear > 300000 && this.gearId !== s.gear) return act('gear');
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
     if (this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&

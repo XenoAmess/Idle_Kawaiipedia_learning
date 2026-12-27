@@ -196,14 +196,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     button.click();
     return true;
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
       !!state.battleFever || !!state.fever.battles;
     if (!estimateDps || !getBaseStats || !getRowBonuses || cancel() || screen() !== 'home') return null;
     const units = Object.values(state.units).filter(u => u.constellation > 0);
     const positions = new Map(units.map(u => [u.id,u.position]));
-    if (!Number.isInteger(samples) || samples < 1 || samples > 80) return null;
+    if (!Number.isInteger(samples) || samples < 1 || samples > 80 || ![10,30,60].includes(seconds)) return null;
     for (const [a,b] of swaps) {
       if (!positions.has(a) || !positions.has(b) || a === b) return null;
       const pos = positions.get(a);
@@ -238,10 +238,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       world = {...state,pinboard:{...state.pinboard,placed}};
     }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
-    const result = await estimateDps(world, 30, { positions, samples }, { getBaseStats:base, getRowBonuses },
+    const result = await estimateDps(world, seconds, { positions, samples }, { getBaseStats:base, getRowBonuses },
       { sliceMs: 4, cancelled: cancel });
     if (!result || cancel()) return null;
-    const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * 30);
+    const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * seconds);
     if (!Number.isFinite(damage) || damage <= 0) return null;
     return { damage, epoch, units: units.map(u => ({
       id:u.id, name:u.name, pos:u.position, element:u.element, target:u.trait?.target || '',
@@ -373,9 +373,9 @@ export async function bind(cdp) {
     canDose: !!useId,
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),
-    simulate: (swaps, samples, elixir, pin) => call(function (input) {
-      return this.simulation(input.swaps, input.samples, input.elixir, input.pin);
-    }, { swaps, samples, elixir, pin }),
+    simulate: (swaps, samples, elixir, pin, seconds) => call(function (input) {
+      return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds);
+    }, { swaps, samples, elixir, pin, seconds }),
     swap: (pair, epoch) => call(function (input) { return this.swap(input); }, {pair, epoch}),
     click: request => call(function (request) { return this.click(request); }, request)
   };

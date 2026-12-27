@@ -135,8 +135,9 @@ async function run() {
           const { equipped, formation, contributions, repeat, critReturns, ranks, progress, ...publicState } = s;
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
-          const req = policy.decide(s, now);
-          if (!req && !fs.existsSync(stop)) {
+          const reserve = api.canDose && dosing.reserve(s,now);
+          const req = policy.decide(s, now, reserve);
+          if (!req && !reserve && !fs.existsSync(stop)) {
             const targets = policy.pricing(s, now);
             if (targets.length) {
               const values = await valueRewards(api,s,targets);
@@ -157,7 +158,7 @@ async function run() {
             }
             if (success && ['start','back','solo'].includes(req.action)) persistPolicy();
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction });
-          } else if (now >= forecastAt && !s.paused && !s.fever.running &&
+          } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
             const sim = await api.forecast();
             policy.forecast = sim?.damage ?? null;

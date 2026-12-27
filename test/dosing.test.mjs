@@ -54,6 +54,34 @@ test('verified dose resets samples and imposes a persistent cooldown',async()=>{
   assert.equal(restarted.pick(s,d.saved.last+120000),'attack_up');
 });
 
+test('after three attack batches rotate to other eligible items without spending unsupported doses',()=>{
+  const d=ready();
+  const rich={...s,items:{attack_up:15,speed_up:1,crit_mult_up:10,crit_rate_up:20}};
+  d.saved.attackStreak=2;
+  assert.equal(d.pick(rich,0),'attack_up');
+  d.saved.attackStreak=3;
+  assert.equal(d.pick(rich,0),'speed_up');
+  d.saved.usedAt={speed_up:2000};
+  assert.equal(d.pick(rich,3000),'crit_mult_up');
+  d.hold.crit_mult_up=60000;
+  assert.equal(d.pick(rich,3000),'crit_rate_up');
+  assert.equal(d.pick(s,3000),'attack_up');
+  d.rounds.pop();
+  assert.equal(d.reserve(s,3000),true);
+  assert.equal(d.pick(s,3000),undefined);
+  assert.equal(d.reserve({...s,invites:[3]},3000),false);
+  d.rounds.pop();
+  assert.equal(d.reserve(s,3000),false);
+});
+
+test('speed also needs a nonnegative ten-second and positive sixty-second result',()=>{
+  const rounds=ready().rounds;
+  const plan={id:'a',item:'speed_up',amount:1,gain:200,screen:100,share:0.4};
+  for (const horizons of [undefined,{10:-0.1,60:0.2},{10:0.1,60:0}])
+    assert.equal(selectRecipient([{...plan,horizons}],rounds),undefined);
+  assert.equal(selectRecipient([{...plan,horizons:{10:0,60:0.1}}],rounds).id,'a');
+});
+
 test('native handler checks focus, inventory, stage, cap and gear, rejects replay after one batch',t=>{
   let focus=false;
   globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};

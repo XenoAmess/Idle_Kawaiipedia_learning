@@ -30,3 +30,11 @@ test('credit a solo only after a matching result and report actual equipped tier
   assert.equal(r.improved,false);
   assert.equal(r.targetTier,7);
 });
+
+test('a pending elixir review reserves the normal result ahead of solo, gear and repeat seals',()=>{
+  const p=policy();
+  assert.equal(p.decide(s,1000,true),undefined);
+  assert.equal(p.decide({...s,gear:4,resultLeft:8},1000,true),undefined);
+  assert.equal(p.decide({...s,invites:[3],resultLeft:8},1000,true).action,'invite');
+  assert.equal(p.decide({...s,fever:{ready:true}},1000,true).action,'fever');
+});

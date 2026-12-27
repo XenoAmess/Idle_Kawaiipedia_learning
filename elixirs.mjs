@@ -50,9 +50,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = []) {
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
     s.progress !== first.progress;
   if (busy(first)) throw new Error('Wait for uninterrupted normal play');
-  async function sample(n, plan) {
+  async function sample(n, plan, seconds=30) {
     await sleep(60);
-    const result = await api.simulate([],n,plan);
+    const result = await api.simulate([],n,plan,null,seconds);
     if (!result || result.epoch !== first.epoch) throw new Error('Simulation interrupted');
     return result;
   }
@@ -80,6 +80,18 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = []) {
       if (Number.isFinite(marginal)) {
         plan.expectedGain = Math.round(unit.dps * 30 * marginal * plan.amount);
         plan.expectedPercent = +(plan.expectedGain/base*100).toFixed(4);
+      }
+    }
+  }
+  if (item === 'speed_up') {
+    // A faster gauge can shift an attack or a buff past the end of a short simulation.
+    const positive = finalists.filter(p=>p.gain>0 && p.screen>0);
+    for (const seconds of [10,60]) {
+      if (!positive.length) break;
+      const control = await sample(24,null,seconds);
+      for (const p of positive) {
+        const delta = (await sample(24,p,seconds)).damage - control.damage;
+        (p.horizons ??= {})[seconds] = delta / control.damage;
       }
     }
   }

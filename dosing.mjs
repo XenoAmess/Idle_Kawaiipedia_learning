@@ -8,6 +8,7 @@ export function selectRecipient(finalists, rounds) {
   for (const plan of finalists) {
     if (!(plan.share > 0)) continue;
     const rate = plan.item === 'crit_rate_up';
+    if (plan.item === 'speed_up' && !(plan.horizons?.[10] >= 0 && plan.horizons?.[60] > 0)) continue;
     if (rate ? !(plan.screen >= 0 && plan.gain >= 0 && plan.expectedGain > 0) :
         !(plan.screen > 0 && plan.gain > 0)) continue;
     const actual = rounds.map(r=>r.byUnit[plan.id] || 0);
@@ -23,6 +24,7 @@ export function selectRecipient(finalists, rounds) {
 export class Dosing {
   rounds = [];
   hold = {};
+  failures = 0;
   next = 0;
   constructor(saved = {}, persist = () => {}) {
     this.saved = saved;
@@ -50,13 +52,23 @@ export class Dosing {
     if (this.rounds.length > 6) this.rounds.shift();
     return report;
   }
-  pick(s, now) {
-    if (this.saved.pending || this.rounds.length < 3 || now < this.next ||
+  due(s, now) {
+    if (this.saved.pending || now < this.next ||
         now - (this.saved.last ?? -Infinity) < 120000 || s.paused || s.focused ||
-        s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' || s.resultLeft < 6 ||
+        s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
-    return ['attack_up','speed_up','crit_mult_up','crit_rate_up']
-      .find(item => s.items[item] > 0 && !(now < this.hold[item]));
+    const eligible = item=>s.items[item] > 0 && !(now < this.hold[item]);
+    const other = ['speed_up','crit_mult_up','crit_rate_up'].filter(eligible)
+      .sort((a,b)=>(this.saved.usedAt?.[a] || 0) - (this.saved.usedAt?.[b] || 0));
+    if (eligible('attack_up') && (!other.length || (this.saved.attackStreak || 0) < 3)) return 'attack_up';
+    return other[0];
+  }
+  pick(s, now) {
+    if (this.rounds.length < 3 || s.resultLeft < 6) return;
+    return this.due(s,now);
+  }
+  reserve(s, now) {
+    return this.rounds.length >= 2 && !!this.due(s,now);
   }
   async attempt(api, s, now, stopped = () => false) {
     const item = this.pick(s,now);
@@ -64,7 +76,14 @@ export class Dosing {
     this.next = now + 12000;
     let comparison;
     try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds); }
-    catch (err) { return {event:'elixir-deferred',item,reason:err.message.slice(0,140)}; }
+    catch (err) {
+      if (++this.failures >= 2) {
+        this.next = now + 120000;
+        this.failures = 0;
+      }
+      return {event:'elixir-deferred',item,reason:err.message.slice(0,140)};
+    }
+    this.failures = 0;
     if (stopped()) return;
     const plan = selectRecipient(comparison.finalists || [],this.rounds);
     if (!plan) {
@@ -79,8 +98,11 @@ export class Dosing {
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress});
     if (!result || result.verified) delete this.saved.pending;
+    if (!result) this.hold[item] = now + 60000;
     if (result?.verified) {
       this.saved.last = Date.now();
+      this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
+      (this.saved.usedAt ??= {})[item] = this.saved.last;
       this.saved.recent = {...pending,name:plan.name,beforeShare:plan.observedShare,after:result.after};
       this.saved.study = beginStudy(s,plan,result.progress,this.rounds);
       this.rounds = [];
