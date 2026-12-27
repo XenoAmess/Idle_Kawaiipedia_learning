@@ -10,6 +10,9 @@ export function rankStars(profile,sim,scenario=1) {
   if (!current || (search && target<0) || !(sim?.damage>0)) return [];
   const dps=new Map(sim.units.map(u=>[u.id,u.dps]));
   const modeled=profile.damageLevels!==undefined;
+  const observed=scenario==='observed';
+  if (observed && (!modeled || !listed.every(u=>Array.isArray(u.observed) && u.observed.length===2 &&
+      u.observed.every(n=>Number.isFinite(n) && n>=0 && n<=1)))) return [];
   if (modeled && (!Array.isArray(profile.damageLevels) || profile.damageLevels.length!==3 ||
       !profile.damageLevels.every(n=>Number.isSafeInteger(n) && n>0) ||
       !listed.every(u=>Number.isFinite(u.global) && u.global>=0 && u.drops?.length===3 &&
@@ -26,13 +29,38 @@ export function rankStars(profile,sim,scenario=1) {
         !c.odds.every(n=>Number.isFinite(n) && n>=0 && n<=1) ||
         Math.abs(c.odds.reduce((a,b)=>a+b,0)-1)>1e-9) return [];
     const score=c.odds.reduce((a,p,i)=>{
-      const rate=modeled ? listed[i].drops[scenario][Number(i===pos)] : (i===pos?1.3:1);
+      const rate=modeled ? (observed?listed[i].observed:listed[i].drops[scenario])[Number(i===pos)] :
+        (i===pos?1.3:1);
       return a+p*values[i]*rate;
     },0);
     options.push({id:c.id,name:listed[pos].name,score,chance:c.odds[pos],
       searchChance:target<0 ? null : c.odds[target]});
   }
   return options.sort((a,b)=>b.score-a.score);
+}
+
+// Personal contributions are rounded separately by the renderer. Require
+// the total to agree within the rounding bound before using a normal fight.
+export function observedStars(rounds) {
+  if (!Array.isArray(rounds) || rounds.length<3 || rounds.length>6) return;
+  const totals=new Map(),observed=[];
+  let total=0;
+  for (const {damage,byUnit} of rounds) {
+    const entries=Object.entries(byUnit || {});
+    if (!Number.isSafeInteger(damage) || damage<=0 || !entries.length ||
+        !entries.every(([,n])=>Number.isSafeInteger(n) && n>=0) ||
+        Math.abs(entries.reduce((sum,[,n])=>sum+n,0)-damage)>(entries.length+1)/2) return;
+    for (const [id,n] of entries) totals.set(id,(totals.get(id)||0)+n);
+    total+=damage;
+    observed.push(damage);
+  }
+  return {observed,damage:total,units:Array.from(totals,([id,n])=>({id,dps:n/30}))};
+}
+
+export function observedRanking(profile,sample) {
+  if (!sample || !profile.damageLevels || JSON.stringify(profile.observed)!==JSON.stringify(sample.observed))
+    return [];
+  return rankStars(profile,sample,'observed');
 }
 
 export function starPlan(profile,sims) {
@@ -74,7 +102,7 @@ export class StarFocus {
       return {event:'star-preserved',selected:c.star};
     }
   }
-  async attempt(api,s,now,stopped) {
+  async attempt(api,s,now,stopped,rounds) {
     const state=this.saved;
     if (!state || state.manual || state.pending || !state.expected ||
         state.expected!==s.collection?.starId || now<this.next || !ready(s) || stopped()) return;
@@ -87,9 +115,13 @@ export class StarFocus {
       sims.push(sim);
     }
     if (stopped()) return;
-    const profile=await api.encounters(true,sims[1].damage);
+    const sample=observedStars(rounds);
+    const profile=await api.encounters(true,sims[1].damage,sample?.observed);
     if (profile?.active!==state.expected || profile.revision!==s.collection.starRevision) return;
     const plan=starPlan(profile,sims);
+    const [first,next]=observedRanking(profile,sample);
+    const actual=first && next ? {rounds:sample.observed.length,winner:first.name,score:first.score,
+      runner:next.name,second:next.score} : undefined;
     const end=await api.read();
     const guard={};
     for (const key of ['epoch','endTick','formation','progress','equipped','levels']) {
@@ -107,9 +139,11 @@ export class StarFocus {
       this.persist(this.saved={...state,reviewed:now});
       this.next=now+900000;
       return {event:'star-review',checked:profile.cases.length,selected:s.collection.star,
-        damageLevels:profile.damageLevels,winner:winner.name,score:winner.score,
+        damageLevels:profile.damageLevels,actual,winner:winner.name,score:winner.score,
         runner:runner?.name,second:runner?.score};
     }
+    if ((profile.damageLevels || rounds!==undefined) && (!actual || first.id!==plan.to.id || !(first.score>1.1*next.score)))
+      return {event:'star-deferred',reason:actual?'observed ranking':'normal samples',actual};
     const pending={from:state.expected,to:plan.to.id,now};
     this.persist(this.saved={...state,pending});
     const result=await api.selectStar({...pending,guard,revision:profile.revision,
@@ -124,6 +158,6 @@ export class StarFocus {
       this.next=now+900000;
       this.persist(this.saved={expected:pending.to,changed:now});
     }
-    return {event:'star-focus',...plan,verified};
+    return {event:'star-focus',...plan,actual,verified};
   }
 }

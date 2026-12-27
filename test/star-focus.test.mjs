@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {StarFocus,starPlan,rankStars} from '../star-focus.mjs';
+import {StarFocus,starPlan,rankStars,observedStars,observedRanking} from '../star-focus.mjs';
 import {changeStar,encounterProfile} from '../renderer.mjs';
 
 const profile={active:'a',revision:8,hunted:['b'],search:{id:'b'},listed:[
@@ -102,7 +102,7 @@ test('apply target and matched quality once, use per-enemy HP and count global g
     ()=> 'a',()=>null,()=>[],()=>[0.5,0.5],true,3000,{1:100,2:800},
     ()=>0.25,(q,matched)=>matched?2*q:q,
     ({acquisition,overkill,qualityBonus,matches})=>acquisition*overkill*qualityBonus*(matches?1.3:1)/100,
-    ()=>({attack:0.25}),n=>n*0.005,10);
+    ()=>({attack:0.25}),n=>n*0.005,10,[700,800,1200]);
   assert.deepEqual(profile.damageLevels,[650,1000,1350]);
   const [a,b]=profile.listed;
   assert.ok(Math.abs(a.global-0.004)<1e-12);
@@ -110,6 +110,10 @@ test('apply target and matched quality once, use per-enemy HP and count global g
   assert.deepEqual(b.drops[0],[0,0]);
   assert.equal(b.drops[1][0],0.03125);
   assert.equal(b.drops[1][1],0.08125);
+  assert.deepEqual(profile.observed,[700,800,1200]);
+  // The 700-damage fight misses B's HP threshold. Average the three
+  // conditional drop rates, rather than evaluating their average damage.
+  assert.ok(Math.abs(b.observed[0]-(0+0.025+0.0375)/3)<1e-12);
   assert.deepEqual(f.count(),[0,0]);
 });
 
@@ -138,5 +142,32 @@ test('an interrupted or invalid hold cannot delay the next full star review',asy
     assert.equal(f.disk.length,0);
     assert.equal(f.worker.next,60500);
     assert.deepEqual(f.count(),[0,0]);
+  }
+});
+
+test('require observed damage shares and native drop results to back the proposed change',async()=>{
+  const modeled={...profile,damageLevels:[650,1000,1350],observed:[100,200,300],
+    listed:profile.listed.map(p=>({...p,global:0,observed:[.02,.03],drops:Array(3).fill([.02,.03])}))};
+  const rounds=modeled.observed.map(damage=>({damage,byUnit:{a:damage/5,b:damage*4/5}}));
+  const reversed=rounds.map(({damage})=>({damage,byUnit:{a:damage*.9,b:damage*.1}}));
+  assert.equal(observedStars(rounds.slice(1)),undefined);
+  assert.equal(observedStars([...rounds,{damage:100,byUnit:{a:95}}]),undefined);
+  assert.equal(observedStars([...rounds,{damage:100,byUnit:{a:99}}]).damage,700);
+  const sample=observedStars(rounds);
+  assert.equal(observedRanking(modeled,sample)[0].name,'B');
+  assert.deepEqual(observedRanking({...modeled,observed:[100,300,200]},sample),[]);
+  for(const [data,reason] of [[[], 'normal samples'],[reversed,'observed ranking'],[rounds,null]]) {
+    const f=trial();
+    const api={...f.api,encounters:async()=>modeled};
+    const event=await f.worker.attempt(api,f.s,1,()=>false,data);
+    if (reason) {
+      assert.equal(event.reason,reason);
+      assert.deepEqual(f.count(),[0,0]);
+      assert.equal(f.disk.length,0);
+    } else {
+      assert.equal(event.verified,true);
+      assert.equal(event.actual.rounds,3);
+      assert.deepEqual(f.count(),[1,1]);
+    }
   }
 });

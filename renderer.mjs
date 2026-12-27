@@ -812,7 +812,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
 export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities,compareStars=false,
-    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier) {
+    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier,observed=[]) {
   const s=this.snapshot();
   if (s.focused || s.paused || s.view!=='home' || s.mode!=='normal') return null;
   const hunted=targets(),star=starUnit(state),cd=roomCd(state);
@@ -854,17 +854,22 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
       // Scale the 30 s reference to a normal 10 s fight. No reel,
       // FEVER, extra enemy multiplier, or guaranteed drops in this model.
       damageLevels=[0.65,1,1.35].map(k=>Math.round(referenceDamage*k/3));
+      if (!Array.isArray(observed) || observed.length>6 || (observed.length && observed.length<3) ||
+          !observed.every(v=>Number.isSafeInteger(v) && v>0)) throw new Error('Invalid normal damage window');
       for (const u of listed) {
         const health=hp[state.units[u.id].rare];
         if (!(Number.isFinite(health) && health>0)) throw new Error('Missing enemy health');
         const acquisition=hunted.includes(u.id)?targetMultiplier:1;
         u.global=(globalAttack(u.count+1)-globalAttack(u.count))/(1+attack);
-        u.drops=damageLevels.map(damage=>[false,true].map(matches=>damage<health?0:
-          finalRate({overkill:damage/health,acquisition,qualityBonus:starQuality(q,matches),matches})));
+        const rate=(damage,matches)=>damage<health?0:
+          finalRate({overkill:damage/health,acquisition,qualityBonus:starQuality(q,matches),matches});
+        u.drops=damageLevels.map(damage=>[rate(damage,false),rate(damage,true)]);
+        if (observed.length) u.observed=[false,true].map(matches=>
+          observed.reduce((sum,d)=>sum+rate(d,matches),0)/observed.length);
       }
     }
     return {active:star,revision:state.stars.revision,listed,cases,hunted,search,cd:cd?.id || null,
-      ...(damageLevels?{damageLevels}:{})};
+      ...(damageLevels?{damageLevels}:{}),...(observed.length?{observed}:{})};
   }
   const current=distribution(unlocked);
   const withLR=unlocked.includes(4) && !unlocked.includes(5) ? distribution([...unlocked,5]) : undefined;
@@ -1127,7 +1132,7 @@ export async function bind(cdp) {
       if (reply.exceptionDetails) throw new Error('Inspect formation before retrying');
       return reply.result.value;
     },
-    encounters: async (compareStars=false,referenceDamage) => {
+    encounters: async (compareStars=false,referenceDamage,observed=[]) => {
       const picker=vars.find(p=>p.name==='pickStarEncounter')?.value;
       const stars=picker?.objectId ? await moduleVars(picker) : [];
       const entries=['gameState','SPAWN_WEIGHTS','getEquipmentTargetUnitIds','firstMeetings','isAngelUnit',
@@ -1141,7 +1146,7 @@ export async function bind(cdp) {
       if (compareStars && referenceDamage!==undefined) {
         const multiplier=vars.find(p=>p.name==='EQUIPMENT_TARGET_DROP_MULTIPLIER')?.value?.value;
         inputs.push({value:referenceDamage},...['ENEMY_HP','totalQualityBonus','starQualityBonus',
-          'starFinalDropRate','collectionBonuses','starGlobalAttack'].map(resolve),{value:multiplier});
+          'starFinalDropRate','collectionBonuses','starGlobalAttack'].map(resolve),{value:multiplier},{value:observed});
       }
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
         functionDeclaration:encounterProfile.toString(),arguments:inputs,returnByValue:true,userGesture:false});

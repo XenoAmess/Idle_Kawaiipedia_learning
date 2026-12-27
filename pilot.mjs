@@ -325,7 +325,7 @@ async function run() {
                 outcomes.push({...pin,action:'pin',result:pin.verified?'observed':'unconfirmed'});
               if (!pin && !s.platePlan) {
                 try {
-                  const star=await stars.attempt(api,s,now,()=>fs.existsSync(stop));
+                  const star=await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);
                   if (star) logEvent(star);
                 } catch (error) { logEvent({event:'star-error',message:error.message.slice(0,120)}); }
               }
