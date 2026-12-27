@@ -49,3 +49,23 @@ test('reject changed targets, extra stars, duplicate or moved pieces, and mismat
   await assert.rejects(collectionImpact(old,s,async()=>[160,160,160]));
   await assert.rejects(collectionImpact(old,s,async()=>Array(4).fill(159)));
 });
+
+test('require an explicit matching count for multiple target stars across a restart',async()=>{
+  const [old,s]=fixture();
+  s.world.stars.byUnit.a.count=7;
+  s.world.stars.revision=0;
+  s.world.pinboard.revision=0;
+  for (const count of [undefined,1,3,0,-2,1.5,'2',NaN])
+    assert.throws(()=>collectionVariants(old,s,count));
+  const report=await collectionImpact(old,s,async variant=>{
+    const count=variant.world.stars.byUnit.a.count;
+    assert.ok([5,7].includes(count));
+    return Array(4).fill(count*20+10*variant.world.pinboard.placed.length);
+  },2);
+  assert.equal(report.copies,2);
+  assert.equal(report.gains[0].star,160/120-1);
+  assert.equal(report.gains[0].combined,160/110-1);
+  assert.equal(s.world.stars.byUnit.a.count,7);
+  s.world.stars.byUnit.b={count:1};
+  assert.throws(()=>collectionVariants(old,s,2));
+});
