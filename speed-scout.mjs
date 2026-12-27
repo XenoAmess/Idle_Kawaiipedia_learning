@@ -17,9 +17,21 @@ function stableShort(d) {
   return d.short>=0 && d.fast>=0 && d.fast*160>=d.short*24;
 }
 
+// The dose sweep can reject a candidate as soon as one mandatory comparison
+// fails. Its prefix checks and the single-bottle gate share the same rules.
+export function speedStage(d,key) {
+  switch (key) {
+    case 'short': return d.short>=0;
+    case 'fast': return stableShort(d);
+    case 'full': return d.full>0 && laterPositive(d);
+    case 'extended': return d.extended>0 && d.extended*160>d.long*24;
+    case 'preview': case 'check': case 'long': return d[key]>0;
+    default: throw new Error('Unknown speed comparison');
+  }
+}
+
 export function stableSpeed(d) {
-  return stableShort(d) && d.long>0 && d.preview>0 && d.check>0 &&
-    d.full>0 && laterPositive(d) && d.extended>0 && d.extended*160>d.long*24;
+  return ['preview','check','short','long','fast','full','extended'].every(key=>speedStage(d,key));
 }
 
 const nextSeed=speedHoldout.seedStart+speedHoldout.samples;
