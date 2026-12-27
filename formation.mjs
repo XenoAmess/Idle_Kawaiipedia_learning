@@ -41,7 +41,7 @@ async function compare(api) {
   const signature = result => JSON.stringify(result.units.map(u => [u.id,u.pos,u.element]));
   async function measure(swaps, samples) {
     await sleep(80);
-    const result = await api.simulate(swaps,samples);
+    const result = await api.simulate(swaps,samples,null,null,30,null,state.favoriteTimes);
     if (!result || result.epoch !== state.epoch || (initial && signature(result) !== signature(initial)))
       throw new Error('Control or roster changed. Discard comparison.');
     return result;

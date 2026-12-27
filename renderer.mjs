@@ -586,19 +586,6 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
     let world = state;
-    // Favorite time can jump by a minute halfway through a settlement.
-    // Keep a comparison on the opening values, never change live units.
-    if (favoriteTimes!=null) {
-      if (layout || gear || pin || swaps.length || typeof favoriteTimes!=='object' ||
-          Array.isArray(favoriteTimes) || Object.keys(favoriteTimes).some(id=>!positions.has(id))) return null;
-      const members={...state.units};
-      for (const u of units) {
-        const seconds=Object.hasOwn(favoriteTimes,u.id)?favoriteTimes[u.id]:0;
-        if (!Number.isFinite(seconds) || seconds<0 || !(seconds<=(u.favoriteSeconds??0))) return null;
-        members[u.id]={...u,favoriteSeconds:seconds};
-      }
-      world={...state,units:members};
-    }
     if (layout) {
       if (gear || pin || elixir || swaps.length) return null;
       const members={...state.units};
@@ -627,6 +614,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       // A separate board and placement list keep the game's cached bonuses untouched.
       const placed = [...state.pinboard.placed, {board,unitId:id,kind}];
       world = {...state,pinboard:{...state.pinboard,placed}};
+    }
+    // Favorite time can jump by a minute halfway through a settlement.
+    // Keep a comparison on the opening values, never change live units.
+    if (favoriteTimes!=null) {
+      if (typeof favoriteTimes!=='object' ||
+          Array.isArray(favoriteTimes) || Object.keys(favoriteTimes).some(id=>!positions.has(id))) return null;
+      const members={...world.units};
+      for (const u of units) {
+        const seconds=Object.hasOwn(favoriteTimes,u.id)?favoriteTimes[u.id]:0;
+        if (!Number.isFinite(seconds) || seconds<0 || !(seconds<=(u.favoriteSeconds??0))) return null;
+        members[u.id]={...members[u.id],favoriteSeconds:seconds};
+      }
+      world={...world,units:members};
     }
     if (panels) {
       if (!formationEstimator || !elixir || samples!==40 || seconds!==30 ||
@@ -889,6 +889,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       return new Map([...entry.dealt].map(([id,value])=>[id,value/n/30]));
     }
     for (const entry of cases) {
+      // Freeze all consulted units synchronously across the alternatives.
+      // The no-reuse fallback otherwise sees a newer room clock per case.
+      const copy={...entry.world.units};
+      for (const [id,u] of Object.entries(copy)) if (u.constellation>0) copy[id]={...u};
+      entry.world={...entry.world,units:copy};
       const {id,name,level,position,world}=entry;
       const positions=new Map(Object.values(world.units).filter(u=>u.constellation>0).map(u=>[u.id,u.position]));
       if (new Set(positions.values()).size!==positions.size) return null;

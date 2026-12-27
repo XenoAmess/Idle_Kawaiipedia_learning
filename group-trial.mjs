@@ -21,7 +21,7 @@ function check(s,first,positions) {
 export async function preview(api,first,names,prior=[]) {
   if (![4,6,8].includes(names.length) || new Set(names).size!==names.length)
     throw new Error('Expected two to four distinct pairs');
-  const control=await api.simulate([],80);
+  const control=await api.simulate([],80,null,null,30,null,first.favoriteTimes);
   if (!control || control.epoch!==first.epoch) throw new Error('Interrupted');
   const units=names.map(name=>{
     const found=control.units.filter(u=>u.name===name);
@@ -33,9 +33,9 @@ export async function preview(api,first,names,prior=[]) {
   const pairs=[];
   for (let i=0;i<units.length;i+=2) pairs.push(units.slice(i,i+2));
   const swaps=pairs.map(pair=>pair.map(u=>u.id));
-  const changed=await api.simulate(swaps,80);
-  const short=await api.simulate([],40,null,null,10);
-  const test=await api.simulate(swaps,40,null,null,10);
+  const changed=await api.simulate(swaps,80,null,null,30,null,first.favoriteTimes);
+  const short=await api.simulate([],40,null,null,10,null,first.favoriteTimes);
+  const test=await api.simulate(swaps,40,null,null,10,null,first.favoriteTimes);
   check(await api.read(),first,first.positions);
   if (![changed,short,test].every(r=>r && r.epoch===first.epoch && r.damage>0) ||
       !(changed.damage>=control.damage*1.15 && test.damage>=short.damage*1.10))

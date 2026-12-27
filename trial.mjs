@@ -21,14 +21,14 @@ async function trial(api) {
     pair = record.pair.map((u,i) => ({...u,pos:record.pair[1-i].pos}));
   } else {
     if (fs.existsSync(backup)) throw new Error('Review the active trial before starting another');
-    const base = await api.simulate([],80);
+    const base = await api.simulate([],80,null,null,30,null,first.favoriteTimes);
     if (!base || base.epoch !== first.epoch) throw new Error('Interrupted');
     pair = args.map(name => {
       const matches = base.units.filter(u => u.name === name);
       if (matches.length !== 1) throw new Error('Need a unique recruited unit');
       return matches[0];
     });
-    const proposed = await api.simulate([pair.map(u=>u.id)],80);
+    const proposed = await api.simulate([pair.map(u=>u.id)],80,null,null,30,null,first.favoriteTimes);
     if (!proposed || proposed.epoch !== first.epoch || proposed.damage < base.damage * 1.15)
       throw new Error('Interrupted or less than 15% predicted improvement');
     record = { time:new Date().toISOString(), pair, units:base.units.map(({id,pos,element})=>({id,pos,element})),

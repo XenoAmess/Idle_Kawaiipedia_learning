@@ -81,7 +81,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   for (const [seconds,minimum] of [[10,confirm?1.02:1.05],[30,1.02]]) {
     const damage=[];
     for (const gear of [null,change]) {
-      const result=await api.simulate([],samples,null,null,seconds,gear);
+      const result=await api.simulate([],samples,null,null,seconds,gear,first.favoriteTimes);
       if (result?.epoch!==first.epoch || !(Number.isFinite(result?.damage) && result.damage>0) ||
           stopped() || !valid(await api.read())) return;
       damage.push(result.damage);
@@ -152,7 +152,7 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
     check(await api.read());
     if (!confirmGearEvidence(report,snapshot,first.epoch,Date.now())) throw new Error('Expired equipment review');
   } else if (!undo) for (const [seconds,threshold] of [[10,recovered?1.02:1.05],[30,1.02]]) {
-    const sim=gear=>api.simulate([],samples,null,null,seconds,gear);
+    const sim=gear=>api.simulate([],samples,null,null,seconds,gear,first.favoriteTimes);
     const before=await sim();
     check(await api.read());
     const after=await sim(change);

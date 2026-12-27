@@ -30,8 +30,9 @@ export async function comparePins(api, name, piece, layouts) {
   if (!plans.length) return {collection:start.collection,plans};
   if (start.paused || start.focused || start.mode!=='normal' || start.view!=='home' ||
       start.skillActive || start.fever.running) return null;
+  const {favoriteTimes}=start;
   const preview = async pin=>{
-    const result = await api.simulate([],40,null,pin);
+    const result = await api.simulate([],40,null,pin,30,null,favoriteTimes);
     if (!result || result.epoch !== start.epoch) throw new Error('Pin comparison interrupted');
     return result.damage;
   };
@@ -44,7 +45,7 @@ export async function comparePins(api, name, piece, layouts) {
   if (end.paused || end.focused || end.fever.running || end.skillActive || end.view!=='home' ||
       end.mode!=='normal' || ['levels','epoch','progress','equipped','formation','endTick'].some(k=>end[k]!==start[k]) ||
       JSON.stringify(end.collection)!==JSON.stringify(start.collection)) return null;
-  return {collection:start.collection,baseline,plans:plans.sort((a,b)=>b.damage-a.damage)};
+  return {collection:start.collection,baseline,favoriteTimes,plans:plans.sort((a,b)=>b.damage-a.damage)};
 }
 
 const key=p=>p.kind+'/'+p.id;
@@ -140,10 +141,10 @@ export class PinController {
           this.hold.set(key(first),now+300000);
           return {event:'pin-deferred',reason:'no positive open board',name:first.name};
         }
-        const control=await api.simulate([],8);
+        const control=await api.simulate([],8,null,null,30,null,report.favoriteTimes);
         if (!control || control.epoch!==s.epoch || stopped()) return;
         for (const plan of options) {
-          const test=await api.simulate([],8,null,plan);
+          const test=await api.simulate([],8,null,plan,30,null,report.favoriteTimes);
           if (!test || test.epoch!==s.epoch || stopped()) return;
           if (test.damage>control.damage) {
             best={...plan,allowOverlap:plan.overlap>0,gain:plan.damage-report.baseline,checkGain:test.damage-control.damage};

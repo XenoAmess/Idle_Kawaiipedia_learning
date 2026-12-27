@@ -465,3 +465,24 @@ test('a fresh poll may price one more drop only after the exact verified board a
   assert.equal(await p.attempt(api,s,4700,()=>false),undefined);
   assert.equal(placed.length,2);
 });
+
+test('a minute rollover cannot make an empty board bonus look profitable in either panel',async()=>{
+  const {s,api,placed}=scenario();
+  const controller=new PinController();
+  controller.observe(s.collection);
+  s.favoriteTimes={a:59};
+  const seen=[];
+  api.simulate=async(_,n,e,p,h,g,times)=>{
+    seen.push([n,times?.a]);
+    s.favoriteTimes={a:119};
+    const elapsed=times?.a??s.favoriteTimes.a;
+    return {epoch:1,damage:1e9+Math.floor(elapsed/60)*100000+(p?.board==='critRate'?5:0)};
+  };
+  const result=await controller.attempt(api,s,1000,()=>false);
+  assert.ok(result.verified);
+  assert.equal(placed[0].board,'critRate');
+  assert.equal(result.gain,5);
+  assert.equal(result.checkGain,5);
+  assert.deepEqual(seen,[[40,59],[40,59],[40,59],[8,59],[8,59]]);
+  assert.equal(s.favoriteTimes.a,119);
+});
