@@ -45,6 +45,8 @@ node pilot.mjs stop
 
 用 `node elixirs.mjs attack_up` 做只读灵药对照。也可指定 `crit_rate_up`、`crit_mult_up` 或 `speed_up`。脚本用整批库存的假设值比较角色，不会使用物品。若中途有升级、换装、接管或库存变化，丢弃本轮对照。
 
+复盘已使用的灵药时，先运行 `node --experimental-vm-modules replay.mjs --verify`，再运行 `node --experimental-vm-modules dose-impact.mjs Cryzea speed_up 1 --frames`。替换名字、类型和瓶数即可。只在本地副本中扣除这部分增量，保持当前等级、装备和阵容，读出 10、30、60 秒各 160 样本的全队伤害和个人、队友每秒伤害差。可选的 `--frames` 增加两组各 48 对种子的每秒 60 步复查，其中个人与队友的差值是 30 秒总伤害之差。不能退药或更改存档。
+
 用 `node collection.mjs` 查看定向收集、星星目标和空余板位。优先模拟已加入角色的前两种闲置物品，可以加角色名筛选，例如 `node collection.mjs Melancia`。没有可用物品时可以预估当前追踪目标掉落后的效果。输出的 `owned: false` 表示假设掉落。不会移动已有摆放或改动追踪目标。
 
 常驻程序可以把游戏标为新获得的闲置徽章和贴纸放入空位。它会检查角色是否已加入，比较不同板的全队伤害，并核对原有摆放保持不变。玩家可以在游戏内取下或移动。仅预览的物品不会被摆放。

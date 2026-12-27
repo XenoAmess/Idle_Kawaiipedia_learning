@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { loadEstimator,replay,sameForecast } from './replay.mjs';
 import { projectCombat,verifyWarmControl } from './carry.mjs';
-import { median } from './rounds.mjs';
+import { pairedDamage } from './rounds.mjs';
 
 export function gearOptions({pool,world}) {
   if (!pool) throw new Error('Use replay.mjs --verify --gear first');
@@ -36,24 +36,6 @@ function changeGear(snapshot,{unitId,from,to,slot}) {
   const owner={...current,equipped:{...current.equipped,[slot]:to},
     items:current.items.map(i=>i.instanceId===from?replacement:i)};
   return {...snapshot,world:{...world,equipment:{...equipment,byUnit:{...equipment.byUnit,[unitId]:owner}}}};
-}
-
-// Report paired changes rather than comparing a short run to a longer sample
-// that includes the same seeds. These are diagnostics, never an equip request.
-export function pairedDamage(before,after) {
-  const n=before.length;
-  if (n!==after.length || n<4 || n%2 || ![...before,...after].every(d=>Number.isFinite(d) && d>0))
-    throw new Error('Expected matched positive damage samples in equal halves');
-  const mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
-  const gains=before.map((value,i)=>after[i]-value);
-  const base=mean(before),delta=mean(gains);
-  const se=Math.sqrt(gains.reduce((sum,d)=>sum+(d-delta)**2,0)/(n-1)/n);
-  const half=n/2;
-  return {samples:n,mean:[base,mean(after)].map(Math.round),
-    median:[median(before),median(after)].map(Math.round),gain:delta/base,standardError:se/base,
-    wins:gains.filter(d=>d>0).length,
-    halves:[mean(gains.slice(0,half))/mean(before.slice(0,half)),
-      mean(gains.slice(half))/mean(before.slice(half))]};
 }
 
 export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=false) {

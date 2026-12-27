@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareGear,gearOptions,pairedDamage,compareGearFrames } from '../gear-scout.mjs';
+import { compareGear,gearOptions,compareGearFrames } from '../gear-scout.mjs';
+import { pairedDamage } from '../rounds.mjs';
 
 function data() {
   const item={ownerUnitId:'a',slot:'jewel',quality:5,instanceId:'old'};

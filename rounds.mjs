@@ -5,6 +5,23 @@ export function median(values) {
   return values.length % 2 ? sorted[i] : (sorted[i-1] + sorted[i])/2;
 }
 
+// Match each change to the control run on the same seed.
+export function pairedDamage(before,after) {
+  const n=before.length;
+  if (n!==after.length || n<4 || n%2 || ![...before,...after].every(d=>Number.isFinite(d) && d>0))
+    throw new Error('Expected matched positive damage samples in equal halves');
+  const mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
+  const gains=before.map((value,i)=>after[i]-value);
+  const base=mean(before),delta=mean(gains);
+  const se=Math.sqrt(gains.reduce((sum,d)=>sum+(d-delta)**2,0)/(n-1)/n);
+  const half=n/2;
+  return {samples:n,mean:[base,mean(after)].map(Math.round),
+    median:[median(before),median(after)].map(Math.round),gain:delta/base,standardError:se/base,
+    wins:gains.filter(d=>d>0).length,
+    halves:[mean(gains.slice(0,half))/mean(before.slice(0,half)),
+      mean(gains.slice(half))/mean(before.slice(half))]};
+}
+
 // Account for time spent simulating or applying an action before sleeping.
 // Observe the new phase shortly after the displayed timer runs out.
 export function pollDelay(s,workMs,hasJob=false) {
