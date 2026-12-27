@@ -205,7 +205,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
     let tail=false;
-    if (rate && stock<=cap && stock<24 && stock!==12) {
+    if (rate && stock<=cap && stock<48 && stock%12!==0 && stock-amount<12) {
       const rows=recent.map(r=>r.rateTails?.[leader.id]);
       const step=Math.floor(stock/4);
       if (rows.every(row=>row?.amount===stock && row.values?.length===3 &&
@@ -213,6 +213,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
             Math.abs(v*step/[step,2*step,stock][i]-row.values[0])<=row.values[0]*.025))) {
         amount=stock;
         intervals=rows.map(row=>row.values);
+        midpoints=undefined;
         tail=true;
       }
     }

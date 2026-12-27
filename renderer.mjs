@@ -141,7 +141,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const limit=Math.min(stock,Math.floor((100-getBaseStats(u).critRate)*50+1e-7),5000);
     // Keep exact, non-standard stacks separate from the doubling series.
     let tail;
-    if (damage>=total*.9 && stock===limit && stock<24 && stock!==12) {
+    if (damage>=total*.9 && stock===limit && stock<48 && stock%12!==0) {
       const step=Math.floor(stock/4);
       tail={amount:stock,values:[step,2*step,stock].map(n=>critMarginal(u,n))};
     }
@@ -152,7 +152,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (damage<total*.8 || limit<36) return tail?{primary,tail}:primary;
     const midpoints=[];
     for (let n=9;n<=limit;n*=2) midpoints.push(critMarginal(u,n));
-    return {primary,midpoints};
+    return {primary,midpoints,...(tail?{tail}:{})};
   }
   function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.

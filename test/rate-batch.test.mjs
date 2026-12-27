@@ -231,7 +231,8 @@ test('price the exact critical remainder only with matching measured windows and
     const step=Math.floor(stock/4);
     const sizes=[step,2*step,stock];
     const tail={amount:stock,values:sizes.map(n=>n*.0002)};
-    const series={tail,...(stock>=12?{primary:[.0006,.0012,.0024]}:{})};
+    const series={tail,...(stock>=12?{primary:[3,6,12,24].filter(n=>n<=stock).map(n=>n*.0002)}:{}),
+      ...(stock>36?{midpoints:[.0018,.0036,.0072]}:{})};
     for(const tick of [100,200,300]) {
       s.endTick=tick;
       for(const i of [1,2,3,4]) {
@@ -256,14 +257,14 @@ test('price the exact critical remainder only with matching measured windows and
     return e;
   }
   const guard=Function('return ('+confirmedRateBatch.toString()+')')();
-  for(const n of [4,5,6,7,8,9,10,11,13,17,23]) {
+  for(const n of [4,5,6,7,8,9,10,11,13,17,23,25,29,33,35,37,43,47]) {
     const e=await run(n);
     assert.equal(e.amount,n);
     assert.ok(guard(e));
     const curve=e.curve;
     for(const diff of [{used:71},{stock:n+1},{observedShare:.89},{share:.89},{rivalGain:100},
       {smallGain:1},{secondGain:1},{screen:2},{gain:3},{expectedGain:2},
-      {curve:{...curve,step:9}},{curve:{...curve,intervals:curve.intervals.slice(1)}},
+      {curve:{...curve,step:curve.step+1}},{curve:{...curve,intervals:curve.intervals.slice(1)}},
       {curve:{...curve,intervals:[[.01,.02,.121],...curve.intervals.slice(1)]}},
       {curve:{...curve,screen:[1,2,e.screen]}},{curve:{...curve,gain:[100,101,e.gain]}}])
       assert.equal(guard({...e,...diff}),false);
@@ -274,4 +275,6 @@ test('price the exact critical remainder only with matching measured windows and
   assert.equal((await run(7,{cap:99.88})).amount,3);
   assert.equal((await run(7,{bad:true})).amount,3);
   assert.equal((await run(19,{drop:{}})).amount,12);
+  assert.equal((await run(35,{drop:{}})).amount,24);
+  assert.equal((await run(47,{drop:{}})).amount,36);
 });

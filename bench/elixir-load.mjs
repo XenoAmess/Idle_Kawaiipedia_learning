@@ -96,7 +96,7 @@ async function run(t,rate,delay,interruptions=false) {
       .filter(n=>n<=Math.min(stock.crit_rate_up,4500-used.crit_rate_up)).map(n=>.0002*n);
     const curve={primary:series(3),midpoints:series(9)};
     const stack=stock.crit_rate_up,step=Math.floor(stack/4);
-    if (stack>=4 && stack!==12 && stack<24 && stack<=4500-used.crit_rate_up)
+    if (stack>=4 && stack%12!==0 && stack<48 && stack<=4500-used.crit_rate_up)
       curve.tail={amount:stack,values:[step,2*step,stack].map(n=>.0002*n)};
     for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,curve]}});
     d.record({...s,rateCurves:{a:curve}},{event:'round',damage:1000,endTick:s.endTick});
