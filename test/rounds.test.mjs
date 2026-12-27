@@ -98,3 +98,16 @@ test('use opening level before a settlement upgrade without logging per-unit sna
   assert.deepEqual(sample.opening,{ranks:{a:4},favoriteTimes:{a:120}});
   assert.ok(!JSON.stringify(sample).includes('opening'));
 });
+
+test('shorten just the next read when a skipped speed slot leaves time for a different dose',()=>{
+  const s={...result,view:'home',resultLeft:9.75};
+  for (const item of ['attack_up','crit_mult_up','crit_rate_up'])
+    assert.equal(pollDelay(s,100,false,item),250);
+  assert.equal(pollDelay(s,100,false,'speed_up'),2300);
+  assert.equal(pollDelay(s,100,false),2300);
+  assert.equal(pollDelay(s,100,true,'attack_up'),500);
+  for (const change of [{paused:true},{focused:true},{view:'gear'},{mode:'challenge'},{skillActive:true}])
+    assert.equal(pollDelay({...s,...change},100,false,'attack_up'),2400);
+  assert.equal(pollDelay({...s,resultLeft:6.3},100,false,'attack_up'),2300);
+  assert.equal(pollDelay({...s,phase:'battle',battleLeft:8},100,false,'attack_up'),2300);
+});

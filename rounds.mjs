@@ -32,11 +32,13 @@ export function nearRecruit(s,windowSeconds=40) {
 
 // Account for time spent simulating or applying an action before sleeping.
 // Observe the new phase shortly after the displayed timer runs out.
-export function pollDelay(s,workMs,hasJob=false) {
+export function pollDelay(s,workMs,hasJob=false,nextDose) {
   if (hasJob) return 500;
   if (s.paused || s.focused || s.view!=='home' || s.mode!=='normal' || s.skillActive) return 2400;
   const remaining=s.phase==='battle'?s.battleLeft:s.phase==='result'?s.resultLeft:null;
   if (!Number.isFinite(remaining) || remaining<0 || !Number.isFinite(workMs) || workMs<0) return 2400;
+  if (s.phase==='result' && remaining*1000-workMs>=6250 &&
+      ['crit_mult_up','crit_rate_up','attack_up'].includes(nextDose)) return 250;
   const target=Math.min(2400,Math.round(remaining*1000)+250);
   return Math.max(250,Math.round(target-workMs));
 }

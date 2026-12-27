@@ -221,7 +221,7 @@ async function run() {
               continue; // Read back the focus guard and remaining result time before opening a menu.
             }
           }
-          let success = false;
+          let success = false, nextDose;
           if (req && !fs.existsSync(stop)) {
             if (req.action==='recruit' && !s.fever.running && s.offers.length>1 && s.offers.length<=3) {
               const begin=performance.now();
@@ -320,7 +320,12 @@ async function run() {
             }
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),hints);
             if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
-            if (event?.event==='elixir-deferred' && event.item==='speed_up') scout.refreshIfStale(s,now);
+            if (event?.event==='elixir-deferred' && event.item==='speed_up') {
+              scout.refreshIfStale(s,now);
+              // A skipped speed slot can leave another item due. Read a
+              // fresh game state before any further comparison or action.
+              nextDose=dosing.pick(s,now);
+            }
             if (!event && !reserve && !dosing.saved.study) {
               const pin = await pins.attempt(api,s,now,()=>fs.existsSync(stop));
               if (pin) logEvent(pin);
@@ -366,7 +371,7 @@ async function run() {
               !pins.placementDue(api,s,now))
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
-          await sleep(pollDelay(publicState,performance.now()-started,!!policy.job));
+          await sleep(pollDelay(publicState,performance.now()-started,!!policy.job,nextDose));
         }
       } catch (err) {
         policy.job = null;
