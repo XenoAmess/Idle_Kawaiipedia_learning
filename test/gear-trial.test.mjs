@@ -137,3 +137,20 @@ test('confirm a smaller two-horizon advantage once with 160 fresh samples, never
   assert.equal(await run({...trial,...failed},2000,{...s,endTick:40}),undefined);
   assert.equal(calls,8);
 });
+
+test('a pending 160-sample check cannot lose its weapon to an automatic reversal',()=>{
+  const s={...state(),worn:{x:{weapon:'b'}},recommendations:[back]};
+  const review={samples:80,at:100,until:200,renew:false,confirmed:false,estimates:[
+    {seconds:10,current:103,prior:100},{seconds:30,current:104,prior:100}]};
+  const trial={...record,review};
+  const now=trial.until+151906;
+  assert.equal(monitorTrial(trial,s,now),undefined);
+  assert.equal(filterTrial(eq,trial,s).action,'cancel');
+  assert.equal(monitorTrial(trial,s,trial.until+180000),'expired');
+  assert.equal(monitorTrial(trial,{...s,worn:{x:{weapon:'other'}}},now),'slot-changed');
+  assert.equal(filterTrial(eq,trial,{...s,recommendations:[{...back,to:'better'}]}),eq);
+  for (const diff of [{confirmed:true},{samples:160},{until:201},{renew:true},
+    {estimates:[review.estimates[0],{seconds:30,current:101,prior:100}]}])
+    assert.equal(monitorTrial({...trial,review:{...review,...diff}},s,now),'expired');
+  assert.equal(filterTrial(eq,{...trial,status:'expired'},s),eq);
+});

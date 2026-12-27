@@ -33,7 +33,10 @@ export function monitorTrial(trial,s,now) {
   if (trial?.status!=='active' && !confirmRetention(trial,now)) return;
   const {unitId,slot,to}=trial.change;
   if (s.worn[unitId]?.[slot]!==to) return 'slot-changed';
-  if (trial.status==='active' && now>=trial.until) return 'expired';
+  // Keep only a still-active, measured trial through its single confirmation
+  // window. Once released, never resurrect protection on a stale receipt.
+  if (trial.status==='active' && now>=trial.until &&
+      !(trial.review?.samples===80 && confirmRetention(trial,now))) return 'expired';
 }
 
 // Only omit the exact reversal. A newly recommended item in this slot remains eligible.
