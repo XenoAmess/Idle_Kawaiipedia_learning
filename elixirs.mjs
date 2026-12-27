@@ -95,13 +95,20 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
-  if (expand && limit===3 && ((item==='attack_up' && stock>=6) || (item==='crit_mult_up' && stock>=12))) {
+  if (expand && limit===3 && ((item==='attack_up' && stock>=6) ||
+      ((item==='crit_mult_up' || rate) && stock>=12))) {
     const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
-    if (best.used>=9 && best.gain>0 && best.screen>0) {
+    const rateRoom=!rate || (best.expectedGain>0 && best.amount===3 &&
+      baseline.units.find(u=>u.id===best.id).base.critRate<=99.88);
+    if (rateRoom && best.used>=9 && best.gain>0 && best.screen>0) {
       const extra = {...best,amount:6};
       const screen=(await sample(8,extra)).damage-start.damage;
       const damage=(await sample(40,extra)).damage;
       best.expansion={amount:6,screen,damage,gain:damage-base,gainPercent:+((damage/base-1)*100).toFixed(3)};
+      if (rate) {
+        best.expansion.expectedGain=best.expectedGain*2;
+        best.expansion.expectedPercent=+(best.expansion.expectedGain/base*100).toFixed(4);
+      }
     }
   }
   if (item === 'speed_up') {

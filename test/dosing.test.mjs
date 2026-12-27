@@ -216,7 +216,8 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
     itemInventory:{attack_up:7,crit_rate_up:7,crit_mult_up:22},challengeProgress:{stages:{}}};
   let calls=0;
   const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,
-    u=>({attack:100+100*u.permanentItemUses.attack_up,critMult:1+u.permanentItemUses.crit_mult_up/100}),null,null,null,null,null,null,
+    u=>({attack:100+100*u.permanentItemUses.attack_up,critMult:1+u.permanentItemUses.crit_mult_up/100,
+      critRate:u.baseCritRate+u.permanentItemUses.crit_rate_up/50}),null,null,null,null,null,null,
     (id,item,n)=>{calls++; state.itemInventory[item]-=n; a.permanentItemUses[item]+=n; return true;});
   window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
   const plan={...api.snapshot(),id:'a',item:'attack_up',amount:3,stock:7,used:0};
@@ -245,4 +246,16 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(state.itemInventory.attack_up,0);
   assert.equal(api.dose(last),null);
   assert.equal(calls,3);
+  a.permanentItemUses.crit_rate_up=9;
+  state.itemInventory.crit_rate_up=12;
+  const rate={...larger,...api.snapshot(),item:'crit_rate_up',stock:12,used:9,
+    expectedGain:4000000,rivalGain:1000000,observedShare:0.6};
+  assert.equal(api.dose(rate),null);
+  a.baseCritRate=25;
+  for (const diff of [{observedShare:0.19},{expectedGain:2999999},{expectedGain:undefined},{amount:12}])
+    assert.equal(api.dose({...rate,...diff}),null);
+  assert.equal(api.dose(rate).verified,true);
+  assert.equal(state.itemInventory.crit_rate_up,6);
+  assert.equal(api.dose(rate),null);
+  assert.equal(calls,4);
 });

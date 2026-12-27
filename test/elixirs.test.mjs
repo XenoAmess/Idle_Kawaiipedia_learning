@@ -4,6 +4,30 @@ import { choices, priority, compareElixirs, measuredCritical } from '../elixirs.
 import { selectRecipient } from '../dosing.mjs';
 
 const unit = {id:'a',dps:200,uses:{attack_up:2},rawAttack:100,base:{critRate:20,critMult:3,speed:100}};
+
+test('crit rate expansion requires cap room, a repeated recipient and both measured and simulated margins',async()=>{
+  const rounds=Array(3).fill({byUnit:{a:500,b:20},damage:1000,critReturns:{a:0.001,b:0.001}});
+  const api=(stock,critRate,used)=>({
+    read:async()=>({view:'home',epoch:1,mode:'normal',fever:{},levels:2,items:{crit_rate_up:stock}}),
+    simulate:async(_,n,plan)=>({epoch:1,units:[
+      {...unit,uses:{crit_rate_up:used},base:{...unit.base,critRate}},
+      {...unit,id:'b',dps:20}],damage:12000+(plan?.amount||0)*(plan?.id==='a'?6:1)})
+  });
+  for (const [stock,critRate,used,amount] of [[12,99.88,9,6],[11,25,9,3],[60,99.9,9,3],[60,25,6,3]]) {
+    const {finalists}=await compareElixirs(api(stock,critRate,used),'crit_rate_up',3,rounds,true);
+    const plan=selectRecipient(finalists,rounds);
+    assert.equal(plan.amount,amount);
+    assert.equal(plan.expectedGain,amount*6);
+    if (amount!==6) continue;
+    const [a,b]=finalists;
+    assert.equal(plan.score,6);
+    for (const rival of [{gain:13},{expectedGain:13}])
+      assert.equal(selectRecipient([a,{...b,...rival}],rounds).amount,3);
+    for (const diff of [{screen:0},{gain:0},{expansion:{...a.expansion,gain:32}}])
+      assert.equal(selectRecipient([{...a,...diff},b],rounds).amount,3);
+    assert.equal(selectRecipient([a],rounds.map(r=>({...r,byUnit:{a:199}}))).amount,3);
+  }
+});
 test('prior elixirs reduce marginal attack share, critical rate caps correctly',()=>{
   assert.ok(priority(unit,'attack_up')<priority({...unit,uses:{attack_up:0}},'attack_up'));
   assert.equal(choices([unit],{},'attack_up').length,0);

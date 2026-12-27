@@ -39,12 +39,16 @@ export function selectRecipient(finalists, rounds) {
   if (!best?.expansion) return best;
   const {expansion, ...small}=best;
   const nextGain=expansion.gain-small.gain;
-  const rival=Math.max(0,...finalists.filter(p=>p.id!==small.id).map(p=>p.gain));
-  if (!['attack_up','crit_mult_up'].includes(small.item) || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
+  const rate=small.item==='crit_rate_up';
+  const rival=Math.max(0,...finalists.filter(p=>p.id!==small.id)
+    .map(p=>rate ? Math.max(p.gain,p.expectedGain || 0) : p.gain));
+  if (rate && (!(small.screen>0 && small.gain>0 && small.expectedGain>=rival*1.5) ||
+      small.observedShare<0.2 || expansion.expectedGain!==2*small.expectedGain)) return small;
+  if (!['attack_up','crit_mult_up','crit_rate_up'].includes(small.item) || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
       expansion.amount!==6 || expansion.screen<small.screen*1.8 ||
       nextGain<Math.max(small.gain*0.85,rival*1.5)) return small;
   return {...small,...expansion,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,
-    score:small.score*expansion.gain/(2*small.gain)};
+    score:rate ? small.score : small.score*expansion.gain/(2*small.gain)};
 }
 
 export class Dosing {
@@ -153,6 +157,7 @@ export class Dosing {
     this.saved.pending = pending;
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
+      expectedGain:plan.expectedGain,observedShare:plan.observedShare,
       smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});
     if (!result || result.verified) delete this.saved.pending;
     if (!result) this.hold[item] = now + 60000;

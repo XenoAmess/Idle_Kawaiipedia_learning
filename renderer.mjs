@@ -430,7 +430,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function dose(plan) {
     const { id, item, amount, stock, used, epoch, endTick, formation, equipped, levels } = plan;
     const fields = { attack_up:'attack', crit_rate_up:'critRate', crit_mult_up:'critMult', speed_up:'speed' };
-    const expanded=(item==='attack_up' || (item==='crit_mult_up' && stock>=12)) && amount===6 && used>=9 &&
+    const rateBatch=item==='crit_rate_up' && stock>=12 && plan.observedShare>=0.2 &&
+      plan.expectedGain>0 && plan.expectedGain>=3*plan.rivalGain;
+    const expanded=(item==='attack_up' || (item==='crit_mult_up' && stock>=12) || rateBatch) && amount===6 && used>=9 &&
       plan.smallGain>0 && plan.secondGain>=Math.max(plan.smallGain*0.85,plan.rivalGain*1.5);
     if (!useElixir || !getBaseStats || !Object.hasOwn(fields,item) ||
         !Number.isSafeInteger(amount) || amount < 1 || (!expanded && amount > (item === 'speed_up' ? 1 : 3)) ||
