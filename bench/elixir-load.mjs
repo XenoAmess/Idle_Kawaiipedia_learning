@@ -141,7 +141,8 @@ for (const [rate,delay] of [[8,140000],['step',140000],[48,240000]])
     // Compare exposure to the measured interrupted baseline. A four-minute
     // speed proof alone accumulates 192 arrivals at the highest rate.
     // Individual growing queues at minute 60 remain visible in the report.
-    const baseline={attack_up:167,crit_mult_up:161,crit_rate_up:274,speed_up:437};
+    const baseline={attack_up:167,crit_mult_up:161,crit_rate_up:230,speed_up:425};
+    assert.ok(r.peak.speed_up<=728,'startup speed stack left a second review in the queue');
     assert.ok(Object.values(r.atHour).reduce((a,b)=>a+b)<256*kinds.length);
     for(const k of kinds) {
       assert.ok(r.mean[k]<=baseline[k],k+' regressed against the interrupted baseline');

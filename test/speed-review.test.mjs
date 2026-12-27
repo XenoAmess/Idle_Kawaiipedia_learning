@@ -24,7 +24,7 @@ function fixture(){
 }
 
 test('speed proposals scale past twenty and allow the full available amount',()=>{
-  for (const [stock,rate,n] of [[0,0,0],[1,8,0],[4,0,4],[24,0,24],[39,0,39],[40,0,20],[51,0,26],
+  for (const [stock,rate,n] of [[0,0,0],[1,8,0],[4,0,4],[24,0,24],[39,0,39],[40,0,40],[51,0,51],[256,0,256],
       [103,103/15,103],[128,128/15,128],
       [51,8,51],[200,5,130],[2000,160,1960],[45,NaN,0]]) assert.equal(speedTarget(stock,rate),n);
 });
@@ -155,5 +155,42 @@ test('one larger quote after a windfall keeps the original age and falls back on
       assert.equal(review.canExpand(s,prior,5),false);
       assert.equal(events.at(-1).event,'speed-audit-fallback');
     } else assert.equal(review.proof?.amount,outcome==='replaced'?130:undefined);
+  }
+});
+
+test('one declined startup stack gets a fresh half-size review only on the same build',async()=>{
+  for (const variant of ['same','gear','control','income','timeout','error']) {
+    const {api,events}=fixture();
+    const children=[];
+    const review=new SpeedReview(()=>{
+      const child=new EventEmitter();
+      child.send=data=>child.message=data;
+      children.push(child);
+      return child;
+    });
+    const start=(now,rate,state=s)=>{
+      api.read=async()=>state;
+      api.simulate=async()=>({damage:30000,epoch:state.epoch,units:[{id:'a',name:'A',dps:1000}]});
+      return review.start(api,state,now,e=>events.push(e),rate,()=>false);
+    };
+    assert.equal(await start(Date.now(),0),true);
+    const [first]=children;
+    assert.equal(first.message.amount,200);
+    first.emit('message',variant==='error'?{error:'interrupted'}:{blocks:[{},{}]});
+    first.emit('exit',0);
+    assert.equal(review.proof,undefined);
+    const state={...s,...(variant==='gear'?{equipped:'changed'}:variant==='control'?{epoch:9}:{})};
+    const at=review.next+(variant==='timeout'?900000:0);
+    assert.equal(await start(at,variant==='income'?5:0,state),true);
+    const second=children[1];
+    assert.equal(second.message.amount,variant==='same'?100:variant==='income'?130:200);
+    assert.ok(second.message.seeds[0]-first.message.seeds[1]>=160);
+    if(variant==='same'){
+      assert.equal(events.at(-1).retryOf,200);
+      second.emit('message',{blocks:[{},{}]});
+      second.emit('exit',0);
+      assert.equal(review.proof,undefined);
+      assert.equal(review.declined,undefined);
+    }
   }
 });

@@ -9,6 +9,9 @@ export function speedTarget(stock,rate=0) {
   if (!Number.isSafeInteger(stock) || stock<2 || !Number.isFinite(rate) || rate<0) return 0;
   // A second audit costs two independent frame blocks even for a tiny
   // remainder. Include it in the proposal if it cannot fill the next lot.
+  // With no observed arrivals there is no reason to reserve half the
+  // initial stack for a second frame review. A failed trial spends nothing.
+  if (rate===0) return stock;
   const minimum=20;
   const amount=Math.max(minimum,Math.ceil(stock/2+6*rate));
   return stock-amount<minimum ? stock : amount;
@@ -77,7 +80,12 @@ export class SpeedReview {
       speedTarget(s.items.speed_up,rate)-prior.amount>=20;
   }
   async start(api,s,now,log,rate,stopped,prior) {
-    const amount=speedTarget(s.items.speed_up,rate);
+    const full=speedTarget(s.items.speed_up,rate);
+    const last=this.declined;
+    const cold=!prior && (rate??0)===0 && full>=40;
+    const retry=cold && last?.amount===full && now>=last.at && now-last.at<900000 &&
+      ['epoch','formation','equipped','progress'].every(k=>s[k]===last.state[k]);
+    const amount=retry?Math.ceil(full/2):full;
     if (!amount || !this.eligible(s,now) || stopped() ||
         (prior && !this.canExpand(s,prior,rate))) return;
     this.next=now+15000;
@@ -104,6 +112,7 @@ export class SpeedReview {
       this.expanded=prior.captured;
       this.proof=undefined;
     }
+    this.declined=undefined;
     this.started=now;
     this.starting=s;
     this.id=carry.id;
@@ -122,7 +131,12 @@ export class SpeedReview {
         this.proof=proof;
         this.elapsed=finished-now;
       }
-      this.next=finished+(valid?10000:120000);
+      // One fresh, independent smaller review after a cold full-stack
+      // rejection. No reuse of the failed seeds or of stale approval.
+      if (cold && !retry && !valid && !proof && Array.isArray(msg.blocks) && msg.blocks.length===2)
+        this.declined={at:finished,amount,state:{epoch:s.epoch,formation:s.formation,
+          equipped:s.equipped,progress:s.progress}};
+      this.next=finished+(valid?10000:this.declined?15000:120000);
       log({event:'speed-audit',amount,name:carry.name,elapsed:finished-now,accepted:valid,
         blocks:msg.blocks,native:proof?.native});
     });
@@ -138,7 +152,7 @@ export class SpeedReview {
     });
     child.send({data,name:carry.name,amount,seeds:[now,now+160]});
     log({event:'speed-audit-start',amount,stock:s.items.speed_up,name:carry.name,rate,
-      ...(prior?{replaces:prior.amount}:{})});
+      ...(prior?{replaces:prior.amount}:retry?{retryOf:full}:{})});
     return true;
   }
 }
