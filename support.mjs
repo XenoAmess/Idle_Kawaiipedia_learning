@@ -25,8 +25,10 @@ export function supportPairs(units,dps,{explore=false,protectedIds=[]}={}) {
   const protectedRows=[...rows].filter(([i])=>!explore || leads.some(u=>Math.floor(u.position/5)===i));
   const supports=units.filter(u=>leads.some(lead=>reaches(u.trait?.target,u.position,lead.position)));
   const helps=(donor,other)=>{
-    const targets=explore && donor.trait?.type==='trait_potency_add' ? [...leads,...supports] : leads;
+    const potency=donor.trait?.type==='trait_potency_add';
+    const targets=explore && potency ? [...leads,...supports] : leads;
     return targets.some(u=>u!==donor && u!==other && reaches(donor.trait?.target,other.position,u.position)
+      && !(potency && u.trait?.type==='trait_potency_add')
       && !reaches(donor.trait?.target,donor.position,u.position));
   };
   const options=[];
@@ -68,12 +70,43 @@ export function jointOptions(units,dps,pairs,{explore=false}={}) {
   return out;
 }
 
+// Recompute directions on the proposed layout. A potency donor might only become useful
+// when another support has already moved into range of a lead.
+export function extensions(units,dps,names,options={}) {
+  if (![2,4,6].includes(names.length) || new Set(names).size!==names.length)
+    throw new Error('Expected one to three distinct pairs to extend');
+  const fixed=new Set(options.protectedIds);
+  const leads=[...units].sort((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
+  const pos=new Map(units.map(u=>[u.id,u.position]));
+  const rows=[...elementRows(units,pos)].filter(([row])=>
+    !options.explore || leads.some(u=>Math.floor(u.position/5)===row));
+  const ids=names.map(name=>{
+    const found=units.filter(u=>u.name===name);
+    if (found.length!==1 || fixed.has(found[0].id) || leads.includes(found[0]))
+      throw new Error('Unknown, ambiguous or protected unit '+name);
+    fixed.add(found[0].id);
+    return found[0].id;
+  });
+  const swaps=[];
+  for (let i=0;i<ids.length;i+=2) {
+    const [a,b]=ids.slice(i,i+2);
+    const saved=pos.get(a);
+    pos.set(a,pos.get(b));
+    pos.set(b,saved);
+    const current=elementRows(units,pos);
+    if (rows.some(([row,color])=>current.get(row)!==color))
+      throw new Error('A planned exchange breaks a protected row');
+    swaps.push([a,b]);
+  }
+  const proposed=units.map(u=>({...u,position:pos.get(u.id)}));
+  return supportPairs(proposed,dps,{...options,protectedIds:[...fixed]}).map(pair=>[...swaps,pair]);
+}
+
 export async function compareJoint(snapshot,options,measure) {
   const {reference,world}=snapshot;
   if (!reference || !sameForecast(reference,await measure([],40,30)))
     throw new Error('A matching native reference is required. Use replay.mjs --verify first.');
   const units=Object.values(world.units);
-  const plans=supportPairs(units,reference.dps,options);
   const cache=new Map();
   async function damage(swaps,n,h=30) {
     const key=JSON.stringify([swaps,n,h]);
@@ -85,14 +118,24 @@ export async function compareJoint(snapshot,options,measure) {
     for (const swaps of groups) scores.push({swaps,total:await damage(swaps,n)});
     return scores.sort((a,b)=>b.total-a.total).slice(0,limit).map(x=>x.swaps);
   }
-  const pairs=(await top(await top(plans.map(p=>[p]),8,40),40,14)).flat();
-  const groups=jointOptions(units,reference.dps,pairs,options);
-  const best=await top(await top(groups,8,12),80,3);
+  let groups,screened,shortlist;
+  if (options.extend) {
+    groups=extensions(units,reference.dps,options.extend,options);
+    screened=groups.length;
+    shortlist=await top(await top(groups,8,30),40,12);
+  } else {
+    const plans=supportPairs(units,reference.dps,options);
+    screened=plans.length;
+    const pairs=(await top(await top(plans.map(p=>[p]),8,40),40,14)).flat();
+    groups=jointOptions(units,reference.dps,pairs,options);
+    shortlist=await top(groups,8,12);
+  }
+  const best=await top(shortlist,80,3);
   const gain=async (pairs,n,h)=>await damage(pairs,n,h)/await damage([],n,h)-1;
   const results=[];
   for (const swaps of best) {
     const gains=[];
-    for (let count=1;count<=3;count++) {
+    for (let count=1;count<=swaps.length;count++) {
       const part=swaps.slice(0,count);
       gains.push({short:await gain(part,80,10),full:await gain(part,80,30),long:await gain(part,80,60)});
     }
@@ -103,7 +146,7 @@ export async function compareJoint(snapshot,options,measure) {
       extended.short>=0.10 && extended.full>=0.15 && extended.long>0;
     results.push({names:swaps.map(pair=>pair.map(id=>world.units[id].name)),gains,short,extended,qualifies});
   }
-  return {time:snapshot.time,screened:plans.length,groups:groups.length,results};
+  return {time:snapshot.time,screened,groups:groups.length,results};
 }
 
 export async function compareSupports(estimate,snapshot,options={}) {
@@ -136,6 +179,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       const data=JSON.parse(fs.readFileSync(path.join(local,f),'utf8'));
       return (data.pair || data.pairs.flat()).map(u=>u.id);
     });
-  const joint=process.argv.includes('--joint');
-  console.log(JSON.stringify(await compareSupports(await loadEstimator(),snapshot,{explore,protectedIds,joint}),null,2));
+  const index=process.argv.indexOf('--extend');
+  const extend=index<0 ? undefined : process.argv.slice(index+1);
+  const joint=!!extend || process.argv.includes('--joint');
+  console.log(JSON.stringify(await compareSupports(await loadEstimator(),snapshot,{explore,protectedIds,joint,extend}),null,2));
 }

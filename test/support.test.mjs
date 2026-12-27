@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reaches, supportPairs, compareSupports, jointOptions, compareJoint } from '../support.mjs';
+import { reaches, supportPairs, compareSupports, extensions, jointOptions, compareJoint } from '../support.mjs';
 
 test('respect diagonal, horizontal and row targets, including grid edges',()=>{
   assert.ok(reaches('row up_left up up_right',32,28));
@@ -26,6 +26,36 @@ test('new support can reach a stationary carry without sacrificing its dark row'
 test('require a verified snapshot before screening support combinations',async()=>{
   await assert.rejects(compareSupports(null,{}),/matching native reference/);
   await assert.rejects(compareJoint({}, {}, null),/matching native reference/);
+});
+
+test('extend a virtual support chain when the original neighbor gives no useful buff',async()=>{
+  const roster=Array.from({length:15},(_,position)=>({position,id:String(position),name:'n'+position,
+    element:'dark',trait:{type:'attack_mult',target:'self'}}));
+  roster[11].trait.target='right';
+  roster[12].trait={type:'trait_potency_add',target:'down'};
+  const dps=Object.fromEntries(roster.map(u=>[u.id,Number([6,8].includes(u.position))]));
+  const extend=['n11','n5'];
+  const options={explore:true,extend,protectedIds:['7','1','3']};
+  const before=structuredClone(roster);
+  assert.ok(!supportPairs(roster,dps,options).some(([a,b])=>a==='0' && b==='12'));
+  const groups=extensions(roster,dps,extend,options);
+  assert.deepEqual(groups,[[['11','5'],['0','12']]]);
+  assert.deepEqual(roster,before);
+  const nested=structuredClone(roster);
+  nested[11].trait.type='trait_potency_add';
+  assert.deepEqual(extensions(nested,dps,extend,options),[]);
+  for (const bad of [['n11','n6'],['n7','n11'],['n11','n11'],['n11'],['n5','unknown']])
+    assert.throws(()=>extensions(roster,dps,bad,options));
+  const units=Object.fromEntries(roster.map(u=>[u.id,u]));
+  const reference={damage:1000,dps};
+  for (const prefix of [1100,990]) {
+    const report=await compareJoint({world:{units},reference},options,async swaps=>
+      !swaps.length?reference:{damage:swaps.length===1?prefix:1200});
+    assert.equal(report.results[0].qualifies,prefix===1100);
+    assert.equal(report.results[0].gains.length,2);
+  }
+  roster[11].element='fire';
+  assert.throws(()=>extensions(roster,dps,extend,options),/protected row/);
 });
 
 test('disjoint groups must still preserve the lead row after each swap',()=>{
