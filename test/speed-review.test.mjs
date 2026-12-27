@@ -194,3 +194,28 @@ test('one declined startup stack gets a fresh half-size review only on the same 
     }
   }
 });
+
+test('reject a sub-percent nomination at the first mandatory horizon, before any frame blocks',async()=>{
+  for (const [seconds,expected,priced] of [[10,'fast',5],[30,'full',6],[60,'extended',7]]) {
+    const {start,child}=fixture();
+    await start();
+    const {data,name,seeds}=child.message;
+    const calls=[];
+    const pool=async (_,run)=>run(o=>{
+      assert.ok(!o.frames);
+      if (!o.speedId) return data.reference;
+      calls.push(o);
+      // Keep the prefix positive, with later evidence stronger. Only the
+      // 160-sample nomination threshold can rule this trial out.
+      return {damage:o.samples===160 && o.seconds===seconds?30240:30300};
+    });
+    const {proof,reports}=await evaluateSpeedBatch(data,name,2,seeds,pool);
+    assert.equal(proof,undefined);
+    assert.equal(calls.length,priced);
+    for(const r of reports) {
+      assert.equal(r.rows[0].failedAt,expected+'-below-1pct');
+      assert.equal(r.rows[0].gains[expected],.008);
+      assert.equal(r.rows[0].holdout,undefined);
+    }
+  }
+});

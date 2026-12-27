@@ -12,7 +12,7 @@ import {matchesSpeedProof,speedAuditFailure} from './speed-batch.mjs';
 export {speedAuditFailure};
 
 // Curve and audit reports alone never authorize a dose.
-export async function speedCurve(snapshot,names,limit,send,{screen=false,seedStart}={}) {
+export async function speedCurve(snapshot,names,limit,send,{screen=false,seedStart,nomination=false}={}) {
   const {reference,world,referenceSamples=40}=snapshot;
   const strict=seedStart!==undefined;
   if (strict && (!Number.isSafeInteger(seedStart) || seedStart<256 || !Number.isSafeInteger(seedStart+160)))
@@ -51,6 +51,10 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
       row.deltas[key]=trials[i].damage-base;
       row.gains[key]=row.deltas[key]/base;
       if (screen && !speedStage(row.deltas,key)) row.failedAt=key;
+      // A batch must pass all three 160-sample horizons in matchesSpeedProof.
+      // Shorter screens and diagnostic sweeps do not have this cutoff.
+      else if (nomination && ['fast','full','extended'].includes(key) && !(row.gains[key]>=.01))
+        row.failedAt=key+'-below-1pct';
     });
     if (screen) active=active.filter(row=>!row.failedAt);
   }
@@ -118,7 +122,7 @@ export async function evaluateSpeedBatch(snapshot,name,amount,seeds,pool=withRep
       if (!cache.has(key)) cache.set(key,send(options));
       return cache.get(key);
     };
-    return Promise.all(seeds.map(seedStart=>speedCurve(snapshot,[name],[amount],compare,{screen:true,seedStart})));
+    return Promise.all(seeds.map(seedStart=>speedCurve(snapshot,[name],[amount],compare,{screen:true,seedStart,nomination:true})));
   });
   return {proof:nominateSpeed(snapshot,reports),reports};
 }
