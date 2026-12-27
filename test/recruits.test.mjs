@@ -3,10 +3,75 @@ import assert from 'node:assert/strict';
 import { rankRecruits } from '../policy.mjs';
 import { Evidence } from '../evidence.mjs';
 import { observe } from '../renderer.mjs';
+import { assembleRecruitReport,previewRecruits,recruitSeries } from '../recruit-preview.mjs';
 
 const offers=[{id:'a',level:23},{id:'b',level:35},{id:'c',level:37}];
 const preview={baseline:[207555447,204361748],predictions:offers.map((o,i)=>({...o,position:136,
   estimates:[[207638984,204462042],[207731284,204529323],[207779577,204887627]][i]}))};
+test('recruit replay retains native sample order, validates every prefix and rejects a stale first group',()=>{
+  const data={world:{units:{a:{id:'a',position:9}}},stats:{a:20},rows:[[1,10]]};
+  const factory=(world,seconds,helpers)=>(positions,count,dealt)=>{
+    assert.equal(positions.get('a'),9);
+    assert.equal(helpers.getBaseStats(world.units.a),20);
+    assert.equal(helpers.getRowBonuses().get(1),10);
+    assert.equal(count,64);
+    let next=0;
+    return {*steps(i) {
+      assert.equal(i,next++);
+      yield;
+      dealt.set('a',(dealt.get('a')||0)+seconds*(100+Math.floor(i/8)));
+    }};
+  };
+  assert.deepEqual(recruitSeries(factory,data,3000),{
+    estimates:[3000,3030,3105],groups:[3000,3030,3060,3090,3120,3150,3180,3210]});
+  assert.throws(()=>recruitSeries(factory,data,2999),/mismatch/);
+});
+
+test('parallel recruit comparisons keep the exact short, close and disputed ranking rules',async()=>{
+  const reference={samples:[8],baseline:[100000],predictions:offers.slice(0,2).map((o,i)=>
+    ({...o,estimates:[100100+i*300]}))};
+  const series=[100000,100100,100400].map(n=>({estimates:[n,n,n],groups:Array(8).fill(n)}));
+  const result=()=>assembleRecruitReport(reference,series);
+  assert.deepEqual(result().samples,[8,24]);
+  assert.equal(rankRecruits(offers.slice(0,2),result()).id,'b');
+  series[1].estimates[1]=100350;
+  assert.deepEqual(result().samples,[8,24,64]);
+  assert.equal(result().groups,undefined);
+  series[1].estimates[1]=100500;
+  assert.deepEqual(result().groups,series[0].groups);
+  assert.equal(rankRecruits(offers.slice(0,2),result()),undefined);
+  series[2].estimates[0]++;
+  assert.equal(result(),null);
+  const api={recruitInputs:async()=>({reference,snapshots:[{},{},{}]}),recruits:async()=>null};
+  assert.equal(await previewRecruits(api,['a','b'],0),null);
+  assert.equal(await previewRecruits(api,['b','a']),null);
+});
+
+test('while comparing cards, reject takeover, stale offers, changed progress and a new round',t=>{
+  const units={a:{id:'a',rare:1,constellation:0},b:{id:'b',rare:1,constellation:0}};
+  const state={starterSelectionDone:true,endingState:{},battleMode:'normal',fever:{},
+    equipment:{byUnit:{}},challengeProgress:{stages:{}},units,battleTimer:0,damageClockSeconds:10,
+    invitations:{rares:{1:{offer:['a','b']}}}};
+  let clicked=0,focused=false;
+  const el={checkVisibility:()=>true,closest:()=>null,click(){clicked++;},dataset:{stage:'cards'}};
+  const cards=Object.keys(units).map(id=>({...el,id:'invite-pick-'+id}));
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.CSS={escape:String};
+  globalThis.document={hasFocus:()=>focused,querySelector:k=>k.startsWith('.invite-screen')?el:null,
+    querySelectorAll:k=>k.startsWith('.invite-screen')?cards:[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;delete globalThis.CSS;});
+  const api=observe(state,()=>[],()=>8,()=>false,()=>null,()=>1);
+  window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  const guard=api.snapshot();
+  const req={action:'recruit',view:'invite',epoch:0,value:'a',guard};
+  for (const change of [{offers:guard.offers.slice(0,1)},{progress:'changed'},{endTick:200},{levels:1}])
+    assert.equal(api.click({...req,guard:{...guard,...change}}),false);
+  focused=true;
+  assert.equal(api.click(req),false);
+  focused=false;
+  assert.ok(api.click(req));
+  assert.equal(clicked,1);
+});
 test('use a predicted roster gain only when the two rankings agree on the current offers',()=>{
   assert.equal(rankRecruits(offers,preview).id,'c');
   for (const estimates of [[207300000,205000000],[207779577,204529324],[207779577,204000000]])

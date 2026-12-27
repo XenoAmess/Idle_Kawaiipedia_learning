@@ -146,7 +146,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function combatSnapshot(includeGear=false) {
     if (blocked() || screen()!=='home' || state.battleMode !== 'normal' || state.fever.battles || state.battleFever ||
         state.skillRun || !getBaseStats || !getRowBonuses) return null;
-    const owned = Object.values(state.units).filter(u=>u.constellation>0);
+    return copyCombat(state,includeGear);
+  }
+  function copyCombat(source,includeGear=false) {
+    const owned = Object.values(source.units).filter(u=>u.constellation>0);
     const rows = [...getRowBonuses(owned,new Map(owned.map(u=>[u.position,u])))]
       .map(([index,bonus])=>[index,{multipliers:bonus.multipliers}]);
     const units = {}, stats = {}, byUnit = {};
@@ -156,16 +159,16 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         'baseCritRate','baseCritMult','permanentItemUses','feverDamage','nearbyElements','signatureKin','favoriteSeconds'];
       units[u.id] = Object.fromEntries(keys.map(k=>[k,u[k]]));
       stats[u.id] = getBaseStats(u);
-      const owner = state.equipment.byUnit[u.id];
+      const owner = source.equipment.byUnit[u.id];
       if (owner) byUnit[u.id] = {equipped:owner.equipped,
         items:owner.items.filter(i=>i.instanceId===owner.equipped[i.slot])};
       if (owner && pool) pool[u.id]=owner.items.filter(i=>eligibleGear({
         unitId:u.id,slot:i.slot,from:owner.equipped[i.slot],to:i.instanceId
       }));
     }
-    const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory} = state;
+    const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory} = source;
     return { rows,stats,pool,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
-      achievements:{earned:achievements.earned},room:{lamps:state.room.lamps},itemInventory} };
+      achievements:{earned:achievements.earned},room:{lamps:source.room.lamps},itemInventory} };
   }
   function carrySnapshot() {
     if (blocked() || screen()!=='home' || state.battlePhase!=='result') return null;
@@ -388,8 +391,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (['gear','invite'].includes(action) &&
         (state.battlePhase !== 'result' || state.resultTimer < 4 || state.skillRun)) return false;
     if (action === 'invite' && !invitations().some(r => r.usable && r.rare === value)) return false;
-    if (action === 'recruit' && (element('.invite-screen')?.dataset.stage !== 'cards' ||
-        !snapshot().offers.some(o => o.id === value))) return false;
+    if (action === 'recruit') {
+      const live=snapshot();
+      if (element('.invite-screen')?.dataset.stage !== 'cards' || !live.offers.some(o=>o.id===value)) return false;
+      if (request.guard && (live.fever.running || live.skillActive ||
+          ['formation','equipped','progress','levels','endTick'].some(k=>live[k]!==request.guard[k]) ||
+          live.offers.length!==request.guard.offers.length ||
+          live.offers.some(o=>!request.guard.offers.some(p=>p.id===o.id && p.level===o.level)))) return false;
+    }
     if (action === 'recruit' && request.prediction &&
         (request.prediction.id !== value || joinLevel(state.units[value])!==request.prediction.level)) return false;
     if (action === 'start' && (value !== snapshot().selected || value === 11)) return false;
@@ -665,7 +674,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     projectedPin={id,kind,board:best.id,epoch,endTick,progress,formation,equipped,levels,nextId,revision,level};
     return {board:best.id,level,position,checkGain:best.estimates[0]-baseline[0],gain:best.estimates[1]-baseline[1]};
   }
-  async function recruits(ids,reuse=true) {
+  async function recruits(ids,reuse=true,offline=false) {
     if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady || !isInvitable ||
         !Array.isArray(ids) || ids.length < 1 || ids.length>3 || new Set(ids).size!==ids.length) return null;
     const start=snapshot();
@@ -674,11 +683,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       ids.length===s.offers.length && ids.every(id=>s.offers.some(o=>o.id===id))));
     if (!allowed(start) || ids.some(id=>!Object.hasOwn(state.units,id) || !isInvitable(state.units[id]))) return null;
     const candidates=ids.map(joining);
-    const result=await sampleLineups(start,[{world:state},...candidates],reuse,[8,24,64]);
+    const cases=[{world:state},...candidates];
+    const result=await sampleLineups(start,cases,reuse,offline?[8]:[8,24,64]);
     const end=snapshot();
     if (!allowed(end) || ['epoch','levels','equipped','formation','progress'].some(k=>end[k]!==start[k]) ||
         candidates.some(p=>joinLevel(state.units[p.id])!==p.level)) return null;
-    return result;
+    if (!offline || !result) return result;
+    return {reference:result,snapshots:cases.map(entry=>copyCombat(entry.world))};
   }
   async function sampleLineups(start,cases,reuse,counts) {
     const deadline=performance.now()+5500;
@@ -1134,6 +1145,7 @@ export async function bind(cdp) {
       return data;
     },
     recruits: (ids,reuse=true)=>call(function (value) {return this.recruits(value.ids,value.reuse);},{ids,reuse}),
+    recruitInputs: ids=>call(function(ids){return this.recruits(ids,true,true);},ids),
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),
     canPlate: roomIds.length===4 && roomIds.every(Boolean),

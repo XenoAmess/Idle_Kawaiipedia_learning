@@ -11,7 +11,7 @@ import { writeFormationMap } from './formation-map.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
-export async function loadEstimator({combat=false,solo=false}={}) {
+export async function loadEstimator({combat=false,solo=false,recruit=false}={}) {
   if (!vm.SourceTextModule) throw new Error('Use node --experimental-vm-modules replay.mjs');
   const a=archive();
   const modules=new Map();
@@ -25,6 +25,7 @@ export async function loadEstimator({combat=false,solo=false}={}) {
         if (combat || solo) extra='\nexport {simulateCombatSecond,comparisonDice,seededRandom,nextAbilitySurgeAt,refreshEquipmentStats,'+
           'collectionBonuses,achievementBonuses,starStatMultiplier,pinUnitBonuses,satelliteDamageMultiplier,'+
           'getEquipmentModifiers,resetEquipmentSpecials};';
+        if (recruit) extra+='\nexport {formationEstimator};';
         if (solo) extra+="\nexport {soloReach,soloFight} from './satellite-all.js';"+
           "\nexport {satelliteDefinition,satelliteProgress} from './satellite.js';";
       }
@@ -43,7 +44,7 @@ export async function loadEstimator({combat=false,solo=false}={}) {
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     system('satellite').configureSatellites(data('satellite-angels'));
-    return combat || solo ? root.namespace : root.namespace.estimateDpsByUnit;
+    return combat || solo || recruit ? root.namespace : root.namespace.estimateDpsByUnit;
   } finally { a.close(); }
 }
 

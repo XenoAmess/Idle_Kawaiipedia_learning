@@ -5,6 +5,7 @@ import { attach, local, profile, ended } from './game.mjs';
 import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilotLock } from './worker-lock.mjs';
 import { bind } from './renderer.mjs';
 import { Policy, rankRecruits, directChallenge } from './policy.mjs';
+import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker, pollDelay } from './rounds.mjs';
@@ -221,9 +222,14 @@ async function run() {
           if (req && !fs.existsSync(stop)) {
             if (req.action==='recruit' && !s.fever.running && s.offers.length>1 && s.offers.length<=3) {
               const begin=performance.now();
-              const report = await api.recruits(s.offers.map(o=>o.id));
+              const ids=s.offers.map(o=>o.id);
+              let report=null;
+              try { report=await previewRecruits(api,ids); }
+              catch (error) { logEvent({event:'recruit-discarded',reason:error.message.slice(0,100)}); }
               const elapsed=Math.round(performance.now()-begin);
               const best = rankRecruits(s.offers,report);
+              const {formation,equipped,progress,levels,endTick,offers}=s;
+              req.guard={formation,equipped,progress,levels,endTick,offers};
               logEvent({event:'recruit-preview',elapsed,fallback:req.value,choice:best?.id ?? req.value,report});
               if (best) {
                 req.value=best.id;
