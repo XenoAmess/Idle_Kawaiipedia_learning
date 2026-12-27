@@ -77,7 +77,7 @@ async function run() {
         let forecastAt = 0;
         let lastFormation;
         let lastEquipment;
-        let lastProgress, lastEpoch;
+        let lastProgress, lastEpoch, recheck;
         const history=recentEvents();
         const initial=await api.read();
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
@@ -93,6 +93,13 @@ async function run() {
           pins.observe(s.collection);
           failures = 0;
           const now = Date.now();
+          if (recheck) {
+            logEvent({event:'challenge-recheck',reason:recheck.reason,endTick:recheck.endTick,
+              elapsed:now-recheck.at,available:s.canChallenge,remaining:s.resultLeft,
+              sameResult:s.epoch===recheck.epoch && s.endTick===recheck.endTick &&
+                s.phase==='result' && !s.paused && !s.focused});
+            recheck=undefined;
+          }
           const prediction=projection.poll(s,now);
           if (prediction) logEvent(prediction);
           const release=monitorTrial(trial,s,now);
@@ -162,6 +169,17 @@ async function run() {
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
           const reserve = api.canDose && dosing.reserve(s,now);
+          // RoundTracker emits once per result. Re-enter through the normal focus
+          // and eligibility checks even if the button still hasn't refreshed.
+          if (sample?.event==='round') {
+            const reason=policy.challengeRecheck(s,now,dosing.saved,reserve && api.canStart);
+            if (reason) {
+              recheck={reason,endTick:s.endTick,epoch:s.epoch,at:now};
+              journal.record(s,policy,null,false,now,outcomes);
+              await sleep(550);
+              continue;
+            }
+          }
           const refill = !!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
           let req = policy.decide(s, now, reserve,protectStudy(dosing.saved.study,s),refill);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);

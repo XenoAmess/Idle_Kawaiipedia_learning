@@ -75,6 +75,14 @@ export class Policy {
     return targets.filter(t=>s.items?.[t.item]<=6 && s.seals[t.id-1]?.[0]>=2 &&
       s.seals[t.id-1]?.[1]>=2*t.hp && this.forecast>=6*t.hp && this.damage.every(d=>d>=2*t.hp));
   }
+  // The normal result can arrive one UI refresh before the challenge button.
+  // Only schedule a new read here. Never pass the hypothetical state to decide().
+  challengeRecheck(s,now,ledger,mayRefill) {
+    if (s.canChallenge!==false || !(s.resultLeft>=8) || now<this.next) return;
+    const enabled={...s,canChallenge:true};
+    if (this.advanceWindow(enabled,now)?.collect) return 'advance';
+    if (mayRefill && this.refillWindow(enabled,now,ledger)) return 'refill';
+  }
   // One review before a partial attack batch or an unintended switch at zero stock.
   // Never borrow a first-clear window or use a speculative higher-stage reward.
   refillWindow(s,now,ledger) {

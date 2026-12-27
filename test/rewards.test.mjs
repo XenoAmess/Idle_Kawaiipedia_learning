@@ -63,6 +63,32 @@ test('replay the low-stock conflict without crediting the interrupted battle or 
   assert.equal(p.refillWindow(state,now+10000,ledger),false);
 });
 
+test('recheck only a fresh result that would otherwise lose a refill or first clear',()=>{
+  const p=Object.assign(new Policy(),{forecast:3416938532,lastSeal:0,
+    damage:[658744082,596395285,917599468,1538336518]});
+  const ledger={attackStreak:2,recent:{item:'attack_up',amount:6}};
+  const state={...s,canChallenge:false,endTick:85104,nextSeal:8,nextHp:5e9,resultLeft:9.7,
+    items:{attack_up:5},seals:[...Array(6).fill([1]),[12,4817396596]]};
+  const now=190662;
+  assert.equal(p.challengeRecheck(state,now,ledger,true),'refill');
+  assert.equal(p.refillWindow(state,now,ledger),false);
+  assert.equal(p.decide(state,now,true),undefined);
+  assert.equal(p.challengeRecheck(state,now,ledger,false),undefined);
+  assert.equal(p.challengeRecheck(state,170000,ledger,true),undefined);
+  for (const diff of [{resultLeft:7.9},{focused:true},{paused:true},{invites:[3]},
+    {fever:{running:true}},{fever:{charge:1751}},{canChallenge:true},{items:{attack_up:6}}])
+    assert.equal(p.challengeRecheck({...state,...diff},now,ledger,true),undefined);
+  const live={...state,canChallenge:true,resultLeft:9.1};
+  assert.ok(p.refillWindow(live,now+550,ledger));
+  assert.ok(p.pricing(live,now+550).some(t=>t.id===7));
+  p.forecast=5.1e9;
+  p.damage=Array(5).fill(1.7e9);
+  assert.equal(p.challengeRecheck(state,now,ledger,false),'advance');
+  assert.equal(p.decide(state,now,true),undefined);
+  assert.equal(p.decide({...live,focused:true},now+550,true),undefined);
+  assert.equal(p.decide(live,now+550,true).advance,true);
+});
+
 test('filter by confirmed clears, observed shortfalls and guaranteed reward size',()=>{
   const ids=(hp,ratios)=>repeatTargets(s,hp,ratios).map(x=>x.id);
   assert.deepEqual(ids(120e6),[4,5]);
