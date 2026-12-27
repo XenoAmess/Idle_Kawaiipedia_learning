@@ -345,3 +345,33 @@ test('speed variants can finish before their control without mixing candidates',
   assert.equal(result.picks[0].deltas.extended,2);
   assert.equal(result.picks[0].gains.extended,2/1500);
 });
+
+test('a windfall can reclaim the single-bottle lane without accepting a late reply or overlapping workers',async()=>{
+  const {EventEmitter}=await import('node:events');
+  for (const slow of [false,true]) {
+    const child=new EventEmitter(),events=[];
+    let killed=0;
+    child.send=()=>{};
+    child.kill=()=>{ killed++; if (!slow) queueMicrotask(()=>child.emit('exit',1)); };
+    const worker=new SpeedScout(()=>child);
+    const s={view:'home',phase:'battle',mode:'normal',battleLeft:8,fever:{},items:{speed_up:1},
+      epoch:1,endTick:20,formation:'f',progress:'p',equipped:'e',roster:256};
+    const api={capture:async()=>({}),simulate:async()=>({epoch:1,units:[]}),read:async()=>s};
+    const log=e=>events.push(e);
+    await worker.start(api,s,1000,log);
+    await worker.yieldForBatch({...s,items:{speed_up:20}},log);
+    assert.equal(killed,0);
+    const arrival={...s,items:{speed_up:21}};
+    const wait=worker.yieldForBatch(arrival,log);
+    child.emit('message',{roster:s.roster,picks:[],finalists:[]});
+    assert.equal(worker.report,undefined);
+    await wait;
+    await worker.yieldForBatch(arrival,log);
+    assert.equal(killed,1);
+    assert.equal(!!worker.child,slow);
+    if (slow) child.emit('exit',1);
+    assert.equal(worker.child,null);
+    assert.equal(worker.next,121000);
+    assert.deepEqual(events,[{event:'speed-preview-discarded',reason:'batch arrival',roster:256,before:1,stock:21}]);
+  }
+});

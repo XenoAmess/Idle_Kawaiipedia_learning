@@ -174,6 +174,28 @@ export class SpeedScout {
     this.child.kill();
     log({event:'speed-preview-discarded',reason,roster:s.roster});
   }
+  // A one-bottle search cannot price a new windfall. Stop only when the
+  // batch reviewer has a safe opening and an entire new lot has arrived.
+  async yieldForBatch(s,log) {
+    const child=this.child;
+    if (!child || !this.scanning || !(s.items.speed_up-this.openingStock>=20)) return;
+    this.scanning=undefined;
+    this.report=undefined;
+    log({event:'speed-preview-discarded',reason:'batch arrival',roster:s.roster,
+      before:this.openingStock,stock:s.items.speed_up});
+    // Keep the lane occupied until exit. If the OS is slow, let the pilot
+    // resume polling without launching a concurrent replay worker.
+    await new Promise(resolve=>{
+      const done=()=>{
+        clearTimeout(timer);
+        child.removeListener('exit',done);
+        resolve();
+      };
+      const timer=setTimeout(done,180);
+      child.once('exit',done);
+      child.kill();
+    });
+  }
   next=0;
   child;
   report;
@@ -211,6 +233,7 @@ export class SpeedScout {
     data.time=new Date(now).toISOString();
     const child=this.child=this.spawn();
     this.scanning=team;
+    this.openingStock=s.items.speed_up;
     const fail=message=>log({event:'speed-preview-error',message:String(message).slice(0,120)});
     child.on('error',error=>fail(error.message));
     child.on('message',msg=>{
