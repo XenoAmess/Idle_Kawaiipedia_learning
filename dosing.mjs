@@ -330,9 +330,10 @@ export class Dosing {
       this.followup=undefined;
       return {event:'elixir-deferred',item,reason:'early repeat not confirmed'};
     }
-    if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan))) {
+    const rejection={reason:'insufficient evidence'};
+    if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan,rejection))) {
       this.hold[item] = now + 300000;
-      return {event:'elixir-deferred',item,reason:'insufficient evidence'};
+      return {event:'elixir-deferred',item,...rejection};
     }
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;

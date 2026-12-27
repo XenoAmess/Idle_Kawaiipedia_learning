@@ -30,10 +30,18 @@ export function matchesSpeedProof(p,s,now,failed=speedAuditFailure) {
     Math.abs(a.seedStart-b.seedStart)>=160 && [10,30,60].every(h=>Number.isFinite(p.native?.[h]) && p.native[h]>=0.01);
 }
 
-export function speedBatchReady(plan) {
+export function speedBatchReady(plan,report) {
   const p=plan.speedProof;
-  return !!p && plan.item==='speed_up' && p.id===plan.id && p.amount===plan.amount && p.used===plan.used &&
-    plan.share>=0.25 && plan.share<=1 && plan.observedShare>=0.25 && plan.observedShare<=1 &&
-    plan.screen>0 && plan.gain>0 && plan.gainPercent>=1 &&
-    plan.horizons?.[10]>=0.005 && plan.horizons?.[60]>=0.005;
+  let reason;
+  if (!p || plan.item!=='speed_up' || p.id!==plan.id || p.amount!==plan.amount || p.used!==plan.used)
+    reason='speed evidence mismatch';
+  else if (!(plan.share>=0.25 && plan.share<=1 && plan.observedShare>=0.25 && plan.observedShare<=1))
+    reason='speed contribution below threshold';
+  else if (!(plan.screen>0 && plan.gain>0 && plan.gainPercent>=1))
+    reason='speed live gain below 1%';
+  else if (!(plan.horizons?.[10]>=0.005 && plan.horizons?.[60]>=0.005))
+    reason='speed horizon below 0.5%';
+  if (reason && report) Object.assign(report,{reason,amount:plan.amount,gainPercent:plan.gainPercent,
+    horizons:plan.horizons,share:plan.share,observedShare:plan.observedShare});
+  return !reason;
 }

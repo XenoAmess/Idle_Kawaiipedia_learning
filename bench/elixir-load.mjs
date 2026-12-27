@@ -19,6 +19,7 @@ async function run(t,rate,delay,interruptions=false) {
   const d=new Dosing(),review=new SpeedReview();
   const bonus=fill(0),peak=fill(256),exposure=fill(0);
   let atHour,discarded=0,skipped=0;
+  const declined=[];
   // Four 40-second challenges with the measured stage 15 reward size.
   // Nine FEVER rounds and two recruitment windows interrupt the hour.
   const awards=[15,60,105,150];
@@ -107,7 +108,8 @@ async function run(t,rate,delay,interruptions=false) {
     const hints=job && now-job.captured>=delay?[job]:[];
     let e=await d.attempt(api,s,now,()=>false,hints);
     if(e?.event==='elixir-deferred' && e.item==='speed_up'){
-      stalls++;
+      if (e.reason==='no current frame-confirmed speed nominee') stalls++;
+      else declined.push({tick,reason:e.reason,amount:e.amount,gainPercent:e.gainPercent});
       e=await d.attempt(api,s,now+250,()=>false,hints);
     }
     if(e) assert.equal(e.verified,true,JSON.stringify(e));
@@ -117,7 +119,7 @@ async function run(t,rate,delay,interruptions=false) {
   }
   const mean=Object.fromEntries(kinds.map(k=>[k,Math.round(exposure[k]/ticks)]));
   const growing=kinds.filter(k=>atHour[k]>256);
-  const extra=interruptions?{bonus,peak,atHour,growing,mean,discarded,skipped}:undefined;
+  const extra=interruptions?{bonus,peak,atHour,growing,mean,discarded,skipped,declined}:undefined;
   console.log(JSON.stringify({rate,delay,income,spent,stock,largest,count,stalls,...extra}));
   for(const k of kinds){
     assert.equal(stock[k],256+income+bonus[k]-spent[k]);
@@ -153,3 +155,9 @@ for (const [rate,delay] of [[8,140000],['step',140000],[48,240000]])
       assert.equal(r.stock[k],0,k+' still queued after ten minutes with no arrivals');
     }
   });
+
+test('a two-bottle rejection is not a delayed nomination',async t=>{
+  const r=await run(t,1,240000,true);
+  assert.deepEqual(r.declined,[{tick:199,reason:'speed live gain below 1%',amount:2,gainPercent:.8}]);
+  assert.equal(r.stock.speed_up,2);
+});

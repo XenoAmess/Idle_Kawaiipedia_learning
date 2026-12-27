@@ -353,6 +353,12 @@ test('speed proof requires two fresh distinct blocks and a live comparison befor
       dose:async p=>{assert.equal(gain,30);assert.equal(p.amount,20);assert.equal(p.speedProof,proof);
         return {verified:true};}},next,now,()=>false,[proof]);
     assert.equal(event.event,gain===30?'elixir':'elixir-deferred');
+    if (gain===1) {
+      assert.equal(event.reason,'speed live gain below 1%');
+      assert.equal(event.gainPercent,.1);
+      assert.equal(event.amount,20);
+      assert.equal(d.saved.pending,undefined);
+    }
   }
 });
 
