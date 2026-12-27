@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { attach, local, profile, ended } from './game.mjs';
 import { running, withPilotLock } from './worker-lock.mjs';
 import { bind } from './renderer.mjs';
-import { Policy, rankRecruits } from './policy.mjs';
+import { Policy, rankRecruits, directChallenge } from './policy.mjs';
 import { Journal, publicStatus } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
@@ -151,6 +151,7 @@ async function run() {
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
           const reserve = api.canDose && dosing.reserve(s,now);
           let req = policy.decide(s, now, reserve,protectStudy(dosing.saved.study,s));
+          if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
             if (adjusted!==req) logEvent({event:'gear-retained',slot:trial.change.slot,

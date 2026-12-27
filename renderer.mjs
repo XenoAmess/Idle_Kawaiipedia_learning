@@ -4,7 +4,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   estimateDps, getBaseStats, getRowBonuses, performSwap,
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
-  bulk, closeBulk, wearPlan) {
+  bulk, closeBulk, wearPlan, startChallenge) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -212,6 +212,20 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // Synchronous guard for buttons and native handlers. No input events on the OS.
   function click(request) {
     const { action, value, view, epoch } = request;
+    if (action==='start' && view==='home') {
+      if (!startChallenge || !Number.isInteger(value) || value<1 || value>10 || !request.guard ||
+          epoch!==lock.epoch || blocked() || screen()!=='home' || state.challengeSelecting || modalOpen()) return false;
+      const s=snapshot();
+      if (s.mode!=='normal' || s.phase!=='result' || !s.canChallenge || s.invites.length ||
+          s.resultLeft<(request.advance?4:2) || s.skillActive || s.fever.ready || s.fever.running ||
+          s.fever.charge>1750 || !(value<=s.nextSeal) ||
+          (request.advance ? value!==s.nextSeal || s.seals[value-1]?.[0] : !(s.seals[value-1]?.[0]>0)) ||
+          ['levels','formation','progress','equipped','endTick'].some(k=>s[k]!==request.guard[k]) ||
+          epoch!==lock.epoch || blocked()) return false;
+      // Same onStart as the seal selector, with no intermediate dialog to leave open.
+      return startChallenge(value)===true && state.battleMode==='challenge' &&
+        state.challengeRun?.stage?.id===value;
+    }
     if (action === 'solo') {
       if (!startSoloBattle || !soloReach || !satelliteProgress || view !== 'home' ||
           screen() !== 'home' || state.battleMode !== 'normal' || state.battlePhase !== 'result' ||
@@ -579,6 +593,8 @@ export async function bind(cdp) {
   const gearVars=block ? (await props(block.value)).result : [];
   const gearIds=['bulk','closeBulk','wearPlan'].map(k=>gearVars.find(p=>p.name===k)?.value?.objectId);
   for (const objectId of gearIds) args.push(objectId ? {objectId} : {value:null});
+  const startId=vars.find(p=>p.name==='startChallengeBattle' && p.value?.type==='function')?.value.objectId;
+  args.push(startId?{objectId:startId}:{value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
   });
@@ -608,6 +624,7 @@ export async function bind(cdp) {
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),
     canWear: gearIds.every(Boolean),
+    canStart: !!startId,
     wear: (change,guard)=>call(function (value) {return this.wear(value);},{change,guard}),
     pin: plan=>call(function (input) {return this.pin(input);},plan),
     dose: plan => call(function (input) { return this.dose(input); }, plan),

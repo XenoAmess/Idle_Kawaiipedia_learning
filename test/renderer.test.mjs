@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { observe } from '../renderer.mjs';
 import { RoundTracker } from '../rounds.mjs';
+import { directChallenge,Policy } from '../policy.mjs';
 
 function setup(t, swap) {
   const listeners = {};
@@ -23,6 +24,54 @@ function setup(t, swap) {
   }
   return { click:api.click, swap:api.swap, button, lock, state, listeners, count:()=>count, focus:()=>{focused=true;} };
 }
+
+test('a native seal launch only accepts an eligible unchanged home settlement',t=>{
+  const f=setup(t);
+  const stages=Array.from({length:11},(_,i)=>({clearCount:i<7?1:0,bestDamage:5e6}));
+  Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages},
+    fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
+  f.button('#challenge-button');
+  let calls=0;
+  const args=[f.state,()=>[],null,()=>false,id=>({id,hp:5e9}),()=>8];
+  args.length=26;
+  const api=observe(...args,id=>{
+    calls++;
+    Object.assign(f.state,{battleMode:'challenge',challengeRun:{stage:{id}}});
+    return true;
+  });
+  const state=api.snapshot();
+  const launch=directChallenge({action:'challenge',view:'home',epoch:0,value:7,after:700},state);
+  for (const invalid of [{value:11},{value:9,advance:true},{value:8},{advance:true},{epoch:1},{guard:{}}])
+    assert.equal(api.click({...launch,...invalid}),false);
+  f.state.resultTimer=1;
+  assert.equal(api.click(launch),false);
+  f.state.resultTimer=7;
+  f.state.challengeSelecting=true;
+  assert.equal(api.click(launch),false);
+  f.state.challengeSelecting=false;
+  f.state.fever.charge=1751;
+  assert.equal(api.click(launch),false);
+  f.state.fever.charge=200;
+  assert.equal(calls,0);
+  assert.equal(api.click(launch),true);
+  assert.equal(api.click(launch),false);
+  assert.equal(calls,1);
+  assert.equal(f.count(),0);
+  const p=new Policy();
+  p.done(state,launch,true,1000);
+  assert.equal(p.lastSeal,1000);
+  assert.equal(p.lastAdvance,-Infinity);
+  assert.equal(p.job,null);
+  f.state.battleMode='normal';
+  const advance={...launch,value:8,advance:true};
+  assert.equal(api.click(advance),true);
+  p.done(state,advance,true,902000);
+  assert.equal(p.lastAdvance,902000);
+  f.state.battleMode='normal';
+  f.focus();
+  assert.equal(api.click(launch),false);
+  assert.equal(calls,2);
+});
 
 test('native gear actions reject protected items, focus changes and stale slot recommendations',t=>{
   const f=setup(t);

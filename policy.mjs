@@ -1,6 +1,11 @@
 import { median } from './rounds.mjs';
 import { repeatTargets } from './rewards.mjs';
 
+export function directChallenge(request,s) {
+  const {levels,formation,progress,equipped,endTick}=s;
+  return {...request,action:'start',guard:{levels,formation,progress,equipped,endTick}};
+}
+
 // Prefer immediate expected damage. A modest bonus breaks ties for useful team buffs.
 export function score(o) {
   const crit = Math.min(100, o.crit) / 100;
@@ -177,7 +182,8 @@ export class Policy {
     if (action === 'back') { this.lastGear = now; this.gearId = s.gear; }
     if (action === 'start') {
       this.lastSeal = now;
-      if (this.job?.advance && this.job.value===value) this.lastAdvance=now;
+        if ((request.view==='home' && request.advance) ||
+            (this.job?.advance && this.job.value===value)) this.lastAdvance=now;
     }
     if (action === 'solo') {
       this.lastSolo = now;
