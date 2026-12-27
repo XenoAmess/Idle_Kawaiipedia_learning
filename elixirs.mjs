@@ -75,7 +75,7 @@ function sameOpening(a,b) {
 // Predict the shortlist during the last battle. Transfer only identifiers
 // across level-ups. Every score used to spend is measured at settlement.
 export async function screenPower(api,s,item,stopped) {
-  if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<24 ||
+  if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<12 ||
       s.phase!=='battle' || !sameOpening(s,s)) return;
   const tick=performance.now();
   const base=await api.simulate([],8);
@@ -171,7 +171,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const recent=rounds.slice(-3);
   const primary=leader && recent.length===3 && recent.every(r=>r.damage>0 && r.byUnit[leader.id]>=r.damage*0.9);
   if (allowPower && expand && limit===3 && primary && first.phase==='result' &&
-      (rate?stock>=48:stock>=24 && ['attack_up','crit_mult_up'].includes(item))) {
+      (rate?stock>=24:stock>=12 && ['attack_up','crit_mult_up'].includes(item))) {
     const rivalGain=rivalFor(leader,finalists).gain;
     const available=recent.map(r=>r.rateCurves?.[leader.id]);
     const room=rate ? Math.min(3*2**(Math.min(...available.map(row=>row?.length??0))-1),
@@ -180,21 +180,26 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     let intervals;
     // A temporary cap at the high end should not discard the supported
     // part of all three curves. Never extrapolate a larger dose.
-    while (rate && amount>=48) {
+    while (rate && amount>=24) {
       const length=Math.log2(amount/3)+1;
       intervals=available.map(row=>row.slice(0,length));
       if (intervals.every(row=>row.every((v,i)=>v>0 && v<1 &&
           (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05)))) break;
       amount/=2;
     }
-    const ready=rate ? amount>=48 && leader.expectedGain>=8*rivalGain :
-      amount>=24 && leader.gain>=4*rivalGain;
+    const ready=rate ? amount>=24 && leader.expectedGain>=8*rivalGain :
+      amount>=12 && leader.gain>=4*rivalGain;
     const live=ready && rivalGain>0 && await api.read();
     leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=4.2) {
       leader.batchReview.started=true;
       const screen=[],gain=[];
       for (const n of [amount/4,amount/2,amount]) {
+        if (n===leader.amount) {
+          screen.push(leader.screen);
+          gain.push(leader.gain);
+          continue;
+        }
         const plan={id:leader.id,item,amount:n};
         const result=await panels(plan);
         screen.push(result.screen-start.damage);

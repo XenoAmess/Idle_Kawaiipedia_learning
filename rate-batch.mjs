@@ -2,7 +2,7 @@
 // comparison, so a rare critical roll alone cannot authorize twelve bottles.
 export function confirmedRateBatch(plan) {
   const {item,amount,stock,used,share,observedShare,expectedGain,rivalGain,curve}=plan;
-  if (item==='crit_rate_up' && amount>=48) {
+  if (item==='crit_rate_up' && amount>=24) {
     const last=Math.log2(amount/3);
     if (!Number.isSafeInteger(amount) || !Number.isInteger(last) || amount>5000) return false;
     // Compare all three large doses in both native panels. A discrete roll

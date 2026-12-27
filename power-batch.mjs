@@ -2,7 +2,7 @@
 // quarter of the dose must stay close to the earlier marginal gains.
 export function confirmedPowerBatch(p) {
   const {item,amount,stock,used,share,observedShare,curve,rivalGain}=p;
-  const large=Number.isSafeInteger(amount) && amount>=24 && amount%12===0;
+  const large=Number.isSafeInteger(amount) && amount>=12 && amount%12===0 && curve?.step!=null;
   if (large) {
     if (!(stock>=amount && share>=0.9 && observedShare>=0.9) || curve?.step!==amount/4) return false;
   }

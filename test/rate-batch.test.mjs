@@ -77,7 +77,7 @@ test('an inconclusive large trial still admits its separately validated small do
 });
 
 test('recheck 192 bottles on both panels only when all three battles covered that much',async()=>{
-  for (const limit of [5,6,7]) {
+  for (const limit of [4,5,6,7]) {
     const d=new Dosing();
     const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
       endTick:100,levels:10,items:{crit_rate_up:208},contributions:{a:99,b:1}};

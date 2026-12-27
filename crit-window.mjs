@@ -1,6 +1,6 @@
 // Ordinary fights only. Match cumulative damage to the modifier seen at
 // the end of each interval. Reject incomplete coverage per character.
-const validCurve=c=>Array.isArray(c) && (c.length===3 || (c.length>=5 && c.length<=11)) &&
+const validCurve=c=>Array.isArray(c) && c.length>=3 && c.length<=11 &&
   c.every((v,i)=>Number.isFinite(v) && v>=0 && (!i || v>=c[i-1]));
 
 export class CriticalWindow {

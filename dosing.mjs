@@ -11,7 +11,8 @@ import { kinds as rotation,observeSupply,recordSpend,supplyRates } from './elixi
 // farming and collection work after two accelerated intervals.
 function backlog(s,saved,now) {
   const rates=supplyRates(saved.flow,now)?.items;
-  return rotation.some(item=>s.items[item]>=36 || (s.items[item]>0 && rates?.[item].rate>=2));
+  return rotation.reduce((n,k)=>n+(s.items[k]||0),0)>=48 ||
+    rotation.some(item=>s.items[item]>=36 || (s.items[item]>0 && rates?.[item].rate>=2));
 }
 
 // Restore the rotation for installations that already used elixirs before streak tracking.
@@ -214,7 +215,7 @@ export class Dosing {
         !backlog(s,this.saved,now) || s.endTick===this.screenTick ||
         s.waiting?.some(([,seconds])=>seconds<=15) || stopped()) return;
     const item=this.due({...s,phase:'result'},now,Math.ceil(s.battleLeft*1000)+500);
-    if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<24) return;
+    if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<12) return;
     this.screenTick=s.endTick;
     this.prepared=undefined;
     try {

@@ -37,7 +37,10 @@ test('rising supply can accelerate a low stock rotation after restart',()=>{
   assert.equal(doseTarget('attack_up',240,20),240);
   assert.equal(doseTarget('crit_rate_up',256,0),192);
   assert.equal(doseTarget('crit_rate_up',256,20,120),96);
-  assert.equal(doseTarget('crit_rate_up',256,20,40),0);
+  assert.equal(doseTarget('crit_rate_up',256,20,40),24);
+  assert.equal(doseTarget('crit_rate_up',256,20,23),0);
+  assert.equal(doseTarget('crit_mult_up',17,0),12);
+  assert.equal(doseTarget('attack_up',11,0),0);
   assert.equal(doseTarget('speed_up',400,30),0);
 });
 
@@ -68,4 +71,14 @@ test('size proposals under doubled, sustained and rising supply for an hour',()=
     assert.ok(spent>incoming && stock<256);
     if(process.env.PRESSURE) console.log({item,rate,incoming,spent,stock,peak});
   }
+});
+
+test('scattered partial inventories still sustain the accelerated cadence',()=>{
+  const d=new Dosing({last:0,usedAt:{attack_up:500,crit_mult_up:200,crit_rate_up:100,speed_up:600}});
+  const s={...state(20),phase:'result',view:'home',mode:'normal',invites:[],fever:{}};
+  s.items.crit_mult_up=9;
+  s.items.crit_rate_up=19;
+  assert.equal(d.due(s,m),'crit_rate_up');
+  s.items.crit_rate_up--;
+  assert.equal(d.due(s,m),undefined);
 });

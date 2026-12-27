@@ -82,7 +82,7 @@ test('weight each critical dose size by interval damage and exclude incomplete c
 
 test('retain large intervals only with matching coverage, preserving the original smaller doses',()=>{
   const series=[.001,.002,.004,.008,.016];
-  for (const length of [3,5]) {
+  for (const length of [3,4,5]) {
     const w=new CriticalWindow();
     for (const [battleLeft,damage] of [[8,10],[6,30],[4,60],[2,80]])
       w.observe({...battle,battleLeft,rateWindow:{a:[damage,.001,battleLeft===6?series.slice(0,length):series]}});
