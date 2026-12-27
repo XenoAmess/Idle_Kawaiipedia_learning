@@ -479,3 +479,34 @@ test('a verified remainder or steady trickle can shorten the wait without breaki
   d.saved.flow.changes[0].count=4;
   assert.equal(d.pick(state,now),undefined);
 });
+
+test('a fresh small drop yields once to an already waiting adjacent power batch',()=>{
+  const now=900000;
+  function replay(prior=4,old=0,slot='attack_up') {
+    const d=ready();
+    d.saved={last:now-300000,usedAt:{[slot]:now-300000,crit_rate_up:now-1500000}};
+    const state={...s,items:{crit_rate_up:old,attack_up:0,crit_mult_up:0,speed_up:0,[slot]:prior}};
+    d.track(state,7,now-110000);
+    state.items.crit_rate_up=2;
+    d.track(state,7,now-60000);
+    state.items[slot]=10;
+    d.track(state,7,now-40000);
+    return {d,state};
+  }
+  for (const slot of ['attack_up','crit_mult_up']) {
+    const {d,state}=replay(4,0,slot);
+    assert.equal(d.pick(state,now),slot);
+    d.saved.last=now;
+    d.saved.usedAt[slot]=now;
+    assert.equal(d.pick(state,now+60000),'crit_rate_up');
+  }
+  for (const args of [[0],[3],[4,1],[4,0,'speed_up']]) {
+    const {d,state}=replay(...args);
+    assert.equal(d.pick(state,now),'crit_rate_up');
+  }
+  const {d,state}=replay();
+  assert.equal(d.pick({...state,epoch:1},now),'crit_rate_up');
+  assert.equal(d.pick(state,now+240000),'crit_rate_up');
+  state.items.attack_up++;
+  assert.equal(d.pick(state,now),'crit_rate_up');
+});

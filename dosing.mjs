@@ -20,6 +20,22 @@ function backlog(s,saved,now,collecting=false) {
     rotation.some(item=>s.items[item]>=36 || (s.items[item]>0 && rates?.[item].rate>=2));
 }
 
+// A long period with no stock should not give two new bottles priority
+// over an older power batch. Swap adjacent turns only, and only until
+// the next verified receipt. Never move a speed review or an old tail.
+function backlogHead(order,s,saved,now) {
+  const [first,second]=order;
+  const {flow,last}=saved;
+  if (!flow || flow.epoch!==s.epoch || !Number.isFinite(last) || first==='speed_up' ||
+      !['attack_up','crit_mult_up'].includes(second) || s.items[first]>3 || s.items[second]<4 ||
+      [first,second].some(k=>flow.stock[k]!==s.items[k])) return first;
+  const changes=flow.changes.filter(x=>x.at>last && x.at<=now && now-x.at<300000);
+  const fresh=changes.filter(x=>x.item===first);
+  if (!fresh.length || fresh.reduce((n,x)=>n+x.count,0)!==s.items[first]) return first;
+  const added=changes.filter(x=>x.item===second && x.at>=fresh[0].at).reduce((n,x)=>n+x.count,0);
+  return s.items[second]-added>=4 ? second : first;
+}
+
 async function settlementExpired(api,s,error) {
   if (error.message==='Elixir settlement expired') return true;
   if (!['Simulation interrupted','Paired simulation interrupted'].includes(error.message)) return false;
@@ -251,8 +267,9 @@ export class Dosing {
     if (backlog(s,this.saved,now)) {
       const interval=this.saved.quickDoses>=2?90000:50000;
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
-      return rotation.filter(eligible).sort((a,b)=>
-        (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a])[0];
+      const order=rotation.filter(eligible).sort((a,b)=>
+        (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
+      return backlogHead(order,s,this.saved,now);
     }
     if (elapsed+lookahead<120000) {
       const f=this.followup;
