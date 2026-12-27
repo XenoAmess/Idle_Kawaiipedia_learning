@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SpeedScout,currentHints,scout,stableSpeed,passesFrames } from '../speed-scout.mjs';
+import { SpeedScout,currentHints,scout,stableSpeed,passesFrames,confirmedSpeed } from '../speed-scout.mjs';
 import { speedVariant } from '../replay-worker.mjs';
 import { previewPlans } from '../elixirs.mjs';
 
@@ -105,22 +105,24 @@ test('a frame veto triggers the next shortlist and all finalists share one fresh
     if (!id) return reference;
     if (sec===30 && n<=40) return {damage:10100-Number(id)};
     return {damage:['1','2','8'].includes(id)?10100:9999};
-  },async id=>{
-    frames.push(id);
-    return {firstTen:Array(48).fill(id==='1'?99:100),
+  },async (id,seedStart)=>{
+    frames.push([id,seedStart]);
+    return {seedStart,firstTen:Array(48).fill(id==='1'?99:100),
       results:Array(48).fill(id==='2'?299:id?301:300)};
   });
-  assert.deepEqual(frames,[null,'1','2','8']);
+  assert.deepEqual(frames,[[null,160],['1',160],['2',160],['8',160],[null,208],['8',208]]);
   assert.deepEqual(report.picks.map(p=>p.id),['8']);
   assert.equal(report.checked,15);
 });
 
 test('fresh off-list hints only nominate one bottle and expire on slot, position, speed or dose change',()=>{
-  const hint={id:'x',position:4,speed:210,used:0,worn:{weapon:'w'},holdout};
+  const hint={id:'x',position:4,speed:210,used:0,worn:{weapon:'w'},holdout,confirmation:{...holdout,seedStart:208}};
   const team={formation:'positions+colors',equipped:'all',progress:'items',epoch:7};
   const report={time:new Date(1000).toISOString(),picks:[hint],team};
   const s={...team,positions:{x:4},worn:{x:{weapon:'w'}}};
   assert.deepEqual(currentHints(report,s,2000),[hint]);
+  for (const confirmation of [undefined,holdout,{...hint.confirmation,full:{samples:48,gain:-0.00514}}])
+    assert.deepEqual(currentHints({...report,picks:[{...hint,confirmation}]},s,2000),[]);
   for (const change of [{positions:{x:5}},{worn:{x:{weapon:'new'}}},{epoch:8},{progress:'new'},
     {formation:'new color'},{equipped:'different teammate'}])
     assert.deepEqual(currentHints(report,{...s,...change},2000),[]);
@@ -186,4 +188,25 @@ test('discard changing combat inputs even within the same formation before launc
   assert.equal(worker.child,undefined);
   await assert.rejects(scout({reference:{damage:19,dps:{}}},async()=>({damage:18,dps:{}})),
     /reference 19, replay 18/);
+});
+
+test('reject speed gains that reverse on a disjoint second window and verify both worker seeds',async()=>{
+  const data={world:{units:{a:{id:'a'},b:{id:'b'}},equipment:{byUnit:{}}},reference:{damage:10000,dps:{}}};
+  const measure=async id=>id?{damage:10100}:data.reference;
+  const starts=[];
+  const frames=async(id,seedStart)=>{
+    if (!id) starts.push(seedStart);
+    const later=seedStart===208;
+    const short=id==='a'&&later?99:100;
+    const full=!id?300:later&&id==='b'?299:306;
+    return {seedStart,firstTen:Array(48).fill(short),results:Array(48).fill(full)};
+  };
+  const r=await scout(data,measure,frames);
+  assert.deepEqual(starts,[160,208]);
+  assert.equal(r.finalists.length,2);
+  assert.ok(r.finalists.every(p=>passesFrames(p.holdout) && !confirmedSpeed(p)));
+  assert.deepEqual(r.picks,[]);
+  for (const broken of [null,'a']) {
+    await assert.rejects(scout(data,measure,(id,start)=>frames(id,id===broken?160:start)),/seeds/);
+  }
 });

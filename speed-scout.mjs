@@ -19,11 +19,17 @@ export function stableSpeed(d) {
     d.fast*160>=d.short*24 && d.extended*160>d.long*24;
 }
 
-export function passesFrames(test) {
+const nextSeed=speedHoldout.seedStart+speedHoldout.samples;
+
+export function passesFrames(test,seedStart=speedHoldout.seedStart) {
   return Number.isFinite(test?.firstTen?.gain) && Number.isFinite(test?.full?.gain) &&
     test.firstTen.gain>=0 && test.full.gain>0 &&
-    test.seedStart===speedHoldout.seedStart && test.full.samples===speedHoldout.samples &&
+    test.seedStart===seedStart && test.full.samples===speedHoldout.samples &&
     test.firstTen.samples===speedHoldout.samples;
+}
+
+export function confirmedSpeed(p) {
+  return passesFrames(p.holdout) && passesFrames(p.confirmation,nextSeed);
 }
 
 export async function scout(snapshot,measure,frames) {
@@ -50,7 +56,18 @@ export async function scout(snapshot,measure,frames) {
   const checked=[];
   const waiting=[];
   const finalists=[];
-  let qualified=[],screened=0,frameControl;
+  let qualified=[],screened=0;
+  const controls=new Map();
+  const verify=async (entries,key,seedStart)=>{
+    if (!entries.length) return;
+    if (!controls.has(seedStart)) controls.set(seedStart,frames(null,seedStart));
+    await Promise.all(entries.map(async entry=>{
+      const [base,test]=await Promise.all([controls.get(seedStart),frames(entry.id,seedStart)]);
+      if (base.seedStart!==seedStart || test.seedStart!==seedStart) throw new Error('Mismatched speed seeds');
+      entry[key]={seedStart,firstTen:pairedDamage(base.firstTen,test.firstTen),
+        full:pairedDamage(base.results,test.results)};
+    }));
+  };
   // Keep the fast path. Only when the strongest 30s estimates all fail, try
   // both the runners-up and the next 14 nominees against the same controls.
   for (let i=0;i<2 && !qualified.length;i++) {
@@ -71,13 +88,10 @@ export async function scout(snapshot,measure,frames) {
     await run(robust,'extended',60,160);
     qualified=robust.filter(e=>stableSpeed(e.deltas));
     if (qualified.length && frames) {
-      frameControl??=frames(null);
-      await Promise.all(qualified.map(async entry=>{
-        const [base,test]=await Promise.all([frameControl,frames(entry.id)]);
-        entry.holdout={seedStart:speedHoldout.seedStart,
-          firstTen:pairedDamage(base.firstTen,test.firstTen),full:pairedDamage(base.results,test.results)};
-      }));
+      await verify(qualified,'holdout',speedHoldout.seedStart);
       qualified=qualified.filter(e=>passesFrames(e.holdout));
+      await verify(qualified,'confirmation',nextSeed);
+      qualified=qualified.filter(confirmedSpeed);
     }
   }
   const picks=qualified.sort((a,b)=>b.gains.full-a.gains.full).map(e=>{
@@ -91,7 +105,7 @@ export async function scout(snapshot,measure,frames) {
 export async function analyze(data) {
   const start=performance.now();
   return withSpeedWorkers(data,async (measure,workers)=>{
-    const report=await scout(data,measure,id=>measure(id,speedHoldout.seconds,speedHoldout.samples,true));
+    const report=await scout(data,measure,(id,seed)=>measure(id,speedHoldout.seconds,speedHoldout.samples,true,seed));
     return {...report,workers,elapsed:Math.round(performance.now()-start)};
   });
 }
@@ -104,7 +118,7 @@ const sameTeam=(a,b)=>teamKeys.every(k=>a?.[k]!=null && a[k]===b[k]);
 export function currentHints(report,state,now) {
   const age=now-Date.parse(report?.time);
   if (!(age>=0 && age<900000) || !report?.picks?.length || !sameTeam(report.team,state)) return [];
-  return report.picks.filter(p=>passesFrames(p.holdout) && p.position===state.positions[p.id] &&
+  return report.picks.filter(p=>confirmedSpeed(p) && p.position===state.positions[p.id] &&
     ['weapon','jewel'].every(slot=>p.worn[slot]===state.worn[p.id]?.[slot]));
 }
 
@@ -154,8 +168,10 @@ export class SpeedScout {
       this.next=Date.now()+300000;
       log({event:'speed-preview',roster:msg.roster,checked:msg.checked,screened:msg.screened,
         workers:msg.workers,elapsed:msg.elapsed,picks:msg.picks.map(p=>p.name),
-        frames:msg.finalists.filter(p=>p.holdout).map(({name,holdout:h})=>({
-          name,firstTen:h.firstTen.gain,full:h.full.gain,wins:h.full.wins,accepted:passesFrames(h)
+        frames:msg.finalists.filter(p=>p.holdout).map(p=>({
+          name:p.name,firstTen:p.holdout.firstTen.gain,full:p.holdout.full.gain,wins:p.holdout.full.wins,
+          ...(p.confirmation?{confirmation:{seedStart:p.confirmation.seedStart,firstTen:p.confirmation.firstTen.gain,
+            full:p.confirmation.full.gain,wins:p.confirmation.full.wins}}:{}),accepted:confirmedSpeed(p)
         }))});
     });
     child.on('exit',()=>{this.child=null;});

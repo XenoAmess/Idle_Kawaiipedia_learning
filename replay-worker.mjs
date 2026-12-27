@@ -26,7 +26,7 @@ if (!isMainThread && workerData?.snapshot) {
       await verifyWarmControl(engine,trial);
       const settings=options.seedStart==null ? speedHoldout :
         {...speedHoldout,seedStart:options.seedStart,samples:options.samples};
-      parentPort.postMessage(projectCombat(engine,{snapshot:trial},settings));
+      parentPort.postMessage({...projectCombat(engine,{snapshot:trial},settings),seedStart:settings.seedStart});
       return;
     }
     const result=await replay(engine.estimateDpsByUnit,trial,{...options,speedId:undefined});
@@ -36,7 +36,7 @@ if (!isMainThread && workerData?.snapshot) {
 
 export function withSpeedWorkers(snapshot,run,settings) {
   return withReplayWorkers(snapshot,(send,count)=>
-    run((speedId,seconds,samples,frames=false)=>send({speedId,seconds,samples,frames}),count),settings);
+    run((speedId,seconds,samples,frames=false,seedStart)=>send({speedId,seconds,samples,frames,seedStart}),count),settings);
 }
 
 export async function withReplayWorkers(snapshot,run,{
