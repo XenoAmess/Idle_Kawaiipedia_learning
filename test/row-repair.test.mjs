@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {repairs,screenRepairs} from '../row-repair.mjs';
+import {trialFile} from '../row-trial.mjs';
+
+function team() {
+  return ['fire','fire','wind','water','water','water','water','water','water','light',
+    'wind','wind','wind','wind','light'].map((element,position)=>({
+    element,position,id:String(position),elementOptions:position===3?['fire','water']:[element]}));
+}
+
+test('fill a mixed row using two wildcards without breaking the donor rows',()=>{
+  const units=team();
+  const snapshot=structuredClone(units);
+  const f=repairs(units).find(p=>p.row===0 && p.color==='fire');
+  assert.equal(f.rows,3);
+  assert.deepEqual(f.positions,{2:14,14:2,4:9,9:4});
+  assert.deepEqual(f.elements,{3:'fire'});
+  assert.deepEqual(snapshot,units);
+  for (const id of ['2','3','9','14'])
+    assert.ok(!repairs(units,new Set([id])).some(p=>p.color==='fire'));
+});
+
+test('do not sacrifice a working dark row when borrowing a wildcard',()=>{
+  const units=team().slice(0,10);
+  for (const u of units.slice(5)) u.elementOptions=[u.element='light'];
+  units[5].elementOptions=[units[5].element='dark'];
+  units[5].elementOptions.push('fire');
+  units[2].elementOptions=[units[2].element='dark'];
+  units[4].elementOptions=[units[4].element='fire'];
+  const plans=repairs(units).filter(p=>p.color==='fire');
+  assert.ok(plans.some(p=>p.swaps.flat().includes('9')));
+  assert.ok(plans.every(p=>p.rows===2));
+});
+
+test('screen real element choices and positions together, reject late reversal',async()=>{
+  const reference={damage:1000,dps:{}};
+  const list=[1,2].map(i=>({swaps:[['x','y']],elements:{x:'water'},i}));
+  let long=0;
+  const result=await screenRepairs({reference},list,async ({seconds,swaps,elements})=>{
+    if (!swaps) return reference;
+    assert.equal(elements.x,'water');
+    assert.deepEqual(swaps,[['x','y']]);
+    return {damage:seconds===60 && long++ ? 900:1100};
+  });
+  assert.equal(result.length,1);
+  assert.equal(result[0].i,1);
+});
+
+test('stack row trials and refuse to write past an uncertain application',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'row-trial-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  assert.throws(()=>trialFile(dir,true),/no row/i);
+  const first=trialFile(dir);
+  fs.writeFileSync(first,JSON.stringify({apply:{verified:true}}));
+  const second=trialFile(dir);
+  assert.notEqual(first,second);
+  assert.equal(trialFile(dir,true),first);
+  fs.writeFileSync(second,JSON.stringify({pending:true}));
+  assert.throws(()=>trialFile(dir),/prior/);
+  assert.throws(()=>trialFile(dir,true),/prior/);
+  fs.writeFileSync(second,JSON.stringify({apply:{verified:true}}));
+  assert.equal(trialFile(dir,true),second);
+});

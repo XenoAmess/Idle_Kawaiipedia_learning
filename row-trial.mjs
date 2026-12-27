@@ -6,8 +6,19 @@ import {attach,local,profile} from './game.mjs';
 import {bind} from './renderer.mjs';
 import {withPilotLock} from './worker-lock.mjs';
 
-const file=path.join(local,'row-trial.json');
-const save=record=>{
+// Keep each application separately. Undo only the most recent change, since
+// one of its members may have been moved in a previous formation.
+export function trialFile(directory,undo=false) {
+  const file=i=>path.join(directory,i===1?'row-trial.json':'row-trial-'+i+'.json');
+  const n=fs.readdirSync(directory).filter(f=>/^row-trial(?:-\d+)?\.json$/.test(f)).length;
+  if (!n && undo) throw new Error('No row trial to restore');
+  for (let i=1;i<=n;i++) {
+    const record=JSON.parse(fs.readFileSync(file(i),'utf8'));
+    if (record.pending || !record.apply?.verified) throw new Error('Check prior trial');
+  }
+  return file(undo?n:n+1);
+}
+const save=(file,record)=>{
   fs.writeFileSync(file+'.tmp',JSON.stringify(record,null,2));
   fs.renameSync(file+'.tmp',file);
 };
@@ -32,7 +43,7 @@ export async function liveComparison(api,first,before,after) {
   return gains;
 }
 
-async function trial(api,action,record) {
+async function trial(api,action,record,file) {
   const undo=action==='undo';
   const {before,after}=undo ? {before:record.after,after:record.before} : record;
   const {epoch}=await api.read();
@@ -48,12 +59,12 @@ async function trial(api,action,record) {
       const {formation,levels,equipped,progress,roster,endTick}=s;
       const guard={epoch,formation,levels,equipped,progress,roster,endTick};
       record.pending={action,gains,endTick,time:new Date().toISOString()};
-      save(record);
+      save(file,record);
       const result=await api.applyRows({before,after,guard,undo});
       if (!result?.verified) throw new Error('Inspect the live layout before continuing');
       record[action]={...record.pending,...result};
       delete record.pending;
-      save(record);
+      save(file,record);
       console.log(JSON.stringify(result));
       if (undo) fs.renameSync(file,file+'.restored-'+Date.now());
       return;
@@ -66,12 +77,13 @@ async function trial(api,action,record) {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [action,input]=process.argv.slice(2);
   if (!['apply','undo','preview'].includes(action)) throw new Error('Use preview REPORT, apply REPORT or undo');
-  const record=JSON.parse(fs.readFileSync(action==='undo'?file:input,'utf8'));
-  if (record.pending || (action==='undo' && !record.apply?.verified) ||
-      (action==='apply' && (!record.eligible || fs.existsSync(file)))) throw new Error('Check prior trial and evidence');
   const run=async()=>{
+    const file=action==='preview'?undefined:trialFile(local,action==='undo');
+    const record=JSON.parse(fs.readFileSync(action==='undo'?file:input,'utf8'));
+    if (record.pending || (action==='apply' && (!record.eligible || record.apply || fs.existsSync(file))))
+      throw new Error('Check prior trial and evidence');
     const {cdp}=await attach();
-    try { await trial(await bind(cdp),action,record); }
+    try { await trial(await bind(cdp),action,record,file); }
     finally { cdp.close(); }
   };
   if (action==='preview') await run();
