@@ -11,6 +11,24 @@ export function speedTarget(stock,rate=0) {
   return stock-amount<5 ? stock : amount;
 }
 
+// A nomination cannot grow after capture. Under sustained simultaneous
+// drops, price the stock closer to the next turn. Reserve at least the
+// measured audit duration in a busy four-item rotation.
+export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch) {
+  const rates=supply?.items;
+  const last=saved.usedAt?.speed_up;
+  const busy=rates?.speed_up.rate>=2 && ['attack_up','crit_mult_up','crit_rate_up']
+    .every(k=>rates[k]?.rate>=2);
+  const delay=busy ? Math.min(100000,Math.max(0,300000-elapsed)) : 0;
+  const wait=!!(delay && last && now-last<delay && !nearRecruit(s,220) &&
+    saved.flow?.changes.filter(e=>e.item==='speed_up' && e.count>0 && now-e.at<300000).length>=2);
+  // Do not start a long layout job in the short hand-off between a
+  // nomination and consumption if more speed stock is already waiting.
+  const reserved=wait || !!(batch && now-batch.captured<360000 &&
+    (busy || s.items.speed_up-batch.amount>=2));
+  return {wait,reserved};
+}
+
 const free=s=>s.view==='home' && s.mode==='normal' && s.phase==='battle' && !s.paused && !s.focused &&
   !s.fever.ready && !s.fever.running && !s.skillActive && !nearRecruit(s,120);
 const launch=()=>fork(import.meta.filename,[],{
@@ -74,7 +92,10 @@ export class SpeedReview {
       const finished=Date.now();
       const valid=proof?.captured===now && proof.id===carry.id && proof.amount===amount &&
         matchesSpeedProof(proof,s,finished);
-      if (valid) this.proof=proof;
+      if (valid) {
+        this.proof=proof;
+        this.elapsed=finished-now;
+      }
       this.next=finished+(valid?10000:120000);
       log({event:'speed-audit',amount,name:carry.name,elapsed:finished-now,accepted:valid,
         blocks:msg.blocks,native:proof?.native});

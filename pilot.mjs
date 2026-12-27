@@ -18,7 +18,7 @@ import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
-import { SpeedReview } from './speed-review.mjs';
+import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
 import { matchesSpeedProof } from './speed-batch.mjs';
 import { FormationWatch } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
@@ -388,12 +388,13 @@ async function run() {
               reviewed=true;
             }
           }
-          if (idle && !reviewed && !batch && !scout.child && !formations.child && api.canDose &&
+          const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch);
+          if (idle && !reviewed && !batch && !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
               !dosing.saved.pending && !pins.placementDue(api,s,now) && performance.now()-started<350) {
             reviewed=await speedReview.start(api,s,now,logEvent,supply?.items.speed_up.rate,()=>fs.existsSync(stop));
           }
-          await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child && !speedReview.child);
-          if (idle && !reviewed && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) &&
+          await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child && !speedReview.child && !speedSlot.reserved);
+          if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) &&
               !pins.placementDue(api,s,now))
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);

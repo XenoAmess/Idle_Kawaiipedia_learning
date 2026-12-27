@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {SpeedReview,speedTarget} from '../speed-review.mjs';
+import {SpeedReview,speedTarget,speedWindowPlan} from '../speed-review.mjs';
 import {evaluateSpeedBatch} from '../speed-curve.mjs';
 import {matchesSpeedProof} from '../speed-batch.mjs';
 
@@ -70,4 +70,20 @@ test('avoid player control and discard changed context without cancelling for un
     child.emit('message',{proof:{}});
     assert.equal(review.proof,undefined);
   }
+});
+
+test('time repeated speed snapshots to avoid pricing an empty queue or losing an imminent invite',()=>{
+  const now=500000;
+  const saved={usedAt:{speed_up:now-40000},flow:{changes:[1,2].map(i=>({item:'speed_up',at:now-i*60000,count:4}))}};
+  const supply={items:Object.fromEntries(['attack_up','crit_rate_up','crit_mult_up','speed_up'].map(k=>[k,{rate:4}]))};
+  const plan=(time=now,elapsed=140000,state=s,proof)=>speedWindowPlan(state,saved,supply,time,elapsed,proof);
+  assert.deepEqual(plan(),{wait:true,reserved:true});
+  assert.equal(plan(now+60000).wait,false);
+  assert.equal(plan(now,270000).wait,false);
+  assert.equal(plan(now,140000,{...s,waiting:[[5,160]]}).wait,false);
+  saved.flow.changes.pop();
+  assert.equal(plan().wait,false);
+  assert.equal(plan(now,140000,s,{captured:now-120000,amount:130}).reserved,true);
+  assert.equal(plan(now,140000,s,{captured:now-360000,amount:130}).reserved,false);
+  assert.equal(plan(now,140000,s).reserved,false);
 });
