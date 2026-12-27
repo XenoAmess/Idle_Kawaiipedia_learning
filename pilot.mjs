@@ -14,6 +14,7 @@ import { valueRewards } from './rewards.mjs';
 import { PinController } from './collection.mjs';
 import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints } from './speed-scout.mjs';
+import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -181,6 +182,12 @@ async function run() {
               }
               if (fs.existsSync(stop)) break;
             }
+            let replayData;
+            if (req.action==='start' && req.view==='home') {
+              try { replayData=await sealSnapshot(api,s,req); }
+              catch { logEvent({event:'seal-snapshot-error',step:'read'}); }
+              if (fs.existsSync(stop)) break;
+            }
             success = await api.click(req);
             const forecast=policy.estimate();
             if (success) evidence.expect(s, req, now, forecast);
@@ -196,6 +203,12 @@ async function run() {
             if (success && ['start','back','solo'].includes(req.action)) persistPolicy();
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
+            if (success && replayData) {
+              try {
+                saveSealSnapshot(replayData);
+                logEvent({event:'seal-snapshot',stage:req.value,endTick:s.endTick});
+              } catch { logEvent({event:'seal-snapshot-error',step:'write'}); }
+            }
           } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
             const sim = await api.forecast();

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialSurge,nextBattle,projectCombat } from '../carry.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
 
 test('a measured surge can already be ready, and later draws stay aligned',()=>{
   const engine={nextAbilitySurgeAt:(t,r)=>t+6000+r()*8000};
@@ -19,6 +22,42 @@ test('a measured surge can already be ready, and later draws stay aligned',()=>{
 const data={endTick:36001,last:150,time:1500};
 const source={time:new Date(1200).toISOString(),event:'round',endTick:36001,damage:150};
 const result={...source,time:new Date(21500).toISOString(),endTick:36101,damage:170};
+
+test('only collect matching direct launch snapshots while the action has time to spare',async()=>{
+  const s={phase:'result',mode:'normal',view:'home',epoch:4,endTick:data.endTick,lastDamage:data.last,resultLeft:6};
+  const request={action:'start',view:'home',epoch:4,value:7};
+  const record={...data,epoch:4,surgeReadyAt:6000};
+  let calls=0;
+  const api={carry:async()=>{calls++;return record;}};
+  for (const diff of [{paused:true},{focused:true},{epoch:3},{view:'seals'},{phase:'battle'},{resultLeft:2.9}])
+    assert.equal(await sealSnapshot(api,{...s,...diff},request),undefined);
+  assert.equal(await sealSnapshot(api,{...s,resultLeft:4},{...request,advance:true}),undefined);
+  assert.equal(calls,0);
+  for (const diff of [{last:0},{endTick:4000},{epoch:7},{surgeReadyAt:undefined}])
+    assert.equal(await sealSnapshot({carry:async()=>({...record,...diff})},s,request),undefined);
+  const collected=await sealSnapshot(api,s,request);
+  const start={event:'start',time:new Date(1600).toISOString(),receipt:{epoch:4},success:true,target:7};
+  const outcome={event:'outcome',action:'start',stage:7,result:'observed',time:new Date(32000).toISOString(),damage:650};
+  assert.equal(nextBattle(collected,[source,start,outcome]).actual,650);
+  for (const diff of [{receipt:{epoch:2}},{target:6},{time:source.time},{success:false}])
+    assert.equal(nextBattle(collected,[source,{...start,...diff},outcome]),undefined);
+  assert.equal(nextBattle(collected,[source,result]),undefined);
+  assert.equal(nextBattle(collected,[source,start,start,outcome]),undefined);
+});
+
+test('keep 24 launch records separate from one-off captures',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'carry-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const own=path.join(dir,'warm-123.json');
+  fs.writeFileSync(own,'untouched');
+  for (let i=0;i<24;i++) saveSealSnapshot({i},dir);
+  const oldest=path.join(dir,'warm-seal-7.json');
+  fs.utimesSync(oldest,1,1);
+  saveSealSnapshot({i:24},dir);
+  assert.equal(fs.readdirSync(dir).length,25);
+  assert.equal(JSON.parse(fs.readFileSync(oldest)).i,24);
+  assert.equal(fs.readFileSync(own,'utf8'),'untouched');
+});
 
 test('only pair adjacent ordinary battles with the same control and build',()=>{
   assert.deepEqual(nextBattle(data,[source,result]),{seconds:10,actual:170});

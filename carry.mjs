@@ -8,6 +8,30 @@ import { loadEstimator, replay } from './replay.mjs';
 import { attach, local } from './game.mjs';
 import { bind } from './renderer.mjs';
 
+// Collect evidence only when the ordinary result has time left for the guarded native start.
+export async function sealSnapshot(api,s,request) {
+  if (request.action!=='start' || request.view!=='home' || s.view!=='home' || s.mode!=='normal' ||
+      s.phase!=='result' || s.focused || s.paused || s.resultLeft<(request.advance?5:3) ||
+      request.epoch!==s.epoch || !api.carry) return;
+  const data=await api.carry();
+  if (!data || data.epoch!==s.epoch || data.endTick!==s.endTick || data.last!==s.lastDamage ||
+      !Number.isFinite(data.surgeReadyAt)) return;
+  return {...data,stage:request.value};
+}
+
+// Keep a bounded local history without touching manually recorded warm-<time> files.
+export function saveSealSnapshot(data,directory=local) {
+  let file,oldest=Infinity;
+  for (let i=0;i<24;i++) {
+    const name=path.join(directory,'warm-seal-'+i+'.json');
+    const stat=fs.statSync(name,{throwIfNoEntry:false});
+    if (!stat) {file=name;break;}
+    if (stat.mtimeMs<oldest) {oldest=stat.mtimeMs;file=name;}
+  }
+  fs.writeFileSync(file+'.tmp',JSON.stringify(data));
+  fs.renameSync(file+'.tmp',file);
+}
+
 export function nextBattle(data,events) {
   const index=events.findIndex(e=>e.event==='round' && e.endTick===data.endTick && e.damage===data.last &&
     Math.abs(Date.parse(e.time)-data.time)<11000);
@@ -22,13 +46,17 @@ export function nextBattle(data,events) {
     if (dialogTime!==undefined && !(e.action==='start' && Math.abs(Date.parse(e.time)-dialogTime)<1000)) return;
     if (['control-change','progress-change','gear-change','roster-or-formation-change','paused',
          'attached','stopped','disconnected','excluded-round','fever-round','solo','fever','recruit','pin','equip','elixir'].includes(e.event)) return;
-    if (e.event==='start' && e.success) stage=e.target;
+    if (e.event==='start' && e.success) {
+      if (stage || (data.stage && (data.stage!==e.target || e.receipt?.epoch!==data.epoch ||
+          !(Date.parse(e.time)>=data.time)))) return;
+      stage=e.target;
+    }
     if (e.event==='outcome' && e.action==='start') {
       if (stage && e.stage===stage && e.result==='observed') return {seconds:30,actual:e.damage,stage};
       return;
     }
     if (e.event==='round') {
-      if (!stage && e.endTick-data.endTick===100) return {seconds:10,actual:e.damage};
+      if (!stage && !data.stage && e.endTick-data.endTick===100) return {seconds:10,actual:e.damage};
       return;
     }
   }
@@ -125,7 +153,10 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const engine=await loadEstimator({combat:true});
   const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const seen=new Set();
-  for (const file of fs.readdirSync(local).filter(f=>/^warm-\d+\.json$/.test(f)).sort()) {
+  const files=fs.readdirSync(local).filter(f=>/^warm-(?:seal-)?\d+\.json$/.test(f));
+  // Prefer the launch-time copy if a periodic recording captured the same result.
+  files.sort((a,b)=>Number(b.startsWith('warm-seal-'))-Number(a.startsWith('warm-seal-')) || a.localeCompare(b));
+  for (const file of files) {
     const data=JSON.parse(fs.readFileSync(path.join(local,file)));
     if (process.argv.includes('--timers') && !Number.isFinite(data.surgeReadyAt)) continue;
     const outcome=nextBattle(data,events);
