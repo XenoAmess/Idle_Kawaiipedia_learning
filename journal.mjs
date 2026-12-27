@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { median } from './rounds.mjs';
 
 const docs = name => path.join(import.meta.dirname, 'docs', name, 'live.md');
 const tier = ['—', 'C', 'UC', 'R', 'SR', 'LR'];
@@ -50,13 +51,13 @@ export class Journal {
       '- 邀请倒计时 ' + (s.waiting.map(([i,sec]) => tier[i] + ' ' + sec + ' 秒').join('，') || '无') + '。',
       '', '| 封印 | 胜场 | 最高伤害 |', '|---|---:|---:|', ...rows, ''
     ];
-    const median = [...policy.damage].sort((a,b)=>a-b)[Math.floor(policy.damage.length/2)];
+    const mid = median(policy.damage);
     const history = [
       '# 本次运行交接', '', common + (s.paused ? '暂停操作，等待玩家离开或游戏就绪。' :
         '当前流程为 ' + (policy.job?.type ?? s.mode) + '。'),
       '', '- 角色数 ' + this.start.roster + ' → ' + s.roster + '，等级合计 ' + this.start.levels + ' → ' + s.levels + '。',
       '- 稀有度进度 ' + pct(this.start.unlock) + ' → ' + pct(s.unlock) + '。',
-      '- 近期普通结算样本 ' + policy.damage.length + ' 场，中位伤害 ' + (median ? n(median) : '待采样') + '。',
+      '- 近期普通结算样本 ' + policy.damage.length + ' 场，中位伤害 ' + (mid ? n(mid) : '待采样') + '。',
       '- 30 秒原生模拟 ' + (policy.forecast ? n(policy.forecast) : '待采样') +
         '，综合预测 ' + (policy.estimate() ? n(policy.estimate()) : '待采样') + '。',
       '', '## 最近操作', '', '点击只表示按钮触发。用角色数、胜场和库存核对实际收益。手动操作也会改变数据。', '',

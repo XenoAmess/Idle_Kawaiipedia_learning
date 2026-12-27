@@ -57,11 +57,16 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return {
       view, epoch: lock.epoch, paused: !!blocked(), focused: document.hasFocus() || lock.focused,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
+      endTick: Math.round((state.damageClockSeconds + state.battleTimer) * 10),
+      battleLeft: state.battleTimer, skillActive: !!state.skillRun,
+      enemyRare: state.currentEnemy?.rare, reelBoost: state.battleReelBoost,
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
-      equipped: Object.values(state.equipment.byUnit).map(u =>
-        (u.equipped?.jewel || '') + '/' + (u.equipped?.weapon || '')).join('|'),
+      equipped: owned.map(u => {
+        const gear = state.equipment.byUnit[u.id]?.equipped;
+        return (gear?.jewel || '') + '/' + (gear?.weapon || '');
+      }).join('|'),
       items: state.itemInventory, gear: state.equipment.nextId,
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
         running: !!(state.fever.battles || state.battleFever), round: state.battleFever || 0 },

@@ -1,3 +1,5 @@
+import { median } from './rounds.mjs';
+
 // Prefer immediate expected damage. A modest bonus breaks ties for useful team buffs.
 export function score(o) {
   const crit = Math.min(100, o.crit) / 100;
@@ -11,14 +13,12 @@ export class Policy {
   lastSeal = -Infinity;
   gearId = -1;
   damage = [];
-  lastHit = 0;
   next = 0;
   failures = 0;
   forecast = null;
   estimate() {
     if (!this.damage.length) return this.forecast;
-    const sorted = [...this.damage].sort((a,b) => a - b);
-    const observed = 3 * sorted[Math.floor(sorted.length / 2)];
+    const observed = 3 * median(this.damage);
     return this.forecast ? Math.round(this.forecast * 0.7 + observed * 0.3) : observed;
   }
 
@@ -26,11 +26,6 @@ export class Policy {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
-    }
-    if (s.phase === 'result' && !s.fever.running && s.lastDamage && s.lastDamage !== this.lastHit) {
-      this.lastHit = s.lastDamage;
-      this.damage.push(s.lastDamage);
-      if (this.damage.length > 18) this.damage.shift();
     }
     if (now < this.next) return;
     const act = (action, value, after = 700) => ({ action, value, after, view: s.view, epoch: s.epoch });

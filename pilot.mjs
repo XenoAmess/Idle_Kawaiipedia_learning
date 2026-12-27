@@ -6,6 +6,7 @@ import { bind } from './renderer.mjs';
 import { Policy } from './policy.mjs';
 import { Journal } from './journal.mjs';
 import { Evidence } from './evidence.mjs';
+import { RoundTracker } from './rounds.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -51,7 +52,9 @@ async function run() {
         const evidence = new Evidence();
         let forecastAt = 0;
         let lastFormation;
-        let lastSample;
+        let lastEquipment;
+        const rounds = new RoundTracker();
+        policy.damage = [];
         policy.forecast = null;
         logEvent({ event: 'attached', pid: client.pid });
         while (!fs.existsSync(stop)) {
@@ -77,18 +80,20 @@ async function run() {
               policy.forecast = null;
             }
           }
-          if (lastFormation && s.formation !== lastFormation) {
+          if (lastFormation && (s.formation !== lastFormation || s.equipped !== lastEquipment)) {
             policy.damage = [];
             policy.forecast = null;
             forecastAt = now + 10000;
-            logEvent({ event: 'roster-or-formation-change', roster: s.roster });
+            logEvent({ event: s.formation !== lastFormation ? 'roster-or-formation-change' : 'gear-change',
+              roster: s.roster });
           }
           lastFormation = s.formation;
-          if (!s.paused && s.mode === 'normal' && s.phase === 'result' &&
-              s.lastDamage && s.lastDamage !== lastSample) {
-            lastSample = s.lastDamage;
-            logEvent({ event: s.fever.round ? 'fever-round' : 'round', damage: s.lastDamage,
-              roster: s.roster, feverRound: s.fever.round });
+          lastEquipment = s.equipped;
+          const sample = rounds.observe(s);
+          if (sample) logEvent(sample);
+          if (sample?.event === 'round') {
+            policy.damage.push(sample.damage);
+            if (policy.damage.length > 18) policy.damage.shift();
           }
           const { equipped, formation, ...publicState } = s;
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
