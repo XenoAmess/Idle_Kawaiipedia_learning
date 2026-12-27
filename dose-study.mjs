@@ -3,7 +3,10 @@ import { median } from './rounds.mjs';
 function summary(rows) {
   const own = rows.reduce((n,r)=>n+r.own,0);
   const team = rows.reduce((n,r)=>n+r.team,0);
+  const adjusted = rows.map(r=>r.own/(1 + Math.floor(r.favoriteSeconds/60)/3000));
   return { count:rows.length, share:team ? own/team : null,
+    favoriteSeconds:rows.map(r=>r.favoriteSeconds),
+    personalMedianWithoutFavorite:adjusted.every(Number.isFinite) ? median(adjusted) : null,
     personalMedian:median(rows.map(r=>r.own)), teamMedian:median(rows.map(r=>r.team)) };
 }
 
@@ -11,7 +14,9 @@ export function beginStudy(s, plan, progress, rounds) {
   const { id, name, item, amount } = plan;
   const rank = s.ranks?.[id];
   if (!rank || !progress) return;
-  const before = rounds.filter(r=>r.ranks?.[id] === rank).slice(-3).map(r=>({own:r.byUnit[id] || 0,team:r.damage}));
+  const before = rounds.filter(r=>r.ranks?.[id] === rank).slice(-3).map(r=>({
+    own:r.byUnit[id] || 0,team:r.damage,favoriteSeconds:r.favoriteTimes?.[id] ?? 0
+  }));
   return { id,name,item,amount,rank,epoch:s.epoch,endTick:s.endTick,lastTick:s.endTick,play:s.play,
     formation:s.formation,equipped:s.equipped,progress,before:summary(before),after:[] };
 }
@@ -24,10 +29,11 @@ export function observeStudy(study, s, sample) {
   else if (s.formation !== study.formation) reason='formation';
   else if (s.equipped !== study.equipped) reason='gear';
   else if (s.progress !== study.progress) reason='progress';
-  else if (s.ranks?.[id] !== rank) reason='level';
+  else if (s.ranks?.[id] !== rank || (sample?.opening?.ranks && sample.opening.ranks[id] !== rank)) reason='level';
   else if (sample?.event === 'round' && s.endTick > study.lastTick && s.contributions) {
     study.lastTick = s.endTick;
-    study.after.push({ own:s.contributions[id] || 0, team:sample.damage });
+    const times=sample.opening?.favoriteTimes ?? s.favoriteTimes;
+    study.after.push({ own:s.contributions[id] || 0, team:sample.damage, favoriteSeconds:times?.[id] ?? 0 });
     if (study.after.length >= 3) reason='complete';
   }
   if (reason) return {event:'elixir-study',reason,id,name,item,amount,rank,endTick,before,after:summary(study.after)};

@@ -41,3 +41,17 @@ test('terminate before crediting a change of control, recipient level, roster, g
     assert.equal(d.saved.study,undefined);
   }
 });
+
+test('retain raw outcomes and report estimated damage without the opening favorite multiplier',()=>{
+  const study=beginStudy(s,plan,'p',[{...first,byUnit:{a:102},favoriteTimes:{a:3600}}]);
+  assert.equal(study.before.personalMedian,102);
+  assert.equal(study.before.personalMedianWithoutFavorite,100);
+  const d=new Dosing({study});
+  const opening={ranks:{a:6},favoriteTimes:{a:7200}};
+  d.record({...s,contributions:{a:104},endTick:500,favoriteTimes:{a:7260}},{...normal,opening});
+  const report=d.record({...s,endTick:600},{...normal,opening:{ranks:{a:5}}});
+  assert.equal(report.reason,'level');
+  assert.equal(report.after.personalMedian,104);
+  assert.equal(report.after.personalMedianWithoutFavorite,100);
+  assert.deepEqual(report.after.favoriteSeconds,[7200]);
+});

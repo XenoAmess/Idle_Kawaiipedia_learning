@@ -143,6 +143,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
       progress: progress(owned),
       ranks: Object.fromEntries(owned.map(u=>[u.id,u.constellation])),
+      favoriteTimes: Object.fromEntries(owned.filter(u=>u.favoriteSeconds>0).map(u=>[u.id,u.favoriteSeconds])),
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
       equipped: owned.map(u => {
         const gear = state.equipment.byUnit[u.id]?.equipped;

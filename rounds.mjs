@@ -19,6 +19,7 @@ export class RoundTracker {
     }
     if (s.phase === 'battle' && s.endTick !== this.active?.endTick) {
       this.active = { endTick:s.endTick, epoch:s.epoch, formation:s.formation,
+        ranks:s.ranks, favoriteTimes:s.favoriteTimes,
         equipped:s.equipped, progress:s.progress, reject:s.battleLeft < 6.5 ? 'late' : null };
     }
     const a = this.active;
@@ -31,8 +32,13 @@ export class RoundTracker {
     this.lastEnd = s.endTick;
     this.active = null;
     const reject = a?.endTick !== s.endTick ? 'missing-start' : a.reject;
-    return { event: reject ? 'excluded-round' : s.fever.round ? 'fever-round' : 'round',
+    const result = { event: reject ? 'excluded-round' : s.fever.round ? 'fever-round' : 'round',
       reason: reject || undefined, damage:s.lastDamage, roster:s.roster, levels:s.levels,
       feverRound:s.fever.round, endTick:s.endTick, rare:s.enemyRare, boost:s.reelBoost };
+    if (!reject) {
+      // Only carry the first observation in memory. Avoid copying the roster to every JSONL event.
+      Object.defineProperty(result,'opening',{value:{ranks:a.ranks,favoriteTimes:a.favoriteTimes}});
+    }
+    return result;
   }
 }

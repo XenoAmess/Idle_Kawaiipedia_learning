@@ -39,3 +39,11 @@ test('FEVER uses the round marker even when the next charge starts', () => {
   tracker.observe(battle);
   assert.equal(tracker.observe({...result,fever:{round:6,running:false}}).event,'fever-round');
 });
+
+test('use opening level before a settlement upgrade without logging per-unit snapshots',()=>{
+  const tracker=new RoundTracker();
+  tracker.observe({...battle,ranks:{a:4},favoriteTimes:{a:120}});
+  const sample=tracker.observe({...result,ranks:{a:5},favoriteTimes:{a:180}});
+  assert.deepEqual(sample.opening,{ranks:{a:4},favoriteTimes:{a:120}});
+  assert.ok(!JSON.stringify(sample).includes('opening'));
+});

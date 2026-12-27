@@ -48,7 +48,8 @@ export class Dosing {
       if (report || study.lastTick !== last) this.persist(this.saved);
     }
     if (sample?.event !== 'round' || !s.contributions) return report;
-    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns:s.critReturns, ranks:s.ranks });
+    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns:s.critReturns,
+      ranks:sample.opening?.ranks ?? s.ranks, favoriteTimes:sample.opening?.favoriteTimes ?? s.favoriteTimes });
     if (this.rounds.length > 6) this.rounds.shift();
     return report;
   }
