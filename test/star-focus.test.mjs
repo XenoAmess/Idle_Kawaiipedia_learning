@@ -171,3 +171,28 @@ test('require observed damage shares and native drop results to back the propose
     }
   }
 });
+
+test('a post-build hold waits for real battles before persisting the long review interval',async()=>{
+  const f=trial(),rounds=[100,200,300].map(damage=>({damage,byUnit:{a:damage}}));
+  let calls=0;
+  const p={...profile,damageLevels:[650,1000,1350],observed:[300,200,100],
+    listed:profile.listed.map(o=>({...o,global:0,observed:[.02,.03],drops:Array(3).fill([.02,.03])}))};
+  const api={...f.api,encounters:async()=>p,simulate:async()=>{
+    calls++;
+    return {...sim,units:[{id:'a',dps:100},{id:'b',dps:0}]};
+  }};
+  const attempt=(now,data)=>f.worker.attempt(api,f.s,now,()=>false,data);
+  assert.equal((await attempt(0,rounds.slice(0,2))).reason,'normal samples');
+  assert.equal(await attempt(9000,rounds),undefined);
+  assert.equal(calls,0);
+  assert.equal((await attempt(20000,rounds)).reason,'observed data');
+  assert.equal(f.disk.length,0);
+  p.observed=[100,200,300];
+  const review=await attempt(80000,rounds);
+  assert.equal(review.event,'star-review');
+  assert.equal(review.actual.rounds,3);
+  assert.equal(review.actual.winner,'A');
+  assert.equal(f.disk[0].reviewed,80000);
+  assert.equal(f.worker.next,980000);
+  assert.deepEqual(f.count(),[0,0]);
+});

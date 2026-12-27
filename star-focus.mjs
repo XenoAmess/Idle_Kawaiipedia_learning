@@ -110,6 +110,13 @@ export class StarFocus {
     const state=this.saved;
     if (!state || state.manual || state.pending || !state.expected ||
         state.expected!==s.collection?.starId || now<this.next || !ready(s) || stopped()) return;
+    const sample=observedStars(rounds);
+    // A build change can clear the normal-round tracker just before a
+    // review. Don't consume a 15-minute interval on a simulation-only hold.
+    if (rounds!==undefined && !sample) {
+      this.next=now+10000;
+      return {event:'star-deferred',reason:'normal samples'};
+    }
     this.next=now+60000;
     const sims=[];
     for (const count of [8,40]) {
@@ -119,7 +126,6 @@ export class StarFocus {
       sims.push(sim);
     }
     if (stopped()) return;
-    const sample=observedStars(rounds);
     const profile=await api.encounters(true,sims[1].damage,sample?.observed);
     if (profile?.active!==state.expected || profile.revision!==s.collection.starRevision) return;
     const plan=starPlan(profile,sims);
@@ -137,6 +143,7 @@ export class StarFocus {
         JSON.stringify(profile.search)!==JSON.stringify(s.collection.search) ||
         JSON.stringify(profile.search)!==JSON.stringify(end.collection.search) ||
         JSON.stringify(s.collection.hunt)!==JSON.stringify(end.collection.hunt)) return;
+    if (rounds!==undefined && !actual) return {event:'star-deferred',reason:'observed data'};
     if (!plan) {
       const [winner,runner]=rankStars(profile,sims[1]);
       if (!winner) return;
