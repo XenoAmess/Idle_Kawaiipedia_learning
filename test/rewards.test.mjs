@@ -340,3 +340,21 @@ test('changing equipment would restart all five rounds even with only one sample
   p.forecast=2e12;
   assert.equal(p.decide(state,899999).action,'gear');
 });
+
+test('let two remaining first-clear battles finish only when even the forecast floor will qualify',()=>{
+  const state={...s,nextSeal:13,nextHp:15e12,items:{crit_rate_up:33,speed_up:51},
+    seals:Array.from({length:20},(_,i)=>[i<12?1:0,0])};
+  const p=Object.assign(new Policy(),{forecast:27634348434967,damage:[9313702602738,1,1]});
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  const now=900000;
+  const a=p.advanceWindow(state,now);
+  assert.equal(a.missing,2);
+  assert.equal(d.pick(state,now),'speed_up');
+  assert.equal(d.allowDuringCollection(state,now,a,p.forecast),false);
+  assert.equal(d.allowDuringCollection(state,now,a,15e12),true);
+  assert.equal(d.allowDuringCollection(state,now,{...a,remaining:40001},p.forecast),true);
+  p.damage.push(1,1);
+  assert.equal(p.decide(state,now+40000,true).value,13);
+  assert.equal(p.decide({...state,focused:true,paused:true},now+40000,true),undefined);
+});

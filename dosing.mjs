@@ -196,9 +196,12 @@ export class Dosing {
     if (this.rounds.length < 3 || s.resultLeft < 6) return;
     return this.due(s,now);
   }
-  allowDuringCollection(s,now,advance) {
-    // A completed qualifying set is still handled by the first-clear policy.
-    // Do not repeatedly hold a large ready batch for five tentative results.
+  allowDuringCollection(s,now,advance,forecast) {
+    // Once the native component alone clears the decision threshold,
+    // let the last two rounds finish if the challenge will be available.
+    // This is a floor on the estimate, never a guarantee of victory.
+    if (advance?.missing<=2 && advance.remaining<=advance.missing*20000 &&
+        s.nextHp>0 && forecast*.7>=s.nextHp*.95) return false;
     return !!(advance?.missing && backlog(s,this.saved,now) && this.pick(s,now));
   }
   reserve(s, now) {
