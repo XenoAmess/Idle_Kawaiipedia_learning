@@ -753,6 +753,29 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
   return {search,current,withLR};
 }
 
+// Use only the inventory's own selector and save callbacks. Never add a
+// hunted unit, replace an active search or write encounter counters.
+export async function selectSticker(state,setHunt,onChange,save,{id,epoch,endTick}) {
+  const s=this.snapshot();
+  if (!id || s.epoch!==epoch || s.endTick!==endTick || s.focused || s.paused || s.skillActive ||
+      s.view!=='home' || s.mode!=='normal' || s.phase!=='result' || !(s.resultLeft>=3) ||
+      s.invites.length || s.fever.running || s.fever.ready ||
+      state.collectionSearch?.target!==null || state.equipment.targetUnitId!==id ||
+      state.equipment.extraTargetUnitIds?.length || state.favoriteUnitId!==id ||
+      !(state.units[id]?.constellation>0) || !(state.pinboard.pins[id]>0) || state.pinboard.stickers[id] ||
+      !s.collection?.boards.some(b=>b.sticker>0)) return null;
+  const star=state.stars.selectedUnitId;
+  const progress=JSON.stringify(state.collectionSearch.progress);
+  if (!setHunt(id,'sticker')) return null;
+  onChange();
+  await save();
+  const t=state.collectionSearch.target;
+  const verified=t?.unitId===id && t.kind==='sticker' && state.equipment.targetUnitId===id &&
+    !state.equipment.extraTargetUnitIds?.length && state.favoriteUnitId===id &&
+    state.stars.selectedUnitId===star && JSON.stringify(state.collectionSearch.progress)===progress;
+  return {verified,id,kind:'sticker',name:state.units[id].name};
+}
+
 // Commit one complete, previously measured formation through the game's
 // formation screen handler. No intermediate layout, synthetic input or save edit.
 export function commitRows(state,apply,positionsFromCells,bonuses,request) {
@@ -891,6 +914,23 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
+    selectSticker: async request=>{
+      const scope=scopes && (await props(scopes.value)).result.find(p=>
+        p.value.description==='Closure (createEquipmentUI)');
+      const ui=scope ? (await props(scope.value)).result : [];
+      const inputs=['gameState','setHunt','onChange','save'].map(name=>{
+        const source=name==='gameState'?vars:ui;
+        const objectId=source.find(p=>p.name===name &&
+          (name==='gameState' || p.value?.type==='function'))?.value?.objectId;
+        if (!objectId) throw new Error('Missing collection selector callback '+name);
+        return {objectId};
+      });
+      const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:selectSticker.toString(),arguments:[...inputs,{value:request}],
+        returnByValue:true,userGesture:false,awaitPromise:true});
+      if (reply.exceptionDetails) throw new Error('Check the collection target before retrying');
+      return reply.result.value;
+    },
     previewRows: (layout,samples,seconds)=>call(function (input) {
       return this.simulation([],input.samples,null,null,input.seconds,null,input.layout);
     },{layout,samples,seconds}),
