@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 02:00。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 234176，241 人，47 行生效，第 5 行保留支援。第 48 行第十次换阵完成，勿重复。第 9 封印已首通，Mina 单挑第 9 阶。44 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器保护已到期。Claridia 换 Beni 在 5 组真实战斗起点均未赢过半数。01:59:46 触发新 row-audit，先检查其来源和结果。Pyrabelle 为固定暗，左右增益 80%，研究 `.local/pyrabelle.json` 的 6 套放宽历史配对约束的离线对照，不直接应用。维护用 `.\play.ps1 -Reload`，勿重复启动。
+最后核对时间为上海时间 2026-12-28 02:06。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 234176，241 人，47 行生效，第 5 行保留支援。第 48 行第十次换阵完成，勿重复。第 9 封印已首通，Mina 单挑第 9 阶。44 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器已按游戏推荐换回。Pyrabelle 六种支援均负，Beni 与 Claridia 方案再次被独立否决。优先检查 `.local/support241-research.json` 三组，`support241-group0-0` 至 `-2` 审核首组其余三个，含第 5 行 Nijika 与 Brocadia。用 row-phase.mjs 对 support241-phase-*.json 复核。另看 gear241-mix 的 8 种组合，旧 Q4 仅作对照。维护用 `.\play.ps1 -Reload`，勿重复启动。
 
 ## 下一步
 
