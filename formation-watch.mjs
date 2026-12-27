@@ -12,6 +12,12 @@ import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
 const arrangement=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
+// A newly filled active row can sit between a gap and a new partial
+// row. Limit the background search to the nearest of the two older rows.
+function recentGap(data,last) {
+  return [last-1,last-2].find(i=>i>=0 && !data.rows.some(([r])=>r===i));
+}
+
 export function reviewPlans(data,partners=[]) {
   const all=Object.values(data.world.units);
   const {dps}=data.reference;
@@ -40,32 +46,37 @@ export function reviewPlans(data,partners=[]) {
   }
   // A new member may fill one gap, while active rows capable of
   // receiving the outgoing members supply the other missing colors.
-  let mixed=[];
-  // A completed last row can also trade a light member for its
-  // current element while keeping its native multiplier intact.
-  if (last>0 && !data.rows.some(([i])=>i===last-1)) {
+  const mixed=[],earlier=[];
+  const gap=recentGap(data,last);
+  if (gap!=null) {
     const fixed=new Set([...frozen,...partners]);
-    mixed=repairs(all,fixed,last-1).filter(p=>{
+    const known=new Set([...fill,...donors].map(arrangement));
+    for (const p of repairs(all,fixed,gap)) {
+      if (known.has(arrangement(p))) continue;
       const sources=p.swaps.map(([,id])=>line(data.world.units[id]));
-      return sources.includes(last) && sources.some(i=>i!==last);
-    });
+      // Keep older-only repairs in a separate shortlist. A new member
+      // of an incompatible color must not veto a viable three-way repair.
+      if (!sources.includes(last)) earlier.push(p);
+      else if (sources.some(i=>i!==last)) mixed.push(p);
+    }
   }
-  return {support,choices,fill,donors,mixed};
+  return {support,choices,fill,donors,mixed,earlier};
 }
 
 export async function analyzeFormation(data) {
   const last=Math.max(...Object.values(data.world.units).map(line));
-  const {support,choices,fill,donors,mixed}=reviewPlans(data,priorPartners(data,last-1));
+  const gap=recentGap(data,last);
+  const {support,choices,fill,donors,mixed,earlier}=reviewPlans(data,gap==null ? [] : priorPartners(data,gap));
   const plans=[...support,...choices,...fill];
   const results=await withReplayWorkers(data,async send=>{
     const passed=[];
-    for (const group of [plans,donors,mixed]) {
+    for (const group of [plans,donors,mixed,earlier]) {
       if (group.length) passed.push(...await screenRepairs(data,group,send));
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
-    support:support.length,choices:choices.length,fill:fill.length,donors:donors.length,mixed:mixed.length,results};
+    support:support.length,choices:choices.length,fill:fill.length,donors:donors.length,mixed:mixed.length,earlier:earlier.length,results};
 }
 
 const identity=s=>JSON.stringify([s.formation,s.positions]);
@@ -121,7 +132,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
-          choices:report.choices,fill:report.fill,donors:report.donors,mixed:report.mixed,passed:report.results.length,
+          choices:report.choices,fill:report.fill,donors:report.donors,mixed:report.mixed,earlier:report.earlier,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
       if (!allow || this.child || this.pending || this.complete===layout || now<this.next ||

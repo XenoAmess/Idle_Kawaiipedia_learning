@@ -210,3 +210,32 @@ test('an imminent invitation preserves completed evidence but blocks a new speed
   f.s.waiting=[[4,700]];
   assert.equal(f.watch.deferSpeed(f.s,71000),false);
 });
+
+test('an active penultimate row still supplies a gap using only established members',()=>{
+  // Two spare light members, a fire member that can switch to dark,
+  // and an incompatible last recruit. Protect the first three rows.
+  const colors=[...Array(15).fill('wind'),'fire','fire','fire','fire','light',
+    'dark','dark','fire','fire','fire','fire','fire','fire','fire','light','wind'];
+  const units=colors.map((element,position)=>({id:String(position),name:'u'+position,
+    position,element,elementOptions:position===18?[element,'dark']:[element]}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[6,7].includes(u.position)?500:10]));
+  const data={world:{units},reference:{dps},rows:[0,1,2,3,5].map(i=>[i,{}])};
+  const plans=reviewPlans(data);
+  const dark=p=>p.color==='dark';
+  assert.equal(plans.mixed.length,0);
+  assert.equal(plans.earlier.filter(dark).length,6);
+  for (const p of plans.earlier.filter(dark)) {
+    assert.equal(p.row,4);
+    assert.equal(p.rows,6);
+    assert.equal(p.elements[18],'dark');
+    assert.deepEqual(p.swaps.map(([,id])=>id).sort(),['18','19','29']);
+  }
+  assert.equal(reviewPlans(data,['19']).earlier.filter(dark).length,0);
+  units.pop();
+  const full=reviewPlans(data);
+  assert.equal(full.earlier.filter(dark).length,0);
+  assert.equal(full.mixed.filter(dark).length,6);
+  for (const u of units.slice(20,22)) u.elementOptions=[u.element='fire'];
+  data.rows.push([4,{}]);
+  assert.deepEqual(reviewPlans(data).earlier,[]);
+});
