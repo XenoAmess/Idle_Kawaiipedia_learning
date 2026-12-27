@@ -46,6 +46,59 @@ export function pairedFrames(before,after,seedStart) {
   return {...summary,worst:ranked[0],best:ranked.at(-1)};
 }
 
+const layoutKey=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
+
+// Divide a native shortlist into independent frame comparisons. If the
+// leaders share a donor pair, reserve one place for the strongest plan
+// that avoids it. Then prefer an unrelated exchange and a different color.
+export function auditCandidates(results) {
+  const score=p=>p.gains['30s@160'];
+  const seen=new Set();
+  const ranked=results.filter(p=>[10,30,60].every(n=>Number.isFinite(p.gains?.[n+'s@160']) &&
+    p.gains[n+'s@160']>0)).sort((a,b)=>score(b)-score(a)).filter(p=>{
+      const key=layoutKey(p);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  if (ranked.length<=2) return ranked;
+  const pairs=p=>p.swaps.map(pair=>JSON.stringify(pair.toSorted()));
+  const selected=[ranked[0]];
+  const leaders=ranked.slice(0,4);
+  const count=pair=>leaders.filter(p=>pairs(p).includes(pair)).length;
+  const common=pairs(ranked[0]).sort((a,b)=>count(b)-count(a)).find(k=>count(k)>=3);
+  if (common) {
+    const alternative=ranked.find(p=>!pairs(p).includes(common));
+    if (alternative) selected.push(alternative);
+  }
+  while (selected.length<3) {
+    const used=new Set(selected.flatMap(pairs));
+    const rest=ranked.filter(p=>!selected.includes(p));
+    const different=p=>!selected.some(q=>q.color===p.color);
+    const distinct=p=>pairs(p).every(pair=>!used.has(pair));
+    selected.push(rest.find(p=>distinct(p) && different(p)) ??
+      rest.find(distinct) ?? rest.find(different) ?? rest[0]);
+  }
+  return selected;
+}
+
+// One group at a time. A second group is useful only when every
+// candidate in the first failed. Each report carries its own seed block.
+export async function auditShortlist(source,plans,seedStart,run=auditRowGroup) {
+  const reports=[];
+  for (let batch=0;batch<2;batch++) {
+    const selected=auditCandidates(plans);
+    if (!selected.length) break;
+    const results=await run(source,selected,{samples:96,seedStart:seedStart+batch*96});
+    if (results.length!==selected.length) throw new Error('Incomplete row audit');
+    reports.push(...results);
+    if (results.some(r=>r.eligible)) break;
+    const used=new Set(selected.map(layoutKey));
+    plans=plans.filter(p=>!used.has(layoutKey(p)));
+  }
+  return reports;
+}
+
 // Keep one private estimator per side. Neither the seed stream nor
 // the warm-up is split across threads, including long paired holdouts.
 export async function auditRows(source,plan,options={},workers=withReplayWorkers) {

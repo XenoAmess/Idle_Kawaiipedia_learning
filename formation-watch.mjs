@@ -9,6 +9,7 @@ import {rowChoices} from './elements.mjs';
 import {supportPlans} from './support.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
+import {auditShortlist} from './row-audit.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
@@ -133,7 +134,7 @@ export class FormationWatch {
   // changed formation one opportunity to capture the next battle start.
   deferSpeed(s,now) {
     if (this.child || nearRecruit(s)) return true;
-    if (this.complete===identity(s)) return false;
+    if (this.complete===identity(s) && !this.queue) return false;
     if (!free(s) || now<this.next) return false;
     this.waitingSince??=now;
     return now-this.waitingSince<25000;
@@ -143,11 +144,13 @@ export class FormationWatch {
     this.child=undefined;
     this.pending=undefined;
     this.partial=undefined;
+    this.queue=undefined;
+    this.audited=undefined;
     child?.kill();
   }
   async poll(api,s,now,log,allow=true) {
     const layout=identity(s);
-    if ((this.child || this.pending || this.partial) && (layout!==this.layout || this.epoch!==s.epoch)) {
+    if ((this.child || this.pending || this.partial || this.queue || this.audited) && (layout!==this.layout || this.epoch!==s.epoch)) {
       this.close();
       // Wait for a fresh poll, not a fixed delay that can give the next
       // battle to a two-minute speed scan. free() still gates player grace.
@@ -171,6 +174,7 @@ export class FormationWatch {
         this.save('row-review-snapshot',snapshot);
         this.save('row-review',report);
         this.complete=layout;
+        if (report.results.length) this.queue=report;
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
@@ -178,28 +182,45 @@ export class FormationWatch {
           mixed:report.mixed,earlier:report.earlier,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
-      if (!allow || this.child || this.pending || this.complete===layout || now<this.next ||
-          !free(s) || nearRecruit(s) || s.battleLeft<7) return;
+      if (this.audited && free(s)) {
+        const {snapshot,report}=this.audited;
+        this.audited=undefined;
+        this.save('row-audit-snapshot',snapshot);
+        this.save('row-audit',report);
+        log({event:'row-audit',roster:s.roster,checked:report.results.length,
+          passed:report.results.filter(r=>r.eligible).length,source:report.source});
+      }
+      const queue=this.queue;
+      if (!allow || this.child || this.pending || (this.complete===layout && !queue) || now<this.next ||
+          !free(s) || nearRecruit(s,queue?120:40) || s.battleLeft<7 || (queue && s.fever.charge>=1680)) return;
       this.next=now+20000;
       const data=await api.capture();
       if (!data) return;
       const sim=await api.simulate([],40);
       if (!sim || sim.epoch!==s.epoch || JSON.stringify(data)!==JSON.stringify(await api.capture())) return;
       const end=await api.read();
-      if (!free(end) || nearRecruit(end) || end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
+      if (!free(end) || nearRecruit(end,queue?120:40) || (queue && end.fever.charge>=1680) ||
+          end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
       data.time=new Date(now).toISOString();
       data.epoch=s.epoch;
       data.formation=s.formation;
       data.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
-      this.map(data);
+      if (!queue) this.map(data);
       this.layout=layout;
       this.epoch=s.epoch;
       const child=this.child=this.spawn();
       this.next=now+120000;
-      const fail=error=>log({event:'row-review-error',message:String(error).slice(0,120)});
+      const fail=error=>log({event:queue?'row-audit-error':'row-review-error',message:String(error).slice(0,120)});
       child.on('message',report=>{
         if (this.child!==child) return;
         if (report.error || report.time!==data.time) return fail(report.error || 'Wrong snapshot');
+        if (queue) {
+          if (report.source!==queue.time || !Array.isArray(report.results) || !report.results.length ||
+              !report.results.every(r=>r.time===data.time && r.guard?.epoch===s.epoch &&
+                r.guard.formation===s.formation)) return fail('Invalid frame review');
+          this.audited={snapshot:data,report};
+          return;
+        }
         if (report.partial) {
           if (report.roster!==s.roster || !Array.isArray(report.results) ||
               !report.results.every(p=>p.swaps?.length===2 && p.gains?.['60s@160']>0))
@@ -213,8 +234,14 @@ export class FormationWatch {
         this.child=undefined;
         if (code) fail('Exited '+code);
       });
-      child.send(data);
-      log({event:'row-review-start',roster:s.roster,active:data.rows.length});
+      this.queue=undefined;
+      if (queue) {
+        child.send({snapshot:data,source:queue.time,plans:queue.results,seedStart:now});
+        log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:queue.results.length});
+      } else {
+        child.send(data);
+        log({event:'row-review-start',roster:s.roster,active:data.rows.length});
+      }
     } catch (e) {
       this.close();
       this.next=now+60000;
@@ -226,7 +253,13 @@ export class FormationWatch {
 if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   process.once('message',async data=>{
-    try {process.send(await analyzeFormation(data,report=>process.send(report)));}
+    try {
+      if (data.plans) {
+        const {snapshot,source,plans,seedStart}=data;
+        const results=await auditShortlist(snapshot,plans,seedStart);
+        process.send({source,time:snapshot.time,results});
+      } else process.send(await analyzeFormation(data,report=>process.send(report)));
+    }
     catch (error) {process.send({error:error.message});}
     finally {process.disconnect();}
   });

@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 01:51。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 120216，240 人，47 行生效，第 5 行保留支援。第 48 行已用第十次换阵完成，240 人全部回读验证，勿重复。第 9 封印已首通，Mina 单挑第 9 阶。44 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器保护到 01:58:10，先看 01:55:10 起的 gear-review 与下一次 star-review。用 at240-row-review、r48-diverse 和 r48-pre-confirm 对比三个席位如何选取不同换位和元素参加逐帧复核。下次招募前看第 5 行支援链与末行供人。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
+最后核对时间为上海时间 2026-12-28 01:56。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 120216，240 人，47 行生效，第 5 行保留支援。第 48 行第十次换阵已完成，勿重复。第 9 封印已首通，Mina 单挑第 9 阶。44 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器两次复核未续，保护到 01:58:10。Claridia 换 Beni 按帧复核有分歧，不应用。用 support240-phase-*.json 验证实战起始条件差异。新代码有自动按帧复核，等招募和用药窗口空闲再用 `.\play.ps1 -Reload`，勿启动两份。
 
 ## 下一步
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
-import {auditRows,auditRowGroup,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
+import {auditRows,auditRowGroup,auditCandidates,auditShortlist,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
 import {invitationDue,liveComparison,matchesReview} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
@@ -176,4 +176,27 @@ test('audit a shortlist on one common control and reject partial or duplicate co
   await assert.rejects(auditRowGroup(source,[plans[0],plans[0]],settings,run(false)),/Duplicate/);
   await assert.rejects(auditRowGroup(source,[...plans,plans[1]],settings,run(false)),/1 to 3/);
   await assert.rejects(auditRowGroup(source,plans,settings,run(true)),/seeds/);
+});
+
+test('audit an alternative to the dominant pair, then a different color and avoid repeated layouts',async()=>{
+  const plans=Array.from({length:8},(_,i)=>({
+    i,color:i<5?'wind':i===5?'dark':'water',
+    positions:{a:i},elements:{},swaps:[['a',String(i)],i===1?['y','b']:['b',i<4?'y':String(i+10)]],
+    gains:Object.fromEntries([10,30,60].map(n=>[n+'s@160',.01-i*.001]))
+  }));
+  const list=[{...plans[7],gains:{'30s@160':.2}},...plans.toReversed(),structuredClone(plans[0])];
+  assert.deepEqual(auditCandidates(list).map(p=>p.i),[0,4,5]);
+  const calls=[];
+  const run=async (_,selected,settings)=>{
+    calls.push([settings.seedStart,settings.samples,selected.map(p=>p.i)]);
+    return selected.map(p=>({eligible:p.i===6}));
+  };
+  const reports=await auditShortlist({},list,1000,run);
+  assert.equal(reports.length,6);
+  assert.deepEqual(calls,[[1000,96,[0,4,5]],[1096,96,[1,6,7]]]);
+  assert.equal(reports.filter(r=>r.eligible).length,1);
+  assert.equal((await auditShortlist({},list,2000,async (_,selected)=>
+    selected.map(()=>({eligible:true})))).length,3);
+  assert.deepEqual(await auditShortlist({},[],2000,run),[]);
+  await assert.rejects(auditShortlist({},list,2000,async()=>[]),/incomplete/i);
 });

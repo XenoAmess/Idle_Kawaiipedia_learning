@@ -359,3 +359,74 @@ test('publish early findings separately and still wait for a matching final revi
   assert.deepEqual(second.saved,[]);
   assert.equal(second.watch.partial,undefined);
 });
+
+async function queueAudit() {
+  const f=trial();
+  await f.poll();
+  const source=f.sent[0].time;
+  f.child.emit('message',{time:source,roster:1,results:[{gains:{'30s@160':.01}}]});
+  f.child.emit('exit',0);
+  const second=new EventEmitter();
+  second.kill=()=>{second.killed=true;};
+  second.send=data=>f.sent.push(data);
+  f.watch.spawn=()=>second;
+  f.s.battleLeft=4;
+  await f.poll(60000);
+  f.s.battleLeft=9;
+  f.s.endTick+=100;
+  const answer=()=>{
+    const {snapshot}=f.sent[1];
+    return {source,time:snapshot.time,results:[{time:snapshot.time,eligible:true,
+      guard:{epoch:snapshot.epoch,formation:snapshot.formation}}]};
+  };
+  return {...f,second,source,answer};
+}
+
+test('take a new unattended snapshot for frame comparisons and publish only matching results',async()=>{
+  const f=await queueAudit();
+  assert.equal(f.sent.length,1);
+  f.s.waiting=[[5,100]];
+  await f.poll(70000);
+  f.s.waiting=[];
+  f.s.fever.charge=1700;
+  await f.poll(71000);
+  assert.equal(f.sent.length,1);
+  f.s.fever.charge=0;
+  f.sim.damage=45;
+  await f.poll(72000);
+  assert.equal(f.sent[1].source,f.source);
+  assert.equal(f.sent[1].snapshot.reference.damage,45);
+  assert.notEqual(f.sent[1].snapshot.time,f.source);
+  assert.equal(f.maps.length,1);
+  f.second.emit('message',{...f.answer(),source:'unrelated'});
+  assert.equal(f.logs.at(-1).event,'row-audit-error');
+  assert.equal(f.watch.audited,undefined);
+  f.second.emit('message',f.answer());
+  f.second.emit('exit',0);
+  await f.poll(207000);
+  assert.deepEqual(f.saved.map(([k])=>k),['row-review-snapshot','row-review','row-audit-snapshot','row-audit']);
+  assert.equal(f.logs.at(-1).passed,1);
+  await f.poll(400000);
+  assert.equal(f.sent.length,2);
+});
+
+test('cancel queued or finished audits on a control change, even with unchanged formation',async()=>{
+  for (const stage of ['queue','running','done']) {
+    const f=await queueAudit();
+    if (stage!=='queue') await f.poll(70000);
+    if (stage==='done') {
+      f.second.emit('message',f.answer());
+      f.second.emit('exit',0);
+    }
+    f.s.epoch++;
+    await f.poll(80000);
+    if (stage==='running') {
+      assert.equal(f.second.killed,true);
+      f.second.emit('message',f.answer());
+    }
+    await f.poll(85000);
+    assert.equal(f.saved.length,2);
+    assert.equal(f.watch.queue,undefined);
+    assert.equal(f.watch.audited,undefined);
+  }
+});
