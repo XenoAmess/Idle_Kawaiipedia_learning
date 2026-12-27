@@ -98,6 +98,70 @@ test('recover the original selector after takeover and grace, discard the old ta
   assert.deepEqual(p.candidates,[]);
   assert.equal(p.decide(api.snapshot(),17000),undefined);
 });
+function plateFixture(t) {
+  const f=setup(t);
+  const room={revision:8,wall:[null,'x',null,null,null,null,null],plates:{a:1,b:2,x:3,y:4,z:5},
+    fresh:{plates:{b:1,a:1,x:1,y:1}},lamp:'l',player:'x',wallLayout:2};
+  const units=Object.fromEntries(['a','b','x','y','z'].map((id,position)=>[id,
+    {id,position,constellation:id==='y'?0:1,favoriteSeconds:0}]));
+  Object.assign(f.state,{room,units,favoriteUnitId:'a',equipment:{byUnit:{}},challengeProgress:{stages:{}},
+    battlePhase:'result',battleTimer:0,damageClockSeconds:20,resultTimer:8,fever:{}});
+  const calls=[];
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,...Array(21).fill(null),
+    (r,i,id)=>{calls.push(r===room?'live':'preview');r.wall[i]=id;r.revision++;return true;},
+    ()=>calls.push('changed'),()=>calls.push('saved'),
+    s=>s.room.wall.map((id,i)=>({id,rate:f.rate ?? (i===0?2:1)})));
+  const {platePlan:plan,epoch,endTick}=api.snapshot();
+  return Object.assign(f,{api,room,calls,request:{plan,epoch,endTick}});
+}
+
+test('only hang unseen, recruited plates in empty spots with native growth verified',t=>{
+  const {api,room,calls,request,state}=plateFixture(t);
+  const before=structuredClone(room);
+  assert.equal(request.plan.id,'a');
+  assert.equal(request.plan.slot,0);
+  assert.equal(api.plate(request).verified,true);
+  assert.equal(api.plate(request),null);
+  const plan=api.snapshot().platePlan;
+  assert.equal(plan.id,'b');
+  assert.equal(plan.slot,2);
+  assert.equal(api.plate({...request,plan}).rate,1);
+  assert.deepEqual(calls,['preview','live','changed','saved','preview','live','changed','saved']);
+  assert.deepEqual(room,{...before,wall:['a','x','b',null,null,null,null],revision:10});
+  assert.equal(api.snapshot().platePlan,null);
+  assert.equal(state.favoriteUnitId,'a');
+  room.fresh.plates={};
+  room.wall.fill(null);
+  assert.equal(api.snapshot().platePlan,null);
+});
+
+test('respect player focus, room edits, ownership, result timing and growth changes',t=>{
+  const f=plateFixture(t);
+  const {api,room,calls,request,state}=f;
+  for (const change of [{endTick:0},{epoch:-1},{plan:{...request.plan,slot:1}}])
+    assert.equal(api.plate({...request,...change}),null);
+  state.resultTimer=2;
+  assert.equal(api.plate(request),null);
+  state.resultTimer=8;
+  room.wall[0]='z';
+  assert.equal(api.plate(request),null);
+  room.wall[0]=null;
+  delete room.plates.a;
+  assert.equal(api.plate(request),null);
+  assert.equal(api.snapshot().platePlan.slot,2);
+  room.plates.a=1;
+  f.focus();
+  assert.equal(api.plate(request),null);
+  assert.deepEqual(calls,[]);
+});
+
+test('reject a plate if the native preview does not confirm the expected rate',t=>{
+  const f=plateFixture(t);
+  f.rate=0;
+  assert.equal(f.api.plate(f.request),null);
+  assert.deepEqual(f.calls,['preview']);
+  assert.equal(f.room.wall[0],null);
+});
 
 test('manual, reopened and changed settlements lose all seal actions even with a matching job',t=>{
   const f=selectorFixture(t);

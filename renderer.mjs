@@ -6,7 +6,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   estimateDps, getBaseStats, getRowBonuses, performSwap,
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
-  bulk, closeBulk, wearPlan, startChallenge, impact=slotImpact) {
+  bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth, impact=slotImpact) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -90,6 +90,21 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id]).sort().join(','),...owned.map(u=>
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
+  }
+  function platePlan() {
+    const room=state.room;
+    const wall=room?.wall;
+    if (!Array.isArray(wall) || wall.length!==7 || !Number.isInteger(room.revision)) return null;
+    const fresh=Object.keys(room.fresh?.plates || {}).filter(id=>room.fresh.plates[id] && room.plates?.[id] &&
+      state.units[id]?.constellation>0 && !wall.includes(id));
+    if (!fresh.length) return null;
+    // Leave the featured spot for the player's own favorite. Opening the
+    // room clears freshness, so a manually removed plate stays off the wall.
+    const centre=wall[0]===null && fresh.includes(state.favoriteUnitId);
+    const slot=centre ? 0 : wall.findIndex((id,i)=>i>0 && id===null);
+    if (slot<0) return null;
+    const id=centre ? state.favoriteUnitId : fresh[0];
+    return {id,name:state.units[id].name,slot,revision:room.revision};
   }
   function collection() {
     const p = state.pinboard;
@@ -237,7 +252,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       equipped: equipmentKey(),
       beforeAutoEquip: filled.size ? equipmentKey(filled) : undefined,
       items: state.itemInventory, gear: state.equipment.nextId,
-      collection: collection(),
+      collection: collection(),platePlan:platePlan(),
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
         running: !!(state.fever.battles || state.battleFever), round: state.battleFever || 0 },
       invites: rows.filter(r => r.usable).map(r => r.rare),
@@ -503,6 +518,30 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       previous===JSON.stringify(p.placed.slice(0,count)) && Object.keys(after).some(k=>after[k]>before[k]);
     return {verified,placement:placed.id,slot:spot.slot,overlap,before,after};
   }
+  function plate({plan,epoch,endTick}) {
+    if (!plan || !hangPlate || !roomChanged || !saveRoom || !plateGrowth ||
+        blocked() || epoch!==lock.epoch || modalOpen()) return null;
+    const s=snapshot();
+    if (s.view!=='home' || s.paused || s.focused || s.mode!=='normal' || s.phase!=='result' ||
+        !(s.resultLeft>=3) || s.invites.length || s.fever.running || s.fever.ready || s.skillActive ||
+        endTick!==s.endTick || !s.platePlan ||
+        ['id','slot','revision'].some(k=>plan[k]!==s.platePlan[k])) return null;
+    const {id,slot,revision}=s.platePlan;
+    const room=state.room;
+    const trial={...room,wall:[...room.wall]};
+    const expected=[...room.wall];
+    expected[slot]=id;
+    const rate=slot===0 ? 2 : 1;
+    const matches=r=>r.revision===revision+1 && r.wall.length===expected.length &&
+      expected.every((value,i)=>value===r.wall[i]) &&
+      plateGrowth({...state,room:r}).some(p=>p.id===id && p.rate===rate);
+    if (!hangPlate(trial,slot,id) || !matches(trial) || blocked() || epoch!==lock.epoch ||
+        room.revision!==revision || room.wall[slot]!==null || room.wall.includes(id)) return null;
+    if (!hangPlate(room,slot,id)) return null;
+    roomChanged();
+    saveRoom();
+    return {verified:matches(room),rate,seconds:state.units[id].favoriteSeconds,play:s.play};
+  }
   async function recruits(ids) {
     if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady || !isInvitable ||
         !Array.isArray(ids) || ids.length < 1 || ids.length>3 || new Set(ids).size!==ids.length) return null;
@@ -583,7 +622,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, recruits, wear };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, plate, recruits, wear };
 }
 
 export async function bind(cdp) {
@@ -610,8 +649,8 @@ export async function bind(cdp) {
     if (handler?.type === 'function') return handler.objectId;
   }
   const useId = await itemHandler();
-  async function boardHandlers() {
-    const ui=vars.find(p=>p.name==='pinboardUI')?.value;
+  async function collectionHandlers(name,factory,action) {
+    const ui=vars.find(p=>p.name===name)?.value;
     if (!ui?.objectId) return [];
     const open=(await props(ui)).result.find(p=>p.name==='open')?.value;
     if (open?.type!=='function') return [];
@@ -623,11 +662,13 @@ export async function bind(cdp) {
       return entry ? (await props(entry.value)).result : [];
     };
     const module=await read('Module');
-    const callbacks=await read('Closure (createPinboardUI)');
+    const callbacks=await read('Closure ('+factory+')');
     const fn=(scope,key)=>scope.find(p=>p.name===key && p.value.type==='function')?.value.objectId;
-    return [fn(module,'placePin'),fn(callbacks,'onChange'),fn(callbacks,'save'),fn(module,'pinUnitBonuses')];
+    return [fn(module,action),fn(callbacks,'onChange'),fn(callbacks,'save'),
+      action==='placePin' ? fn(module,'pinUnitBonuses') : fn(vars,'roomPlateGrowth')];
   }
-  const boardIds=await boardHandlers();
+  const boardIds=await collectionHandlers('pinboardUI','createPinboardUI','placePin');
+  const roomIds=await collectionHandlers('roomUI','createRoomUI','hangPlate');
   const allSolo = vars.find(p=>p.name==='challengeAllSolo')?.value;
   if (allSolo?.objectId) vars.push(...(await moduleVars(allSolo)).filter(p=>p.name==='soloReach'));
   const args = ['gameState','invitationRows','getJoinLevel','isAnyModalOpen','getChallengeStage',
@@ -659,6 +700,7 @@ export async function bind(cdp) {
   for (const objectId of gearIds) args.push(objectId ? {objectId} : {value:null});
   const startId=vars.find(p=>p.name==='startChallengeBattle' && p.value?.type==='function')?.value.objectId;
   args.push(startId?{objectId:startId}:{value:null});
+  for (let i=0;i<4;i++) args.push(roomIds[i]?{objectId:roomIds[i]}:{value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
     functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()});}`
@@ -690,10 +732,12 @@ export async function bind(cdp) {
     recruits: ids=>call(function (value) {return this.recruits(value);},ids),
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),
+    canPlate: roomIds.length===4 && roomIds.every(Boolean),
     canWear: gearIds.every(Boolean),
     canStart: !!startId,
     wear: (change,guard)=>call(function (value) {return this.wear(value);},{change,guard}),
     pin: plan=>call(function (input) {return this.pin(input);},plan),
+    plate: request=>call(function (input) {return this.plate(input);},request),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),
     simulate: (swaps, samples, elixir, pin, seconds, gear) => call(function (input) {

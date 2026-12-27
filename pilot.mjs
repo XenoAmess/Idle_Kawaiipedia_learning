@@ -83,6 +83,7 @@ async function run() {
         const history=recentEvents();
         const initial=await api.read();
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
+        let plateTick;
         evidence.resume(history,attachedPid,initial,Date.now());
         dosing.rounds = [];
         policy.damage = [];
@@ -263,6 +264,13 @@ async function run() {
               if (pin) logEvent(pin);
               if (pin?.event==='pin')
                 outcomes.push({...pin,action:'pin',result:pin.verified?'observed':'unconfirmed'});
+              if (!pin && api.canPlate && s.platePlan && plateTick!==s.endTick && !s.paused && !s.focused &&
+                  s.view==='home' && s.mode==='normal' && s.phase==='result' && s.resultLeft>=3 &&
+                  !s.invites.length && !s.fever.ready && !s.fever.running && !s.skillActive && !fs.existsSync(stop)) {
+                plateTick=s.endTick;
+                const result=await api.plate({plan:s.platePlan,epoch:s.epoch,endTick:s.endTick});
+                if (result) logEvent({event:'plate',...s.platePlan,...result,endTick:s.endTick});
+              }
             }
             if (event?.event === 'elixir') {
               policy.damage = [];

@@ -1,13 +1,13 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-27 19:20。先看两份 live.md 和本机事件，核对 `node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。19:20:24 切换至进程 262476，193 人，LR 进度 57.56%。切换当场已采样。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
+最后核对时间为上海时间 2026-12-27 19:26。先看两份 live.md 和本机事件，核对 `node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。19:25:06 切换至进程 163244，194 人，LR 进度 60.21%。切换当场已采样。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
 
 ## 下一步
 
 - 第 8 封印在 19:12:41 首通，实际 5366960269，暴击率灵药到账 10 瓶。已核实成就、次数和第 9 关解锁。第 9 封印目标 250 亿。第 7 封印可稳定取得 10 瓶攻击。之后按关卡分别运行 `node seal-audit.mjs`，核对开战时记录的三种权重对照与结算，追踪 challenge-recheck 之后有无补货成功。
 - 192 人固定阵容的 200 人成就对照为 +12.11%，48 对第 8 关达标 12 → 25。到 200 人后重新采集 `node --experimental-vm-modules replay.mjs --verify --gear`，运行 `node --experimental-vm-modules achievement-impact.mjs ACH_UNIT_UNIQUE_200 8` 核对实际奖励。`node seal-economy.mjs` 核对攻击补给的时间成本。临近 LR 时检查 lrDeferred 和解锁后的补给恢复。
 - 截至 19:20 Mina 累计使用 288 瓶攻击、39 瓶倍率、18 瓶暴击率、1 瓶速度。Carne、Astris、Cryzea 各新增 1 瓶速度，Melancia 新增 3 瓶暴击率。继续跟踪 elixir-study 完整率及 rateReview。191 人多剂量速度筛查 46 例均未通过，实战仍以单瓶独立按帧确认为准。
-- 188 人的 192 个换装候选及支援换位筛查未过门槛。190 人快照的 Bisra、Serica 扩展组独立复查未通过。191 人后已有新装备，后续收集新快照时复查。
+- 188 人的 192 个换装候选及支援换位筛查未过门槛。190 人快照的 Bisra、Serica 扩展组独立复查未通过。193 人的 Carne 武器需在下一次换装后复核。19:25:34 已挂 Melancia 立牌，核对下一条 plate 是否为 Asa。连续 7 次招募预估未返回结果，退回基础评分，194 人三候选对照耗时 5511 毫秒。
 
 ## 长期保留
 
