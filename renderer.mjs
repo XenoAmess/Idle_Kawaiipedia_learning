@@ -605,6 +605,20 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const previous=JSON.stringify(p.placed);
     const count=p.placed.length;
     const before=pinBonuses(p,id);
+    // Check the native table on a private board before accepting any overlap.
+    // Protect all existing owners, including those on the other boards.
+    const others=new Map();
+    const intact=board=>[...others].every(([owner,prior])=>
+      JSON.stringify(pinBonuses(board,owner))===prior);
+    const improves=after=>Object.keys(before).every(k=>after[k]>=before[k]) &&
+      Object.keys(after).some(k=>after[k]>before[k]);
+    if (overlap>0) {
+      for (const item of p.placed) if (item.unitId!==id && !others.has(item.unitId))
+        others.set(item.unitId,JSON.stringify(pinBonuses(p,item.unitId)));
+      const piece={board,unitId:id,id:nextId,x:spot.x,y:spot.y,r:0,kind};
+      const trial={...p,revision:revision+1,nextId:nextId+1,placed:[...p.placed,piece]};
+      if (!improves(pinBonuses(trial,id)) || !intact(trial)) return null;
+    }
     if (blocked() || lock.epoch!==epoch) return null;
     const placed=placePin(p,board,id,spot.x,spot.y,0,kind);
     if (!placed) return null;
@@ -613,8 +627,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const after=pinBonuses(p,id);
     const verified=placed.id===nextId && placed.unitId===id && placed.board===board &&
       (placed.kind || 'pin')===kind && p.placed.length===count+1 && placed.x===spot.x && placed.y===spot.y &&
-      previous===JSON.stringify(p.placed.slice(0,count)) && Object.keys(after).some(k=>after[k]>before[k]);
-    return {verified,placement:placed.id,slot:spot.slot,overlap,before,after};
+      previous===JSON.stringify(p.placed.slice(0,count)) && improves(after) && intact(p);
+    return {verified,placement:placed.id,slot:spot.slot,overlap,before,after,
+      ...(overlap>0?{otherOwnersChecked:others.size}:{})};
   }
   function plate({plan,epoch,endTick}) {
     if (!plan || !hangPlate || !roomChanged || !saveRoom || !plateGrowth ||

@@ -328,3 +328,36 @@ test('prioritize contributions within a drop type while preserving sticker and m
     assert.deepEqual(s.collection.free.map(row=>row.id),['a','b']);
   }
 });
+
+test('reject overlap before placement when the new piece would suppress an existing bonus',t=>{
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.document={hasFocus:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const existing={id:1,unitId:'a',x:0,y:0,board:'attack'};
+  const state={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+    damageClockSeconds:10,battleTimer:0,resultTimer:8,fever:{},equipment:{byUnit:{}},
+    challengeProgress:{stages:{}},units:{a:{id:'a',constellation:1,position:4},b:{id:'b',constellation:2,position:3}},
+    pinboard:{nextId:2,revision:1,boards:['attack'],fresh:{b:1},pins:{a:1,b:1},placed:[existing]}};
+  let suppress=true,calls=0;
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,...Array(10).fill(null),
+    (p,board,unitId,x,y,r,kind)=>{
+      calls++;
+      const item={id:p.nextId++,board,unitId,x,y,r,kind};
+      p.placed.push(item);p.revision++;return item;
+    },()=>{},()=>{},(p,id)=>({attack:id==='a' ? (suppress && p.placed.length>1 ? 0 : 0.2) :
+      (p.placed.length>1 ? 0.2 : 0)}));
+  window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  const spot={kind:'pin',slot:2,x:0.14,y:0};
+  const overlap=slotImpact(spot,[existing]);
+  assert.ok(overlap>0 && overlap<0.1);
+  const plan={...api.snapshot(),owned:true,id:'b',kind:'pin',board:'attack',nextId:2,revision:1,
+    spot,overlap,allowOverlap:true};
+  assert.equal(api.pin(plan),null);
+  assert.equal(calls,0);
+  assert.deepEqual(state.pinboard.placed,[existing]);
+  suppress=false;
+  const receipt=api.pin(plan);
+  assert.equal(receipt.otherOwnersChecked,1);
+  assert.equal(receipt.verified,true);
+  assert.equal(calls,1);
+});
