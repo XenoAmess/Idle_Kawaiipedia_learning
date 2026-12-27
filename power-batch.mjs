@@ -1,8 +1,8 @@
 // This predicate also runs inside the guarded renderer action. Each
-// three-bottle increment must stay close to both previous increments.
+// quarter of the dose must stay close to the earlier marginal gains.
 export function confirmedPowerBatch(p) {
   const {item,amount,stock,used,share,observedShare,curve,rivalGain}=p;
-  const large=Number.isSafeInteger(amount) && amount>=24 && amount<=48 && amount%12===0;
+  const large=Number.isSafeInteger(amount) && amount>=24 && amount%12===0;
   if (large) {
     if (!(stock>=amount && share>=0.9 && observedShare>=0.9) || curve?.step!==amount/4) return false;
   }

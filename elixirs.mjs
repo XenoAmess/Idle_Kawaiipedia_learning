@@ -1,3 +1,4 @@
+import { doseTarget } from './elixir-flow.mjs';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { attach } from './game.mjs';
@@ -65,14 +66,14 @@ export function rivalFor(plan,finalists) {
   return rival;
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false) {
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
     s.progress !== first.progress;
   if (busy(first)) throw new Error('Wait for uninterrupted normal play');
   async function sample(n, plan, seconds=30) {
-    await sleep(60);
+    await sleep(6);
     const result = await api.simulate([],n,plan,null,seconds);
     if (!result || result.epoch !== first.epoch) throw new Error('Simulation interrupted');
     return result;
@@ -111,17 +112,26 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const leader=finalists.find(p=>p.share>=0.9 && p.share<=1 && p.amount===3 &&
     p.screen>=0 && p.gain>=0 && p.used>=(rate?72:48));
   const recent=rounds.slice(-3);
-  const primary=leader && recent.length===3 && recent.every(r=>r.byUnit[leader.id]>=r.damage*0.9);
+  const primary=leader && recent.length===3 && recent.every(r=>r.damage>0 && r.byUnit[leader.id]>=r.damage*0.9);
   if (allowPower && expand && limit===3 && primary && first.phase==='result' &&
-      (rate?stock>=144:stock>=24 && ['attack_up','crit_mult_up'].includes(item))) {
+      (rate?stock>=48:stock>=24 && ['attack_up','crit_mult_up'].includes(item))) {
     const rivalGain=rivalFor(leader,finalists).gain;
-    const intervals=recent.map(r=>r.rateCurves?.[leader.id]);
-    const amount=rate?48:Math.min(48,12*Math.floor(stock/12));
-    const ready=rate ? leader.expectedGain>=8*rivalGain &&
-      baseline.units.find(u=>u.id===leader.id).base.critRate<=99.04 &&
-      intervals.every(row=>row?.length===5 && row.every((v,i)=>v>0 && v<1 &&
-        (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05))) :
-      leader.gain>=4*rivalGain && recent.every(r=>r.combatCounts?.[leader.id]?.attacks>0);
+    const available=recent.map(r=>r.rateCurves?.[leader.id]);
+    const room=rate ? Math.min(3*2**(Math.min(...available.map(row=>row?.length??0))-1),
+      Math.floor((100-baseline.units.find(u=>u.id===leader.id).base.critRate)*50+1e-7)) : Infinity;
+    let amount=doseTarget(item,stock,supply,room);
+    let intervals;
+    // A temporary cap at the high end should not discard the supported
+    // part of all three curves. Never extrapolate a larger dose.
+    while (rate && amount>=48) {
+      const length=Math.log2(amount/3)+1;
+      intervals=available.map(row=>row.slice(0,length));
+      if (intervals.every(row=>row.every((v,i)=>v>0 && v<1 &&
+          (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05)))) break;
+      amount/=2;
+    }
+    const ready=rate ? amount>=48 && leader.expectedGain>=8*rivalGain :
+      amount>=24 && leader.gain>=4*rivalGain;
     const live=ready && rivalGain>0 && await api.read();
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=4.2) {
       const screen=[],gain=[];
@@ -130,11 +140,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         screen.push((await sample(8,plan)).damage-start.damage);
         gain.push((await sample(40,plan)).damage-base);
       }
-      const price={stock,amount,screen:screen[2],gain:gain[2],damage:base+gain[2],
+      const price={stock,amount,supply,screen:screen[2],gain:gain[2],damage:base+gain[2],
         gainPercent:+(gain[2]/base*100).toFixed(3),rivalGain};
       if (rate) {
         const damage=recent.map(r=>r.byUnit[leader.id]);
-        const ratio=intervals.reduce((n,row,i)=>n+damage[i]*row[4],0)/damage.reduce((a,b)=>a+b,0);
+        const ratio=intervals.reduce((n,row,i)=>n+damage[i]*row.at(-1),0)/damage.reduce((a,b)=>a+b,0);
         const expectedGain=Math.round(ratio*leader.share*base);
         leader.largeRate={...price,expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
           curve:{screen,gain,intervals}};

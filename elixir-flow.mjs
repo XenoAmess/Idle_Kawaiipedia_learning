@@ -1,0 +1,63 @@
+export const kinds=['crit_rate_up','crit_mult_up','attack_up','speed_up'];
+const minute=60000;
+const windowMs=15*minute;
+
+// Changes between reliable reads, never estimates of loot during player
+// control. Debits enter only through a verified transaction receipt.
+export function observeSupply(prior,s,pid,now) {
+  if (s.focused || !Number.isSafeInteger(s.epoch) || !Number.isSafeInteger(pid) || pid<1 ||
+      !kinds.every(k=>Number.isSafeInteger(s.items?.[k]) && s.items[k]>=0)) return;
+  const stock=Object.fromEntries(kinds.map(k=>[k,s.items[k]]));
+  if (!prior || prior.pid!==pid || prior.epoch!==s.epoch || now<prior.last ||
+      now-prior.last>windowMs || kinds.some(k=>stock[k]<prior.stock[k]))
+    return {pid,epoch:s.epoch,since:now,last:now,stock,changes:[]};
+  const changes=kinds.filter(k=>stock[k]>prior.stock[k])
+    .map(item=>({at:now,item,count:stock[item]-prior.stock[item]}));
+  if (!changes.length && now-prior.last<minute) return prior;
+  return {...prior,last:now,stock,changes:prior.changes.filter(x=>now-x.at<windowMs).concat(changes)};
+}
+
+export function recordSpend(flow,item,result,now) {
+  if (!flow || !kinds.includes(item) || result?.verified!==true || !Number.isSafeInteger(result.after?.stock) || now<flow.last || result.before?.stock!==flow.stock[item] ||
+      !(result.after?.stock>=0 && result.after.stock<flow.stock[item])) return;
+  const count=result.after.stock-flow.stock[item];
+  return {...flow,last:now,stock:{...flow.stock,[item]:result.after.stock},
+    changes:flow.changes.concat({at:now,item,count})};
+}
+
+export function supplyRates(flow,now) {
+  if (!flow) return;
+  const elapsed=Math.min(windowMs,Math.max(0,now-flow.since))/minute;
+  const items={};
+  for (const item of kinds) {
+    let incoming=0,spent=0,recent=0;
+    for (const x of flow.changes) {
+      if (x.item!==item || now<x.at || now-x.at>=windowMs) continue;
+      if (x.count<0) spent-=x.count;
+      else {
+        incoming+=x.count;
+        if (now-x.at<5*minute) recent+=x.count;
+      }
+    }
+    const rate=Math.max(incoming/Math.max(1,elapsed),recent/Math.max(1,Math.min(5,elapsed)));
+    items[item]={incoming,spent,net:incoming-spent,rate};
+  }
+  return {minutes:elapsed,items};
+}
+
+// A busy four-type rotation can take six minutes. Size to the faster
+// observed supply window plus half the existing queue, within stock.
+// This is the amount to simulate. It cannot authorize consumption.
+export function doseTarget(item,stock,rate=0,room=Infinity) {
+  if (!Number.isSafeInteger(stock) || stock<1 || !Number.isFinite(rate) || rate<0) return 0;
+  const limit=Math.min(stock,room,item==='crit_rate_up'?5000:Infinity);
+  const demand=stock/2+6*rate;
+  if (item==='crit_rate_up') {
+    if (!(limit>=48)) return 0;
+    let amount=48;
+    while (amount<demand && amount*2<=limit) amount*=2;
+    return amount;
+  }
+  if (!['attack_up','crit_mult_up'].includes(item) || limit<24) return 0;
+  return 12*Math.min(Math.floor(limit/12),Math.max(4,Math.ceil(demand/12)));
+}

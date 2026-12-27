@@ -33,7 +33,10 @@ test('replay the low-stock conflict without crediting the interrupted battle or 
   p.damage.push(1103904425);
   const now=135366;
   assert.ok(dosing.reserve(state,now));
-  assert.equal(dosing.pick(state,now),'attack_up');
+  // A stock of 60 is now a backlog. The guaranteed refill still gets
+  // its comparison before spending either type at the same settlement.
+  assert.equal(dosing.pick(state,now),'crit_rate_up');
+  assert.equal(dosing.pick({...state,items:{attack_up:3,crit_rate_up:30}},now),'attack_up');
   assert.ok(p.refillWindow(state,now,ledger));
   assert.equal(p.decide(state,now,true,false,true),undefined);
   assert.ok(p.pricing(state,now).some(t=>t.id===7 && t.count===10));

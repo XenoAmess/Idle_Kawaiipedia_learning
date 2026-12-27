@@ -60,7 +60,7 @@ test('larger rate panels compare discrete rolls with real interval returns befor
   assert.deepEqual(calls,[[8,12],[40,12],[8,24],[40,24],[8,48],[40,48]]);
   const check=Function('return ('+confirmedRateBatch.toString()+')')();
   assert.equal(check(e),true);
-  for (const diff of [{item:'attack_up'},{stock:143},{amount:49},{used:71},{share:.89},{observedShare:.89},
+  for (const diff of [{item:'attack_up'},{stock:47},{amount:49},{used:71},{share:.89},{observedShare:.89},
     {rivalGain:0},{rivalGain:e.expectedGain/4},{expectedGain:1},{screen:e.screen+1},{gain:e.gain-1},
     {curve:{...e.curve,gain:[69,1,e.gain]}},{curve:{...e.curve,screen:[1,2,e.screen]}},
     {curve:{...e.curve,intervals:[intervals,intervals]}},
@@ -74,4 +74,25 @@ test('an inconclusive large trial still admits its separately validated small do
   const selected=selectRecipient([p,rival],rows);
   assert.equal(selected.amount,12);
   assert.equal(selected.largeRate,undefined);
+});
+
+test('recheck 192 bottles on both panels only when all three battles covered that much',async()=>{
+  for (const limit of [5,6,7]) {
+    const d=new Dosing();
+    const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
+      endTick:100,levels:10,items:{crit_rate_up:208},contributions:{a:99,b:1}};
+    const row=Array.from({length:7},(_,i)=>.0006*2**i);
+    d.rounds=[7,limit,7].map(n=>({byUnit:s.contributions,damage:100,
+      critReturns:{a:.0002,b:.00001},rateCurves:{a:row.slice(0,n)}}));
+    const unit={base:{critRate:18.26,critMult:6.13},uses:{crit_rate_up:163}};
+    const api={canDose:true,read:async()=>s,simulate:async(_,n,p)=>({
+      epoch:8,damage:300000+(p?.amount||0)*(p?.id==='a'?60:1),
+      units:[{...unit,id:'a',dps:9900},{...unit,id:'b',dps:100}]
+    }),dose:async p=>{
+      assert.ok(confirmedRateBatch(p));
+      assert.equal(p.amount,3*2**(limit-1));
+      return {verified:true};
+    }};
+    assert.equal((await d.attempt(api,s,Date.now())).amount,3*2**(limit-1));
+  }
 });

@@ -2,15 +2,17 @@
 // comparison, so a rare critical roll alone cannot authorize twelve bottles.
 export function confirmedRateBatch(plan) {
   const {item,amount,stock,used,share,observedShare,expectedGain,rivalGain,curve}=plan;
-  if (item==='crit_rate_up' && amount===48) {
+  if (item==='crit_rate_up' && amount>=48) {
+    const last=Math.log2(amount/3);
+    if (!Number.isSafeInteger(amount) || !Number.isInteger(last) || amount>5000) return false;
     // Compare all three large doses in both native panels. A discrete roll
     // can produce a jump, but no segment may be flat or depend on one roll
     // for its entire expected benefit. Rival gains refer to three bottles.
-    if (!Number.isSafeInteger(stock) || stock<144 || !Number.isSafeInteger(used) || used<72 ||
+    if (!Number.isSafeInteger(stock) || stock<amount || !Number.isSafeInteger(used) || used<72 ||
         !(share>=0.9 && share<=1 && observedShare>=0.9 && observedShare<=1) ||
         !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
-        expectedGain<128*rivalGain || !Array.isArray(curve?.intervals) || curve.intervals.length!==3 ||
-        !curve.intervals.every(row=>Array.isArray(row) && row.length===5 &&
+        expectedGain<8*(amount/3)*rivalGain || !Array.isArray(curve?.intervals) || curve.intervals.length!==3 ||
+        !curve.intervals.every(row=>Array.isArray(row) && row.length===last+1 &&
           row.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
             (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05)))) return false;
     for (const panel of [curve.screen,curve.gain]) {
@@ -18,7 +20,7 @@ export function confirmedRateBatch(plan) {
           !panel.every(n=>Number.isSafeInteger(n) && n>0)) return false;
       const [a,b,c]=panel;
       if (c<0.5*expectedGain || c>2*expectedGain ||
-          Math.min(a,b-a,(c-b)/2)<Math.max(expectedGain/16,16*rivalGain)) return false;
+          Math.min(a,b-a,(c-b)/2)<Math.max(expectedGain/16,(amount/3)*rivalGain)) return false;
     }
     return plan.screen===curve.screen[2] && plan.gain===curve.gain[2] &&
       Math.abs(plan.screen-plan.gain)<=plan.gain*0.35;

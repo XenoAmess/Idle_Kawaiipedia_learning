@@ -186,9 +186,10 @@ async function run() {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
           }
+          const supply=dosing.track(s,attachedPid,now);
           const advance=policy.advanceWindow(s,now);
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
-            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance });
+            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply });
           if (!published && !statusBlocked) logEvent({event:'status-deferred'});
           statusBlocked=!published;
           const reserve = api.canDose && dosing.reserve(s,now);

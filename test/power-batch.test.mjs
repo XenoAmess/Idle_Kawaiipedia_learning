@@ -31,7 +31,7 @@ test('fall back to six if the last half, alternative or observed share no longer
 test('compare and persist real high-stock plans only on the regular rotation',async()=>{
   for(const item of ['attack_up','crit_mult_up']){
     const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:0,
-      endTick:50,levels:10,items:{[item]:100},contributions:{a:98,b:2}};
+      endTick:50,levels:10,items:{[item]:100},contributions:{a:85,b:15}};
     const d=new Dosing();
     for(let i=0;i<3;i++)d.record(s,{event:'round',damage:100});
     const calls=[];
@@ -52,10 +52,10 @@ test('compare and persist real high-stock plans only on the regular rotation',as
 });
 
 test('size the first comparison to real stock and check all three power increments before spending',async()=>{
-  for (const [item,stock,amount] of [['attack_up',43,36],['crit_mult_up',93,48]]) {
+  for (const [item,stock,amount] of [['attack_up',43,36],['crit_mult_up',93,48],['attack_up',240,120]]) {
     const state={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:0,
       endTick:100,levels:10,items:{[item]:stock,crit_rate_up:200},contributions:{a:98,b:2},
-      combatCounts:{a:{attacks:7}}};
+      combatCounts:stock===43?{a:{attacks:7}}:undefined};
     const d=new Dosing({usedAt:{crit_rate_up:1000}});
     for(let i=0;i<3;i++)d.record(state,{event:'round',damage:100});
     const sizes=[];

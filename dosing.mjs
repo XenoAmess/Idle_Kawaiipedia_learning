@@ -5,12 +5,13 @@ import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedBatchReady } from './speed-batch.mjs';
 import { CriticalWindow } from './crit-window.mjs';
 
-const rotation=['crit_rate_up','crit_mult_up','attack_up','speed_up'];
+import { kinds as rotation,observeSupply,recordSpend,supplyRates } from './elixir-flow.mjs';
 // One successful dose invalidates all earlier samples. Three fresh normal
 // results still take about a minute. Leave a regular opening for gear,
 // farming and collection work after two accelerated intervals.
-function backlog(s) {
-  return rotation.some(item=>s.items[item]>=72);
+function backlog(s,saved,now) {
+  const rates=supplyRates(saved.flow,now)?.items;
+  return rotation.some(item=>s.items[item]>=36 || (s.items[item]>0 && rates?.[item].rate>=2));
 }
 
 // Restore the rotation for installations that already used elixirs before streak tracking.
@@ -111,6 +112,15 @@ export class Dosing {
     this.saved = saved;
     this.persist = persist;
   }
+  track(s,pid,now) {
+    if (this.saved.pending) return;
+    const flow=observeSupply(this.saved.flow,s,pid,now);
+    if (flow!==this.saved.flow) {
+      this.saved.flow=flow;
+      this.persist(this.saved);
+    }
+    return supplyRates(flow,now);
+  }
   record(s, sample) {
     const estimates=this.critical.observe(s,sample);
     if (this.formation !== s.formation || this.equipped !== s.equipped ||
@@ -163,7 +173,7 @@ export class Dosing {
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>s.items[item] > 0 && !(now < this.hold[item]);
-    if (backlog(s)) {
+    if (backlog(s,this.saved,now)) {
       const interval=this.saved.quickDoses>=2?90000:50000;
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       return rotation.filter(eligible).sort((a,b)=>
@@ -189,7 +199,7 @@ export class Dosing {
   allowDuringCollection(s,now,advance) {
     // A completed qualifying set is still handled by the first-clear policy.
     // Do not repeatedly hold a large ready batch for five tentative results.
-    return !!(advance?.missing && backlog(s) && this.pick(s,now));
+    return !!(advance?.missing && backlog(s,this.saved,now) && this.pick(s,now));
   }
   reserve(s, now) {
     // The next settlement is the remaining result time plus one 10-second normal battle.
@@ -217,9 +227,9 @@ export class Dosing {
     }
     this.next = now + 12000;
     let comparison;
-    const accelerated=backlog(s);
+    const accelerated=backlog(s,this.saved,now);
     const early=!accelerated && now-this.saved.last<120000;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early); }
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate); }
     catch (err) {
       if (++this.failures >= 2) {
         this.next = now + 120000;
@@ -258,6 +268,7 @@ export class Dosing {
       this.followup=undefined;
       this.saved.quickDoses=accelerated && now-this.saved.last<90000 ? (this.saved.quickDoses||0)+1 : 0;
       this.saved.last = Date.now();
+      if (this.saved.flow) this.saved.flow=recordSpend(this.saved.flow,item,result,this.saved.last);
       this.saved.rotationVersion = 1;
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
       (this.saved.usedAt ??= {})[item] = this.saved.last;
