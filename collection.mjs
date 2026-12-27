@@ -12,9 +12,12 @@ export function pinChoices(c, name) {
     })) : []);
 }
 
-export async function comparePins(api, name) {
+export async function comparePins(api, name, piece) {
   const start = await api.read();
-  const plans = pinChoices(start.collection,name);
+  if (piece && !start.collection) return null;
+  const source=piece ? {...start.collection,search:null,
+    free:start.collection.free.filter(p=>p.id===piece.id && p.kind===piece.kind)} : start.collection;
+  const plans = pinChoices(source,name);
   if (!plans.length) return {collection:start.collection,plans};
   if (start.paused || start.focused || start.mode!=='normal' || start.view!=='home' ||
       start.skillActive || start.fever.running) return null;
@@ -26,7 +29,7 @@ export async function comparePins(api, name) {
   const baseline = await preview();
   for (const p of plans) {
     p.damage = await preview(p);
-    p.gainPercent = +((p.damage/baseline-1)*100).toFixed(3);
+    p.gainPercent = +((p.damage/baseline-1)*100).toFixed(7);
   }
   const end = await api.read();
   if (end.paused || end.focused || end.fever.running || end.skillActive || end.view!=='home' ||
@@ -35,30 +38,60 @@ export async function comparePins(api, name) {
   return {collection:start.collection,baseline,plans:plans.sort((a,b)=>b.damage-a.damage)};
 }
 
+const key=p=>p.kind+'/'+p.id;
+
 export class PinController {
   next = 0;
   hold = new Map();
+  constructor(saved={},persist=()=>{}) {
+    this.saved=saved;
+    this.persist=persist;
+  }
+  // Opening the board clears all new-item flags. Only a decrease in the
+  // number actually mounted is evidence that the player put a piece aside.
+  observe(c) {
+    if (!c?.mounted || JSON.stringify(c.mounted)===JSON.stringify(this.saved.mounted)) return;
+    const {mounted}=c;
+    const reserved={};
+    for (const p of c.free) {
+      const k=key(p);
+      const removed=this.saved.mounted ? (this.saved.mounted[k] || 0)-(mounted[k] || 0) : 0;
+      const count=Math.min(p.count,(this.saved.reserved?.[k] || 0)+removed);
+      if (count>0) reserved[k]=count;
+    }
+    this.saved={mounted,reserved};
+    this.persist(this.saved);
+  }
   async attempt(api,s,now,stopped) {
     if (!api.canPin || now < this.next || s.paused || s.focused || s.view!=='home' || s.skillActive ||
         s.mode!=='normal' || s.phase!=='result' || s.resultLeft<6 || s.invites.length ||
+        (s.endTick!=null && s.endTick===this.lastTick) ||
         s.fever.running || s.fever.ready || stopped()) return;
-    const key=p=>p.kind+'/'+p.id;
-    const first=s.collection?.free.find(p=>p.recruited && p.fresh && !(now<this.hold.get(key(p))));
+    const first=s.collection?.free.filter(p=>p.recruited && p.count>(this.saved.reserved?.[key(p)] || 0) &&
+      !(now<this.hold.get(key(p)))).sort((a,b)=>Number(b.kind==='sticker')-Number(a.kind==='sticker'))[0];
     if (!first) return;
-    this.next=now+20000;
+    this.lastTick=s.endTick;
+    this.next=now+15000;
     let best;
     try {
-      const report=await comparePins(api,first.name);
+      const report=await comparePins(api,first.name,first);
       if (!report) return;
-      best=report.plans.find(p=>p.id===first.id && p.kind===first.kind && p.owned && p.fresh);
-      if (!best || best.gainPercent<0.01) {
+      const options=report.plans.filter(p=>p.owned && p.damage>report.baseline);
+      if (!options.length) {
         this.hold.set(key(first),now+300000);
-        return {event:'pin-deferred',reason:'low projected gain',name:first.name};
+        return {event:'pin-deferred',reason:'no positive open board',name:first.name};
       }
       const control=await api.simulate([],8);
-      const test=await api.simulate([],8,null,best);
-      if (!control || !test || control.epoch!==s.epoch || test.epoch!==s.epoch || stopped()) return;
-      if (test.damage<=control.damage) {
+      if (!control || control.epoch!==s.epoch || stopped()) return;
+      for (const plan of options) {
+        const test=await api.simulate([],8,null,plan);
+        if (!test || test.epoch!==s.epoch || stopped()) return;
+        if (test.damage>control.damage) {
+          best={...plan,gain:plan.damage-report.baseline,checkGain:test.damage-control.damage};
+          break;
+        }
+      }
+      if (!best) {
         this.hold.set(key(first),now+300000);
         return {event:'pin-deferred',reason:'inconsistent samples',name:first.name};
       }
@@ -68,10 +101,21 @@ export class PinController {
     const {epoch,endTick,formation,equipped,progress,levels}=s;
     const {nextId,revision}=s.collection;
     const outcome=await api.pin({...best,epoch,endTick,formation,equipped,progress,levels,nextId,revision});
-    if (!outcome) return {event:'pin-deferred',name:first.name,reason:'interrupted or no clear space'};
-    this.next=outcome.verified ? now+60000 : Infinity;
-    const {name,id,board,kind,gainPercent}=best;
-    return {event:'pin',name,id,board,kind,gainPercent,...outcome};
+    if (!outcome) {
+      this.hold.set(key(first),now+60000);
+      return {event:'pin-deferred',name:first.name,reason:'interrupted or no clear space'};
+    }
+    if (!outcome.verified) this.next=Infinity;
+    else {
+      // Count an automatic addition without cancelling a reservation for a
+      // different copy of the same piece, even across a controller restart.
+      const k=key(first),mounted={...s.collection.mounted};
+      mounted[k]=(mounted[k] || 0)+1;
+      this.saved={mounted,reserved:this.saved.reserved || {}};
+      this.persist(this.saved);
+    }
+    const {name,id,board,kind,gainPercent,gain,checkGain}=best;
+    return {event:'pin',name,id,board,kind,gainPercent,gain,checkGain,...outcome};
   }
 }
 

@@ -58,7 +58,7 @@ test('renderer evaluates a temporary board without modifying placements, hunt or
   assert.deepEqual(state,before);
 });
 
-test('place only an earned fresh piece on a free board after checking the exact result and player focus',t=>{
+test('place only earned pieces on a free board after checking the exact result and player focus',t=>{
   let focused=false, saves=0, updates=0;
   globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
   globalThis.document={hasFocus:()=>focused,querySelector:()=>null,querySelectorAll:()=>[]};
@@ -81,9 +81,11 @@ test('place only an earned fresh piece on a free board after checking the exact 
   assert.equal(api.pin(plan),null);
   focused=false;
   state.pinboard.fresh.a=0;
+  state.pinboard.pins.a=1;
   assert.equal(api.pin(plan),null);
-  state.pinboard.fresh.a=1;
+  state.pinboard.pins.a=2;
   assert.equal(api.pin(plan).verified,true);
+  assert.deepEqual(api.snapshot().collection.mounted,{'pin/a':2});
   assert.equal(api.pin(plan),null);
   assert.equal(saves,1);
   assert.equal(updates,1);
@@ -91,11 +93,71 @@ test('place only an earned fresh piece on a free board after checking the exact 
   assert.notEqual(state.pinboard.placed[1].x,existing.x);
 });
 
-test('automatic placement skips hypothetical items and pieces already reviewed by the player',async()=>{
-  for (const free of [[],[{fresh:false,recruited:true}],[{fresh:true,recruited:false}]]) {
+test('automatic placement skips hypothetical items, missing copies and unrecruited owners',async()=>{
+  for (const free of [[],[{count:0,fresh:true,recruited:true}],[{count:1,fresh:true,recruited:false}]]) {
     const s={view:'home',mode:'normal',phase:'result',resultLeft:8,epoch:1,fever:{},invites:[],collection:{free}};
     const p=new PinController();
     const api={canPin:true,read:()=>assert.fail('no preview required')};
     assert.equal(await p.attempt(api,s,0,()=>false),undefined);
+  }
+});
+
+function scenario() {
+  const piece={name:'A',id:'a',kind:'pin',count:1,recruited:true,fresh:false};
+  const s={view:'home',mode:'normal',phase:'result',resultLeft:8,epoch:1,endTick:100,fever:{},invites:[],
+    collection:{free:[piece],boards,mounted:{},revision:1,nextId:3}};
+  const placed=[];
+  const api={canPin:true,read:async()=>s,simulate:async(_,n,e,p)=>({
+    epoch:1,damage:3000000000+(!p?0:p.board==='attack'?(n===40?3000:-50):1)
+  }),pin:async p=>{placed.push(p);return {verified:true};}};
+  return {s,api,placed,piece};
+}
+
+test('accept small positive unrounded deltas on a seen piece and retry the next consistent board',async()=>{
+  const {s,api,placed}=scenario();
+  const p=new PinController();
+  p.observe(s.collection);
+  const result=await p.attempt(api,s,0,()=>false);
+  assert.equal(result.board,'critRate');
+  assert.equal(result.gain,1);
+  assert.equal(result.checkGain,1);
+  assert.equal(placed.length,1);
+  assert.equal(await p.attempt(api,s,19000,()=>false),undefined);
+});
+
+test('reserve a manually removed copy across restart and allow a later duplicate or sticker',async()=>{
+  const {s,api,placed,piece}=scenario();
+  let saved;
+  const p=new PinController({},data=>saved=structuredClone(data));
+  p.observe({mounted:{'pin/a':1},free:[]});
+  p.observe(s.collection);
+  assert.deepEqual(saved.reserved,{'pin/a':1});
+  const again=new PinController(saved);
+  assert.equal(await again.attempt(api,s,0,()=>false),undefined);
+  s.collection.free.push({...piece,kind:'sticker'});
+  assert.equal((await again.attempt(api,s,1,()=>false)).kind,'sticker');
+  s.collection.free.pop();
+  piece.count=2;
+  s.endTick+=100;
+  assert.equal((await again.attempt(api,s,21000,()=>false)).kind,'pin');
+  assert.deepEqual(again.saved.reserved,{'pin/a':1});
+  assert.equal(placed.length,2);
+  piece.count=1;
+  s.endTick+=100;
+  again.observe({mounted:{'pin/a':1},free:[piece]});
+  assert.equal(await again.attempt(api,s,42000,()=>false),undefined);
+  again.observe({mounted:{'pin/a':2},free:[]});
+  assert.deepEqual(again.saved.reserved,{});
+});
+
+test('neither a neutral board nor interrupted verification authorizes placement',async()=>{
+  for (const phase of ['control','check','focus','aborted']) {
+    const {s,api,placed}=scenario();
+    const p=new PinController();
+    if (phase==='focus') s.focused=true;
+    api.simulate=async(_,n,e,plan)=>({epoch:phase==='aborted' && n===8 ? 2:1,
+      damage:1000+Number(!!plan && n===40 && phase!=='control')});
+    await p.attempt(api,s,0,()=>false);
+    assert.deepEqual(placed,[]);
   }
 });

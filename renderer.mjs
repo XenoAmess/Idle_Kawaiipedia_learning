@@ -99,12 +99,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       wins:state.collectionSearch.progress?.[t.kind+':'+t.unitId] || 0
     } : null;
     const free = [];
+    const mounted = {};
     const boards = p.boards.map(board=>({board,pin:30,sticker:10}));
     for (const kind of ['pin','sticker']) {
       const left = {...(kind==='pin'?p.pins:p.stickers)};
       for (const entry of p.placed) {
         if ((entry.kind || 'pin') !== kind) continue;
         left[entry.unitId]--;
+        const key=kind+'/'+entry.unitId;
+        mounted[key]=(mounted[key] || 0)+1;
         const b = boards.find(x=>x.board===entry.board);
         if (b) b[kind]--;
       }
@@ -112,7 +115,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         if (count > 0) free.push({id,name:state.units[id]?.name,kind,count,recruited:state.units[id]?.constellation>0,
           fresh:!!(kind==='pin'?p.fresh:p.freshStickers)?.[id]});
     }
-    return {search,free,boards,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
+    return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
   }
@@ -468,7 +471,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (s.mode!=='normal' || s.phase!=='result' || s.resultLeft<1 || s.endTick!==endTick || s.skillActive ||
         s.fever.running || s.fever.ready || s.invites.length || s.levels!==levels || s.progress!==progress ||
         s.equipped!==equipped || s.formation!==formation || s.collection?.revision!==revision ||
-        s.collection?.nextId!==nextId || !s.collection.free.some(p=>p.id===id && p.kind===kind && p.recruited && p.fresh) ||
+        s.collection?.nextId!==nextId || !s.collection.free.some(p=>p.id===id && p.kind===kind && p.recruited && p.count>0) ||
         !s.collection.boards.some(b=>b.board===board && b[kind]>0)) return null;
     const p=state.pinboard;
     const neighbors=p.placed.filter(x=>x.board===board);

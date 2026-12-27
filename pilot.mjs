@@ -34,7 +34,11 @@ function logEvent(event) {
 
 async function run() {
   const policy = new Policy();
-  const pins = new PinController();
+  const boardFile=file('pins.json');
+  const pins = new PinController(fs.existsSync(boardFile) ? JSON.parse(fs.readFileSync(boardFile)) : {},saved=>{
+    fs.writeFileSync(boardFile+'.tmp',JSON.stringify(saved));
+    fs.renameSync(boardFile+'.tmp',boardFile);
+  });
   const trial = readTrial();
   const scout = new SpeedScout();
   const projection = new SealProjection();
@@ -86,6 +90,7 @@ async function run() {
         while (!fs.existsSync(stop)) {
           const started=performance.now();
           const s = await api.read();
+          pins.observe(s.collection);
           failures = 0;
           const now = Date.now();
           const prediction=projection.poll(s,now);
