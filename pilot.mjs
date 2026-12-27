@@ -405,7 +405,9 @@ async function run() {
           if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes,queue());
-          await sleep(pollDelay(publicState,performance.now()-started,!!policy.job,nextDose));
+          const delay=pollDelay(publicState,performance.now()-started,!!policy.job,nextDose);
+          if (wantsSpeed && !available) await formations.waitForSpeed(delay);
+          else await sleep(delay);
         }
       } catch (err) {
         policy.job = null;

@@ -548,3 +548,30 @@ test('takeover invalidates a held search and ignores a late acknowledgement',asy
   assert.equal(f.watch.child,undefined);
   assert.equal(f.logs.at(-1).event,'row-review-discarded');
 });
+
+test('interrupt one poll delay on acknowledgement, cancellation or child exit',async()=>{
+  for(const stage of ['ack','early','exit','close','timeout']) {
+    const f=trial();
+    await f.poll();
+    assert.equal(f.watch.reserveSpeed(true,()=>{}),false);
+    if(stage==='early') f.child.emit('message',{yielded:1});
+    let done=false;
+    const wake=f.watch.waitForSpeed(stage==='timeout'?5:1500).then(()=>{done=true;});
+    if(stage!=='early') {
+      f.child.emit('message',{yielded:99});
+      await Promise.resolve();
+      assert.equal(done,false);
+      assert.ok(f.watch.wake);
+    }
+    if(stage==='ack') f.child.emit('message',{yielded:1});
+    if(stage==='close') f.watch.close();
+    if(stage==='exit') f.child.emit('exit',0);
+    if(stage!=='timeout') {
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.ok(done);
+    }
+    await wake;
+    assert.equal(f.watch.wake,undefined);
+    if(stage==='timeout') assert.equal(f.watch.reserveSpeed(true,()=>{}),false);
+  }
+});

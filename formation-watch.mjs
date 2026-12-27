@@ -183,7 +183,23 @@ export class FormationWatch {
     }
     return wanted && !!this.yielded;
   }
+  // Acknowledgements may arrive after only a few milliseconds. Wake the
+  // main loop for a fresh read instead of spending the battle opening asleep.
+  async waitForSpeed(delay) {
+    if (!this.child || !this.hold || this.yielded) return;
+    let timer;
+    try {
+      await new Promise(resolve=>{
+        this.wake=resolve;
+        timer=setTimeout(resolve,delay);
+      });
+    } finally {
+      clearTimeout(timer);
+      this.wake=undefined;
+    }
+  }
   close() {
+    this.wake?.();
     const child=this.child;
     this.child=undefined;
     this.pending=undefined;
@@ -263,6 +279,7 @@ export class FormationWatch {
         if (report.yielded!=null) {
           if (this.hold && report.yielded===this.hold) {
             this.yielded=true;
+            this.wake?.();
             log({event:'row-paused'});
           }
           return;
@@ -285,6 +302,7 @@ export class FormationWatch {
       child.on('error',e=>fail(e.message));
       child.once('exit',code=>{
         if (this.child!==child) return;
+        this.wake?.();
         this.child=undefined;
         if (code) fail('Exited '+code);
       });
