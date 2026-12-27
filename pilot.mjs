@@ -334,6 +334,7 @@ async function run() {
             }
           }
           const idle=!req && !policy.job && !fs.existsSync(stop);
+          scout.observeFormation(s,now,logEvent);
           await formations.poll(api,s,now,logEvent,idle && !scout.child);
           if (idle && !formations.deferSpeed(s,now)) await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);

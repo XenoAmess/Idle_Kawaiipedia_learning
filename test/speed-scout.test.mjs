@@ -226,3 +226,35 @@ test('a ready ticket resets its clock but still blocks a speed job before or dur
     assert.equal(worker.child,undefined);
   }
 });
+
+test('reserve two minutes for speed and ignore a late reply after the roster changes',async()=>{
+  const {EventEmitter}=await import('node:events');
+  const child=new EventEmitter();
+  let killed=0;
+  child.send=()=>{};
+  child.kill=()=>{killed++;};
+  const worker=new SpeedScout(()=>child);
+  const s={view:'home',phase:'battle',mode:'normal',battleLeft:8,fever:{},items:{speed_up:1},
+    epoch:1,endTick:20,formation:'f',progress:'p',equipped:'e',roster:219,waiting:[[4,120]]};
+  let captures=0;
+  const api={capture:async()=>{captures++;return {};},simulate:async()=>({epoch:1,units:[]}),read:async()=>s};
+  const events=[],log=e=>events.push(e);
+  await worker.start(api,s,1000,log);
+  assert.equal(captures,0);
+  s.waiting=[[4,121]];
+  await worker.start(api,s,2000,log);
+  assert.equal(worker.child,child);
+  worker.observeFormation({...s,focused:true,epoch:2},2500,log);
+  assert.equal(killed,0);
+  const next={...s,roster:220,formation:'new'};
+  worker.observeFormation(next,3000,log);
+  worker.observeFormation(next,4000,log);
+  assert.equal(killed,1);
+  child.emit('message',{roster:219,picks:[],finalists:[]});
+  assert.equal(worker.report,undefined);
+  assert.equal(worker.next,3000);
+  assert.equal(worker.child,child);
+  child.emit('exit',1);
+  assert.equal(worker.child,null);
+  assert.deepEqual(events,[{event:'speed-preview-discarded',reason:'formation',roster:220}]);
+});

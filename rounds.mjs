@@ -25,9 +25,9 @@ export function pairedDamage(before,after) {
 // Once an invitation is ready its countdown resets to the NEXT ticket.
 // During a battle the ready ticket waits for settlement and still takes
 // precedence over new multi-round replay jobs.
-export function nearRecruit(s) {
+export function nearRecruit(s,windowSeconds=40) {
   return s.invites?.length>0 || !!s.waiting?.some(([,seconds])=>
-    Number.isFinite(seconds) && seconds>0 && seconds<=40);
+    Number.isFinite(seconds) && seconds>0 && seconds<=windowSeconds);
 }
 
 // Account for time spent simulating or applying an action before sleeping.

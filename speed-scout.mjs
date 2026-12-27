@@ -122,7 +122,21 @@ export function currentHints(report,state,now) {
     ['weapon','jewel'].every(slot=>p.worn[slot]===state.worn[p.id]?.[slot]));
 }
 
+// Large rosters take roughly 96 seconds to scan. Reserve two minutes
+// before the next invitation and cancel only an actually obsolete layout.
+const launch=()=>fork(import.meta.filename,[],{
+  windowsHide:true,execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']
+});
 export class SpeedScout {
+  constructor(spawn=launch) { this.spawn=spawn; }
+  observeFormation(s,now,log) {
+    if (!this.child || this.scanning==null || s.formation==null || this.scanning===s.formation) return;
+    this.scanning=undefined;
+    this.next=now;
+    this.report=undefined;
+    this.child.kill();
+    log({event:'speed-preview-discarded',reason:'formation',roster:s.roster});
+  }
   next=0;
   child;
   report;
@@ -135,7 +149,7 @@ export class SpeedScout {
   async start(api,s,now,log) {
     if (this.child || now<this.next || !s.items.speed_up || s.view!=='home' ||
         s.mode!=='normal' || s.phase!=='battle' || s.paused || s.focused || s.fever.running ||
-        s.skillActive || nearRecruit(s) || s.battleLeft<4) return;
+        s.skillActive || nearRecruit(s,120) || s.battleLeft<4) return;
     this.next=now+30000;
     const data=await api.capture();
     if (!data) return;
@@ -152,18 +166,18 @@ export class SpeedScout {
     }
     const end=await api.read();
     if (end.paused || end.focused || end.view!=='home' || end.phase!=='battle' ||
-        end.mode!=='normal' || end.fever.running || end.skillActive || nearRecruit(end) ||
+        end.mode!=='normal' || end.fever.running || end.skillActive || nearRecruit(end,120) ||
         s.endTick!==end.endTick || !sameTeam(s,end)) return;
     const team=Object.fromEntries(teamKeys.map(k=>[k,s[k]]));
     data.reference={damage:baseline.damage,dps:Object.fromEntries(baseline.units.map(u=>[u.id,u.dps]))};
     data.referenceSamples=8;
     data.time=new Date(now).toISOString();
-    const child=this.child=fork(import.meta.filename,[],{
-      windowsHide:true,execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']
-    });
+    const child=this.child=this.spawn();
+    this.scanning=s.formation;
     const fail=message=>log({event:'speed-preview-error',message:String(message).slice(0,120)});
     child.on('error',error=>fail(error.message));
     child.on('message',msg=>{
+      if (this.child!==child || this.scanning!==team.formation) return;
       if (msg.error) return fail(msg.error);
       this.report={...msg,team};
       this.next=Date.now()+300000;
@@ -175,11 +189,16 @@ export class SpeedScout {
             full:p.confirmation.full.gain,wins:p.confirmation.full.wins}}:{}),accepted:confirmedSpeed(p)
         }))});
     });
-    child.on('exit',()=>{this.child=null;});
+    child.on('exit',()=>{
+      if (this.child===child) {
+        this.child=null;
+        this.scanning=undefined;
+      }
+    });
     child.send(data);
     this.next=now+120000;
   }
-  close() { this.child?.kill(); }
+  close() { this.scanning=undefined;this.child?.kill(); }
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
