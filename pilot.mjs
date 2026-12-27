@@ -38,7 +38,8 @@ async function run() {
   const checkpoint = file('cooldowns.json');
   if (fs.existsSync(checkpoint)) {
     const saved = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
-    for (const key of ['lastGear','lastSeal','gearId'])
+    if (saved.soloAt && typeof saved.soloAt === 'object') policy.soloAt = saved.soloAt;
+    for (const key of ['lastGear','lastSeal','lastSolo','gearId'])
       if (Number.isFinite(saved[key])) policy[key] = saved[key];
   }
   let lastLog = 0, lastState, failures = 0, attachedPid;
@@ -75,7 +76,7 @@ async function run() {
           }
           for (const outcome of outcomes) {
             logEvent(outcome);
-            if (outcome.result === 'observed' && ['recruit','equip'].includes(outcome.action)) {
+            if (outcome.result === 'observed' && ['recruit','equip','solo'].includes(outcome.action)) {
               forecastAt = now + 10000;
               policy.forecast = null;
             }
@@ -104,16 +105,22 @@ async function run() {
             success = await api.click(req);
             if (success) evidence.expect(s, req, now, policy.estimate());
             policy.done(s, req, success, Date.now());
-            if (success && ['start','back'].includes(req.action)) {
-              const { lastGear, lastSeal, gearId } = policy;
-              fs.writeFileSync(checkpoint, JSON.stringify({ lastGear, lastSeal, gearId }));
+            if (success && req.action === 'solo') {
+              policy.damage = [];
+              forecastAt = now + 35000;
             }
-            logEvent({ event: req.action, target: req.value, success, changes: s.changes });
+            if (success && ['start','back','solo'].includes(req.action)) {
+              const { lastGear, lastSeal, gearId, lastSolo, soloAt } = policy;
+              fs.writeFileSync(checkpoint, JSON.stringify({ lastGear, lastSeal, gearId, lastSolo, soloAt }));
+            }
+            logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction });
           } else if (now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
-            policy.forecast = await api.forecast();
-            if (policy.forecast) logEvent({ event: 'forecast', damage: policy.forecast });
-            forecastAt = now + 300000;
+            const sim = await api.forecast();
+            policy.forecast = sim?.damage ?? null;
+            policy.candidates = sim?.candidates ?? [];
+            if (sim) logEvent({ event: 'forecast', damage: sim.damage, solo:sim.candidates.length });
+            forecastAt = now + (sim ? 300000 : 15000);
           }
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(policy.job ? 500 : 2400);

@@ -1,7 +1,8 @@
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
 // Keep a single focus observer per page, including across controller restarts.
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
-  estimateDps, getBaseStats, getRowBonuses, performSwap) {
+  estimateDps, getBaseStats, getRowBonuses, performSwap,
+  soloReach, satelliteProgress, satelliteAngel, startSoloBattle) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -59,6 +60,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
       endTick: Math.round((state.damageClockSeconds + state.battleTimer) * 10),
       battleLeft: state.battleTimer, skillActive: !!state.skillRun,
+      resultLeft: state.resultTimer, satelliteCount: Object.keys(state.satellite?.byUnit || {}).length,
+      solo: state.soloRun?.result && !state.soloRun.raid ? {
+        id:state.soloRun.unitId, damage:Math.round(state.soloRun.result.totalDamage),
+        before:state.soloRun.result.previousBest, best:state.soloRun.result.best,
+        equipped:state.satellite.byUnit[state.soloRun.unitId]?.equipped
+      } : null,
       enemyRare: state.currentEnemy?.rare, reelBoost: state.battleReelBoost,
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
@@ -90,6 +97,20 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // One synchronous check + one regular game button per action. No input events on the OS.
   function click(request) {
     const { action, value, view, epoch } = request;
+    if (action === 'solo') {
+      if (!startSoloBattle || !soloReach || !satelliteProgress || view !== 'home' ||
+          screen() !== 'home' || state.battleMode !== 'normal' || state.battlePhase !== 'result' ||
+          state.resultTimer < 1 || state.battleFever || state.fever.battles || state.skillRun ||
+          state.fever.charge > 1750 || invitations().some(r => r.usable)) return false;
+      const u = state.units[value];
+      if (!u?.constellation || !Object.hasOwn(state.units,value)) return false;
+      const current = state.satellite.byUnit[value];
+      if ((current?.best || 0) !== (current?.equipped || 0)) return false;
+      const predicted = satelliteProgress(soloReach(state,u,getBaseStats(u))).defeated;
+      if (predicted <= (current?.best || 0) || epoch !== lock.epoch || blocked()) return false;
+      // Native start handler performs the game's eligibility checks and runs a real timed solo.
+      return startSoloBattle(value,false) === true;
+    }
     const selectors = {
       welcome: { collect: element('#offline-star-chart .osc-continue')
         ? '#offline-star-chart .osc-continue' : '#offline-star-chart .osc-cta' },
@@ -150,23 +171,55 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     performSwap(a.id,b.id);
     return a.position === pair[1].pos && b.position === pair[0].pos;
   }
-  return { snapshot, click, simulation, swap };
+  async function forecast() {
+    const sim = await simulation();
+    if (!sim) return null;
+    const candidates = [];
+    if (soloReach && satelliteProgress && satelliteAngel && startSoloBattle) {
+      const top = sim.units.sort((a,b) => b.dps-a.dps).slice(0,24);
+      for (const {id,name,dps} of top) {
+        if (lock.epoch !== sim.epoch || blocked() || screen() !== 'home') return null;
+        const u = state.units[id];
+        const entry = state.satellite.byUnit[id];
+        const best = entry?.best || 0;
+        if ((entry?.equipped || 0) !== best || best >= 10) continue;
+        const predicted = Math.round(soloReach(state,u,getBaseStats(u)));
+        const tier = satelliteProgress(predicted).defeated;
+        if (tier > best) {
+          const oldBonus = best ? satelliteAngel(best).damage : 0;
+          const improvement = (satelliteAngel(tier).damage - oldBonus) / (1 + oldBonus);
+          const gain = dps * improvement / (sim.damage / 30);
+          candidates.push({id,name,best,tier,gain,predicted});
+        }
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
+  }
+  return { snapshot, click, simulation, swap, forecast };
 }
 
 export async function bind(cdp) {
   const props = object => cdp.send('Runtime.getProperties', { objectId: object.objectId, ownProperties: true });
   const f = await cdp.send('Runtime.evaluate', { expression: 'window.__astralAudioDiagnostics' });
   if (f.result.type !== 'function') throw new Error('Renderer not ready');
-  const scopes = (await props(f.result)).internalProperties.find(p => p.name === '[[Scopes]]');
-  const module = (await props(scopes.value)).result.find(p => p.value.description === 'Module');
-  const vars = (await props(module.value)).result;
+  async function moduleVars(fn) {
+    const scopes = (await props(fn)).internalProperties?.find(p => p.name === '[[Scopes]]');
+    if (!scopes) return [];
+    const module = (await props(scopes.value)).result.find(p => p.value.description === 'Module');
+    return module ? (await props(module.value)).result : [];
+  }
+  const vars = await moduleVars(f.result);
+  const allSolo = vars.find(p=>p.name==='challengeAllSolo')?.value;
+  if (allSolo?.objectId) vars.push(...(await moduleVars(allSolo)).filter(p=>p.name==='soloReach'));
   const args = ['gameState','invitationRows','getJoinLevel','isAnyModalOpen','getChallengeStage',
     'getUnlockedChallengeStage'].map(name => {
     const objectId = vars.find(p => p.name === name)?.value?.objectId;
     if (!objectId) throw new Error('Unsupported game version, missing ' + name);
     return { objectId };
   });
-  for (const name of ['estimateDpsByUnit','getBaseStatsWithConstellation','computeRowElementBonuses','performSwap']) {
+  for (const name of ['estimateDpsByUnit','getBaseStatsWithConstellation','computeRowElementBonuses','performSwap',
+    'soloReach','satelliteProgress','satelliteAngel','startSoloBattle']) {
     const objectId = vars.find(p => p.name === name)?.value?.objectId;
     args.push(objectId ? { objectId } : { value: null });
   }
@@ -184,7 +237,7 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
-    forecast: () => call(async function () { return (await this.simulation())?.damage ?? null; }),
+    forecast: () => call(function () { return this.forecast(); }),
     simulate: (swaps, samples) => call(function (input) {
       return this.simulation(input.swaps, input.samples);
     }, { swaps, samples }),

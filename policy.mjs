@@ -11,6 +11,9 @@ export class Policy {
   job = null;
   lastGear = -Infinity;
   lastSeal = -Infinity;
+  lastSolo = -Infinity;
+  soloAt = {};
+  candidates = [];
   gearId = -1;
   damage = [];
   next = 0;
@@ -66,6 +69,13 @@ export class Policy {
     if (s.fever.ready && !s.fever.running) return act('fever', null, 4000);
     if (s.invites.length) return act('invite', Math.max(...s.invites));
     if (now - this.lastGear > 300000 && this.gearId !== s.gear) return act('gear');
+    // Spend a normal result on a solo only when the expected personal buff is material to the team.
+    if (this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
+        s.phase === 'result' && s.resultLeft >= 1.5 && now - this.lastSolo >= 240000) {
+      const pick = this.candidates.find(c => c.gain >= 0.002 && c.tier > c.best &&
+        now - (this.soloAt[c.id] ?? -Infinity) >= 3600000);
+      if (pick) return { ...act('solo',pick.id,2500), prediction:pick };
+    }
     // Normal rounds grow the rarity meter. Sample challenges only with enough normal damage.
     if (!s.canChallenge || s.fever.running || s.phase !== 'result' || this.damage.length < 5 ||
         now - this.lastSeal < 900000) return;
@@ -96,6 +106,12 @@ export class Policy {
     if (action === 'recommend') this.job.opened = true;
     if (action === 'back') { this.lastGear = now; this.gearId = s.gear; }
     if (action === 'start') this.lastSeal = now;
+    if (action === 'solo') {
+      this.lastSolo = now;
+      this.soloAt[value] = now;
+      this.forecast = null;
+      this.candidates = [];
+    }
     if (['back','start','close','leave'].includes(action)) this.job = null;
   }
 }
