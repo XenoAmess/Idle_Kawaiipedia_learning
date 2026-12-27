@@ -28,8 +28,12 @@ export class CriticalWindow {
       const total=s.contributions[id];
       if (!(total>0) || !Number.isFinite(last) || last<0) continue;
       let left=10, prior=0, gain=0, windows=0, valid=true;
-      const end=s.rateCurves?.[id];
+      const series=s.rateCurves?.[id];
+      const end=series?.primary??series;
       let curve=validCurve(end)?end.map(()=>0):undefined;
+      let midpoints=validCurve(series?.midpoints)?series.midpoints.map(()=>0):undefined;
+      const add=(totals,values,increment)=>totals && validCurve(values)
+        ? totals.slice(0,values.length).map((sum,i)=>sum+increment*values[i]) : undefined;
       for (const point of previous.points) {
         const entry=point.values[id];
         if (!entry) continue;
@@ -40,9 +44,8 @@ export class CriticalWindow {
         }
         if (damage>prior) {
           windows++;
-          if (curve && validCurve(entry[2]))
-            curve=curve.slice(0,entry[2].length).map((sum,i)=>sum+(damage-prior)*entry[2][i]);
-          else curve=undefined;
+          curve=add(curve,entry[2]?.primary??entry[2],damage-prior);
+          midpoints=add(midpoints,entry[2]?.midpoints,damage-prior);
         }
         gain+=(damage-prior)*delta;
         left=point.left;
@@ -51,6 +54,8 @@ export class CriticalWindow {
       if (valid && windows>=3 && left<=3 && prior>=total*0.6) {
         result[id]={weighted:(gain+(total-prior)*last)/total,last,windows,coverage:prior/total};
         if (curve) result[id].curve=curve.map((sum,i)=>(sum+(total-prior)*end[i])/total);
+        if (curve && midpoints)
+          result[id].midpoints=midpoints.map((sum,i)=>(sum+(total-prior)*series.midpoints[i])/total);
       }
     }
     if (Object.keys(result).length) return result;

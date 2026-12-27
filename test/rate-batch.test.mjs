@@ -175,3 +175,50 @@ test('a dominant carry can spend the measured dozen below 24 without estimating 
   for(const opts of [{cap:99.77},{row:[]},{row:[.0006,.0012,.0014]},
     {used:71},{stock:11},{share:89},{end:270}]) assert.ok((await run(opts)).amount<=6);
 });
+
+test('an intermediate dose needs measured primary and additional points in every damage window',async()=>{
+  async function run(stock,missing=false,cap=20) {
+    const d=new Dosing();
+    const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
+      endTick:100,levels:10,items:{crit_rate_up:stock,attack_up:0,speed_up:0,crit_mult_up:0},
+      contributions:{a:990,b:10},critReturns:{a:.0002,b:.00001}};
+    const now=Date.now();
+    d.track({...s,items:{...s.items,crit_rate_up:0}},9,now-60000);
+    d.track(s,9,now);
+    const doses=n=>Array.from({length:10},(_,i)=>n*2**i).filter(v=>v<=stock).map(v=>.0002*v);
+    const both={primary:doses(3),midpoints:doses(9)};
+    for(const tick of [100,200,300]) {
+      s.endTick=tick;
+      for(const i of [1,2,3,4]) {
+        const row=missing && tick===200 && i===3?both.primary:both;
+        d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,row]}});
+      }
+      d.record({...s,rateCurves:{a:both}},{event:'round',damage:1000,endTick:tick});
+    }
+    const calls=[];
+    const unit={base:{critRate:cap,critMult:5},uses:{crit_rate_up:200}};
+    const api={canDose:true,read:async()=>s,simulate:async(_,n,p)=>{
+      if(p?.id==='a' && n===40) calls.push(p.amount);
+      return {epoch:8,damage:300000+(p?.amount||0)*(p?.id==='a'?60:1),
+        units:[{...unit,id:'a',dps:9900},{...unit,id:'b',dps:100}]};
+    },dose:async p=>{
+      assert.equal(confirmedRateBatch(p),true);
+      return {verified:true};
+    }};
+    const e=await d.attempt(api,s,now);
+    assert.deepEqual(calls,[3,e.amount/4,e.amount/2,e.amount]);
+    return e;
+  }
+  const check=Function('return ('+confirmedRateBatch.toString()+')')();
+  for(const n of [36,72,144,288]) {
+    const e=await run(n);
+    assert.equal(e.amount,n);
+    assert.ok(check(e));
+    const rows=e.curve.midpoints;
+    for(const midpoints of [null,rows.slice(1),[...rows.slice(1),rows[0].slice(1)],
+      rows.map(r=>r.map(x=>x*.8)),rows.map(r=>[...r.slice(0,-1),NaN])])
+      assert.equal(check({...e,curve:{...e.curve,midpoints}}),false);
+  }
+  assert.equal((await run(288,true)).amount,192);
+  assert.equal((await run(288,false,96)).amount,192);
+});

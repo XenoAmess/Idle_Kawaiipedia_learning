@@ -774,3 +774,32 @@ test('skip both protected gear rows and confirm only a complete remaining select
   }
   assert.equal(f.count(),2);
 });
+
+test('critical midpoint samples use exact integer doses within the inventory and cap',t=>{
+  const {state,lock}=setup(t);
+  const a={id:'a',constellation:1,position:1,element:'water',baseCritRate:20,
+    permanentItemUses:{crit_rate_up:0}};
+  Object.assign(state,{battlePhase:'result',damageClockSeconds:10,battleTimer:0,resultTimer:8,
+    fever:{},units:{a},equipment:{byUnit:{}},itemInventory:{crit_rate_up:288},
+    lastBattleDamage:{byUnit:{a:100},total:100},challengeProgress:{stages:{}}});
+  const priced=[];
+  const getBase=u=>{
+    const n=u.permanentItemUses.crit_rate_up;
+    if(n) priced.push(n);
+    return {critRate:u.baseCritRate+n/50,critMult:5};
+  };
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,getBase,
+    null,null,null,null,null,null,null,s=>s);
+  lock.idleAt=0;
+  const series=api.snapshot().rateCurves.a;
+  assert.equal(series.primary.length,7);
+  assert.equal(series.midpoints.length,6);
+  assert.deepEqual(priced.filter(n=>n>=3),[3,6,12,24,48,96,192,9,18,36,72,144,288]);
+  assert.equal(a.permanentItemUses.crit_rate_up,0);
+  a.baseCritRate=96;
+  assert.equal(api.snapshot().rateCurves.a.midpoints.length,5);
+  state.itemInventory.crit_rate_up=12;
+  assert.equal(api.snapshot().rateCurves.a.length,3);
+  state.itemInventory.crit_rate_up=11;
+  assert.equal(api.snapshot().rateCurves.a,undefined);
+});

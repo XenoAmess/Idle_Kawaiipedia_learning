@@ -92,7 +92,9 @@ async function run(t,rate,delay,interruptions=false) {
         captured:now,boardRevision:2,starRevision:2,formation:s.formation,worn:{},
         native:{10:.06,30:.06,60:.06},blocks:[now,now+160].map(seedStart=>({seedStart,firstTen:stats,full:stats}))};
     }
-    const curve=Array.from({length:11},(_,i)=>3*2**i).filter(n=>n<=stock.crit_rate_up).map(n=>.0002*n);
+    const series=start=>Array.from({length:11},(_,i)=>start*2**i)
+      .filter(n=>n<=Math.min(stock.crit_rate_up,4500-used.crit_rate_up)).map(n=>.0002*n);
+    const curve={primary:series(3),midpoints:series(9)};
     for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,curve]}});
     d.record({...s,rateCurves:{a:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];
