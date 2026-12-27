@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 00:22。单例 167536，先核对两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。231 人有 45 行加成，第 9 封印已首通，需核对新 seal-projection 用时。Carne 武器 00:04:48 恢复并回读，00:31:48 起跟踪 80 及 160 样本复核。Mina 提前复试失败，禁止连续提前重试。Melancia 第四枚徽章已挂上，星星与装备目标均为 Melancia，圣物保底完成后复核遗物，玩家取消或改选优先。用本机 roster231 和 roster231b 交叉验证暴击率灵药分配，核对 crit231 与 crit231b 的 3+3 实验。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
+最后核对时间为上海时间 2026-12-28 00:35。单例 155068，先核对两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。233 人有 45 行加成，保留第 5 行支援，水风火三路复核均降伤。满 235 人立即看 row-review 复核第 47 行。第 9 封印已首通，第 7 封印补给继续。Carne 武器 00:32:23 通过 160 样本续期，00:59:23 起看下一次 gear-review。Mina 提前复试失败，等单挑冷却。星星与装备目标均为 Melancia，圣物保底完成后复核遗物，玩家取消或改选优先。00:33:30 星星有效复核已落盘。观察暴击率 stableRate 和本机 speed233scan 离线速度曲线，速度线上仍限单瓶。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
 
 ## 下一步
 
