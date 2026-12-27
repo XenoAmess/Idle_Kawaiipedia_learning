@@ -173,12 +173,32 @@ export function searchHorizon(report) {
     withSearchStar:add(report.withSearchStar)};
 }
 
+// Equipment targeting changes both encounters and acquisition. The
+// second slot's encounter gain alone does not price its gear drops.
+export function slotHorizon(profile) {
+  if (!profile) return;
+  const {search,searchChance,options}=profile;
+  const remaining=search ? 600-search.wins : null;
+  if (search && (!Number.isSafeInteger(remaining) || remaining<0 || remaining>600))
+    throw new Error('Invalid search progress');
+  const horizon=p=>search && p>0 ? remaining/p : null;
+  const current=horizon(searchChance);
+  return {...profile,remaining,expectedFightsToPity:current,options:options.map(p=>{
+    const next=horizon(p.searchChance);
+    return {...p,firstChange:p.first-profile.first,additionalChance:p.after-p.before,
+      expectedFightsToPity:next,extraFights:current!==null && next!==null ? next-current : null};
+  })};
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const {cdp} = await attach();
   try {
     const api=await bind(cdp);
     const result=process.argv[2]==='--encounters' ? searchHorizon(await api.encounters()) :
+      process.argv[2]==='--slots' ? slotHorizon(await api.encounters('slots')) :
       await comparePins(api,process.argv[2]);
-    console.log(result ? JSON.stringify(result,null,2) : 'Deferred until a stable normal round.');
+    console.log(result ? JSON.stringify(result,null,2) : process.argv[2]==='--slots' ?
+      'Requires an unattended normal round, one equipment target and an unlocked vacant slot.' :
+      'Deferred until a stable normal round.');
   } finally { cdp.close(); }
 }

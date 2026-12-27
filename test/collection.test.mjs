@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { comparePins, pinChoices, PinController } from '../collection.mjs';
-import { observe } from '../renderer.mjs';
+import { comparePins, pinChoices, PinController, slotHorizon } from '../collection.mjs';
+import { observe, encounterProfile } from '../renderer.mjs';
 import { layoutBoard,nextSlot,slotImpact } from '../board-layout.mjs';
 
 const boards=[{board:'attack',pin:27,sticker:0},{board:'critRate',pin:30,sticker:10}];
@@ -360,4 +360,38 @@ test('reject overlap before placement when the new piece would suppress an exist
   assert.equal(receipt.otherOwnersChecked,1);
   assert.equal(receipt.verified,true);
   assert.equal(calls,1);
+});
+
+test('compare a second equipment target without changing the first, star or collection search',()=>{
+  const units=Object.fromEntries(['a','b','c'].map((id,i)=>[id,{id,name:id,rare:1,constellation:i===2?0:1}]));
+  const state={units,unlockedRares:[1],equipment:{targetUnitId:'a',extraTargetUnitIds:[]},
+    challengeProgress:{stages:{10:{cleared:true}}}};
+  const search={id:'a',wins:100};
+  const live={mode:'normal',view:'home',collection:{search}};
+  const original=structuredClone(state);
+  const calls=[];
+  const read=()=>encounterProfile.call({snapshot:()=>live},state,{},()=>['a'],u=>u,()=>false,
+    ()=>'a',()=>({id:'c'}),()=>[],(_pool,_weights,ids,star,cd)=>{
+      calls.push([ids,star,cd.id]);
+      return ids.length===1?[.5,.1,.4]:[.25,.5,.25];
+    },'slots');
+  const result=slotHorizon(read());
+  assert.deepEqual(calls,[[['a'],'a','c'],[['a','b'],'a','c']]);
+  assert.equal(result.expectedFightsToPity,1000);
+  assert.equal(result.options.length,1);
+  assert.equal(result.options[0].extraFights,1000);
+  assert.equal(result.options[0].additionalChance,.4);
+  assert.equal(result.options[0].firstChange,-.25);
+  assert.deepEqual(state,original);
+  live.collection={};
+  assert.equal(slotHorizon(read()).options[0].extraFights,null);
+  assert.throws(()=>slotHorizon({...result,search:{wins:601}}),/progress/);
+  live.focused=true;
+  assert.equal(read(),null);
+  live.focused=false;
+  state.equipment.extraTargetUnitIds=['c'];
+  assert.equal(read(),null);
+  state.equipment.extraTargetUnitIds=[];
+  state.challengeProgress.stages[10].cleared=false;
+  assert.equal(read(),null);
 });

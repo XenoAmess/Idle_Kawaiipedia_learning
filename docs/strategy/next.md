@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 02:20。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 209148，241 人，47 行生效。第 11 次阵型实验已成功，241 人全部回读，三对支援不可重复提交。第 10 封印已实战首通，速度余 6 瓶。第 11 关为剧情，先研究。Melancia 单挑仍第 9 阶。46 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。检查 `.local/revisit241.json`，未完成的优先实验是新开第二装备定向位的原生概率对照，先判断对 Melancia 既有圣物进度的代价。核对新 LR 和进度变化后重新评估当前主力。维护用 `.\play.ps1 -Reload`，勿重复启动。
+最后核对时间为上海时间 2026-12-28 02:24。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 209148，242 人，47 行生效。第 11 次换阵已成功，241 人时验证通过，勿重复。第 10 封印已首通，原装备目标和星星 Melancia 保持，第二定向位会推迟圣物保底，暂留空。46 枚徽章和 5 张贴纸已挂。先确认有无 row-trial-12，再查 `.local/second242-0.json` 与 `second242b-0.json` 两份独立 128 对证据，El ↔ Beni、Edana ↔ Bricia、Serica ↔ Carne。先看支援时序和两份结果，再同轮次核对临场三档。复盘 Melancia 单挑第 10 阶两次失败。维护用 `.\play.ps1 -Reload`，勿重复启动。
 
 ## 下一步
 

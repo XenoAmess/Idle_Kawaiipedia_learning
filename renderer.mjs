@@ -849,6 +849,33 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
     return {pool:pool.length,rarity,selected};
   }
   const unlocked=state.unlockedRares;
+  if (compareStars==='slots') {
+    // Model one vacant slot. Leave the player's first target, star,
+    // room CD and any active collection search untouched.
+    const capacity=1+[10,20].filter(i=>state.challengeProgress?.stages?.[i]?.cleared===true).length;
+    if (!hunted.length || hunted.length>=capacity || state.equipment?.extraTargetUnitIds?.length ||
+        state.equipment?.targetUnitId!==hunted[0] || hunted.length!==1) return null;
+    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
+    const first=pool.findIndex(u=>u.id===hunted[0]);
+    const goal=search ? pool.findIndex(u=>u.id===search.id) : -1;
+    if (first<0 || (search && goal<0)) return null;
+    const table=ids=>{
+      const odds=probabilities(pool,weights(spawn,unlocked),ids,star,cd);
+      if (odds.length!==pool.length || !odds.every(p=>Number.isFinite(p) && p>=0 && p<=1) ||
+          Math.abs(odds.reduce((a,b)=>a+b,0)-1)>1e-9) throw new Error('Invalid encounter probabilities');
+      return odds;
+    };
+    const baseline=table([...hunted]);
+    const options=[];
+    for (const [i,u] of pool.entries()) {
+      if (i===first || !(u.constellation>0) || isAngel(u.id)) continue;
+      const odds=table([...hunted,u.id]);
+      options.push({id:u.id,name:u.name,rare:u.rare,first:odds[first],before:baseline[i],after:odds[i],
+        searchChance:search?odds[goal]:null});
+    }
+    return {capacity,hunted,star,cd:cd?.id,search,first:baseline[first],
+      searchChance:search?baseline[goal]:null,options};
+  }
   if (compareStars) {
     const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
     const listed=pool.map(u=>({id:u.id,name:u.name,count:state.stars?.byUnit?.[u.id]?.count || 0}));
