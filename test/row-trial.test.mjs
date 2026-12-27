@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
 import {rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
-import {liveComparison} from '../row-trial.mjs';
+import {invitationDue,liveComparison} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
 const after=[{id:'4',position:5,element:'water'},{id:'5',position:4,element:'fire'}];
@@ -94,6 +94,13 @@ test('reject invalid permutations and unavailable elements offline',()=>{
   for (const plan of [{positions:{4:5},elements:{}},{positions:{4:20},elements:{}},
     {positions:{},elements:{5:'wind'}}]) assert.throws(()=>rowVariant(s,plan));
 });
+test('skip an invitation due during the next comparison before starting any preview',async()=>{
+  const {live}=fixture();
+  assert.ok(invitationDue({...live,phase:'battle',battleLeft:9.8,waiting:[[4,15],[5,1085]]}));
+  assert.equal(invitationDue({...live,waiting:[[4,31]]}),false);
+  await assert.rejects(liveComparison({}, {...live,waiting:[[4,6]]},before,after),/invitation/);
+});
+
 test('live comparison checks current membership and stops on a changed settlement',async()=>{
   const {live}=fixture();
   const api={read:async()=>live,previewRows:async layout=>({epoch:live.epoch,damage:layout?110:100,

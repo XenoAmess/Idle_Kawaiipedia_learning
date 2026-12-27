@@ -22,7 +22,10 @@ export function reviewPlans(data) {
   const support=supportPlans(all,dps,core).filter(p=>p.swaps[0].some(id=>line(data.world.units[id])>=last-1));
   const choices=rowChoices(all).filter(p=>!p.before).map(p=>({...p,swaps:[],positions:{},rows:data.rows.length+1}));
   const frozen=new Set([...core,...all.filter(u=>front.some(a=>Math.abs(line(a)-line(u))<=1)).map(u=>u.id)]);
-  const fill=repairs(all,frozen,last);
+  // An incomplete last row cannot itself activate a bonus. Its members
+  // can still finish earlier rows without borrowing from any active row.
+  const fill=all.filter(u=>line(u)===last).length<5 ?
+    repairs(all,frozen,undefined,last) : repairs(all,frozen,last);
   return {support,choices,fill};
 }
 
@@ -52,6 +55,15 @@ export class FormationWatch {
   constructor({spawn=launch,save=persist,map=writeFormationMap}={}) {
     Object.assign(this,{spawn,save,map});
   }
+  // A speed scan takes longer than a normal combat cycle. Give the
+  // changed formation one opportunity to capture the next battle start.
+  deferSpeed(s,now) {
+    if (this.child) return true;
+    if (this.complete===identity(s)) return false;
+    if (!free(s) || now<this.next) return false;
+    this.waitingSince??=now;
+    return now-this.waitingSince<25000;
+  }
   close() {
     const child=this.child;
     this.child=undefined;
@@ -72,6 +84,8 @@ export class FormationWatch {
         this.save('row-review-snapshot',snapshot);
         this.save('row-review',report);
         this.complete=layout;
+        this.next=0;
+        this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
           choices:report.choices,fill:report.fill,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});

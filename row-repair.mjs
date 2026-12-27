@@ -12,7 +12,7 @@ const can=(u,element)=>[u.element,...u.elementOptions].find(c=>c===element || c=
 
 // Close gaps in one mixed line by trading with intact rows that can absorb
 // the displaced units. Retain the original color of every working row.
-export function repairs(units,frozen=new Set(),target) {
+export function repairs(units,frozen=new Set(),target,donorRow) {
   const positions=new Map(units.map(u=>[u.id,u.position]));
   const original=elementRows(units,positions);
   const plans=[];
@@ -23,8 +23,9 @@ export function repairs(units,frozen=new Set(),target) {
     for (const color of ['fire','water','wind','dark']) {
       if (group.some(u=>frozen.has(u.id) && ![color,'light'].includes(u.element))) continue;
       const gaps=group.filter(u=>!can(u,color));
-      if (!gaps.length || gaps.length>(target==null?2:3)) continue;
-      const options=gaps.map(u=>units.filter(v=>row(v)!==i && !frozen.has(v.id) &&
+      const maxGaps=donorRow!=null ? 4 : target==null ? 2 : 3;
+      if (!gaps.length || gaps.length>maxGaps) continue;
+      const options=gaps.map(u=>units.filter(v=>row(v)!==i && (donorRow==null || row(v)===donorRow) && !frozen.has(v.id) &&
         can(v,color) && (!original.has(row(v)) || can(u,original.get(row(v))))));
       const finish=donors=>{
         if (donors.length<gaps.length) {
@@ -59,7 +60,10 @@ export async function screenRepairs(snapshot,plans,send) {
   const baseline=await measure({},30,40);
   if (!sameForecast(snapshot.reference,baseline)) throw new Error('Replay mismatch');
   let candidates=plans.map(p=>({...p,gains:{}}));
-  const stages=[[30,8,32],[30,40,8],[10,40,4],[30,160,4],[10,160,4],[60,160,4]];
+  // Short simulations can rank a stable layout just below several noisy
+  // ones. For a small review carry all eight finalists into the long runs.
+  const keep=plans.length<=32 ? 8 : 4;
+  const stages=[[30,8,32],[30,40,8],[10,40,keep],[30,160,keep],[10,160,keep],[60,160,keep]];
   if (plans.length>500) stages.unshift([30,2,256]);
   for (const [seconds,samples,limit] of stages) {
     if (!candidates.length) break;

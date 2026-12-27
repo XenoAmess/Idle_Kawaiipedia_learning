@@ -288,7 +288,7 @@ async function run() {
           }
           const idle=!req && !policy.job && !fs.existsSync(stop);
           await formations.poll(api,s,now,logEvent,idle && !scout.child);
-          if (idle && !formations.child) await scout.start(api,s,now,logEvent);
+          if (idle && !formations.deferSpeed(s,now)) await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(pollDelay(publicState,performance.now()-started,!!policy.job));
         }

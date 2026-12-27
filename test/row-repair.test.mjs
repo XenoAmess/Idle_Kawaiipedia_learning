@@ -64,6 +64,17 @@ test('screen real element choices and positions together, reject late reversal',
   assert.equal(result[0].i,1);
 });
 
+test('a fifth-ranked short preview can win the full review when the leaders reverse',async()=>{
+  const reference={damage:1000,dps:{}};
+  const plans=Array.from({length:6},(_,i)=>({i,swaps:[['a',String(i)]]}));
+  const results=await screenRepairs({reference},plans,async ({swaps,samples})=>{
+    if (!swaps) return reference;
+    const i=Number(swaps[0][1]);
+    return {damage:samples===160 && i<4 ? 999 : 1010-i};
+  });
+  assert.deepEqual(results.map(p=>p.i),[4,5]);
+});
+
 test('stack row trials and refuse to write past an uncertain application',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'row-trial-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

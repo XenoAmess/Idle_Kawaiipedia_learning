@@ -39,6 +39,23 @@ test('refresh once per formation and publish matching offline evidence only',asy
   assert.equal(f.sent.length,2);
 });
 
+test('prioritize a newly recruited formation at the next battle without starving speed analysis',async()=>{
+  const f=trial();
+  f.s.battleLeft=6.98;
+  await f.poll(50000);
+  assert.equal(f.watch.deferSpeed(f.s,50000),true);
+  assert.equal(f.watch.deferSpeed(f.s,75000),false);
+  f.s.battleLeft=9;
+  await f.poll(80000);
+  assert.equal(f.watch.deferSpeed(f.s,81000),true);
+  f.complete();
+  await f.poll(82000);
+  assert.equal(f.watch.deferSpeed(f.s,82000),false);
+  f.s.formation='0:fire';
+  await f.poll(85000);
+  assert.equal(f.sent.length,2);
+});
+
 test('abandon a pending report on player takeover or any positional edit',async()=>{
   for (const change of [s=>s.epoch++,s=>s.formation='0:dark',s=>s.positions={b:0}]) {
     const f=trial();
@@ -77,6 +94,28 @@ test('look for supports in the last two rows and element switches on mixed rows'
   assert.deepEqual(plans.choices[0].elements,{3:'fire'});
   assert.ok(plans.support.some(p=>p.names.join(',')==='u3,u8'));
   assert.equal(plans.fill.length,0);
+});
+
+test('an incomplete row can supply four members without touching active or protected rows',()=>{
+  const elements=['water','fire','fire','fire','fire',...Array(15).fill('dark'),
+    'water','water','water','wind'];
+  const units=elements.map((element,position)=>({id:String(position),name:'u'+position,
+    position,element,elementOptions:position===23?['water','wind']:[element]}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[11,12].includes(u.position)?500:10]));
+  const data={world:{units},reference:{dps},rows:[[1,{}],[2,{}],[3,{}]]};
+  const plans=reviewPlans(data).fill;
+  assert.equal(plans.length,24);
+  for (const p of plans) {
+    assert.equal(p.row,0);
+    assert.equal(p.rows,4);
+    assert.equal(p.elements[23],'water');
+    assert.ok(p.swaps.every(([a,b])=>Number(a)<5 && Number(b)>=20));
+  }
+  dps[1]=2000;
+  assert.deepEqual(reviewPlans(data).fill,[]);
+  dps[1]=10;
+  dps[16]=2000;
+  assert.deepEqual(reviewPlans(data).fill,[]);
 });
 
 test('an analysis error cannot stop the pilot',async()=>{

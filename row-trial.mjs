@@ -27,7 +27,15 @@ function safe(s,epoch) {
     s.view==='home' && !s.fever.running && !s.fever.ready && s.fever.charge<1750 && !s.invites.length;
 }
 
+// An invitation that becomes usable during native forecasts invalidates
+// the comparison. Leave the entire settlement available for recruiting.
+export function invitationDue(s) {
+  const untilResult=s.phase==='battle' ? s.battleLeft : 0;
+  return !!s.waiting?.some(([,seconds])=>seconds<=untilResult+8);
+}
+
 export async function liveComparison(api,first,before,after) {
+  if (invitationDue(first)) throw new Error('Upcoming invitation');
   const gains=[];
   for (const [seconds,samples] of [[10,40],[30,80],[60,40]]) {
     const base=await api.previewRows(null,samples,seconds);
@@ -50,6 +58,7 @@ async function trial(api,action,record,file) {
   for (let i=0;i<56;i++) {
     const s=await api.read();
     if (!safe(s,epoch) || fs.existsSync(path.join(local,'stop'))) throw new Error('No safe trial window');
+    if (invitationDue(s)) throw new Error('Upcoming invitation');
     if (s.phase==='result' && s.resultLeft>=8) {
       const gains=await liveComparison(api,s,before,after);
       console.log(JSON.stringify(gains));
