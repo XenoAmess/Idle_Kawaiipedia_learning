@@ -180,10 +180,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const keys=['atkGauge','traitReadyAtMs','abilityUntilMs','abilitySinceMs','equipmentRally',
       'equipmentEchoes','equipmentRecentAttacks','signatureState','signatureCasts','abilityWoken',
       'traitPotencyBonus','satelliteDamage','waveDue','waveMarks'];
+    const combatBuff=({sourceFileUrl,...buff})=>buff;
     for (const id of Object.keys(snapshot.world.units)) {
       const u=state.units[id];
       dynamic[id]=Object.fromEntries(keys.map(k=>[k,u[k]]));
-      dynamic[id].activeBuffs=(u.activeBuffs || []).map(({sourceFileUrl,...buff})=>buff);
+      dynamic[id].activeBuffs=(u.activeBuffs || []).map(combatBuff);
+      // Signature echoes and tails already scheduled at settlement land
+      // on later combat ticks. Keep the native queue separate from active buffs.
+      if (u.comingBuffs?.length)
+        dynamic[id].comingBuffs=u.comingBuffs.map(({at,buff})=>({at,buff:combatBuff(buff)}));
     }
     return {snapshot,dynamic,clock:state.traitClockMs,time:Date.now(),
       epoch:lock.epoch,

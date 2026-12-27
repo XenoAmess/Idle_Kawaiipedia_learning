@@ -614,3 +614,24 @@ test('major single-step solo promotions have no direct fallback above the native
   tier=1;
   assert.equal((await api.forecast()).candidates[0].tier,1);
 });
+
+test('settlement capture preserves the delayed signature queue separately without asset paths',t=>{
+  const f=setup(t);
+  const effect={sourceId:'b',type:'attack_mult',layer:'echo',value:1.5,durationMs:3000};
+  const unit={id:'a',position:1,constellation:2,element:'water',atkGauge:.2,
+    activeBuffs:[{type:'speed_mult',sourceFileUrl:'private'}],
+    comingBuffs:[{at:2700,buff:{...effect,sourceFileUrl:'private'}}]};
+  Object.assign(f.state,{units:{a:unit},equipment:{byUnit:{}},traitClockMs:1400,damageClockSeconds:10,
+    fever:{charge:1},battlePhase:'result',room:{},achievements:{earned:{}}});
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,null,()=>({}),()=>new Map());
+  const {dynamic}=api.carrySnapshot();
+  assert.deepEqual(dynamic.a.activeBuffs,[{type:'speed_mult'}]);
+  assert.deepEqual(dynamic.a.comingBuffs,[{at:2700,buff:effect}]);
+  dynamic.a.comingBuffs[0].buff.value=7;
+  assert.equal(unit.comingBuffs[0].buff.value,1.5);
+  assert.equal(unit.comingBuffs[0].buff.sourceFileUrl,'private');
+  unit.comingBuffs=null;
+  assert.equal(api.carrySnapshot().dynamic.a.comingBuffs,undefined);
+  f.focus();
+  assert.equal(api.carrySnapshot(),null);
+});
