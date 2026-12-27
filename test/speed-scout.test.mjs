@@ -25,6 +25,33 @@ test('check reference and nominate only after all horizons and later seeds pass'
   assert.equal(result.picks[0].used,0);
 });
 
+test('different seed baselines must not reverse the sign of the later damage gain',async()=>{
+  const data={world:{units:{a:{id:'a',position:9,permanentItemUses:{}}},
+    equipment:{byUnit:{}}},stats:{a:{speed:210}},reference:{damage:1000,dps:{a:1}}};
+  // 40 * 100 = 4000 extra damage in the prefix. The later 120 add -160 or +160.
+  for (const [base,delta,keep] of [[900,24,false],[1100,26,true]]) {
+    const result=await scout(data,async(id,seconds,n)=>{
+      if (seconds===30 && n===160) return {damage:base+(id?delta:0)};
+      return id?{damage:1100}:data.reference;
+    });
+    assert.equal(result.picks.length,Number(keep));
+  }
+  for (const seconds of [10,60]) {
+    const result=await scout(data,async(id,h,n)=>{
+      if (h===seconds && n===160) return {damage:id?914:900};
+      return id?{damage:1100}:data.reference;
+    });
+    assert.equal(result.picks.length,0);
+  }
+  // Observed 10s one-bottle comparison, 163 units. Only the 10s horizon is under test.
+  const result=await scout(data,async(id,h,n)=>{
+    if (h!==10) return id?{damage:1100}:data.reference;
+    if (n===24) return {damage:339825227+(id?433082:0)};
+    return {damage:354187424+(id?66280:0)};
+  });
+  assert.equal(result.picks.length,1);
+});
+
 test('fresh off-list hints only nominate one bottle and expire on slot, position, speed or dose change',()=>{
   const hint={id:'x',position:4,speed:210,used:0,worn:{weapon:'w'}};
   const report={time:new Date(1000).toISOString(),picks:[hint]};

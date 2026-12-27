@@ -6,11 +6,15 @@ import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { loadEstimator, replay, sameForecast } from './replay.mjs';
 
-// Recheck the later seeds separately. All gains here are fractions of team damage.
-export function stableSpeed(g) {
-  return g.short>=0 && g.long>0 && g.preview>0 && g.check>0 &&
-    g.full>0 && g.full*160>g.check*40 && g.fast>=0 && g.extended>0 &&
-    g.fast*160>=g.short*24 && g.extended*160>g.long*24;
+// Prefix and full estimates have different baselines. Subtract absolute damage sums.
+function laterPositive(d) {
+  return d.full*160>d.check*40;
+}
+
+export function stableSpeed(d) {
+  return d.short>=0 && d.long>0 && d.preview>0 && d.check>0 &&
+    d.full>0 && laterPositive(d) && d.fast>=0 && d.extended>0 &&
+    d.fast*160>=d.short*24 && d.extended*160>d.long*24;
 }
 
 export async function scout(snapshot,measure) {
@@ -22,11 +26,12 @@ export async function scout(snapshot,measure) {
     const base=(await measure(null,seconds,n)).damage;
     for (const entry of list) {
       const damage=(await measure(entry.id,seconds,n)).damage;
-      entry.gains[key]=(damage-base)/base;
+      entry.deltas[key]=damage-base;
+      entry.gains[key]=entry.deltas[key]/base;
     }
     return list.sort((a,b)=>b.gains[key]-a.gains[key]);
   };
-  const all=roster.map(({id,name})=>({id,name,gains:{}}));
+  const all=roster.map(({id,name})=>({id,name,gains:{},deltas:{}}));
   const initial=await run(all,'preview',30,8);
   const checked=await run(initial.filter(e=>e.gains.preview>0).slice(0,14),'check',30,40);
   const shortlist=checked.filter(e=>e.gains.check>0).slice(0,7);
@@ -35,10 +40,10 @@ export async function scout(snapshot,measure) {
   const finalists=shortlist.filter(e=>e.gains.short>=0 && e.gains.long>0)
     .sort((a,b)=>b.gains.check-a.gains.check).slice(0,5);
   await run(finalists,'full',30,160);
-  const robust=finalists.filter(e=>e.gains.full*160>e.gains.check*40).slice(0,3);
+  const robust=finalists.filter(e=>laterPositive(e.deltas)).slice(0,3);
   await run(robust,'fast',10,160);
   await run(robust,'extended',60,160);
-  const picks=robust.filter(e=>stableSpeed(e.gains)).sort((a,b)=>b.gains.full-a.gains.full).map(e=>{
+  const picks=robust.filter(e=>stableSpeed(e.deltas)).sort((a,b)=>b.gains.full-a.gains.full).map(e=>{
     const unit=world.units[e.id];
     return {...e,position:unit.position,speed:snapshot.stats[e.id].speed,used:unit.permanentItemUses.speed_up || 0,
       worn:world.equipment.byUnit[e.id]?.equipped || {}};
