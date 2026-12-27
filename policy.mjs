@@ -14,6 +14,13 @@ export class Policy {
   lastHit = 0;
   next = 0;
   failures = 0;
+  forecast = null;
+  estimate() {
+    if (!this.damage.length) return this.forecast;
+    const sorted = [...this.damage].sort((a,b) => a - b);
+    const observed = 3 * sorted[Math.floor(sorted.length / 2)];
+    return this.forecast ? Math.round(this.forecast * 0.7 + observed * 0.3) : observed;
+  }
 
   decide(s, now) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
@@ -67,8 +74,7 @@ export class Policy {
     // Normal rounds grow the rarity meter. Sample challenges only with enough normal damage.
     if (!s.canChallenge || s.fever.running || s.phase !== 'result' || this.damage.length < 5 ||
         now - this.lastSeal < 900000) return;
-    const sorted = [...this.damage].sort((a,b) => a - b);
-    const estimate = 3 * sorted[Math.floor(sorted.length / 2)];
+    const estimate = this.estimate();
     if (s.nextSeal !== 11 && s.nextHp > 0 && estimate >= s.nextHp * 0.95 &&
         !s.seals[s.nextSeal-1]?.[0]) return act('challenge', s.nextSeal);
     // Infrequent repeat for basic elixirs, balanced by current inventory.

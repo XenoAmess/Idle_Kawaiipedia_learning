@@ -1,6 +1,7 @@
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
 // Keep a single focus observer per page, including across controller restarts.
-function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked) {
+export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
+  estimateDps, getBaseStats, getRowBonuses) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -58,6 +59,8 @@ function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked) 
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
+      equipped: Object.values(state.equipment.byUnit).map(u =>
+        (u.equipped?.jewel || '') + '/' + (u.equipped?.weapon || '')).join('|'),
       items: state.itemInventory, gear: state.equipment.nextId,
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
         running: !!(state.fever.battles || state.battleFever) },
@@ -68,6 +71,10 @@ function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked) 
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
       canChallenge: available(element('#challenge-button')),
       nextSeal: next, nextHp: challenge(next)?.hp,
+      challengeResult: state.challengeRun?.result ? {
+        stage: state.challengeRun.result.stageId, won: state.challengeRun.result.defeated,
+        damage: Math.round(state.challengeRun.result.totalDamage)
+      } : null,
       seals: Object.values(state.challengeProgress.stages).map(s => [s.clearCount, Math.floor(s.bestDamage)]),
       bulkReady: available(element('#equipment-inventory [data-focus="bulk-go"]')),
       changes: element('#equipment-inventory .eq-total')?.innerText?.slice(0,90)
@@ -102,7 +109,18 @@ function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked) 
     button.click();
     return true;
   }
-  return { snapshot, click };
+  async function forecast() {
+    const epoch = lock.epoch;
+    const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal';
+    if (!estimateDps || !getBaseStats || !getRowBonuses || cancel() || screen() !== 'home') return null;
+    // The game's own offline simulator builds temporary units and uses seeded combat samples.
+    const result = await estimateDps(state, 30, { samples: 8 }, { getBaseStats, getRowBonuses },
+      { sliceMs: 4, cancelled: cancel });
+    if (!result || cancel()) return null;
+    const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * 30);
+    return Number.isFinite(damage) && damage > 0 ? damage : null;
+  }
+  return { snapshot, click, forecast };
 }
 
 export async function bind(cdp) {
@@ -118,6 +136,10 @@ export async function bind(cdp) {
     if (!objectId) throw new Error('Unsupported game version, missing ' + name);
     return { objectId };
   });
+  for (const name of ['estimateDpsByUnit','getBaseStatsWithConstellation','computeRowElementBonuses']) {
+    const objectId = vars.find(p => p.name === name)?.value?.objectId;
+    args.push(objectId ? { objectId } : { value: null });
+  }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
   });
@@ -125,13 +147,14 @@ export async function bind(cdp) {
   async function call(fn, value) {
     const reply = await cdp.send('Runtime.callFunctionOn', {
       objectId: result.result.objectId, functionDeclaration: fn.toString(),
-      arguments: value ? [{ value }] : [], returnByValue: true, userGesture: false
+      arguments: value ? [{ value }] : [], returnByValue: true, userGesture: false, awaitPromise: true
     });
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || 'Snapshot error');
     return reply.result.value;
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
+    forecast: () => call(function () { return this.forecast(); }),
     click: request => call(function (request) { return this.click(request); }, request)
   };
 }

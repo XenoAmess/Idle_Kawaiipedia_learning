@@ -16,16 +16,21 @@ export class Journal {
   last = 0;
   key = '';
 
-  record(s, policy, req, ok, now) {
+  record(s, policy, req, ok, now, outcomes) {
     this.start ??= s;
     const time = new Date(now).toISOString();
+    for (const entry of outcomes) {
+      const result = {observed:'状态变化已确认',interrupted:'用户接管，停止归因',unconfirmed:'未能确认'}[entry.result];
+      this.actions.push('- ' + time + ' ' + label[entry.action] + ' · ' + result +
+        (entry.damage ? '，实战伤害 ' + n(entry.damage) + (entry.won ? '，获胜' : '，未突破') : ''));
+    }
     if (req) {
       const id = req.value ?? '';
       this.actions.push('- ' + time + ' ' + label[req.action] + ' ' + id + (ok ? ' · 已点击' : ' · 已跳过'));
       this.actions = this.actions.slice(-20);
     }
     const key = [s.view, s.mode, s.paused, s.roster, s.nextSeal, s.invites.join()].join('/');
-    if (!req && key === this.key && now - this.last < 15000) return;
+    if (!req && !outcomes.length && key === this.key && now - this.last < 15000) return;
     this.last = now;
     this.key = key;
     const common = '本地自动记录，' + time + '。关闭后保留最后一次观测。\n\n';
@@ -46,6 +51,8 @@ export class Journal {
       '', '- 角色数 ' + this.start.roster + ' → ' + s.roster + '，等级合计 ' + this.start.levels + ' → ' + s.levels + '。',
       '- 稀有度进度 ' + pct(this.start.unlock) + ' → ' + pct(s.unlock) + '。',
       '- 近期普通结算样本 ' + policy.damage.length + ' 场，中位伤害 ' + (median ? n(median) : '待采样') + '。',
+      '- 30 秒原生模拟 ' + (policy.forecast ? n(policy.forecast) : '待采样') +
+        '，综合预测 ' + (policy.estimate() ? n(policy.estimate()) : '待采样') + '。',
       '', '## 最近操作', '', '点击只表示按钮触发。用角色数、胜场和库存核对实际收益。手动操作也会改变数据。', '',
       ...this.actions, ''
     ];

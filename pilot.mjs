@@ -5,6 +5,7 @@ import { attach, local } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { Policy } from './policy.mjs';
 import { Journal } from './journal.mjs';
+import { Evidence } from './evidence.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -46,6 +47,9 @@ async function run() {
       try {
         client = await attach();
         const api = await bind(client.cdp);
+        const evidence = new Evidence();
+        let forecastAt = 0;
+        policy.forecast = null;
         logEvent({ event: 'attached', pid: client.pid });
         while (!fs.existsSync(stop)) {
           const s = await api.read();
@@ -58,19 +62,34 @@ async function run() {
             lastLog = now;
             lastState = state;
           }
-          fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(), ...s }));
+          const outcomes = evidence.update(s, now);
+          for (const outcome of outcomes) {
+            logEvent(outcome);
+            if (outcome.result === 'observed' && ['recruit','equip'].includes(outcome.action)) {
+              forecastAt = now + 10000;
+              policy.forecast = null;
+            }
+          }
+          const { equipped, ...publicState } = s;
+          fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
+            ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
           const req = policy.decide(s, now);
           let success = false;
           if (req && !fs.existsSync(stop)) {
             success = await api.click(req);
+            if (success) evidence.expect(s, req, now, policy.estimate());
             policy.done(s, req, success, Date.now());
             if (success && ['start','back'].includes(req.action)) {
               const { lastGear, lastSeal, gearId } = policy;
               fs.writeFileSync(checkpoint, JSON.stringify({ lastGear, lastSeal, gearId }));
             }
             logEvent({ event: req.action, target: req.value, success, changes: s.changes });
+          } else if (now >= forecastAt && !s.paused && s.mode === 'normal' && s.view === 'home' && !policy.job) {
+            policy.forecast = await api.forecast();
+            if (policy.forecast) logEvent({ event: 'forecast', damage: policy.forecast });
+            forecastAt = now + 300000;
           }
-          journal.record(s, policy, req, success, now);
+          journal.record(s, policy, req, success, now, outcomes);
           await sleep(policy.job ? 500 : 2400);
         }
       } catch (err) {
@@ -94,6 +113,7 @@ else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
-    console.log(JSON.stringify({ running: running(), pid, port, ...await api.read() }, null, 2));
+    const { equipped, ...state } = await api.read();
+    console.log(JSON.stringify({ running: running(), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
 } else throw new Error('Use status, run or stop');
