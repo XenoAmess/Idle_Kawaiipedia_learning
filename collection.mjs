@@ -83,8 +83,12 @@ export class PinController {
         s.mode!=='normal' || s.phase!=='result' || s.resultLeft<6 || s.invites.length ||
         (s.endTick!=null && s.endTick===this.lastTick) ||
         s.fever.running || s.fever.ready || stopped()) return;
+    // Same-kind drops can queue for several settlements after FEVER. Only
+    // change the preview order, never infer a board choice from one fight.
+    const damage=p=>s.contributions?.[p.id] || 0;
     const available=s.collection?.free.filter(p=>p.count>(this.saved.reserved?.[key(p)] || 0) &&
-      !(now<this.hold.get(key(p)))).sort((a,b)=>Number(b.kind==='sticker')-Number(a.kind==='sticker'));
+      !(now<this.hold.get(key(p)))).sort((a,b)=>
+        Number(b.kind==='sticker')-Number(a.kind==='sticker') || damage(b)-damage(a));
     const first=available?.find(p=>p.recruited) || (api.projectPin &&
       available?.find(p=>p.recruited===false && !(now<this.hold.get('future/'+key(p)))));
     if (!first) return;

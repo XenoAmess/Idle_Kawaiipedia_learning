@@ -311,3 +311,20 @@ test('neither a neutral board nor interrupted verification authorizes placement'
     assert.deepEqual(placed,[]);
   }
 });
+
+test('prioritize contributions within a drop type while preserving sticker and manual priority',async()=>{
+  for (const [kind,reserved,contributions,expected] of [
+    ['pin',0,{a:10,b:200},'b'], ['pin',1,{a:10,b:200},'a'],
+    ['sticker',0,{a:10,b:200},'a'], ['pin',0,undefined,'a'], ['pin',0,{a:10,b:10},'a']
+  ]) {
+    const {s,api,placed,piece}=scenario();
+    s.collection.free.push({...piece,id:'b',name:'B'});
+    piece.kind=kind;
+    s.contributions=contributions;
+    const p=new PinController({mounted:{},reserved:{'pin/b':reserved}});
+    p.observe(s.collection);
+    await p.attempt(api,s,0,()=>false);
+    assert.deepEqual(placed.map(plan=>plan.id),[expected]);
+    assert.deepEqual(s.collection.free.map(row=>row.id),['a','b']);
+  }
+});
