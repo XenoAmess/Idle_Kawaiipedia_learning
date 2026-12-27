@@ -72,8 +72,25 @@ export function initialSurge(engine,data,random,carry,measured) {
   return data.surgeReadyAt;
 }
 
+// Only the gauge advance is proportional to elapsed time. Preserve full currentSpeed
+// for stat-sharing abilities and consume whole attacks normally on the local copy.
+export function frameGauge(unit,hz) {
+  let value=unit.atkGauge;
+  Object.defineProperty(unit,'atkGauge',{
+    get:()=>value,
+    set(next) {
+      if (next>value) {
+        const increment=unit.currentSpeed/1000;
+        if (Math.abs(next-(value+increment))>1e-9) throw new Error('Unexpected gauge increment');
+        value+=increment/hz;
+      } else value=next;
+    }
+  });
+}
+
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
-export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false}={}) {
+export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1}={}) {
+  if (![1,60].includes(hz) || (hz!==1 && !carry)) throw new Error('Invalid replay tick rate');
   const {snapshot:{world,stats,rows},dynamic,clock}=data;
   if (![10,30].includes(seconds) || !Number.isInteger(samples) || samples<1 || samples>160)
     throw new Error('Invalid combat horizon');
@@ -96,6 +113,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const control=carry ? null : template.map(u=>({...u}));
   for (let sample=0;sample<samples;sample++) {
     const units=control || template.map(u=>({...u,...structuredClone(dynamic[u.id])}));
+    if (hz!==1) for (const u of units) frameGauge(u,hz);
     if (control) for (const u of units) Object.assign(engine.resetEquipmentSpecials(u),
       {activeBuffs:[],atkGauge:0,traitReadyAtMs:0,abilityUntilMs:0,traitPotencyBonus:0});
     const positions=new Map(units.map(u=>[u.position,u]));
@@ -104,9 +122,9 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
     const surge={readyAt:initialSurge(engine,data,random,carry,measured)};
     const dice=engine.comparisonDice(units,sample);
     let damage=0;
-    for (let i=1;i<=warmup+seconds;i++) {
-      const total=engine.simulateCombatSecond(units,positions,update,random,start+i*1000,surge,dice);
-      if (i>warmup) damage+=total;
+    for (let i=1;i<=(warmup+seconds)*hz;i++) {
+      const total=engine.simulateCombatSecond(units,positions,update,random,start+i*1000/hz,surge,dice);
+      if (i>warmup*hz) damage+=total;
     }
     if (!(damage>0 && Number.isFinite(damage))) throw new Error('Invalid combat simulation');
     results.push(damage);
@@ -137,14 +155,18 @@ async function capture(seconds) {
   } finally { cdp.close(); }
 }
 
-export async function compareCarry(engine,data,seconds,samples=24) {
+export async function compareCarry(engine,data,seconds,samples=24,frames=false) {
   const reference=await replay(engine.estimateDpsByUnit,data.snapshot,{seconds,samples});
   const control=projectCombat(engine,data,{seconds,samples,carry:false});
   if (control.mean!==reference.damage) throw new Error('Control does not match native forecast');
   const live=projectCombat(engine,data,{seconds,samples});
-  const withSurge=Number.isFinite(data.surgeReadyAt) ?
-    projectCombat(engine,data,{seconds,samples,measured:true}).mean : undefined;
-  return {baseline:control.mean,withCarry:live.mean,withSurge};
+  const timed=Number.isFinite(data.surgeReadyAt) ?
+    projectCombat(engine,data,{seconds,samples,measured:true}) : undefined;
+  const model={baseline:control.mean,withCarry:live.mean,withSurge:timed?.mean};
+  if (!frames) return model;
+  const frame=projectCombat(engine,data,{seconds,samples,measured:true,hz:60});
+  return {...model,frame:frame.mean,base50:control.median,carry50:live.median,
+    surge50:timed.median,frame50:frame.median};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
@@ -153,17 +175,18 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const engine=await loadEstimator({combat:true});
   const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const seen=new Set();
+  const frames=process.argv.includes('--frames');
   const files=fs.readdirSync(local).filter(f=>/^warm-(?:seal-)?\d+\.json$/.test(f));
   // Prefer the launch-time copy if a periodic recording captured the same result.
   files.sort((a,b)=>Number(b.startsWith('warm-seal-'))-Number(a.startsWith('warm-seal-')) || a.localeCompare(b));
   for (const file of files) {
     const data=JSON.parse(fs.readFileSync(path.join(local,file)));
-    if (process.argv.includes('--timers') && !Number.isFinite(data.surgeReadyAt)) continue;
+    if ((frames || process.argv.includes('--timers')) && !Number.isFinite(data.surgeReadyAt)) continue;
     const outcome=nextBattle(data,events);
     const key=data.endTick+'/'+data.last;
     if (!outcome || seen.has(key)) continue;
     seen.add(key);
-    const model=await compareCarry(engine,data,outcome.seconds);
+    const model=await compareCarry(engine,data,outcome.seconds,24,frames);
     console.log(JSON.stringify({tick:data.endTick,previous:data.last,...outcome,...model}));
   }
 }

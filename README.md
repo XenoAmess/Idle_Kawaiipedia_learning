@@ -61,6 +61,8 @@ node --experimental-vm-modules replay.mjs --verify
 
 `node --experimental-vm-modules carry.mjs --record 300` 在常驻程序运行时只读采集 300 秒普通结算快照，保存在本机 `.local/warm-*.json`。省略 `--record 300` 可离线复算。按实际下一场比较预热基准、带攻条及临时增益的预测和实战伤害。遇到换装、用药、接管或漏场会排除相应记录。每次计算都要先核对预热对照组，模拟中仍需估算下一次技能爆发的时间。此实验暂不影响实际决策。
 
+`node --experimental-vm-modules carry.mjs --frames` 只处理带有效强化计时的配对，在副本中以每秒 60 步比较。每条输出含按秒、按帧和各自的 24 样本均值与中位数。字段 `frame` 是按帧均值，`frame50` 是按帧中位数。普通战斗和封印请分开统计。
+
 - [游戏原生机制](docs/mechanics/README.md)
 - [游玩策略和交接](docs/strategy/README.md)
 - [实测结果与失败经验](docs/strategy/experiments.md)

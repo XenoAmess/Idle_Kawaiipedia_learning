@@ -3,7 +3,26 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
+import { frameGauge,initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
+
+test('divide attack progress across frames without scaling shared speed or spent attacks',()=>{
+  const u={atkGauge:0.2,currentSpeed:2000};
+  frameGauge(u,60);
+  let total=0;
+  for (let i=0;i<60;i++) {
+    if (i===30) u.currentSpeed=3000;
+    u.atkGauge+=u.currentSpeed/1000;
+    const count=Math.floor(u.atkGauge);
+    u.atkGauge-=count;
+    total+=count;
+  }
+  assert.equal(u.currentSpeed,3000);
+  assert.equal(total,2);
+  assert.ok(Math.abs(u.atkGauge-0.7)<1e-9);
+  assert.throws(()=>{u.atkGauge+=1;},/Unexpected gauge/);
+  assert.throws(()=>projectCombat(null,null,{hz:0}),/tick rate/);
+  assert.throws(()=>projectCombat(null,null,{hz:60,carry:false}),/tick rate/);
+});
 
 test('a measured surge can already be ready, and later draws stay aligned',()=>{
   const engine={nextAbilitySurgeAt:(t,r)=>t+6000+r()*8000};
