@@ -21,7 +21,7 @@ export function publicStatus(s,job) {
 const label = { invite:'打开邀请', letter:'拆信', recruit:'选择角色', gear:'打开装备',
   recommend:'计算推荐', equip:'确认更换', cancel:'取消空方案', back:'返回', leave:'离开邀请',
   fever:'启动 FEVER', challenge:'打开挑战', select:'选关', start:'开始挑战', close:'关闭选关',
-  collect:'继续冒险', solo:'天使单挑', elixir:'分配灵药' };
+  collect:'继续冒险', solo:'天使单挑', elixir:'分配灵药',pin:'摆放收藏品' };
 
 export class Journal {
   start;
@@ -51,6 +51,8 @@ export class Journal {
     for (const entry of outcomes) {
       const result = {observed:'状态变化已确认',interrupted:'用户接管，停止归因',unconfirmed:'未能确认'}[entry.result];
       this.actions.push('- ' + time + ' ' + label[entry.action] + ' · ' + result +
+        (entry.action === 'pin' ? '，' + entry.name + ' ' + entry.kind + ' → ' + entry.board +
+          '，全队模拟增幅 ' + entry.gainPercent + '%' : '') +
         (entry.action === 'elixir' ? '，' + entry.name + ' ' + entry.item + ' ×' + entry.amount +
           '，库存 ' + entry.before.stock + ' → ' + entry.after.stock + '，模拟全队增幅 ' + entry.gainPercent + '%' +
           (entry.expectedPercent == null ? '' : '，暴击期望估计 ' + entry.expectedPercent + '%') :

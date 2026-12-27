@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { comparePins, pinChoices } from '../collection.mjs';
+import { comparePins, pinChoices, PinController } from '../collection.mjs';
 import { observe } from '../renderer.mjs';
 
 const boards=[{board:'attack',pin:27,sticker:0},{board:'critRate',pin:30,sticker:10}];
@@ -56,4 +56,46 @@ test('renderer evaluates a temporary board without modifying placements, hunt or
   assert.equal(await api.simulation([],40,null,{...plan,kind:'sticker'}),null);
   assert.equal(await api.simulation([],40,null,{...plan,board:'all'}),null);
   assert.deepEqual(state,before);
+});
+
+test('place only an earned fresh piece on a free board after checking the exact result and player focus',t=>{
+  let focused=false, saves=0, updates=0;
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.document={hasFocus:()=>focused,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const existing={id:1,unitId:'a',x:0.05,y:0.06,board:'attack'};
+  const state={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+    damageClockSeconds:10,battleTimer:0,resultTimer:8,fever:{},equipment:{byUnit:{}},
+    challengeProgress:{stages:{}},units:{a:{id:'a',constellation:1,position:4}},
+    pinboard:{nextId:2,revision:1,boards:['attack'],fresh:{a:1},pins:{a:2},placed:[existing]}};
+  function place(p,board,unitId,x,y,r,kind){
+    const pin={id:p.nextId++,board,unitId,x,y,r,kind};p.placed.push(pin);p.revision++;return pin;
+  }
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,...Array(10).fill(null),
+    place,()=>updates++,()=>saves++,p=>({attack:p.placed.length*0.2}));
+  window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  const plan={...api.snapshot(),owned:true,id:'a',kind:'pin',board:'attack',nextId:2,revision:1};
+  for(const change of [{owned:false},{kind:'sticker'},{revision:0},{epoch:1},{board:'all'},{endTick:50}])
+    assert.equal(api.pin({...plan,...change}),null);
+  focused=true;
+  assert.equal(api.pin(plan),null);
+  focused=false;
+  state.pinboard.fresh.a=0;
+  assert.equal(api.pin(plan),null);
+  state.pinboard.fresh.a=1;
+  assert.equal(api.pin(plan).verified,true);
+  assert.equal(api.pin(plan),null);
+  assert.equal(saves,1);
+  assert.equal(updates,1);
+  assert.equal(state.pinboard.placed[0],existing);
+  assert.notEqual(state.pinboard.placed[1].x,existing.x);
+});
+
+test('automatic placement skips hypothetical items and pieces already reviewed by the player',async()=>{
+  for (const free of [[],[{fresh:false,recruited:true}],[{fresh:true,recruited:false}]]) {
+    const s={view:'home',mode:'normal',phase:'result',resultLeft:8,epoch:1,fever:{},invites:[],collection:{free}};
+    const p=new PinController();
+    const api={canPin:true,read:()=>assert.fail('no preview required')};
+    assert.equal(await p.attempt(api,s,0,()=>false),undefined);
+  }
 });

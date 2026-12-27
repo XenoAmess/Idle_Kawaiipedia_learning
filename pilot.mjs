@@ -9,6 +9,7 @@ import { Evidence } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { valueRewards } from './rewards.mjs';
+import { PinController } from './collection.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -36,6 +37,7 @@ async function run() {
   fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
   fs.rmSync(stop, { force: true });
   const policy = new Policy();
+  const pins = new PinController();
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
@@ -175,6 +177,12 @@ async function run() {
           } else if (!policy.job && now >= policy.next) {
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop));
             if (event) logEvent(event);
+            if (!event && !reserve && !dosing.saved.study) {
+              const pin = await pins.attempt(api,s,now,()=>fs.existsSync(stop));
+              if (pin) logEvent(pin);
+              if (pin?.event==='pin')
+                outcomes.push({...pin,action:'pin',result:pin.verified?'observed':'unconfirmed'});
+            }
             if (event?.event === 'elixir') {
               policy.damage = [];
               policy.forecast = null;

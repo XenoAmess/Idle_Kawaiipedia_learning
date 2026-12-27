@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-27 14:50。实时状态请看两个目录的 live.md 和本机事件文件。
+最后核对时间为上海时间 2026-12-27 14:55。实时状态请看两个目录的 live.md 和本机事件文件。
 
 ## 正在验证
 
@@ -10,4 +10,4 @@
 
 ## 恢复动作
 
-运行 `node --test` 和 `node pilot.mjs status`。第 4 封印重刷及 134 人的离线回放均已核实。核对 `elixir-study` 的阵容中断原因和实战样本。保留 Melancia 定向收集及 Emer 星星。运行 `node collection.mjs` 复核 Bisra 和 Ruka 的空闲物品。下一步只向空位添加收益经复测的已拥有物品，保留所有原有摆放。未入队的 Flare 暂缓。
+运行 `node --test` 和 `node pilot.mjs status`。第 4 封印重刷及 134 人的离线回放均已核实。Mina 已用 9 瓶攻击灵药。Bisra 徽章已放到暴击率板且核实存档。下一步核对 Ruka 贴纸、速度灵药和对应 `elixir-study`，避免下次换装在冷却结束前几秒打断采样。保留 Melancia 定向收集、Emer 星星和已有摆放。未入队的 Flare 暂缓。

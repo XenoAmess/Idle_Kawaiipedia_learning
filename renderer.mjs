@@ -2,7 +2,8 @@
 // Keep a single focus observer per page, including across controller restarts.
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
   estimateDps, getBaseStats, getRowBonuses, performSwap,
-  soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats) {
+  soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
+  placePin, boardChanged, saveBoard, pinBonuses) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -83,9 +84,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         if (b) b[kind]--;
       }
       for (const [id,count] of Object.entries(left))
-        if (count > 0) free.push({id,name:state.units[id]?.name,kind,count,recruited:state.units[id]?.constellation>0});
+        if (count > 0) free.push({id,name:state.units[id]?.name,kind,count,recruited:state.units[id]?.constellation>0,
+          fresh:!!(kind==='pin'?p.fresh:p.freshStickers)?.[id]});
     }
-    return {search,free,boards,hunt:targets.map(id=>state.units[id]?.name),
+    return {search,free,boards,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
   }
@@ -314,6 +316,42 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { verified, field, before, after,
       progress:progress(Object.values(state.units).filter(u=>u.constellation>0)) };
   }
+  function pin(plan) {
+    const { id,kind,board,epoch,endTick,progress,formation,equipped,levels,nextId,revision } = plan;
+    if (!placePin || !boardChanged || !saveBoard || !pinBonuses || !plan.owned ||
+        !['pin','sticker'].includes(kind) || !['attack','critRate','critMult','speed','ability','all'].includes(board) ||
+        blocked() || lock.epoch!==epoch || screen()!=='home') return null;
+    const s=snapshot();
+    if (s.mode!=='normal' || s.phase!=='result' || s.resultLeft<1 || s.endTick!==endTick || s.skillActive ||
+        s.fever.running || s.fever.ready || s.invites.length || s.levels!==levels || s.progress!==progress ||
+        s.equipped!==equipped || s.formation!==formation || s.collection?.revision!==revision ||
+        s.collection?.nextId!==nextId || !s.collection.free.some(p=>p.id===id && p.kind===kind && p.recruited && p.fresh) ||
+        !s.collection.boards.some(b=>b.board===board && b[kind]>0)) return null;
+    const p=state.pinboard;
+    const neighbors=p.placed.filter(x=>x.board===board);
+    // Reserve a clear area for the new piece. Never move, remove or replace an existing one.
+    let spot;
+    for (const y of [0.06,0.35,0.64,0.92]) {
+      for (const x of [0.05,0.23,0.41,0.59,0.77,0.95]) {
+        if (neighbors.every(n=>Math.abs(n.x-x)>=0.17 || Math.abs(n.y-y)>=0.27)) {spot={x,y};break;}
+      }
+      if (spot) break;
+    }
+    if (!spot) return null;
+    const previous=JSON.stringify(p.placed);
+    const count=p.placed.length;
+    const before=pinBonuses(p,id);
+    if (blocked() || lock.epoch!==epoch) return null;
+    const placed=placePin(p,board,id,spot.x,spot.y,0,kind);
+    if (!placed) return null;
+    boardChanged();
+    saveBoard();
+    const after=pinBonuses(p,id);
+    const verified=placed.id===nextId && placed.unitId===id && placed.board===board &&
+      (placed.kind || 'pin')===kind && p.placed.length===count+1 &&
+      previous===JSON.stringify(p.placed.slice(0,count)) && Object.keys(after).some(k=>after[k]>before[k]);
+    return {verified,placement:placed.id,before,after};
+  }
   async function forecast() {
     const sim = await simulation();
     if (!sim) return null;
@@ -339,7 +377,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, pin };
 }
 
 export async function bind(cdp) {
@@ -366,6 +404,24 @@ export async function bind(cdp) {
     if (handler?.type === 'function') return handler.objectId;
   }
   const useId = await itemHandler();
+  async function boardHandlers() {
+    const ui=vars.find(p=>p.name==='pinboardUI')?.value;
+    if (!ui?.objectId) return [];
+    const open=(await props(ui)).result.find(p=>p.name==='open')?.value;
+    if (open?.type!=='function') return [];
+    const scopes=(await props(open)).internalProperties?.find(p=>p.name==='[[Scopes]]');
+    if (!scopes) return [];
+    const list=(await props(scopes.value)).result;
+    const read=async name=>{
+      const entry=list.find(p=>p.value.description===name);
+      return entry ? (await props(entry.value)).result : [];
+    };
+    const module=await read('Module');
+    const callbacks=await read('Closure (createPinboardUI)');
+    const fn=(scope,key)=>scope.find(p=>p.name===key && p.value.type==='function')?.value.objectId;
+    return [fn(module,'placePin'),fn(callbacks,'onChange'),fn(callbacks,'save'),fn(module,'pinUnitBonuses')];
+  }
+  const boardIds=await boardHandlers();
   const allSolo = vars.find(p=>p.name==='challengeAllSolo')?.value;
   if (allSolo?.objectId) vars.push(...(await moduleVars(allSolo)).filter(p=>p.name==='soloReach'));
   const args = ['gameState','invitationRows','getJoinLevel','isAnyModalOpen','getChallengeStage',
@@ -382,6 +438,7 @@ export async function bind(cdp) {
   args.push(useId ? { objectId:useId } : { value:null });
   const calculateId = vars.find(p=>p.name==='calculateEquipmentStats')?.value?.objectId;
   args.push(calculateId ? {objectId:calculateId} : {value:null});
+  for (const objectId of boardIds) args.push(objectId ? {objectId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
   });
@@ -398,6 +455,8 @@ export async function bind(cdp) {
     read: () => call(function () { return this.snapshot(); }),
     capture: () => call(function () { return this.combatSnapshot(); }),
     canDose: !!useId,
+    canPin: boardIds.length===4 && boardIds.every(Boolean),
+    pin: plan=>call(function (input) {return this.pin(input);},plan),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),
     simulate: (swaps, samples, elixir, pin, seconds) => call(function (input) {
