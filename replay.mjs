@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { archive } from './archive.mjs';
 import { attach, local } from './game.mjs';
 import { bind } from './renderer.mjs';
-import { replayRows } from './elements.mjs';
+import { replayRows, rowChoices } from './elements.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
@@ -42,7 +42,7 @@ export async function loadEstimator({combat=false}={}) {
   } finally { a.close(); }
 }
 
-export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId,swaps=[]}={}) {
+export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId,swaps=[],elements={}}={}) {
   const {world,stats,rows}=snapshot;
   if (Object.values(world.units).some(u=>!Number.isFinite(u.favoriteSeconds)))
     throw new Error('Missing favorite time. Capture a fresh combat snapshot.');
@@ -56,14 +56,42 @@ export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId,
     positions.set(a,positions.get(b));
     positions.set(b,first);
   }
-  const bonuses=swaps.length ? replayRows(units,positions,rows) : new Map(rows);
-  const output=await estimate(world,seconds,{positions,samples},{
+  let proposed=world;
+  if (Object.keys(elements).length) {
+    proposed={...world,units:{...world.units}};
+    for (const [id,element] of Object.entries(elements)) {
+      const u=world.units[id];
+      if (!Array.isArray(u?.elementOptions) || !u.elementOptions.includes(element))
+        throw new Error('Unavailable element');
+      proposed.units[id]={...u,element};
+    }
+  }
+  const bonuses=swaps.length || proposed!==world ?
+    replayRows(units,positions,rows,Object.values(proposed.units)) : new Map(rows);
+  const output=await estimate(proposed,seconds,{positions,samples},{
     getBaseStats:u=>u.id===speedId?{...stats[u.id],speed:stats[u.id].speed+1}:stats[u.id],
     getRowBonuses:()=>bonuses
   },{sliceMs:25});
   const damage=Math.round([...output.values()].reduce((sum,n)=>sum+n,0)*seconds);
   if (!Number.isFinite(damage) || damage<=0) throw new Error('Invalid replay result');
   return {damage,dps:Object.fromEntries([...output].map(([id,n])=>[id,Math.round(n)]))};
+}
+
+export async function compareRows(estimate,snapshot) {
+  if (!snapshot.reference || !sameForecast(snapshot.reference,await replay(estimate,snapshot)))
+    throw new Error('A matching native reference is required');
+  const {units}=snapshot.world;
+  const plans=rowChoices(Object.values(units));
+  const results=plans.map(plan=>({...plan,names:Object.keys(plan.elements).map(id=>units[id].name),gains:{}}));
+  for (const [seconds,samples] of [[30,40],[30,80],[30,160],[10,160],[60,160]]) {
+    if (!results.length) break;
+    const base=await replay(estimate,snapshot,{seconds,samples});
+    for (const plan of results) {
+      const test=await replay(estimate,snapshot,{seconds,samples,elements:plan.elements});
+      plan.gains[seconds+'s@'+samples]=+((test.damage/base.damage-1)*100).toFixed(5);
+    }
+  }
+  return results;
 }
 
 export function sameForecast(expected,actual) {
@@ -91,15 +119,18 @@ async function capture(verify) {
   } finally { cdp.close(); }
 }
 
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+async function main(args) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  const args=process.argv.slice(2);
   const verify=args.includes('--verify');
   const snapshot=verify || args.includes('--capture') ? await capture(verify) : JSON.parse(fs.readFileSync(snapshotFile,'utf8'));
   const estimate=await loadEstimator();
   const names=args.filter(x=>!x.startsWith('--'));
   const units=Object.values(snapshot.world.units);
   console.log({time:snapshot.time,roster:units.length});
+  if (args.includes('--rows')) {
+    console.log(JSON.stringify(await compareRows(estimate,snapshot),null,2));
+    return;
+  }
   if (snapshot.reference) {
     const reference=await replay(estimate,snapshot);
     if (!sameForecast(snapshot.reference,reference)) throw new Error('Replay mismatch, do not use this forecast');
@@ -117,3 +148,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     console.log(result);
   }
 }
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+  await main(process.argv.slice(2));

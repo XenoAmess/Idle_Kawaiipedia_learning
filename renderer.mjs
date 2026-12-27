@@ -102,7 +102,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       .map(([index,bonus])=>[index,{multipliers:bonus.multipliers}]);
     const units = {}, stats = {}, byUnit = {};
     for (const u of owned) {
-      const keys = ['id','name','position','element','trait','rare','constellation','baseAttack','baseSpeed',
+      const keys = ['id','name','position','element','elementOptions','trait','rare','constellation','baseAttack','baseSpeed',
         'baseCritRate','baseCritMult','permanentItemUses','feverDamage','nearbyElements','signatureKin','favoriteSeconds'];
       units[u.id] = Object.fromEntries(keys.map(k=>[k,u[k]]));
       stats[u.id] = getBaseStats(u);

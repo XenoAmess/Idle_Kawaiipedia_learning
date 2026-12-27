@@ -1,9 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { replay, sameForecast } from '../replay.mjs';
+import { replay, sameForecast, compareRows } from '../replay.mjs';
+import { rowChoices } from '../elements.mjs';
 
 const unit={id:'a',position:0,favoriteSeconds:120};
 const snapshot={world:{units:{a:unit},itemInventory:{speed_up:1}},rows:[[0,{}]],stats:{a:{speed:100}}};
+test('recolour only legal completed rows using the captured multiplier without changing the world',async()=>{
+  const members=['wind','light','light','light','light','water','water','light','water','light','wind']
+    .map((element,position)=>({position,id:String(position),name:'p'+position,favoriteSeconds:0,element,
+      elementOptions:position===0?[element,'water']:[element]}));
+  const units=Object.fromEntries(members.map(u=>[u.id,u]));
+  assert.deepEqual(rowChoices(members),[{row:0,before:'wind',color:'water',elements:{0:'water'}}]);
+  const wind={multipliers:{speed:1.2}},water={multipliers:{critRate:2}};
+  const data={world:{units},rows:[[0,wind],[1,water]],reference:{damage:3000,dps:{0:100}}};
+  const before=structuredClone(data);
+  const estimator=async(world,seconds,opts,{getRowBonuses})=>{
+    const changed=world.units[0].element==='water';
+    assert.deepEqual(getRowBonuses().get(0),changed?water:wind);
+    return new Map([['0',changed?120:100]]);
+  };
+  const [plan]=await compareRows(estimator,data);
+  assert.equal(plan.gains['30s@160'],20);
+  assert.equal(plan.gains['10s@160'],20);
+  assert.deepEqual(data,before);
+  await assert.rejects(replay(estimator,data,{elements:{1:'water'}}),/Unavailable/);
+  await assert.rejects(compareRows(estimator,{world:{units}}),/reference/);
+  assert.throws(()=>rowChoices([unit]),/Capture/);
+});
+
+test('a wildcard-only row must select at least one legal non-light unit',()=>{
+  const units=Array.from({length:5},(_,id)=>({id,position:id,element:'light',
+    elementOptions:id?['light']:['light','fire']}));
+  assert.deepEqual(rowChoices(units).map(x=>x.elements),[{0:'fire'}]);
+});
 test('replay uses an isolated speed preview, captured rows and the requested duration',async()=>{
   const before=structuredClone(snapshot);
   const estimator=async(world,seconds,{positions,samples},{getBaseStats,getRowBonuses})=>{

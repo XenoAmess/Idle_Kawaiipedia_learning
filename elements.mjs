@@ -22,7 +22,7 @@ export function elementRows(units, positions) {
 }
 
 // Learn the exact multipliers from the native rows in this snapshot and reject any unsupported change.
-export function replayRows(units, positions, captured) {
+export function replayRows(units, positions, captured, proposed=units) {
   const original=elementRows(units,new Map(units.map(u=>[u.id,u.position])));
   const bonuses=new Map(captured);
   if (bonuses.size!==original.size) throw new Error('Original row count mismatch');
@@ -33,9 +33,39 @@ export function replayRows(units, positions, captured) {
         JSON.stringify(bonus)!==JSON.stringify(byColor.get(element)))) throw new Error('Original row mismatch');
     byColor.set(element,bonus);
   }
-  const next=elementRows(units,positions);
+  const next=elementRows(proposed,positions);
   return new Map([...next].map(([i,element])=>{
     if (!byColor.has(element)) throw new Error('Missing native bonus for '+element);
     return [i,byColor.get(element)];
   }));
+}
+
+export function rowChoices(units) {
+  const groups=new Map();
+  for (const u of units) {
+    const i=Math.floor(u.position/5);
+    if (!Array.isArray(u.elementOptions) || !u.elementOptions.includes(u.element))
+      throw new Error('Capture available unit elements first');
+    if (!groups.has(i)) groups.set(i,[]);
+    groups.get(i).push(u);
+  }
+  const candidates=[];
+  for (const [row,group] of groups) {
+    if (group.length!==5) continue;
+    const before=rowElement(group);
+    for (const color of ['fire','water','wind','dark']) {
+      if (color===before) continue;
+      const next=group.map(u=>[color,'light'].includes(u.element)?u.element:
+        [color,'light'].find(c=>u.elementOptions.includes(c)));
+      if (next.includes(undefined)) continue;
+      if (!next.includes(color)) {
+        const index=group.findIndex(u=>u.elementOptions.includes(color));
+        if (index<0) continue;
+        next[index]=color;
+      }
+      const elements=Object.fromEntries(group.flatMap((u,i)=>u.element===next[i]?[]:[[u.id,next[i]]]));
+      candidates.push({row,before,color,elements});
+    }
+  }
+  return candidates;
 }
