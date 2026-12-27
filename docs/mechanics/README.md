@@ -123,3 +123,7 @@
 - 当前版本会在第二实例启动时恢复首个窗口。启动脚本必须先检查已有进程。渲染器在只有原生窗口可见、Electron 仍认为隐藏时可能不绘制首帧。
 
 在本机 `resources/app.asar` 中查看 `src/renderer/systems/` 下的 runtime、invitations、fever、challenge、rarity-unlock，以及 `data/challenges.json`。不复制游戏资产到仓库。实测状态见本目录运行时生成的 `live.md`，更新时间过旧时用 `node pilot.mjs status` 复查。
+
+## 第 5 行斜向支援
+
+220 人时，第 5 行第 2 格 Brocadia 的特性向左下、右下提高特性威力 30%，覆盖第 6 行的 Ecoria 与 Purua。Ecoria 提高同行暴击率，Purua 向右强化 Mina 的攻击。Brocadia 无需进入主力所在的水行，且不会直接把 Mina 的最终伤害乘以 1.3。换位前 Bisra 在同一格向左下、正下和右下分享暴击倍率，两种方案须用同一阵容模拟比较。
