@@ -83,7 +83,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const units = rate ? measuredCritical(start.units,rounds) : start.units;
   const plans = previewPlans(units,Math.min(limit,stock),item,hints);
   if (!plans.length) return {item,available:false};
-  for (const p of plans) p.screen = (await sample(8,p)).damage - start.damage;
+  // Rate finalists are ranked by measured critical expectation, never
+  // by the eight-sample screen. Avoid pricing rows we always discard.
+  for (const p of (rate ? plans.slice(0,3) : plans)) p.screen = (await sample(8,p)).damage - start.damage;
   // For tiny critical-rate increments retain the highest expected values even with zero changed rolls.
   const finalists = (rate ? plans : plans.sort((a,b)=>b.screen-a.screen)).slice(0,3);
   const baseline = await sample(40);
@@ -104,7 +106,45 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
-  if (expand && limit===3 && ((item==='attack_up' && stock>=6) ||
+  // Price the largest eligible curve first. Reserve the end of the result
+  // for the actual inventory transaction and fall back to the priced three.
+  const leader=finalists.find(p=>p.share>=0.9 && p.share<=1 && p.amount===3 &&
+    p.screen>=0 && p.gain>=0 && p.used>=(rate?72:48));
+  const recent=rounds.slice(-3);
+  const primary=leader && recent.length===3 && recent.every(r=>r.byUnit[leader.id]>=r.damage*0.9);
+  if (allowPower && expand && limit===3 && primary && first.phase==='result' &&
+      (rate?stock>=144:stock>=24 && ['attack_up','crit_mult_up'].includes(item))) {
+    const rivalGain=rivalFor(leader,finalists).gain;
+    const intervals=recent.map(r=>r.rateCurves?.[leader.id]);
+    const amount=rate?48:Math.min(48,12*Math.floor(stock/12));
+    const ready=rate ? leader.expectedGain>=8*rivalGain &&
+      baseline.units.find(u=>u.id===leader.id).base.critRate<=99.04 &&
+      intervals.every(row=>row?.length===5 && row.every((v,i)=>v>0 && v<1 &&
+        (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05))) :
+      leader.gain>=4*rivalGain && recent.every(r=>r.combatCounts?.[leader.id]?.attacks>0);
+    const live=ready && rivalGain>0 && await api.read();
+    if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=4.2) {
+      const screen=[],gain=[];
+      for (const n of [amount/4,amount/2,amount]) {
+        const plan={id:leader.id,item,amount:n};
+        screen.push((await sample(8,plan)).damage-start.damage);
+        gain.push((await sample(40,plan)).damage-base);
+      }
+      const price={stock,amount,screen:screen[2],gain:gain[2],damage:base+gain[2],
+        gainPercent:+(gain[2]/base*100).toFixed(3),rivalGain};
+      if (rate) {
+        const damage=recent.map(r=>r.byUnit[leader.id]);
+        const ratio=intervals.reduce((n,row,i)=>n+damage[i]*row[4],0)/damage.reduce((a,b)=>a+b,0);
+        const expectedGain=Math.round(ratio*leader.share*base);
+        leader.largeRate={...price,expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
+          curve:{screen,gain,intervals}};
+      } else {
+        leader.largePower={...price,smallGain:gain[0],secondGain:gain[1]-gain[0],
+          curve:{screen,gain,step:amount/4}};
+      }
+    }
+  }
+  if (!leader?.largeRate && !leader?.largePower && expand && limit===3 && ((item==='attack_up' && stock>=6) ||
       ((item==='crit_mult_up' || rate) && stock>=12))) {
     const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
     if (rate) for (const p of finalists) {
@@ -159,34 +199,6 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       for (const p of positive) {
         const delta = (await sample(24,p,seconds)).damage - control.damage;
         (p.horizons ??= {})[seconds] = delta / control.damage;
-      }
-    }
-  }
-  if (expand && rate && limit===3 && stock>=144 && rounds.length>=3) {
-    const leader=finalists.find(p=>p.share>=0.9 && p.share<=1 && p.used>=72 && p.amount===3 &&
-      p.expectedGain>0 && p.screen>=0 && p.gain>=0 &&
-      baseline.units.find(u=>u.id===p.id).base.critRate<=99.04);
-    const intervals=leader && rounds.slice(-3).map(r=>r.rateCurves?.[leader.id]);
-    const rival=leader && rivalFor(leader,finalists).gain;
-    if (rival>0 && leader.expectedGain>=8*rival && intervals.every(row=>row?.length===5 &&
-        row.every((v,i)=>v>0 && v<1 && (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05)))) {
-      const amounts=leader.dozen?[24,48]:[12,24,48];
-      const live=await api.read();
-      if (!busy(live) && live.endTick===first.endTick && live.phase==='result' &&
-          live.resultLeft>=1.8+amounts.length*1.1) {
-        const screen=leader.dozen?[leader.dozen.screen]:[];
-        const gain=leader.dozen?[leader.dozen.gain]:[];
-        for (const amount of amounts) {
-          const plan={id:leader.id,item,amount};
-          screen.push((await sample(8,plan)).damage-start.damage);
-          gain.push((await sample(40,plan)).damage-base);
-        }
-        const recent=rounds.slice(-3).map(r=>r.byUnit[leader.id] || 0);
-        const ratio=intervals.reduce((n,row,i)=>n+recent[i]*row[4],0)/recent.reduce((a,b)=>a+b,0);
-        const expectedGain=Math.round(ratio*leader.share*base);
-        leader.largeRate={stock,amount:48,screen:screen[2],gain:gain[2],damage:base+gain[2],
-          gainPercent:+(gain[2]/base*100).toFixed(3),expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
-          rivalGain:rival,curve:{screen,gain,intervals}};
       }
     }
   }

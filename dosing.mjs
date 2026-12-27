@@ -48,6 +48,12 @@ export function selectRecipient(finalists, rounds) {
     contenders.push({...plan, observedShare, actual, score:gain * weight / plan.amount});
   }
   let best=contenders.sort((a,b)=>b.score-a.score)[0];
+  if (best?.largePower) {
+    const {largePower,...original}=best;
+    const candidate={...original,...largePower};
+    if (confirmedPowerBatch(candidate)) return candidate;
+    best=original;
+  }
   if (best?.largeRate) {
     const {largeRate, ...original}=best;
     const candidate={...original,...largeRate};
@@ -180,6 +186,11 @@ export class Dosing {
     if (this.rounds.length < 3 || s.resultLeft < 6) return;
     return this.due(s,now);
   }
+  allowDuringCollection(s,now,advance) {
+    // A completed qualifying set is still handled by the first-clear policy.
+    // Do not repeatedly hold a large ready batch for five tentative results.
+    return !!(advance?.missing && backlog(s) && this.pick(s,now));
+  }
   reserve(s, now) {
     // The next settlement is the remaining result time plus one 10-second normal battle.
     const untilNext = Math.max(0,Math.min(10,s.resultLeft || 0)) * 1000 + 10000;
@@ -237,7 +248,7 @@ export class Dosing {
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
-      ...([12,48].includes(plan.amount)?{screen:plan.screen,gain:plan.gain}:{}),
+      ...(plan.amount>=12?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,
         gainPercent:plan.gainPercent,horizons:plan.horizons}:{}),
       smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});

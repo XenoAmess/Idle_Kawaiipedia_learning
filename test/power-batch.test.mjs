@@ -50,3 +50,32 @@ test('compare and persist real high-stock plans only on the regular rotation',as
     assert.deepEqual(calls.filter(([n])=>n===12),[[12,8],[12,40]]);
   }
 });
+
+test('size the first comparison to real stock and check all three power increments before spending',async()=>{
+  for (const [item,stock,amount] of [['attack_up',43,36],['crit_mult_up',93,48]]) {
+    const state={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:0,
+      endTick:100,levels:10,items:{[item]:stock,crit_rate_up:200},contributions:{a:98,b:2},
+      combatCounts:{a:{attacks:7}}};
+    const d=new Dosing({usedAt:{crit_rate_up:1000}});
+    for(let i=0;i<3;i++)d.record(state,{event:'round',damage:100});
+    const sizes=[];
+    const api={canDose:true,read:async()=>state,simulate:async(_,n,p)=>{
+      if (p?.id==='a' && n===40) sizes.push(p.amount);
+      const unit={rawAttack:100,uses:{[item]:88},base:{critRate:40,critMult:4}};
+      return {epoch:0,damage:30000+(p?.amount||0)*(p?.id==='a'?100:2),
+        units:[{...unit,id:'a',dps:980},{...unit,id:'b',dps:20}]};
+    },dose:async p=>{
+      assert.equal(confirmedPowerBatch(p),true);
+      assert.equal(d.saved.pending.amount,amount);
+      for(const diff of [{stock:amount-1},{observedShare:.89},{gain:500},
+        {curve:{...p.curve,step:3}},{rivalGain:1000},{amount:60}])
+        assert.equal(confirmedPowerBatch({...p,...diff}),false);
+      return {verified:true};
+    }};
+    assert.equal(d.allowDuringCollection(state,200000,{missing:2}),true);
+    assert.equal(d.allowDuringCollection(state,200000,{missing:0}),false);
+    assert.equal(d.allowDuringCollection({...state,focused:true},200000,{missing:2}),false);
+    assert.equal((await d.attempt(api,state,200000)).amount,amount);
+    assert.deepEqual(sizes,[3,amount/4,amount/2,amount]);
+  }
+});

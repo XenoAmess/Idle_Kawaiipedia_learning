@@ -314,7 +314,9 @@ async function run() {
                 });
               }
             }
-          } else if (!policy.job && !advance?.collect && now >= policy.next) {
+          } else if (!policy.job && now>=policy.next && (!advance?.collect ||
+              dosing.allowDuringCollection(s,now,advance) ||
+              (advance.missing>=4 && !dosing.saved.study && pins.nextPiece(api,s,now)))) {
             const doseStarted=performance.now();
             const hints=currentHints(scout.report,s,now);
             if (dosing.pick(s,now) && fs.existsSync(speedFile)) {
