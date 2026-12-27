@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { observe } from '../renderer.mjs';
 import { RoundTracker } from '../rounds.mjs';
+import { Dosing } from '../dosing.mjs';
+import { confirmedRateBatch } from '../rate-batch.mjs';
 import { directChallenge,Policy } from '../policy.mjs';
 
 function setup(t, swap) {
@@ -812,11 +814,11 @@ test('critical samples look one doubling ahead on the leader without exceeding t
     state.itemInventory.crit_rate_up=stock;
     priced.length=0;
     const {tails,primary}=api.snapshot().rateCurves.a;
-    const expected=[stock,stock+1,stock+2].filter(n=>n<48 && n%12);
+    const expected=[stock,stock+1,stock+2,stock+3,stock+4].filter(n=>n<48 && n%12);
     assert.deepEqual(tails.map(t=>t.amount),expected);
     const points=expected.flatMap(n=>[Math.floor(n/4),2*Math.floor(n/4),n]);
-    const standard=[3,6,12,24,48].filter(n=>stock+2>=12 && n<=stock+2);
-    const extra=stock+2>=36?[9,18,36]:[];
+    const standard=[3,6,12,24,48].filter(n=>stock+4>=12 && n<=stock+4);
+    const extra=stock+4>=36?[9,18,36]:[];
     assert.deepEqual(priced.filter(n=>n>1),[...new Set([...points,...standard,...extra])].filter(n=>n>1));
     assert.equal(primary?.length,standard.length || undefined);
     assert.equal(a.permanentItemUses.crit_rate_up,0);
@@ -826,9 +828,10 @@ test('critical samples look one doubling ahead on the leader without exceeding t
   assert.equal(api.snapshot().rateCurves.a,undefined);
   a.baseCritRate=96;
   state.itemInventory.crit_rate_up=3;
-  assert.deepEqual(api.snapshot().rateCurves.a.tails.map(t=>t.amount),[4,5]);
-  state.itemInventory.crit_rate_up=1;
-  assert.equal(api.snapshot().rateCurves.a,undefined);
+  assert.deepEqual(api.snapshot().rateCurves.a.tails.map(t=>t.amount),[4,5,6,7]);
+  delete state.itemInventory.crit_rate_up;
+  assert.deepEqual(api.snapshot().rateCurves.a.tails.map(t=>t.amount),[4]);
+  assert.equal(state.itemInventory.crit_rate_up,undefined);
 });
 
 test('an elixir control and its panels keep opening favorite minutes even as the live room ticks',async t=>{
@@ -890,4 +893,51 @@ test('abort a quote after a native result expires even if the same game clock re
   assert.equal(await run(),null);
   assert.equal(calls,2);
   assert.equal((await api.simulation()).damage,210);
+});
+
+test('replay 2, 2 and 4 new critical bottles at settlement with the real interval sampler',async t=>{
+  const {state,lock}=setup(t);
+  let now=900000;
+  t.mock.method(Date,'now',()=>now+5000);
+  const items={crit_rate_up:8,attack_up:0,crit_mult_up:0,speed_up:0};
+  const uses={crit_rate_up:100};
+  const a={id:'a',constellation:1,position:1,element:'water',permanentItemUses:uses};
+  Object.assign(state,{damageClockSeconds:10,fever:{},units:{a},equipment:{byUnit:{}},itemInventory:items,
+    lastBattleDamage:{byUnit:{a:990,b:10},total:1000},challengeProgress:{stages:{}}});
+  const base=u=>({critRate:10+u.permanentItemUses.crit_rate_up/50,critMult:2.5});
+  const observed=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,base,
+    null,null,null,null,null,null,null,s=>s);
+  lock.idleAt=0;
+  const d=new Dosing(),receipts=[];
+  const s={view:'home',mode:'normal',phase:'result',resultLeft:9,invites:[],fever:{},items,
+    endTick:0,epoch:1,levels:1,progress:1,contributions:{a:990,b:10},critReturns:{a:.0002,b:.00001}};
+  const api={canDose:true,read:async()=>s,simulate:async(_,n,p)=>({epoch:1,
+    damage:3000000+(p?.amount||0)*(p?.id==='a'?700:10),
+    units:[{id:'a',uses,base:base(a),dps:99000},{id:'b',uses,base:base(a),dps:1000}]}),
+    dose:async p=>{
+      assert.equal(p.stock,items.crit_rate_up);
+      assert.equal(p.amount,p.stock);
+      if (p.amount>3) assert.ok(confirmedRateBatch(p));
+      receipts.push([s.endTick/100,p.amount]);
+      uses.crit_rate_up+=p.amount;
+      items.crit_rate_up-=p.amount;
+      return {verified:true,before:{stock:p.stock},after:{stock:0,used:uses.crit_rate_up},progress:++s.progress};
+    }};
+  d.track(s,7,now);
+  for(let tick=1;tick<=17;tick++) {
+    now+=20000;
+    s.endTick+=100;
+    for (const i of [1,2,3,4]) {
+      Object.assign(state,{battlePhase:'battle',battleTimer:10-2*i,totalDamage:i*200,
+        battleDamageByUnit:{a:{damage:i*200}}});
+      d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:observed.snapshot().rateWindow});
+    }
+    items.crit_rate_up+=({2:2,10:2,16:4})[tick]??0;
+    Object.assign(state,{battlePhase:'result',battleTimer:0,resultTimer:9});
+    d.track(s,7,now);
+    d.record({...s,rateCurves:observed.snapshot().rateCurves},{event:'round',endTick:s.endTick,damage:1000});
+    await d.attempt(api,s,now);
+  }
+  assert.deepEqual(receipts,[[3,10],[10,2],[17,4]]);
+  assert.equal(items.crit_rate_up,0);
 });

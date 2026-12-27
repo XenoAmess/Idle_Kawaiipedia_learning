@@ -136,13 +136,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (Number.isFinite(delta)) return Math.max(0,delta);
   }
   function rateCurve(u,damage,total) {
-    const stock=state.itemInventory?.crit_rate_up;
-    if (!(total>0 && damage>=total*0.005 && Number.isSafeInteger(stock) && stock>=2) || !getBaseStats) return;
+    const stock=state.itemInventory?.crit_rate_up??0;
+    if (!(total>0 && damage>=total*0.005 && Number.isSafeInteger(stock) && stock>=0) || !getBaseStats) return;
     // Sample the next doubling tier on the dominant unit before more drops
     // arrive. Only hypothetical stat copies use this horizon. The live panel
     // and final receipt still require the actual, unchanged inventory.
     const dominant=damage>=total*.9;
-    const horizon=dominant ? stock>=48 ? stock*2 : stock+2 : stock;
+    const horizon=dominant ? stock>=48 ? stock*2 : stock+4 : stock;
     const limit=Math.min(horizon,Math.floor((100-getBaseStats(u).critRate)*50+1e-7),5000);
     // Keep exact, non-standard stacks separate from the doubling series.
     const measured=new Map();

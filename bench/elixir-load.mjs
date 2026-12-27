@@ -93,7 +93,7 @@ async function run(t,rate,delay,interruptions=false) {
         native:{10:.06,30:.06,60:.06},blocks:[now,now+160].map(seedStart=>({seedStart,firstTen:stats,full:stats}))};
     }
     const stack=stock.crit_rate_up;
-    const horizon=stack>=48?stack*2:stack>=2?stack+2:stack;
+    const horizon=stack>=48?stack*2:stack+4;
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
       .filter(n=>n<=Math.min(horizon,4500-used.crit_rate_up)).map(n=>.0002*n);
     const curve={primary:series(3),midpoints:series(9),lower:series(15),upper:series(21)};
