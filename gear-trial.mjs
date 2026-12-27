@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -6,7 +7,7 @@ import { attach,local,profile } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
 import { nearRecruit } from './rounds.mjs';
-import { confirmGearEvidence } from './gear-evidence.mjs';
+import { confirmGearEvidence, priceGear } from './gear-evidence.mjs';
 
 const file=path.join(local,'gear-trial.json');
 export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
@@ -117,7 +118,7 @@ export function automaticReversal(previous,events,now) {
       (e.event==='paused' && ['player','grace'].includes(e.reason)));
 }
 
-export async function tryGear(api,first,change,undo,persist,stopped,recovered=false,report) {
+export async function tryGear(api,first,change,undo,persist,stopped,recovered=false,report,workers) {
   const keys=['levels','formation','equipped','progress','gear','endTick','epoch'];
   const guard=Object.fromEntries(keys.map(k=>[k,first[k]]));
   const check=s=>{
@@ -128,17 +129,29 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   };
   check(first);
   let evidence;
+  const estimates=[];
+  const samples=recovered || report?160:80;
   if (report) {
     if (undo || recovered || ['unitId','slot','from','to'].some(k=>report.change?.[k]!==change[k]))
       throw new Error('Wrong equipment proposal');
-    evidence=confirmGearEvidence(report,await api.capture(true),first.epoch,Date.now());
+    const started=performance.now();
+    const snapshot=await api.capture(true);
+    evidence=confirmGearEvidence(report,snapshot,first.epoch,Date.now());
     if (!evidence) throw new Error('Stale or inconclusive equipment review');
     check(await api.read());
-  }
-  const estimates=[];
-  const samples=recovered || evidence?160:80;
-  const thresholds=evidence?[[10,1.01],[30,1.01]]:[[10,recovered?1.02:1.05],[30,1.02]];
-  if (!undo) for (const [seconds,threshold] of thresholds) {
+    estimates.push(...await priceGear(snapshot,change,async()=>{
+      const live=await api.simulate([],40);
+      check(await api.read());
+      if (live?.epoch!==first.epoch || !Array.isArray(live.units) ||
+          live.units.length!==Object.keys(snapshot.world.units).length ||
+          new Set(live.units.map(u=>u.id)).size!==live.units.length ||
+          !live.units.every(u=>Object.hasOwn(snapshot.world.units,u.id) && Number.isFinite(u.dps)))
+        throw new Error('Incomplete live gear control');
+      return {damage:live.damage,dps:Object.fromEntries(live.units.map(u=>[u.id,u.dps]))};
+    },workers,(first.resultLeft-1.8)*1000-(performance.now()-started)));
+    check(await api.read());
+    if (!confirmGearEvidence(report,snapshot,first.epoch,Date.now())) throw new Error('Expired equipment review');
+  } else if (!undo) for (const [seconds,threshold] of [[10,recovered?1.02:1.05],[30,1.02]]) {
     const sim=gear=>api.simulate([],samples,null,null,seconds,gear);
     const before=await sim();
     check(await api.read());
@@ -173,6 +186,7 @@ async function trial(args) {
     const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
     if (!automaticReversal(previous,events,Date.now())) throw new Error('No confirmed automatic reversal');
   }
+  if (reviewed) os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const report=reviewed?JSON.parse(fs.readFileSync(args[1],'utf8').replace(/^\uFEFF/,'')):undefined;
   const change=undo?reverse(previous.change):recover?previous.change:reviewed?report.change:{unitId,slot,from,to};
   const stopped=()=>fs.existsSync(path.join(local,'stop'));

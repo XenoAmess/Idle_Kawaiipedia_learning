@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {confirmGearEvidence,gearEvidence,reviewGear} from '../gear-evidence.mjs';
+import {confirmGearEvidence,gearEvidence,reviewGear,priceGear} from '../gear-evidence.mjs';
 import {tryGear} from '../gear-trial.mjs';
 
 const gear=instanceId=>({instanceId,ownerUnitId:'x',slot:'weapon',quality:5});
@@ -75,7 +75,7 @@ test('only the same build and control epoch within the fifteen minute review win
 });
 
 test('reviewed trial still requires a fresh forecast, free control, exact slot and readback',async()=>{
-  for(const mode of ['ok','focus','weak','wrong','stale','invite','ordinary']){
+  for(const mode of ['ok','focus','weak','wrong','stale','invite','ordinary','live','dps','late','roster','takeover']){
     const s=sample(),d=await review(s);
     const state={epoch:4,view:'home',mode:'normal',phase:'result',resultLeft:9,invites:[],
       fever:{charge:900},worn:{x:{weapon:'a'}}};
@@ -87,14 +87,45 @@ test('reviewed trial still requires a fresh forecast, free control, exact slot a
       if(mode==='focus')state.focused=true;
       return s;
     },simulate:async(_,n,_e,_p,seconds,g)=>{
-      assert.equal(n,mode==='ordinary'?80:160);
-      return {epoch:4,damage:g && !(mode==='weak' && seconds===30)?102:100};
+      if (mode==='ordinary') {
+        assert.equal(n,80);
+        return {epoch:4,damage:g?102:100};
+      }
+      assert.equal(n,40);
+      assert.equal(g,undefined);
+      return {epoch:4,damage:mode==='live'?999:1000,
+        units:mode==='roster'?[]:[{id:'x',dps:mode==='dps'?2:1}]};
     },wear:async c=>{assert.equal(mode,'ok');state.worn.x.weapon=c.to;return true;}};
     const change=mode==='wrong'?{...d.change,to:'c'}:d.change;
     const run=tryGear(api,structuredClone(state),change,false,r=>writes.push(r.status),()=>false,
-      false,mode==='ordinary'?undefined:d);
+      false,mode==='ordinary'?undefined:d,async(snapshot,run)=>{
+        assert.equal(snapshot,s);
+        const result=await run(async({gear,seconds,samples})=>{
+          if (samples===40) return s.reference;
+          assert.equal(samples,160);
+          return {damage:gear && !(mode==='weak' && seconds===30)?102:100};
+        });
+        if (mode==='late')state.resultLeft=1;
+        if (mode==='takeover')state.epoch++;
+        return result;
+      });
     if(mode==='ok') assert.ok((await run).evidence.eligible);
     else await assert.rejects(run);
     assert.deepEqual(writes,mode==='ok'?['pending','active']:[]);
   }
+});
+
+test('a slow worker cannot hold the pilot lock past its settlement budget',async()=>{
+  const s=sample(),d=await review(s),jobs=[];
+  let closed=false;
+  const stalled=async(_,run)=>{
+    try { return await run(({seconds,samples})=>{
+      jobs.push([seconds,samples]);
+      return new Promise(()=>{});
+    }); } finally { closed=true; }
+  };
+  await assert.rejects(priceGear(s,d.change,()=>s.reference,stalled,50),/timed out/);
+  assert.deepEqual(jobs,[[30,160],[30,160],[10,160],[10,160],[30,40]]);
+  assert.equal(closed,true);
+  await assert.rejects(priceGear(s,d.change,()=>assert.fail(),workers,0),/timed out/);
 });

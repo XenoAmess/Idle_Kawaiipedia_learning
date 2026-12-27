@@ -39,6 +39,38 @@ export function gearEvidence(data) {
   return {native,blocks,eligible:native.every(g=>g>=0.01) && blocks.every(b=>passes(b.short) && passes(b.full))};
 }
 
+// The game computes only a small live control. The current roster and
+// candidate are priced on isolated copies, using the same native estimator.
+export async function priceGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000) {
+  const deadline=performance.now()+budgetMs;
+  return workers(snapshot,async send=>{
+    const remaining=deadline-performance.now();
+    if (!(remaining>0)) throw new Error('Equipment review timed out');
+    // Queue the long comparisons first. The 40-sample control can run as
+    // soon as one of the two shorter tasks releases a worker.
+    const prices=Promise.all([
+      control(),
+      ...[30,10].map(async seconds=>{
+        const [before,after]=await Promise.all([null,change].map(async gear=>
+          (await send({gear,seconds,samples:160})).damage));
+        if (![before,after].every(n=>Number.isSafeInteger(n) && n>0) || after<before*1.01)
+          throw new Error('Insufficient current gear gain');
+        return {seconds,before,after};
+      }),
+      send({seconds:30,samples:40})
+    ]);
+    let timer;
+    try {
+      const timeout=new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error('Equipment review timed out')),remaining);
+      });
+      const [live,long,short,reference]=await Promise.race([prices,timeout]);
+      if (!live || !sameForecast(live,reference)) throw new Error('Live gear control mismatch');
+      return [short,long];
+    } finally { clearTimeout(timer); }
+  });
+}
+
 export async function reviewGear(snapshot,name,slot,to,start,workers=withReplayWorkers) {
   const options=gearOptions(snapshot).filter(c=>c.name===name && c.slot===slot && c.to===to);
   if (options.length!==1 || !Number.isSafeInteger(start) || start<256 || !Number.isSafeInteger(start+320) ||
