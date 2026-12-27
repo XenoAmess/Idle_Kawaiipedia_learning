@@ -16,6 +16,12 @@ export class Journal {
   last = 0;
   key = '';
 
+  stop() {
+    if (!this.start) return;
+    for (const name of ['mechanics','strategy'])
+      fs.appendFileSync(docs(name), '\n自动进程已停止，以上为最后一次采样。\n');
+  }
+
   record(s, policy, req, ok, now, outcomes) {
     this.start ??= s;
     const time = new Date(now).toISOString();

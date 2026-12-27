@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { observe } from '../renderer.mjs';
 
-function setup(t) {
+function setup(t, swap) {
   const listeners = {};
   let count = 0;
   let focused = false;
@@ -14,13 +14,13 @@ function setup(t) {
   }, CSS:{escape: String} });
   t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.CSS; });
   const state = { battleMode:'normal',starterSelectionDone:true,endingState:{} };
-  const api = observe(state, () => [], null, () => false);
+  const api = observe(state, () => [], null, () => false, null, null, null, null, null, swap);
   const lock = window[Symbol.for('kawaiipedia.background.guard.v1')];
   lock.idleAt = 0;
   function button(key) {
     elements[key] = { checkVisibility:()=>true, closest:()=>null, click(){count++;} };
   }
-  return { click:api.click, button, lock, state, listeners, count:()=>count, focus:()=>{focused=true;} };
+  return { click:api.click, swap:api.swap, button, lock, state, listeners, count:()=>count, focus:()=>{focused=true;} };
 }
 
 test('reject the pending click if focus changes between decision and execution', t => {
@@ -35,6 +35,22 @@ test('reject the pending click if focus changes between decision and execution',
   f.focus();
   assert.equal(f.click({...req,epoch:f.lock.epoch}),false);
   assert.equal(f.count(),0);
+});
+
+test('swap is limited to two matching positions during a normal result, outside player control', t => {
+  const a = { id:'a',position:0,constellation:1 }, b = { id:'b',position:1,constellation:1 };
+  let calls = 0;
+  const f = setup(t, () => { calls++; [a.position,b.position] = [b.position,a.position]; });
+  Object.assign(f.state,{units:{a,b},battlePhase:'battle',fever:{battles:0}});
+  const input = {pair:[{id:'a',pos:0},{id:'b',pos:1}],epoch:0};
+  assert.equal(f.swap(input),false);
+  f.state.battlePhase = 'result';
+  f.focus();
+  assert.equal(f.swap(input),false);
+  globalThis.document.hasFocus = () => false;
+  assert.equal(f.swap(input),true);
+  assert.equal(f.swap(input),false);
+  assert.equal(calls,1);
 });
 
 test('both variants of offline results can be dismissed', t => {

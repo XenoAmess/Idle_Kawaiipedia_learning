@@ -9,6 +9,13 @@ export const exe = 'Starlit Archive Idle Collector.exe';
 export const profile = path.join(process.env.APPDATA || '.', 'idle-encyclopedia-game');
 export const local = path.join(import.meta.dirname, '.local');
 
+export function ended(pid) {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(profile,'logs','last-session.json'),'utf8'));
+    return s.pid === pid && s.ended === true && s.exitCode === 0;
+  } catch { return false; }
+}
+
 export function windows(script, env = {}) {
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     "$ErrorActionPreference='Stop';" + script], {

@@ -1,7 +1,7 @@
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
 // Keep a single focus observer per page, including across controller restarts.
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
-  estimateDps, getBaseStats, getRowBonuses) {
+  estimateDps, getBaseStats, getRowBonuses, performSwap) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -59,11 +59,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
+      formation: owned.map(u => u.position + ':' + u.element).join('|'),
       equipped: Object.values(state.equipment.byUnit).map(u =>
         (u.equipped?.jewel || '') + '/' + (u.equipped?.weapon || '')).join('|'),
       items: state.itemInventory, gear: state.equipment.nextId,
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
-        running: !!(state.fever.battles || state.battleFever) },
+        running: !!(state.fever.battles || state.battleFever), round: state.battleFever || 0 },
       invites: rows.filter(r => r.usable).map(r => r.rare),
       waiting: rows.filter(r => r.next > 0).map(r => [r.rare, Math.ceil(r.next)]),
       unlock: rows.find(r => r.unlock)?.unlock?.share ?? null,
@@ -109,18 +110,42 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     button.click();
     return true;
   }
-  async function forecast() {
+  async function simulation(swaps = [], samples = 8) {
     const epoch = lock.epoch;
-    const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal';
+    const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
+      !!state.battleFever || !!state.fever.battles;
     if (!estimateDps || !getBaseStats || !getRowBonuses || cancel() || screen() !== 'home') return null;
+    const units = Object.values(state.units).filter(u => u.constellation > 0);
+    const positions = new Map(units.map(u => [u.id,u.position]));
+    if (!Number.isInteger(samples) || samples < 1 || samples > 80) return null;
+    for (const [a,b] of swaps) {
+      if (!positions.has(a) || !positions.has(b) || a === b) return null;
+      const pos = positions.get(a);
+      positions.set(a, positions.get(b));
+      positions.set(b, pos);
+    }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
-    const result = await estimateDps(state, 30, { samples: 8 }, { getBaseStats, getRowBonuses },
+    const result = await estimateDps(state, 30, { positions, samples }, { getBaseStats, getRowBonuses },
       { sliceMs: 4, cancelled: cancel });
     if (!result || cancel()) return null;
     const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * 30);
-    return Number.isFinite(damage) && damage > 0 ? damage : null;
+    if (!Number.isFinite(damage) || damage <= 0) return null;
+    return { damage, epoch, units: units.map(u => ({
+      id:u.id, name:u.name, pos:u.position, element:u.element, target:u.trait?.target || '',
+      dps: Math.round(result.get(u.id) || 0)
+    })) };
   }
-  return { snapshot, click, forecast };
+  function swap({ pair, epoch }) {
+    if (!performSwap || !Array.isArray(pair) || pair.length !== 2 || pair[0].id === pair[1].id) return false;
+    const [a,b] = pair.map(p => state.units[p.id]);
+    if (![a,b].every((u,i) => u?.constellation > 0 && u.position === pair[i].pos)) return false;
+    if (screen() !== 'home' || state.battleMode !== 'normal' || state.battlePhase !== 'result' ||
+        state.battleFever || state.fever.battles || blocked() || epoch !== lock.epoch) return false;
+    // Same handler used for a normal roster drop, including the in-game undo preview.
+    performSwap(a.id,b.id);
+    return a.position === pair[1].pos && b.position === pair[0].pos;
+  }
+  return { snapshot, click, simulation, swap };
 }
 
 export async function bind(cdp) {
@@ -136,7 +161,7 @@ export async function bind(cdp) {
     if (!objectId) throw new Error('Unsupported game version, missing ' + name);
     return { objectId };
   });
-  for (const name of ['estimateDpsByUnit','getBaseStatsWithConstellation','computeRowElementBonuses']) {
+  for (const name of ['estimateDpsByUnit','getBaseStatsWithConstellation','computeRowElementBonuses','performSwap']) {
     const objectId = vars.find(p => p.name === name)?.value?.objectId;
     args.push(objectId ? { objectId } : { value: null });
   }
@@ -154,7 +179,11 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
-    forecast: () => call(function () { return this.forecast(); }),
+    forecast: () => call(async function () { return (await this.simulation())?.damage ?? null; }),
+    simulate: (swaps, samples) => call(function (input) {
+      return this.simulation(input.swaps, input.samples);
+    }, { swaps, samples }),
+    swap: (pair, epoch) => call(function (input) { return this.swap(input); }, {pair, epoch}),
     click: request => call(function (request) { return this.click(request); }, request)
   };
 }

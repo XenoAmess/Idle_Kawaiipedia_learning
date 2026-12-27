@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { attach, local } from './game.mjs';
+import { attach, local, ended } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { Policy } from './policy.mjs';
 import { Journal } from './journal.mjs';
@@ -40,15 +40,18 @@ async function run() {
     for (const key of ['lastGear','lastSeal','gearId'])
       if (Number.isFinite(saved[key])) policy[key] = saved[key];
   }
-  let lastLog = 0, lastState, failures = 0;
+  let lastLog = 0, lastState, failures = 0, attachedPid;
   try {
     while (!fs.existsSync(stop)) {
       let client;
       try {
         client = await attach();
+        attachedPid = client.pid;
         const api = await bind(client.cdp);
         const evidence = new Evidence();
         let forecastAt = 0;
+        let lastFormation;
+        let lastSample;
         policy.forecast = null;
         logEvent({ event: 'attached', pid: client.pid });
         while (!fs.existsSync(stop)) {
@@ -63,6 +66,10 @@ async function run() {
             lastState = state;
           }
           const outcomes = evidence.update(s, now);
+          if (s.fever.running) {
+            policy.forecast = null;
+            forecastAt = now + 5000;
+          }
           for (const outcome of outcomes) {
             logEvent(outcome);
             if (outcome.result === 'observed' && ['recruit','equip'].includes(outcome.action)) {
@@ -70,7 +77,20 @@ async function run() {
               policy.forecast = null;
             }
           }
-          const { equipped, ...publicState } = s;
+          if (lastFormation && s.formation !== lastFormation) {
+            policy.damage = [];
+            policy.forecast = null;
+            forecastAt = now + 10000;
+            logEvent({ event: 'roster-or-formation-change', roster: s.roster });
+          }
+          lastFormation = s.formation;
+          if (!s.paused && s.mode === 'normal' && s.phase === 'result' &&
+              s.lastDamage && s.lastDamage !== lastSample) {
+            lastSample = s.lastDamage;
+            logEvent({ event: s.fever.round ? 'fever-round' : 'round', damage: s.lastDamage,
+              roster: s.roster, feverRound: s.fever.round });
+          }
+          const { equipped, formation, ...publicState } = s;
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
           const req = policy.decide(s, now);
@@ -84,7 +104,8 @@ async function run() {
               fs.writeFileSync(checkpoint, JSON.stringify({ lastGear, lastSeal, gearId }));
             }
             logEvent({ event: req.action, target: req.value, success, changes: s.changes });
-          } else if (now >= forecastAt && !s.paused && s.mode === 'normal' && s.view === 'home' && !policy.job) {
+          } else if (now >= forecastAt && !s.paused && !s.fever.running &&
+                     s.mode === 'normal' && s.view === 'home' && !policy.job) {
             policy.forecast = await api.forecast();
             if (policy.forecast) logEvent({ event: 'forecast', damage: policy.forecast });
             forecastAt = now + 300000;
@@ -94,6 +115,10 @@ async function run() {
         }
       } catch (err) {
         policy.job = null;
+        if (attachedPid && ended(attachedPid)) {
+          logEvent({ event: 'game-closed' });
+          break;
+        }
         logEvent({ event: 'disconnected', message: err.message.slice(0,240) });
         if (++failures >= 4) throw err;
         await sleep(3500);
@@ -102,6 +127,7 @@ async function run() {
   } finally {
     fs.rmSync(lock, { force: true });
     logEvent({ event: 'stopped' });
+    journal.stop();
   }
 }
 
@@ -113,7 +139,7 @@ else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
-    const { equipped, ...state } = await api.read();
+    const { equipped, formation, ...state } = await api.read();
     console.log(JSON.stringify({ running: running(), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
 } else throw new Error('Use status, run or stop');
