@@ -140,7 +140,7 @@ export class Policy {
         s.mode !== 'normal' || s.phase !== 'result' || s.resultLeft < 5 || s.skillActive ||
         !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
         s.invites.length || now-this.lastSeal < 180000 ||
-        this.review?.endTick === s.endTick || s.nextSeal > 11 || this.advanceWindow(s,now)) return [];
+        this.review?.endTick === s.endTick || this.advanceWindow(s,now)) return [];
     if ((now-this.lastSeal < 900000 || this.deferForStock(s,this.review?.values?.[0])) &&
         (this.review?.at ?? -Infinity) > now-120000) return [];
     const targets = this.repeats(s);
@@ -260,7 +260,7 @@ export class Policy {
         now - this.lastSeal < 180000 || this.advanceWindow(s,now)) return;
     const review = this.review;
     if (!review || review.epoch !== s.epoch || review.endTick !== s.endTick ||
-        review.levels !== s.levels || s.nextSeal > 11) return;
+        review.levels !== s.levels) return;
     const pick = review.values[0];
     if (!pick || !this.repeats(s).some(t=>t.id===pick.id && t.item===pick.item)) return;
     if (this.deferForStock(s,pick) || this.deferForLR(s,pick) || this.studyInvite(s,pick,holdBuild,refill)) return;

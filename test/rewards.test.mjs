@@ -279,3 +279,20 @@ test('replenish a scarce high-return drop after one exceptional round only on pr
   poor.review.values[0].gain=0.009;
   assert.equal(poor.decide(state,900000),undefined);
 });
+
+test('older elixir stages remain available after the ending without replaying stage eleven',()=>{
+  const p=Object.assign(new Policy(),{damage:Array(5).fill(4e11),forecast:1.2e12,gearId:1});
+  const later={...s,seals:Array.from({length:11},()=>[1,1e12]),nextSeal:12,nextHp:5e12,
+    items:{attack_up:2},repeat:[...repeat,{item:'attack_up',id:12,count:200,hp:1}]};
+  assert.deepEqual(p.pricing(later,900000).map(t=>t.id).sort(),[5,7]);
+  assert.equal(p.readyToAdvance(later,900000),false);
+  const pick={id:7,item:'attack_up',count:10,gain:0.02};
+  p.review={epoch:1,endTick:500,levels:4500,values:[pick]};
+  assert.equal(p.decide(later,900000).value,7);
+  for(const diff of [{paused:true},{focused:true},{endTick:501},{fever:{running:true}}])
+    assert.equal(p.decide({...later,...diff},900000),undefined);
+  for (const id of [11,12]) {
+    p.review.values=[{...pick,id}];
+    assert.equal(p.decide(later,900000),undefined);
+  }
+});
