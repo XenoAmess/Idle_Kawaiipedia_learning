@@ -22,8 +22,11 @@ export async function scout(snapshot,measure) {
   if (!reference || !sameForecast(reference,await measure(null,30,referenceSamples)))
     throw new Error('Speed replay mismatch');
   const roster=Object.values(world.units);
+  const bases=new Map();
   const run=async (list,key,seconds,n)=>{
-    const base=(await measure(null,seconds,n)).damage;
+    if (!list.length) return list;
+    if (!bases.has(key)) bases.set(key,(await measure(null,seconds,n)).damage);
+    const base=bases.get(key);
     for (const entry of list) {
       const damage=(await measure(entry.id,seconds,n)).damage;
       entry.deltas[key]=damage-base;
@@ -33,22 +36,37 @@ export async function scout(snapshot,measure) {
   };
   const all=roster.map(({id,name})=>({id,name,gains:{},deltas:{}}));
   const initial=await run(all,'preview',30,8);
-  const checked=await run(initial.filter(e=>e.gains.preview>0).slice(0,14),'check',30,40);
-  const shortlist=checked.filter(e=>e.gains.check>0).slice(0,7);
-  await run(shortlist,'short',10,24);
-  await run(shortlist,'long',60,24);
-  const finalists=shortlist.filter(e=>e.gains.short>=0 && e.gains.long>0)
-    .sort((a,b)=>b.gains.check-a.gains.check).slice(0,5);
-  await run(finalists,'full',30,160);
-  const robust=finalists.filter(e=>laterPositive(e.deltas)).slice(0,3);
-  await run(robust,'fast',10,160);
-  await run(robust,'extended',60,160);
-  const picks=robust.filter(e=>stableSpeed(e.deltas)).sort((a,b)=>b.gains.full-a.gains.full).map(e=>{
+  const pool=initial.filter(e=>e.gains.preview>0).slice(0,28);
+  const checked=[];
+  const waiting=[];
+  const finalists=[];
+  let qualified=[],screened=0;
+  // Keep the fast path. Only when the strongest 30s estimates all fail, try
+  // both the runners-up and the next 14 nominees against the same controls.
+  for (let i=0;i<2 && !qualified.length;i++) {
+    const extra=await run(pool.slice(i*14,(i+1)*14),'check',30,40);
+    checked.push(...extra);
+    waiting.push(...extra.filter(e=>e.gains.check>0));
+    const shortlist=waiting.sort((a,b)=>b.deltas.check-a.deltas.check).splice(0,7);
+    if (!shortlist.length) continue;
+    screened+=shortlist.length;
+    await run(shortlist,'short',10,24);
+    await run(shortlist,'long',60,24);
+    const batch=shortlist.filter(e=>e.gains.short>=0 && e.gains.long>0)
+      .sort((a,b)=>b.gains.check-a.gains.check).slice(0,5);
+    await run(batch,'full',30,160);
+    finalists.push(...batch);
+    const robust=batch.filter(e=>laterPositive(e.deltas)).slice(0,3);
+    await run(robust,'fast',10,160);
+    await run(robust,'extended',60,160);
+    qualified=robust.filter(e=>stableSpeed(e.deltas));
+  }
+  const picks=qualified.sort((a,b)=>b.gains.full-a.gains.full).map(e=>{
     const unit=world.units[e.id];
     return {...e,position:unit.position,speed:snapshot.stats[e.id].speed,used:unit.permanentItemUses.speed_up || 0,
       worn:world.equipment.byUnit[e.id]?.equipped || {}};
   });
-  return {time:snapshot.time,roster:roster.length,checked:checked.length,finalists,picks};
+  return {time:snapshot.time,roster:roster.length,checked:checked.length,screened,finalists,picks};
 }
 
 export function currentHints(report,state,now) {
@@ -83,7 +101,8 @@ export class SpeedScout {
       if (msg.error) return fail(msg.error);
       this.report=msg;
       this.next=Date.now()+300000;
-      log({event:'speed-preview',roster:msg.roster,checked:msg.checked,picks:msg.picks.map(p=>p.name)});
+      log({event:'speed-preview',roster:msg.roster,checked:msg.checked,screened:msg.screened,
+        picks:msg.picks.map(p=>p.name)});
     });
     child.on('exit',()=>{this.child=null;});
     child.send(data);

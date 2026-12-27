@@ -6,6 +6,31 @@ import { previewPlans } from '../elixirs.mjs';
 const good={preview:0.001,check:0.00031,short:0.00103,long:0.00017,
   full:0.000268,fast:0.000326,extended:0.000229};
 
+test('a second speed screen combines skipped runners-up and new candidates only after a veto',async()=>{
+  const roster=Array.from({length:30},(_,i)=>({id:String(i+1),position:i,permanentItemUses:{}}));
+  const units=Object.fromEntries(roster.map(u=>[u.id,u]));
+  const stats=Object.fromEntries(roster.map(u=>[u.id,{speed:200}]));
+  const reference={damage:10000,dps:{}};
+  const data={world:{units,equipment:{byUnit:{}}},stats,reference};
+  for (const win of ['1','8','19','29']) {
+    const controls={};
+    const r=await scout(data,async(id,sec,n)=>{
+      if (!id) {
+        const key=sec+'/'+n;
+        controls[key]=(controls[key]||0)+1;
+        return reference;
+      }
+      if (sec===30 && n===8) return {damage:10100-Number(id)};
+      if (sec===30 && n===40) return {damage:id==='19'?10099:10080-Number(id)};
+      return {damage:id===win?10100:9999};
+    });
+    assert.deepEqual(r.picks.map(p=>p.id),win==='29'?[]:[win]);
+    assert.equal(r.checked,win==='1'?14:28);
+    assert.equal(r.screened,win==='1'?7:14);
+    for (const key of ['10/24','60/24','30/8']) assert.equal(controls[key],1);
+  }
+});
+
 test('reject negative long-run results and early seed gains that disappear in later seeds',()=>{
   assert.ok(stableSpeed(good));
   for (const bad of [{full:-0.00052},{full:0.00004},{extended:0.000001},{fast:0.000001},
