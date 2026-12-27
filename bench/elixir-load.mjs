@@ -13,8 +13,11 @@ import {speedBatchReady} from '../speed-batch.mjs';
 const fill=n=>Object.fromEntries(kinds.map(k=>[k,n]));
 const stats={samples:160,wins:120,gain:.06,standardError:.01,halves:[.05,.07]};
 const ticks=180;
-async function run(t,rate,delay,interruptions=false) {
+async function run(t,rate,delay,interruptions=false,nearCap=false) {
   let now=900000,stock=fill(256),used=fill(100),income=0,job,stalls=0;
+  if (nearCap) used.crit_rate_up=4488;
+  const uses={a:used,b:fill(100),c:fill(100)};
+  const critical={a:0,b:0,c:0};
   const spent=fill(0),largest=fill(0),count=fill(0);
   const d=new Dosing(),review=new SpeedReview();
   const bonus=fill(0),peak=fill(256),exposure=fill(0);
@@ -28,27 +31,32 @@ async function run(t,rate,delay,interruptions=false) {
   t.mock.method(Date,'now',()=>now+5000);
   const s={view:'home',mode:'normal',phase:'result',resultLeft:9,epoch:3,items:stock,invites:[],fever:{},
     endTick:0,play:0,formation:'1:water',equipped:'e',positions:{a:1},worn:{a:{}},ranks:{a:5},
-    progress:1,collection:{revision:2,starRevision:2},contributions:{a:990,b:10},critReturns:{a:.0002,b:.00001}};
-  const price=p=>3000000+(p?.amount||0)*(p?.id==='a'?(p.item==='speed_up'?12000:600):10);
+    progress:1,collection:{revision:2,starRevision:2},contributions:{a:990,b:9,c:1},critReturns:{a:.0002,b:1/2700,c:1/3000}};
+  const price=p=>3000000+(p?.amount||0)*(p?.id==='a'?(p.item==='speed_up'?12000:600):p?.id==='b'?10:1);
   const api={canDose:true,read:async()=>s,
-    simulate:async(_,n,p)=>({epoch:3,damage:price(p),units:['a','b'].map((id,i)=>({
-      id,pos:i+1,dps:i?1000:99000,uses:used,rawAttack:100,
-      base:{critRate:10+used.crit_rate_up/50,critMult:5,speed:210+used.speed_up}
+    simulate:async(_,n,p)=>({epoch:3,damage:price(p),units:Object.keys(uses).map((id,i)=>({
+      id,pos:i+1,dps:s.contributions[id]*100,uses:uses[id],rawAttack:100,
+      base:{critRate:10+uses[id].crit_rate_up/50,critMult:5,speed:210+uses[id].speed_up}
     }))}),
     elixirPanels:async p=>({epoch:3,screen:price(p),damage:price(p)}),
     dose:async p=>{
       const {item,amount}=p;
       assert.equal(stock[item],p.stock);
-      assert.equal(used[item],p.used);
+      const recipient=uses[p.id];
+      assert.equal(recipient[item],p.used);
+      if (item==='crit_rate_up') {
+        assert.ok(p.used+amount<=4500);
+        critical[p.id]+=amount;
+      }
       assert.ok(stock[item]>=amount && amount>0);
       if(amount>6) assert.ok(confirmedPowerBatch(p) || confirmedRateBatch(p) || speedBatchReady(p));
       stock[item]-=amount;
       spent[item]+=amount;
-      used[item]+=amount;
+      recipient[item]+=amount;
       count[item]++;
       largest[item]=Math.max(largest[item],amount);
       if(item==='speed_up') job=undefined;
-      return {verified:true,before:{stock:p.stock},after:{stock:stock[item],used:used[item]},progress:++s.progress};
+      return {verified:true,before:{stock:p.stock},after:{stock:stock[item],used:recipient[item]},progress:++s.progress};
     }};
   d.track(s,7,now);
   for(let tick=1;tick<=ticks+(interruptions?30:0);tick++) {
@@ -93,6 +101,7 @@ async function run(t,rate,delay,interruptions=false) {
         captured:now,boardRevision:2,starRevision:2,formation:s.formation,worn:{},
         native:{10:.06,30:.06,60:.06},blocks:[now,now+160].map(seedStart=>({seedStart,firstTen:stats,full:stats}))};
     }
+    s.critReturns.a=used.crit_rate_up>=4500 ? 0 : .0002;
     const stack=stock.crit_rate_up;
     const horizon=stack>=48?stack*2:48;
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
@@ -103,7 +112,7 @@ async function run(t,rate,delay,interruptions=false) {
       const step=Math.floor(amount/4);
       (curve.tails??=[]).push({amount,values:[step,2*step,amount].map(n=>.0002*n)});
     }
-    for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,curve]}});
+    for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,s.critReturns.a,curve]}});
     d.record({...s,rateCurves:{a:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];
     let e=await d.attempt(api,s,now,()=>false,hints);
@@ -119,7 +128,7 @@ async function run(t,rate,delay,interruptions=false) {
   }
   const mean=Object.fromEntries(kinds.map(k=>[k,Math.round(exposure[k]/ticks)]));
   const growing=kinds.filter(k=>atHour[k]>256);
-  const extra=interruptions?{bonus,peak,atHour,growing,mean,discarded,skipped,declined}:undefined;
+  const extra=interruptions?{bonus,peak,atHour,growing,mean,discarded,skipped,declined,critical}:undefined;
   console.log(JSON.stringify({rate,delay,income,spent,stock,largest,count,stalls,...extra}));
   for(const k of kinds){
     assert.equal(stock[k],256+income+bonus[k]-spent[k]);
@@ -167,4 +176,13 @@ for(const [rate,limit] of [[48,311],[68,418]]) test('one-minute reviews with '+r
   assert.ok(r.mean.speed_up<=limit);
   assert.deepEqual(r.declined,[]);
   for(const k of kinds) assert.equal(r.stock[k],0);
+});
+
+test('a capped leader cannot consume the other two units’ critical allowance',async t=>{
+  const r=await run(t,8,60000,true,true);
+  assert.equal(r.critical.a,12);
+  assert.equal(r.critical.c,0);
+  assert.ok(r.critical.b>=48);
+  assert.equal(r.critical.a+r.critical.b,r.spent.crit_rate_up);
+  assert.equal(r.stock.crit_rate_up+r.spent.crit_rate_up,796);
 });
