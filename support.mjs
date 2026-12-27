@@ -4,7 +4,8 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { elementRows } from './elements.mjs';
-import { loadEstimator, replay, sameForecast } from './replay.mjs';
+import { replay, sameForecast } from './replay.mjs';
+import { withReplayWorkers } from './replay-worker.mjs';
 
 export function reaches(target,source,destination) {
   const y=Math.floor(destination/5)-Math.floor(source/5), x=destination%5-source%5;
@@ -108,14 +109,14 @@ export async function compareJoint(snapshot,options,measure) {
     throw new Error('A matching native reference is required. Use replay.mjs --verify first.');
   const units=Object.values(world.units);
   const cache=new Map();
-  async function damage(swaps,n,h=30) {
+  function damage(swaps,n,h=30) {
     const key=JSON.stringify([swaps,n,h]);
-    if (!cache.has(key)) cache.set(key,(await measure(swaps,n,h)).damage);
+    // Save the in-flight promise. Groups often share their first two steps.
+    if (!cache.has(key)) cache.set(key,Promise.resolve(measure(swaps,n,h)).then(r=>r.damage));
     return cache.get(key);
   }
   async function top(groups,n,limit) {
-    const scores=[];
-    for (const swaps of groups) scores.push({swaps,total:await damage(swaps,n)});
+    const scores=await Promise.all(groups.map(async swaps=>({swaps,total:await damage(swaps,n)})));
     return scores.sort((a,b)=>b.total-a.total).slice(0,limit).map(x=>x.swaps);
   }
   let groups,screened,shortlist;
@@ -131,39 +132,53 @@ export async function compareJoint(snapshot,options,measure) {
     shortlist=await top(groups,8,12);
   }
   const best=await top(shortlist,80,3);
-  const gain=async (pairs,n,h)=>await damage(pairs,n,h)/await damage([],n,h)-1;
-  const results=[];
-  for (const swaps of best) {
-    const gains=[];
-    for (let count=1;count<=swaps.length;count++) {
-      const part=swaps.slice(0,count);
-      gains.push({short:await gain(part,80,10),full:await gain(part,80,30),long:await gain(part,80,60)});
-    }
-    const short=await gain(swaps,40,10);
-    const extended={short:await gain(swaps,160,10),full:await gain(swaps,160,30),long:await gain(swaps,160,60)};
+  async function gain(pairs,n,h) {
+    const [trial,base]=await Promise.all([damage(pairs,n,h),damage([],n,h)]);
+    return trial/base-1;
+  }
+  async function horizons(pairs,n) {
+    const [short,full,long]=await Promise.all([10,30,60].map(h=>gain(pairs,n,h)));
+    return {short,full,long};
+  }
+  const results=await Promise.all(best.map(async swaps=>{
+    const [gains,short,extended]=await Promise.all([
+      Promise.all(swaps.map((_,i)=>horizons(swaps.slice(0,i+1),80))),
+      gain(swaps,40,10),horizons(swaps,160)
+    ]);
     const qualifies=gains.every(g=>Math.min(g.short,g.full,g.long)>0) &&
       short>=0.10 && gains.at(-1).short>=0.10 && gains.at(-1).full>=0.15 &&
       extended.short>=0.10 && extended.full>=0.15 && extended.long>0;
-    results.push({names:swaps.map(pair=>pair.map(id=>world.units[id].name)),gains,short,extended,qualifies});
-  }
+    return {names:swaps.map(pair=>pair.map(id=>world.units[id].name)),gains,short,extended,qualifies};
+  }));
   return {time:snapshot.time,screened,groups:groups.length,results};
 }
 
 export async function compareSupports(estimate,snapshot,options={}) {
+  if (!snapshot.reference) throw new Error('A matching native reference is required. Use replay.mjs --verify first.');
+  if (!estimate) return withReplayWorkers(snapshot,send=>screenSupports(snapshot,options,
+    (swaps,samples,seconds)=>send({swaps,samples,seconds})));
+  // An injected estimator has just one VM. Queue its calls in order.
+  let pending=Promise.resolve();
+  return screenSupports(snapshot,options,(swaps,samples,seconds)=>{
+    pending=pending.then(()=>replay(estimate,snapshot,{swaps,samples,seconds}));
+    return pending;
+  });
+}
+
+async function screenSupports(snapshot,options,simulate) {
   const {reference,world}=snapshot;
-  if (options.joint) return compareJoint(snapshot,options,
-    (swaps,samples,seconds)=>replay(estimate,snapshot,{swaps,samples,seconds}));
-  const measure=(pair,samples,seconds=30)=>replay(estimate,snapshot,{samples,seconds,swaps:pair?[pair]:[]});
+  if (options.joint) return compareJoint(snapshot,options,simulate);
+  const measure=(pair,samples,seconds=30)=>simulate(pair?[pair]:[],samples,seconds);
   if (!reference || !sameForecast(reference,await measure(null,40)))
     throw new Error('A matching native reference is required. Use replay.mjs --verify first.');
   const plans=supportPairs(Object.values(world.units),reference.dps,options);
   let results=plans.map(pair=>({pair,names:pair.map(id=>world.units[id].name),gains:{}}));
   for (const [samples,seconds,keep] of [[6,30,options.explore?30:10],[40,30,3],[80,30,3],[80,10,3],[80,60,3]]) {
     const control=await measure(null,samples,seconds);
-    for (const candidate of results) {
+    await Promise.all(results.map(async candidate=>{
       const test=await measure(candidate.pair,samples,seconds);
       candidate.gains[seconds+'s@'+samples]=+((test.damage/control.damage-1)*100).toFixed(4);
-    }
+    }));
     const worst=p=>Math.min(...Object.values(p.gains));
     results=results.sort((a,b)=>worst(b)-worst(a)).slice(0,keep);
   }
@@ -182,5 +197,5 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const index=process.argv.indexOf('--extend');
   const extend=index<0 ? undefined : process.argv.slice(index+1);
   const joint=!!extend || process.argv.includes('--joint');
-  console.log(JSON.stringify(await compareSupports(await loadEstimator(),snapshot,{explore,protectedIds,joint,extend}),null,2));
+  console.log(JSON.stringify(await compareSupports(null,snapshot,{explore,protectedIds,joint,extend}),null,2));
 }

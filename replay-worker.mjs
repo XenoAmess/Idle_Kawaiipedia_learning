@@ -26,7 +26,7 @@ if (!isMainThread && workerData?.snapshot) {
     }
     const trial=options.gear ? changeGear(data,options.gear) : data;
     const result=await replay(engine.estimateDpsByUnit,trial,options);
-    parentPort.postMessage(options.speedId || options.gear ? {damage:result.damage} : result);
+    parentPort.postMessage(options.speedId || options.gear || options.swaps?.length ? {damage:result.damage} : result);
   });
 }
 

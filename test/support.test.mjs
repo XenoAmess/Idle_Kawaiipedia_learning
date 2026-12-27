@@ -80,7 +80,15 @@ test('an apparent winner fails on a weak prefix or a longer sample run',async()=
   const dps=Object.fromEntries(roster.map(u=>[u.id,Number(u.position<2)]));
   const reference={dps,damage:1000};
   for (const bad of ['prefix','later','short','none']) {
+    const calls=new Set();
+    let active=0,peak=0;
     const result=await compareJoint({world:{units},reference},{},async(swaps,n,h)=>{
+      const key=JSON.stringify([swaps,n,h]);
+      assert.ok(!calls.has(key),'duplicate simulation '+key);
+      calls.add(key);
+      peak=Math.max(++active,peak);
+      await new Promise(resolve=>setImmediate(resolve));
+      active--;
       if (!swaps.length) return reference;
       if (bad==='prefix' && swaps.length===2) return {damage:995};
       if (bad==='later' && n===160 && h===30) return {damage:1120};
@@ -88,6 +96,7 @@ test('an apparent winner fails on a weak prefix or a longer sample run',async()=
       return {damage:1000+60*swaps.length};
     });
     assert.ok(result.groups>0);
+    assert.ok(peak>1);
     assert.equal(result.results.length,3);
     assert.ok(result.results.every(r=>r.qualifies===(bad==='none')));
   }
