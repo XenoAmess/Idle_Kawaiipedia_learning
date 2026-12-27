@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { median } from './rounds.mjs';
+import { attackReserve } from './policy.mjs';
 
 const seconds=(a,b)=>(Date.parse(b.time)-Date.parse(a.time))/1000;
 const interruption=e=>['attached','stopped','control-change','disconnected','invite','solo','fever'].includes(e.event) ||
@@ -44,6 +45,36 @@ export function delivery(events,start,reward) {
   }
 }
 
+// Replay confirmed demand for one repeat cooldown after each dose. Ignore
+// pickups, including all seal rewards. Overlapping windows are descriptive.
+export function auditReserve(events) {
+  const valid=e=>e.verified===true && Number.isSafeInteger(e.amount) && e.amount>0 &&
+    Number.isSafeInteger(e.after?.stock) && e.after.stock>=0 && e.before?.stock===e.after.stock+e.amount;
+  const attack=e=>e.event==='elixir' && e.item==='attack_up';
+  const windows=[];
+  outer: for (const [i,start] of events.entries()) {
+    if (!attack(start) || !valid(start)) continue;
+    let demand=0,last=0;
+    for (let j=i+1;j<events.length;j++) {
+      const e=events[j],age=seconds(start,e);
+      if (!(age>=last) || ['attached','stopped','control-change','disconnected'].includes(e.event) ||
+          e.event==='paused' && ['player','grace'].includes(e.reason)) continue outer;
+      if (age>=180) {
+        windows.push({stock:start.after.stock,demand});
+        continue outer;
+      }
+      if (attack(e)) {
+        if (!valid(e)) continue outer;
+        demand+=e.amount;
+      }
+      last=age;
+    }
+  }
+  const stocked=windows.filter(w=>w.stock>=attackReserve);
+  return {threshold:attackReserve,windows:windows.length,peak:windows.length?Math.max(...windows.map(w=>w.demand)):null,
+    stocked:stocked.length,exceeded:stocked.filter(w=>w.demand>w.stock).length};
+}
+
 export function auditFarm(events) {
   const intervals=[],runs=[],damages=[];
   let prior;
@@ -78,7 +109,7 @@ export function auditFarm(events) {
   for (const run of runs) if (run.steps) run.payback=breakEven(cost,run.steps);
   const completed=runs.filter(r=>r.payback>0);
   return {normal,gap,cost,lostRounds:cost?cost/normal:null,observed:runs.length,completed:completed.length,
-    latestDamage:median(damages.slice(-18)),runs};
+    reserve:auditReserve(events),latestDamage:median(damages.slice(-18)),runs};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

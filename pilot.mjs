@@ -205,6 +205,7 @@ async function run() {
               const values = await valueRewards(api,s,targets);
               policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now};
               logEvent({event:'seal-prices',values,forecast:policy.estimate(),...(refill?{refill:true}:{}),
+                ...(policy.deferForStock(s,values[0])?{stockDeferred:s.items.attack_up}:{}),
                 ...(values.length && policy.deferForLR(s,values[0])?{lrDeferred:s.lrRemaining}:{})});
               journal.record(s,policy,null,false,now,outcomes);
               continue; // Read back the focus guard and remaining result time before opening a menu.

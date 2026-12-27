@@ -1,6 +1,9 @@
 import { median } from './rounds.mjs';
 import { repeatTargets } from './rewards.mjs';
 
+// Two maximum attack doses. Check again as soon as the reserve shrinks.
+export const attackReserve=12;
+
 export function directChallenge(request,s) {
   const {levels,formation,progress,equipped,endTick}=s;
   return {...request,action:'start',guard:{levels,formation,progress,equipped,endTick}};
@@ -106,7 +109,8 @@ export class Policy {
         !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
         s.invites.length || now-this.lastSeal < 180000 ||
         this.review?.endTick === s.endTick || s.nextSeal > 11 || this.advanceWindow(s,now)) return [];
-    if (now-this.lastSeal < 900000 && (this.review?.at ?? -Infinity) > now-120000) return [];
+    if ((now-this.lastSeal < 900000 || this.deferForStock(s,this.review?.values?.[0])) &&
+        (this.review?.at ?? -Infinity) > now-120000) return [];
     const targets = this.repeats(s);
     if (now-this.lastSeal < 900000 && !targets.some(t=>s.items[t.item] <= 6)) return [];
     return targets;
@@ -123,6 +127,9 @@ export class Policy {
   }
   estimate() {
     return this.sealEstimate().estimate;
+  }
+  deferForStock(s,pick) {
+    return pick?.id===7 && pick.item==='attack_up' && s.items?.attack_up>=attackReserve;
   }
   // Normal damage fills LR, seal damage does not. Even immediate use of the
   // full reward cannot recover 30 seconds when its gain times the horizon
@@ -209,7 +216,7 @@ export class Policy {
         review.levels !== s.levels || s.nextSeal > 11) return;
     const pick = review.values[0];
     if (!pick || !this.repeats(s).some(t=>t.id===pick.id && t.item===pick.item)) return;
-    if (this.deferForLR(s,pick)) return;
+    if (this.deferForStock(s,pick) || this.deferForLR(s,pick)) return;
     if (refill && (pick.item!=='attack_up' || pick.stress || !(pick.count>=6 && pick.gain>=0.01))) return;
     if ((now-this.lastSeal < 900000 || this.damage.length < 3) &&
         (!(pick.gain>=0.01) || !(s.items[pick.item]<=6))) return;

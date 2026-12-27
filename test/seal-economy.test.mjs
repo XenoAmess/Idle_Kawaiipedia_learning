@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {auditFarm,breakEven,delivery} from '../seal-economy.mjs';
+import {auditFarm,auditReserve,breakEven,delivery} from '../seal-economy.mjs';
 import {Policy} from '../policy.mjs';
 
 const at=seconds=>new Date(seconds*1000).toISOString();
@@ -12,6 +12,37 @@ const win={time:at(52),event:'outcome',action:'start',stage:7,won:true,result:'o
 const dose=(t,n)=>({event:'elixir',verified:true,time:at(t),item:'attack_up',amount:6,
   before:{stock:n},after:{stock:n-6},gain:60,baseline:1000});
 const batches=[dose(100,14),dose(200,10),dose(300,12)];
+
+test('reserve audit ignores pickups and rejects gaps, uncertain doses and unfinished windows',()=>{
+  const first=dose(0,18),end=round(180,900);
+  const entries=[first,dose(70,13),dose(140,12),dose(180,6)];
+  assert.deepEqual(auditReserve(entries),{threshold:12,windows:1,peak:12,stocked:1,exceeded:0});
+  assert.equal(auditReserve([first,...entries.slice(1,3),dose(175,6),end]).exceeded,1);
+  assert.equal(auditReserve(entries.slice(0,-1)).windows,0);
+  for (const change of [{event:'attached'},{event:'paused',reason:'player'},{event:'control-change'},
+    {...dose(100,6),verified:false},{...dose(100,6),amount:3},{time:at(69)}])
+    assert.equal(auditReserve([first,entries[1],{time:at(100),...change},end]).windows,0);
+});
+
+test('two full doses postpone only a winning stage 7 repeat and release on a stock change',()=>{
+  const pick={id:7,item:'attack_up',count:10,gain:0.018};
+  const other={id:8,item:'crit_rate_up',count:10,gain:0.003};
+  const p=Object.assign(new Policy(),{forecast:12e9,damage:Array(5).fill(4e9),gearId:1,
+    review:{epoch:1,endTick:500,levels:400,values:[pick,other],at:900000}});
+  const s={view:'home',mode:'normal',phase:'result',resultLeft:9,epoch:1,endTick:500,
+    gear:1,levels:400,canChallenge:true,fever:{charge:700},invites:[],items:{attack_up:12,crit_rate_up:2},
+    nextSeal:9,nextHp:25e9,repeat:[{...pick,hp:6e8},{...other,hp:5e9}],
+    seals:[...Array(6).fill([1]),[15,4e9],[1,5.1e9]]};
+  assert.equal(p.decide(s,900000),undefined);
+  assert.equal(p.decide({...s,nextHp:10e9},900000).advance,true);
+  assert.equal(p.decide({...s,items:{attack_up:11}},900000).value,7);
+  const next={...s,endTick:600};
+  assert.deepEqual(p.pricing(next,920000),[]);
+  assert.equal(p.pricing(next,1020000).length,2);
+  assert.equal(p.pricing({...next,items:{attack_up:6}},920000).length,2);
+  p.review.values=[{...other,gain:0.03},pick];
+  assert.equal(p.decide(s,900000).value,8);
+});
 
 test('account for stock present at launch and later drops without spending a bottle twice',()=>{
   const parts=delivery(batches,start,10);
