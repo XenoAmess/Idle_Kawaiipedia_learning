@@ -19,6 +19,13 @@ if (!isMainThread && workerData?.snapshot) {
   const data=workerData.snapshot;
   const engine=await loadEstimator({combat:true});
   parentPort.on('message',async options=>{
+    if (options.liveSeal) {
+      const {seedStart,samples,liveSeal}=options;
+      const {results}=projectCombat(engine,{...liveSeal,snapshot:data},
+        {seconds:30,samples,seedStart,hz:60,measured:true,carry:true});
+      parentPort.postMessage({seedStart,results});
+      return;
+    }
     const {speedId,amount,gear}=options;
     const snapshot=speedId!=null ? speedVariant(data,speedId,amount) : data;
     const trial=gear ? changeGear(snapshot,gear) : snapshot;

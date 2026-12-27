@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { SealProjection } from '../seal-projection.mjs';
+import { SealProjection,combineSealFrames } from '../seal-projection.mjs';
 
 const data={time:1000,stage:7,endTick:57602,epoch:144};
 const s={battleStage:7,battleLeft:20,mode:'challenge',phase:'battle',epoch:144};
 const report={baseline:1552180629,withCarry:1514373858,withSurge:1523568256,
   frame:1658839685,frame50:1708022962,surge50:1536467879};
+test('combine individual seal samples, not rounded chunk means or medians',()=>{
+  const a={seedStart:0,results:[...Array(11).fill(10),100]};
+  const b={seedStart:12,results:[...Array(10).fill(14),15,16]};
+  assert.deepEqual(combineSealFrames([a,b]),{mean:16,median:14});
+  for (const chunks of [[a],[b,a],[a,a],[a,b,b],[a,{...b,results:b.results.slice(1)}],
+    [a,{...b,results:b.results.with(0,NaN)}],[a,{...b,results:b.results.with(4,0)}]])
+    assert.throws(()=>combineSealFrames(chunks),/seal samples/);
+});
 function run(){
   const workers=[];
   const projection=new SealProjection(()=>{

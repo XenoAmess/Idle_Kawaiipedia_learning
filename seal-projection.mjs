@@ -3,6 +3,31 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { compareCarry } from './carry.mjs';
 import { loadEstimator } from './replay.mjs';
+import { withReplayWorkers } from './replay-worker.mjs';
+import { median } from './rounds.mjs';
+
+// Only the live-start samples have independent copies of the timed combat
+// state. The native warm-up control retains state and stays sequential.
+export function combineSealFrames(chunks) {
+  if (chunks.length!==2 || chunks.some(({seedStart,results},i)=>seedStart!==i*12 ||
+      !Array.isArray(results) || results.length!==12 || !results.every(n=>Number.isFinite(n) && n>0)))
+    throw new Error('Incomplete or mismatched live seal samples');
+  const results=chunks.flatMap(c=>c.results);
+  return {mean:Math.round(results.reduce((sum,n)=>sum+n,0)/24),median:Math.round(median(results))};
+}
+
+export async function predictSeal(engine,data,parallel=os.availableParallelism()>=8) {
+  if (!parallel) return compareCarry(engine,data,30,24,true);
+  const {snapshot,clock,dynamic,surgeReadyAt}=data;
+  return withReplayWorkers(snapshot,async send=>{
+    const live=Promise.all([0,12].map(seedStart=>send({
+      liveSeal:{clock,dynamic,surgeReadyAt},seedStart,samples:12
+    }))).then(combineSealFrames);
+    const prediction=compareCarry(engine,data,30,24,true,()=>live);
+    const [report]=await Promise.all([prediction,live]);
+    return report;
+  },{count:2});
+}
 
 // Compute only on a detached copy. A prediction counts only when the next observation
 // confirms the same live challenge is still in progress.
@@ -52,7 +77,7 @@ if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.a
   process.once('message',async data=>{
     try {
       const engine=await loadEstimator({combat:true});
-      process.send(await compareCarry(engine,data,30,24,true));
+      process.send(await predictSeal(engine,data));
     } catch { process.send({error:true}); }
     finally { process.disconnect(); }
   });

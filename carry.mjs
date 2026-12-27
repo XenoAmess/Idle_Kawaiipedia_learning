@@ -175,7 +175,7 @@ async function capture(seconds) {
   } finally { cdp.close(); }
 }
 
-export async function compareCarry(engine,data,seconds,samples=24,frames=false) {
+export async function compareCarry(engine,data,seconds,samples=24,frames=false,frameSummary) {
   const reference=await replay(engine.estimateDpsByUnit,data.snapshot,{seconds,samples});
   const control=projectCombat(engine,data,{seconds,samples,carry:false});
   if (control.mean!==reference.damage) throw new Error('Control does not match native forecast');
@@ -184,7 +184,8 @@ export async function compareCarry(engine,data,seconds,samples=24,frames=false) 
     projectCombat(engine,data,{seconds,samples,measured:true}) : undefined;
   const model={baseline:control.mean,withCarry:live.mean,withSurge:timed?.mean};
   if (!frames) return model;
-  const frame=projectCombat(engine,data,{seconds,samples,measured:true,hz:60});
+  const frame=frameSummary ? await frameSummary() :
+    projectCombat(engine,data,{seconds,samples,measured:true,hz:60});
   return {...model,frame:frame.mean,base50:control.median,carry50:live.median,
     surge50:timed.median,frame50:frame.median};
 }
