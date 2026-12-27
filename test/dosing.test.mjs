@@ -107,7 +107,7 @@ test('defer gear one result ahead without shortening the actual two-minute consu
   assert.equal(d.reserve(s,130000),false);
 });
 
-test('only expand a proven attack recipient while both marginal and observed contributions hold',()=>{
+test('expand attack or crit multiplier while both marginal and observed contributions hold',()=>{
   const rounds=ready().rounds;
   const a={id:'a',amount:3,item:'attack_up',used:9,screen:900,gain:1000,share:0.7,
     expansion:{amount:6,screen:1800,gain:1950}};
@@ -116,7 +116,11 @@ test('only expand a proven attack recipient while both marginal and observed con
   assert.equal(pick(a).amount,6);
   assert.equal(pick(a).secondGain,950);
   assert.equal(pick(a,{...b,gain:700}).amount,3);
-  for (const change of [{used:6},{item:'crit_mult_up'},{expansion:{...a.expansion,screen:1250}},
+  const multiplier={...a,item:'crit_mult_up',screen:4073879,gain:3863396,
+    expansion:{amount:6,screen:8147758,gain:7726792}};
+  assert.equal(pick(multiplier,{...b,item:'crit_mult_up',gain:1378175}).amount,6);
+  assert.equal(pick(multiplier,{...b,item:'crit_mult_up',gain:3000000}).amount,3);
+  for (const change of [{used:6},{expansion:{...a.expansion,screen:1250}},
     {expansion:{...a.expansion,gain:1800}}]) assert.equal(pick({...a,...change}).amount,3);
   const tiny=rounds.map(r=>({...r,byUnit:{a:2}}));
   assert.equal(selectRecipient([a],tiny).amount,3);
@@ -128,13 +132,13 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   globalThis.document={hasFocus:()=>focus,querySelector:()=>null,querySelectorAll:()=>[]};
   t.after(()=>{delete globalThis.window;delete globalThis.document;});
   const a={id:'a',constellation:1,position:1,element:'water',baseCritRate:99.98,
-    permanentItemUses:{attack_up:0,crit_rate_up:0}};
+    permanentItemUses:{attack_up:0,crit_rate_up:0,crit_mult_up:9}};
   const state={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
     damageClockSeconds:10,battleTimer:0,resultTimer:5,fever:{},units:{a},equipment:{byUnit:{}},
-    itemInventory:{attack_up:7,crit_rate_up:7},challengeProgress:{stages:{}}};
+    itemInventory:{attack_up:7,crit_rate_up:7,crit_mult_up:22},challengeProgress:{stages:{}}};
   let calls=0;
   const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,
-    u=>({attack:100+100*u.permanentItemUses.attack_up}),null,null,null,null,null,null,
+    u=>({attack:100+100*u.permanentItemUses.attack_up,critMult:1+u.permanentItemUses.crit_mult_up/100}),null,null,null,null,null,null,
     (id,item,n)=>{calls++; state.itemInventory[item]-=n; a.permanentItemUses[item]+=n; return true;});
   window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
   const plan={...api.snapshot(),id:'a',item:'attack_up',amount:3,stock:7,used:0};
@@ -146,4 +150,12 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(api.dose(plan).verified,true);
   assert.equal(api.dose(plan),null);
   assert.equal(calls,1);
+  const larger={...api.snapshot(),id:'a',item:'crit_mult_up',amount:6,stock:22,used:9,
+    smallGain:3863396,secondGain:3863396,rivalGain:1378175};
+  for (const diff of [{item:'crit_rate_up'},{amount:7},{used:8},{rivalGain:3000000},{secondGain:1}])
+    assert.equal(api.dose({...larger,...diff}),null);
+  assert.equal(api.dose(larger).verified,true);
+  assert.equal(api.dose(larger),null);
+  assert.equal(state.itemInventory.crit_mult_up,16);
+  assert.equal(calls,2);
 });

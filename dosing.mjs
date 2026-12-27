@@ -40,7 +40,7 @@ export function selectRecipient(finalists, rounds) {
   const {expansion, ...small}=best;
   const nextGain=expansion.gain-small.gain;
   const rival=Math.max(0,...finalists.filter(p=>p.id!==small.id).map(p=>p.gain));
-  if (small.item!=='attack_up' || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
+  if (!['attack_up','crit_mult_up'].includes(small.item) || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
       expansion.amount!==6 || expansion.screen<small.screen*1.8 ||
       nextGain<Math.max(small.gain*0.85,rival*1.5)) return small;
   return {...small,...expansion,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,
