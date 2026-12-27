@@ -23,7 +23,7 @@ export function running(directory) {
 // a safe observation boundary, before deciding on any more actions.
 export function maintenanceWindow(s,job,dosing) {
   return !job && !s.focused && !s.paused && !s.reason && s.view==='home' &&
-    s.mode==='normal' && s.phase==='battle' && s.battleLeft>=5 && !s.skillActive &&
+    s.mode==='normal' && s.phase==='battle' && s.battleLeft>=9 && !s.skillActive &&
     !s.invites.length && !s.fever.ready && !s.fever.running &&
     !dosing.saved.pending && !dosing.saved.study &&
     !(dosing.followup?.tick===s.endTick && s.items.attack_up>=6 && dosing.saved.attackStreak<3);

@@ -13,12 +13,12 @@ function fixture(t) {
 }
 
 test('maintenance waits for normal combat with no owned menu, takeover or dose in progress',()=>{
-  const s={mode:'normal',phase:'battle',battleLeft:8,view:'home',items:{attack_up:8},
+  const s={mode:'normal',phase:'battle',battleLeft:9.7,view:'home',items:{attack_up:8},
     endTick:500,fever:{},invites:[]};
   const dosing={saved:{attackStreak:2}};
   assert.ok(maintenanceWindow(s,null,dosing));
   assert.equal(maintenanceWindow(s,{type:'gear'},dosing),false);
-  for (const change of [{view:'gear'},{view:'bulk'},{view:'seals'},{phase:'result'},{battleLeft:4.9},
+  for (const change of [{view:'gear'},{view:'bulk'},{view:'seals'},{phase:'result'},{battleLeft:8.99},
     {mode:'challenge'},{paused:true},{focused:true},{reason:'grace'},{invites:[4]},
     {skillActive:true},{fever:{ready:true}},{fever:{running:true}}])
     assert.equal(maintenanceWindow({...s,...change},null,dosing),false);

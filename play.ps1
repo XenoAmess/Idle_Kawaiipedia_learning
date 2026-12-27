@@ -13,12 +13,17 @@ try {
         & $node launch.mjs
         if ($LASTEXITCODE -ne 0) { throw 'Game did not reach a playable state' }
     }
-    $state = & $node pilot.mjs status | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or !$state) { throw 'Could not attach to the existing game' }
-    if ($state.running) {
-        Write-Output 'Pilot already running'
-        return
+    if (!$Reload) {
+        $state = & $node pilot.mjs status | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or !$state) { throw 'Could not attach to the existing game' }
+        if ($state.running) {
+            Write-Output 'Pilot already running'
+            return
+        }
+    } elseif ((Test-Path -LiteralPath '.local/stop') -or (Test-Path -LiteralPath '.local/worker.pid')) {
+        throw 'Stop or another worker detected during handoff'
     }
+    # On a confirmed handoff the worker itself verifies the game and CDP endpoint.
     $err = Join-Path $PSScriptRoot '.local/worker.err'
     $worker = Start-Process -FilePath $node -ArgumentList @('pilot.mjs','run') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardError $err -PassThru
     for ($i = 0; $i -lt 150; $i++) {
