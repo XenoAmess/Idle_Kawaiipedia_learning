@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {kinds} from '../elixir-flow.mjs';
-import {speedTarget,speedWindowPlan} from '../speed-review.mjs';
+import {SpeedReview,speedTarget,speedWindowPlan} from '../speed-review.mjs';
 import {Dosing} from '../dosing.mjs';
 import {confirmedPowerBatch} from '../power-batch.mjs';
 import {confirmedRateBatch} from '../rate-batch.mjs';
@@ -13,10 +13,17 @@ import {speedBatchReady} from '../speed-batch.mjs';
 const fill=n=>Object.fromEntries(kinds.map(k=>[k,n]));
 const stats={samples:160,wins:120,gain:.06,standardError:.01,halves:[.05,.07]};
 const ticks=180;
-async function run(t,rate,delay) {
+async function run(t,rate,delay,interruptions=false) {
   let now=900000,stock=fill(256),used=fill(100),income=0,job,stalls=0;
   const spent=fill(0),largest=fill(0),count=fill(0);
-  const d=new Dosing();
+  const d=new Dosing(),review=new SpeedReview();
+  const bonus=fill(0),peak=fill(256),exposure=fill(0);
+  let atHour,discarded=0,skipped=0;
+  // Four 40-second challenges with the measured stage 15 reward size.
+  // Nine FEVER rounds and two recruitment windows interrupt the hour.
+  const awards=[15,60,105,150];
+  const invitations=[54,123];
+  const drops={attack_up:115,crit_rate_up:15,crit_mult_up:115,speed_up:104};
   t.mock.method(Date,'now',()=>now+5000);
   const s={view:'home',mode:'normal',phase:'result',resultLeft:9,epoch:3,items:stock,invites:[],fever:{},
     endTick:0,play:0,formation:'1:water',equipped:'e',positions:{a:1},worn:{a:{}},ranks:{a:5},
@@ -43,17 +50,43 @@ async function run(t,rate,delay) {
       return {verified:true,before:{stock:p.stock},after:{stock:stock[item],used:used[item]},progress:++s.progress};
     }};
   d.track(s,7,now);
-  for(let tick=1;tick<=ticks;tick++) {
+  for(let tick=1;tick<=ticks+(interruptions?30:0);tick++) {
     now+=20000;
     s.endTick+=100;
     s.play+=20;
-    if(tick%3===0) {
+    if(tick<=ticks && tick%3===0) {
       const n=rate==='step'?(tick<=90?4:48):rate;
       for(const k of kinds) stock[k]+=n;
       income+=n;
     }
+    if(interruptions) {
+      if(awards.includes(tick)) for(const k of kinds) {
+        stock[k]+=drops[k];
+        bonus[k]+=drops[k];
+      }
+      s.mode=awards.some(n=>tick===n || tick===n-1)?'challenge':'normal';
+      const next=invitations.find(n=>n>tick);
+      s.waiting=next?[[5,(next-tick)*20]]:[];
+      s.invites=invitations.includes(tick)?[5]:[];
+      s.fever={running:tick>=90 && tick<99,charge:tick<90?tick*20:Math.max(0,tick-99)*20};
+      if(s.invites.length) {
+        s.formation+='|'+tick+':fire';
+        if(job) discarded++;
+        job=undefined;
+      }
+      if(tick>ticks) s.fever.charge=0;
+      for(const k of kinds) peak[k]=Math.max(peak[k],stock[k]);
+    }
     const rates=d.track(s,7,now);
-    if(!job && stock.speed_up>=2 && !speedWindowPlan(s,d.saved,rates,now,delay).wait) {
+    if(interruptions && tick<=ticks) for(const k of kinds) exposure[k]+=stock[k];
+    if(interruptions && (s.invites.length || s.fever.running || s.mode!=='normal')) {
+      d.record(s,{event:'excluded-round',endTick:s.endTick});
+      assert.equal(await d.attempt(api,s,now),undefined);
+      skipped++;
+      continue;
+    }
+    const safe=!interruptions || review.eligible({...s,phase:'battle',battleLeft:9},now);
+    if(!job && stock.speed_up>=2 && safe && !speedWindowPlan(s,d.saved,rates,now,delay).wait) {
       const amount=speedTarget(stock.speed_up,rates.items.speed_up.rate);
       job={id:'a',amount,used:used.speed_up,speed:210+used.speed_up,position:1,epoch:3,
         captured:now,boardRevision:2,starRevision:2,formation:s.formation,worn:{},
@@ -69,13 +102,19 @@ async function run(t,rate,delay) {
       e=await d.attempt(api,s,now+250,()=>false,hints);
     }
     if(e) assert.equal(e.verified,true,JSON.stringify(e));
+    if(tick===ticks) atHour={...stock};
+    if(process.env.TRACE_DOSES && e)
+      console.log(tick,e.item,e.amount,kinds.map(k=>stock[k]),job?.amount,job && (now-job.captured)/1000);
   }
-  console.log(JSON.stringify({rate,delay,income,spent,stock,largest,count,stalls}));
+  const mean=Object.fromEntries(kinds.map(k=>[k,Math.round(exposure[k]/ticks)]));
+  const growing=kinds.filter(k=>atHour[k]>256);
+  const extra=interruptions?{bonus,peak,atHour,growing,mean,discarded,skipped}:undefined;
+  console.log(JSON.stringify({rate,delay,income,spent,stock,largest,count,stalls,...extra}));
   for(const k of kinds){
-    assert.equal(stock[k],256+income-spent[k]);
+    assert.equal(stock[k],256+income+bonus[k]-spent[k]);
     assert.ok(count[k]>0 && !d.saved.pending);
   }
-  return {spent,income,stock,largest};
+  return {spent,income,stock,largest,...extra};
 }
 for(const rate of [4,8,24,48,'step']) test('one hour with all four kinds at '+rate+' per minute',async t=>{
   const r=await run(t,rate,140000);
@@ -87,3 +126,20 @@ for (const delay of [200000,240000]) test('delayed frame evidence at 48 bottles 
   for(const k of kinds) assert.ok(r.spent[k]>=r.income,k+' grew under load');
   assert.ok(r.spent.speed_up>r.income);
 });
+
+for (const [rate,delay] of [[8,140000],['step',140000],[48,240000]])
+  test('bursts and interrupted rotation at '+rate+' per minute with a ten minute drain',async t=>{
+    const r=await run(t,rate,delay,true);
+    assert.equal(r.skipped,19);
+    assert.deepEqual(r.bonus,{attack_up:460,crit_rate_up:60,crit_mult_up:460,speed_up:416});
+    assert.ok(r.discarded>0);
+    // Compare exposure to the measured interrupted baseline. A four-minute
+    // speed proof alone accumulates 192 arrivals at the highest rate.
+    // Individual growing queues at minute 60 remain visible in the report.
+    const baseline={attack_up:167,crit_mult_up:161,crit_rate_up:274,speed_up:437};
+    assert.ok(Object.values(r.atHour).reduce((a,b)=>a+b)<256*kinds.length);
+    for(const k of kinds) {
+      assert.ok(r.mean[k]<=baseline[k],k+' regressed against the interrupted baseline');
+      assert.ok(r.stock[k]<=3,k+' still queued after ten minutes with no arrivals');
+    }
+  });
