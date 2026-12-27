@@ -5,12 +5,13 @@ import { projectCombat,verifyWarmControl } from './carry.mjs';
 
 export const speedHoldout={seconds:30,samples:48,hz:60,seedStart:160,split:true,carry:false};
 
-export function speedVariant(data,id) {
+export function speedVariant(data,id,amount=1) {
   if (id===null) return data;
   const stats=data.stats[id];
-  if (!(data.world.itemInventory.speed_up>=1) || !Number.isFinite(stats?.speed))
+  if (!Number.isSafeInteger(amount) || amount<1 || !(data.world.itemInventory.speed_up>=amount) ||
+      !Number.isFinite(stats?.speed))
     throw new Error('Missing speed candidate or bottle');
-  return {...data,stats:{...data.stats,[id]:{...stats,speed:stats.speed+1}}};
+  return {...data,stats:{...data.stats,[id]:{...stats,speed:stats.speed+amount}}};
 }
 
 // Each worker gets one private roster, an independent VM and no connection to the game.
@@ -18,15 +19,16 @@ if (!isMainThread && workerData?.snapshot) {
   const data=workerData.snapshot;
   const engine=await loadEstimator({combat:true});
   parentPort.on('message',async options=>{
+    const {speedId,amount,gear}=options;
+    const snapshot=speedId!=null ? speedVariant(data,speedId,amount) : data;
     if (options.frames) {
-      const snapshot=speedVariant(data,options.speedId);
       await verifyWarmControl(engine,snapshot);
       parentPort.postMessage(projectCombat(engine,{snapshot},speedHoldout));
       return;
     }
-    const trial=options.gear ? changeGear(data,options.gear) : data;
-    const result=await replay(engine.estimateDpsByUnit,trial,options);
-    parentPort.postMessage(options.speedId || options.gear || options.swaps?.length ? {damage:result.damage} : result);
+    const trial=gear ? changeGear(snapshot,gear) : snapshot;
+    const result=await replay(engine.estimateDpsByUnit,trial,{...options,speedId:undefined});
+    parentPort.postMessage(speedId || gear || options.swaps?.length ? {damage:result.damage} : result);
   });
 }
 
