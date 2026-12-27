@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { remainingSlots } from './board-layout.mjs';
 import { median } from './rounds.mjs';
 import { kinds,supplyRates } from './elixir-flow.mjs';
 
@@ -144,6 +145,8 @@ export class Journal {
     const collection = c ? [
       '- 装备目标 ' + (c.hunt.join('、') || '无') + '，星星目标 ' + (c.star || '无') + '。',
       '- 定向收集 ' + (target ? target.name + ' ' + target.kind + ' ' + target.wins + '/600' : '无') + '。',
+      '- 剩余板位 徽章 ' + (remainingSlots(c.boards,'pin') ?? '未知') +
+        '，贴纸 ' + (remainingSlots(c.boards,'sticker') ?? '未知') + '。',
       '- 待摆放 ' + (c.free.map(p=>p.name+' '+p.kind+' ×'+p.count+(p.recruited?'':'（未入队）')).join('、') || '无') +
         '，技能书' + (c.skillOpen ? '已开放' : '未开放') + '。'
     ] : [];

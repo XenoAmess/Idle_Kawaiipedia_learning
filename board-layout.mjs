@@ -4,6 +4,12 @@ const W=2.84,H=1.64;
 const side=k=>k==='sticker'?0.54:0.42;
 const clip=(n,max)=>Math.max(0,Math.min(max,n));
 
+// The native limits are independent of the geometric overlap policy.
+export function remainingSlots(boards,kind) {
+  if (!Array.isArray(boards) || boards.some(b=>!Number.isInteger(b[kind]))) return null;
+  return boards.reduce((sum,b)=>sum+Math.max(0,b[kind]),0);
+}
+
 export function layoutBoard(placed) {
   if (!placed.length) {
     const slots=[];

@@ -486,3 +486,36 @@ test('a minute rollover cannot make an empty board bonus look profitable in eith
   assert.deepEqual(seen,[[40,59],[40,59],[40,59],[8,59],[8,59]]);
   assert.equal(s.favoriteTimes.a,119);
 });
+
+test('full boards leave the speed window free and unlock immediately without a failed preview',async()=>{
+  const {s,api,piece,placed}=scenario();
+  const p=new PinController();
+  for (const b of s.collection.boards) b.pin=0;
+  const due=()=>p.placementDue(api,{...s,phase:'battle',battleLeft:8},0);
+  let calls=0;
+  api.read=api.projectPin=async()=>{calls++};
+  for (const recruited of [true,false]) {
+    piece.recruited=recruited;
+    assert.equal(due(),false);
+    assert.equal(await p.attempt(api,s,0,()=>false),undefined);
+  }
+  assert.equal(calls,0);
+  assert.equal(placed.length,0);
+  assert.equal(p.hold.size,0);
+  assert.equal(p.lastTick,undefined);
+  s.collection.boards.push({board:'speed',pin:30,sticker:10,placed:[]});
+  assert.equal(due(),true);
+  piece.recruited=true;
+  assert.equal(p.nextPiece(api,s,1),piece);
+});
+
+test('two blocked pins cannot crowd a sticker out of either preview queue',()=>{
+  const {s,api,piece}=scenario();
+  for (const b of s.collection.boards) b.pin=0;
+  const sticker={...piece,kind:'sticker'};
+  s.collection.free.push({...piece,id:'b'},sticker);
+  assert.equal(new PinController().nextPiece(api,s,0),sticker);
+  assert.deepEqual(pinChoices(s.collection).map(p=>p.kind),['sticker']);
+  const p=new PinController({reserved:{'sticker/a':1}});
+  assert.equal(p.nextPiece(api,s,0),undefined);
+});

@@ -1,11 +1,12 @@
 import { pathToFileURL } from 'node:url';
 import { attach } from './game.mjs';
 import { bind } from './renderer.mjs';
-import { layoutBoard,nextSlot } from './board-layout.mjs';
+import { layoutBoard,nextSlot,remainingSlots } from './board-layout.mjs';
 
 export function pinChoices(c, name, layouts) {
   if (!c) return [];
-  const choices = c.free.filter(p=>p.recruited!==false && (!name || p.name===name));
+  const choices = c.free.filter(p=>p.recruited!==false && (!name || p.name===name) &&
+    remainingSlots(c.boards,p.kind)!==0);
   if (!choices.length && c.search && (!name || c.search.name===name)) choices.push(c.search);
   const plans=[];
   for (const item of choices.slice(0,2)) {
@@ -95,7 +96,7 @@ export class PinController {
     // change the preview order, never infer a board choice from one fight.
     const damage=p=>s.contributions?.[p.id] || 0;
     const available=s.collection?.free.filter(p=>p.count>(this.saved.reserved?.[key(p)] || 0) &&
-      !(now<this.hold.get(key(p)))).sort((a,b)=>
+      !(now<this.hold.get(key(p))) && remainingSlots(s.collection.boards,p.kind)!==0).sort((a,b)=>
         Number(b.kind==='sticker')-Number(a.kind==='sticker') || damage(b)-damage(a));
     return available?.find(p=>p.recruited) || (api.projectPin &&
       available?.find(p=>p.recruited===false && !(now<this.hold.get('future/'+key(p)))));
