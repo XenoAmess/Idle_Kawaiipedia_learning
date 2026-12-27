@@ -58,3 +58,15 @@ test('match awarded items against inventory, even for multiple reward kinds',()=
     assert.equal(result.inventoryConfirmed,actual===4);
   }
 });
+
+test('three clean rounds with a forecast enable repeats but not new stages',()=>{
+  const p=Object.assign(new Policy(),{damage:Array(3).fill(250e6),gearId:1,lastSeal:0});
+  assert.deepEqual(p.pricing(s,900000),[]);
+  p.forecast=750e6;
+  assert.equal(p.pricing(s,900000).length,2);
+  assert.equal(p.decide(s,900000),undefined);
+  p.review={epoch:1,endTick:500,levels:4500,values:[{id:4,item:'attack_up',gain:0.04}]};
+  assert.equal(p.decide(s,900000).value,4);
+  p.damage.push(250e6,250e6);
+  assert.equal(p.decide(s,900000).value,7);
+});

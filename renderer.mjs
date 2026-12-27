@@ -149,6 +149,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     };
     const selector = selectors[view]?.[action];
     if (!selector || view !== screen() || state.battleMode !== 'normal') return false;
+    if (['gear','invite'].includes(action) &&
+        (state.battlePhase !== 'result' || state.resultTimer < 4 || state.skillRun)) return false;
     if (action === 'invite' && !invitations().some(r => r.usable && r.rare === value)) return false;
     if (action === 'recruit' && (element('.invite-screen')?.dataset.stage !== 'cards' ||
         !snapshot().offers.some(o => o.id === value))) return false;

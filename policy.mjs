@@ -30,7 +30,7 @@ export class Policy {
     if (this.job || now < this.next || s.paused || s.focused || s.view !== 'home' ||
         s.mode !== 'normal' || s.phase !== 'result' || s.resultLeft < 5 || s.skillActive ||
         !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
-        s.invites.length || this.damage.length < 5 || now-this.lastSeal < 180000 ||
+        s.invites.length || this.damage.length < (this.forecast ? 3 : 5) || now-this.lastSeal < 180000 ||
         this.review?.endTick === s.endTick || s.nextSeal > 11) return [];
     if (now-this.lastSeal < 900000 && (this.review?.at ?? -Infinity) > now-120000) return [];
     const targets = repeatTargets(s,this.estimate(),this.ratios);
@@ -85,6 +85,9 @@ export class Policy {
     if (s.view === 'welcome') return act('collect', null, 2500);
     if (s.view !== 'home') return;
     if (s.fever.ready && !s.fever.running) return act('fever', null, 4000);
+    // Preserve a clean round and leave time for the multi-step dialog during normal results.
+    if (s.phase !== 'result' || s.skillActive) return;
+    if (s.resultLeft < 5 && (s.invites.length || (now-this.lastGear > 300000 && this.gearId !== s.gear))) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
     if (now - this.lastGear > 300000 && this.gearId !== s.gear) return act('gear');
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
@@ -96,10 +99,11 @@ export class Policy {
     }
     // Normal rounds grow the rarity meter. Sample challenges only with enough normal damage.
     if (!s.canChallenge || s.fever.running || s.fever.charge > 1750 || s.skillActive ||
-        s.phase !== 'result' || s.resultLeft < 2 || this.damage.length < 5 ||
+        s.resultLeft < 2 || this.damage.length < (this.forecast ? 3 : 5) ||
         now - this.lastSeal < 180000) return;
     const estimate = this.estimate();
-    if (now - this.lastSeal >= 900000 && s.nextSeal < 11 && s.nextHp > 0 && estimate >= s.nextHp * 0.95 &&
+    if (this.damage.length >= 5 && now - this.lastSeal >= 900000 &&
+        s.nextSeal < 11 && s.nextHp > 0 && estimate >= s.nextHp * 0.95 &&
         !s.seals[s.nextSeal-1]?.[0]) return act('challenge', s.nextSeal);
     const review = this.review;
     if (!review || review.epoch !== s.epoch || review.endTick !== s.endTick ||

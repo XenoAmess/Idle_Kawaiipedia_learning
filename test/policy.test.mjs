@@ -69,3 +69,13 @@ test('three rejected clicks trigger a cooldown', () => {
   for (const t of [0,1000,2000]) step(p, normal(), t, false);
   assert.equal(step(p, normal(), 40000), undefined);
 });
+
+test('reserve battle time for combat and defer opening long dialogs near the end of a result',()=>{
+  for (const waiting of [{},{invites:[4]}]) {
+    const p=new Policy();
+    for (const change of [{phase:'battle'},{resultLeft:4},{skillActive:true}])
+      assert.equal(p.decide(normal({...waiting,...change}),0),undefined);
+    assert.equal(p.decide(normal({...waiting,resultLeft:8}),0).action,waiting.invites?'invite':'gear');
+  }
+  assert.equal(new Policy().decide(normal({phase:'battle',fever:{ready:true}}),0).action,'fever');
+});
