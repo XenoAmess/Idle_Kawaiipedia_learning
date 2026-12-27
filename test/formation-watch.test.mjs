@@ -148,3 +148,25 @@ test('a full mixed last row can supply an earlier row without losing a switch or
   const known=new Set(other.fill.map(key));
   assert.ok(other.donors.every(p=>!known.has(key(p))));
 });
+
+test('a single new light member can complete the preceding row with two flexible partners from an intact row',()=>{
+  const colors=[...Array(15).fill('water'),'fire','fire','fire','light','light',
+    'dark','dark','fire','fire','wind','light'];
+  const units=colors.map((element,position)=>({id:String(position),name:'u'+position,
+    position,element,elementOptions:[element]}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[6,7].includes(u.position)?500:10]));
+  const data={world:{units},reference:{dps},rows:[0,1,2,3].map(i=>[i,{}])};
+  const plans=reviewPlans(data);
+  assert.equal(plans.fill.length,0);
+  assert.equal(plans.mixed.length,2);
+  for (const p of plans.mixed) {
+    assert.equal(p.row,4);
+    assert.equal(p.rows,5);
+    assert.equal(p.color,'dark');
+    assert.equal(p.positions[25],24);
+    assert.deepEqual(p.swaps.map(([,id])=>id).sort(),['18','19','25']);
+  }
+  assert.deepEqual(reviewPlans(data,['18']).mixed,[]);
+  dps[24]=600;
+  assert.deepEqual(reviewPlans(data).mixed,[]);
+});

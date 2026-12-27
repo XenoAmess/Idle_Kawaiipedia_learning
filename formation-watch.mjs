@@ -6,13 +6,13 @@ import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {rowChoices} from './elements.mjs';
 import {supportPlans} from './support.mjs';
-import {repairs,screenRepairs} from './row-repair.mjs';
+import {repairs,screenRepairs,priorPartners} from './row-repair.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
 const arrangement=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
-export function reviewPlans(data) {
+export function reviewPlans(data,partners=[]) {
   const all=Object.values(data.world.units);
   const {dps}=data.reference;
   const front=all.toSorted((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
@@ -38,20 +38,32 @@ export function reviewPlans(data) {
       known.add(key);
     }
   }
-  return {support,choices,fill,donors};
+  // A new member may fill one gap, while active rows capable of
+  // receiving the outgoing members supply the other missing colors.
+  let mixed=[];
+  if (!full && last>0 && !data.rows.some(([i])=>i===last-1)) {
+    const fixed=new Set([...frozen,...partners]);
+    mixed=repairs(all,fixed,last-1).filter(p=>{
+      const sources=p.swaps.map(([,id])=>line(data.world.units[id]));
+      return sources.includes(last) && sources.some(i=>i!==last);
+    });
+  }
+  return {support,choices,fill,donors,mixed};
 }
 
 export async function analyzeFormation(data) {
-  const {support,choices,fill,donors}=reviewPlans(data);
+  const last=Math.max(...Object.values(data.world.units).map(line));
+  const {support,choices,fill,donors,mixed}=reviewPlans(data,priorPartners(data,last-1));
   const plans=[...support,...choices,...fill];
   const results=await withReplayWorkers(data,async send=>{
     const primary=await screenRepairs(data,plans,send);
-    if (!donors.length) return primary;
-    const earlier=await screenRepairs(data,donors,send);
+    const extra=donors.length ? donors : mixed;
+    if (!extra.length) return primary;
+    const earlier=await screenRepairs(data,extra,send);
     return [...primary,...earlier].sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
-    support:support.length,choices:choices.length,fill:fill.length,donors:donors.length,results};
+    support:support.length,choices:choices.length,fill:fill.length,donors:donors.length,mixed:mixed.length,results};
 }
 
 const identity=s=>JSON.stringify([s.formation,s.positions]);
@@ -104,7 +116,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
-          choices:report.choices,fill:report.fill,donors:report.donors,passed:report.results.length,
+          choices:report.choices,fill:report.fill,donors:report.donors,mixed:report.mixed,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
       if (!allow || this.child || this.pending || this.complete===layout || now<this.next ||

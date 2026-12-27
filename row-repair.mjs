@@ -55,6 +55,23 @@ export function repairs(units,frozen=new Set(),target,donorRow) {
   return plans;
 }
 
+// The target row may trade its own former partners. Protect trial
+// partners elsewhere before borrowing from intact rows.
+export function priorPartners(snapshot,target) {
+  const frozen=new Set();
+  for (const file of fs.readdirSync(local).filter(f=>/^formation-group(-\d+)?\.json$/.test(f))) {
+    const record=JSON.parse(fs.readFileSync(path.join(local,file)));
+    if (!Number.isInteger(record.applied) || record.applied<0 || record.applied>record.pairs.length ||
+        record.pending) throw new Error('Check prior formation trial');
+    for (const u of record.pairs.slice(0,record.applied).flat()) {
+      const member=snapshot.world.units[u.id];
+      if (!member) throw new Error('Capture a current roster including prior trials');
+      if (row(member)!==target) frozen.add(u.id);
+    }
+  }
+  return frozen;
+}
+
 export async function screenRepairs(snapshot,plans,send) {
   const measure=(plan,seconds,samples)=>send({swaps:plan.swaps,elements:plan.elements,seconds,samples});
   const baseline=await measure({},30,40);
@@ -87,18 +104,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const leaders=units.toSorted((a,b)=>snapshot.reference.dps[b.id]-snapshot.reference.dps[a.id]).slice(0,2);
   const frozen=new Set(units.filter(u=>['Irise','Shion'].includes(u.name) ||
     leaders.some(l=>Math.abs(row(l)-row(u))<=1)).map(u=>u.id));
-  for (const file of fs.readdirSync(local).filter(f=>/^formation-group(-\d+)?\.json$/.test(f))) {
-    const record=JSON.parse(fs.readFileSync(path.join(local,file)));
-    // A named mixed row can trade its own former partners. Other trial
-    // rows, the two leaders and their immediate supports remain protected.
-    if (!Number.isInteger(record.applied) || record.applied<0 || record.applied>record.pairs.length ||
-        record.pending) throw new Error('Check prior formation trial');
-    for (const u of record.pairs.slice(0,record.applied).flat()) {
-      const member=snapshot.world.units[u.id];
-      if (!member) throw new Error('Capture a current roster including prior trials');
-      if (row(member)!==target) frozen.add(u.id);
-    }
-  }
+  for (const id of priorPartners(snapshot,target)) frozen.add(id);
   const plans=repairs(units,frozen,target);
   console.error('Screening',plans.length,'repairs');
   const finalists=await withReplayWorkers(snapshot,send=>screenRepairs(snapshot,plans,send));
