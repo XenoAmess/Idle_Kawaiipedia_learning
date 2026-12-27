@@ -78,19 +78,28 @@ export class PinController {
     this.saved={mounted,reserved,layouts};
     this.persist(this.saved);
   }
-  async attempt(api,s,now,stopped) {
-    if (!api.canPin || now < this.next || s.paused || s.focused || s.view!=='home' || s.skillActive ||
-        s.mode!=='normal' || s.phase!=='result' || s.resultLeft<6 || s.invites.length ||
-        (s.endTick!=null && s.endTick===this.lastTick) ||
-        s.fever.running || s.fever.ready || stopped()) return;
+  nextPiece(api,s,now) {
+    if (!api.canPin || now<this.next || (s.endTick!=null && s.endTick===this.lastTick)) return;
     // Same-kind drops can queue for several settlements after FEVER. Only
     // change the preview order, never infer a board choice from one fight.
     const damage=p=>s.contributions?.[p.id] || 0;
     const available=s.collection?.free.filter(p=>p.count>(this.saved.reserved?.[key(p)] || 0) &&
       !(now<this.hold.get(key(p)))).sort((a,b)=>
         Number(b.kind==='sticker')-Number(a.kind==='sticker') || damage(b)-damage(a));
-    const first=available?.find(p=>p.recruited) || (api.projectPin &&
+    return available?.find(p=>p.recruited) || (api.projectPin &&
       available?.find(p=>p.recruited===false && !(now<this.hold.get('future/'+key(p)))));
+  }
+  // A board revision invalidates the whole speed scan. Look ahead only
+  // to the next settlement, including per-piece holds and player removals.
+  placementDue(api,s,now) {
+    return s.phase==='battle' && s.battleLeft>0 && s.battleLeft<=10 &&
+      !!this.nextPiece(api,s,now+1000*s.battleLeft);
+  }
+  async attempt(api,s,now,stopped) {
+    if (s.paused || s.focused || s.view!=='home' || s.skillActive ||
+        s.mode!=='normal' || s.phase!=='result' || s.resultLeft<6 || s.invites.length ||
+        s.fever.running || s.fever.ready || stopped()) return;
+    const first=this.nextPiece(api,s,now);
     if (!first) return;
     this.lastTick=s.endTick;
     this.next=now+15000;

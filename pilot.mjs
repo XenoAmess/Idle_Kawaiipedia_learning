@@ -362,7 +362,8 @@ async function run() {
             }
           }
           await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child);
-          if (idle && !reviewed && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now))
+          if (idle && !reviewed && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) &&
+              !pins.placementDue(api,s,now))
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(pollDelay(publicState,performance.now()-started,!!policy.job));

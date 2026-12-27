@@ -395,3 +395,33 @@ test('compare a second equipment target without changing the first, star or coll
   state.challengeProgress.stages[10].cleared=false;
   assert.equal(read(),null);
 });
+
+test('delay a speed scan only for a piece eligible at the upcoming result',()=>{
+  const pin={kind:'pin',id:'a',count:1,recruited:true};
+  const free=[pin];
+  const state={phase:'battle',battleLeft:8,endTick:400,collection:{free}};
+  const api={canPin:true};
+  const p=new PinController({reserved:{'pin/a':1}});
+  const due=()=>p.placementDue(api,state,1000);
+  assert.equal(due(),false);
+  free.push({kind:'sticker',id:'b',count:1,recruited:false});
+  assert.equal(due(),false);
+  api.projectPin=()=>assert.fail('lookahead is read-only');
+  assert.equal(due(),true);
+  p.hold.set('future/sticker/b',300000);
+  assert.equal(due(),false);
+  pin.count=2;
+  p.next=9001;
+  assert.equal(due(),false);
+  p.next=9000;
+  assert.equal(due(),true);
+  p.hold.set('pin/a',9100);
+  assert.equal(due(),false);
+  p.hold.clear();
+  p.lastTick=400;
+  assert.equal(due(),false);
+  delete p.lastTick;
+  assert.equal(p.nextPiece(api,state,9000),pin);
+  assert.equal(p.placementDue({canPin:false},state,1000),false);
+  assert.equal(p.lastTick,undefined);
+});
