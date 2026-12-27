@@ -297,7 +297,8 @@ async function run() {
                   for (const p of results) {
                     const accepted=worthSolo(p);
                     logEvent({event:'solo-odds',name:p.name,best:p.best,gain:p.gain,
-                      hits:p.chance.halves,samples:p.chance.samples,retryAt:p.retryAt,accepted});
+                      hits:p.chance.halves,samples:p.chance.samples,retryAt:p.retryAt,accepted,
+                      predicted:p.predicted,median:p.chance.median,need:p.chance.need,share:p.chance.share});
                     if (accepted) target.push({...p,at:now,epoch:s.epoch,rank:s.ranks[p.id]});
                   }
                   target.sort((a,b)=>b.gain-a.gain);

@@ -803,15 +803,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         if ((entry?.equipped || 0) !== best || best >= 10) continue;
         const predicted = Math.round(soloReach(state,u,getBaseStats(u)));
         const tier = satelliteProgress(predicted).defeated;
-        if (tier > best) {
+        // A nine-roll median above the threshold can still lose most
+        // fights. Price major single-step attempts on both sides of it.
+        const review=best>0 && dps*30>=sim.damage*0.1 &&
+          tier<=best+1 && predicted>=0.75*satelliteAngel(best+1)?.total;
+        if (review) {
+          const miss=misses[id];
+          watch.push({id,best,predicted,
+            ...(miss?.best===best && tier===best+1 ? {retryAt:miss.at} : {})});
+        } else if (tier > best) {
           const oldBonus = best ? satelliteAngel(best).damage : 0;
           const improvement = (satelliteAngel(tier).damage - oldBonus) / (1 + oldBonus);
           const gain = dps * improvement / (sim.damage / 30);
           candidates.push({id,name,best,tier,gain,predicted});
-          if (misses[id]?.best===best && tier===best+1 && dps*30>=sim.damage*0.1)
-            watch.push({id,best,predicted,retryAt:misses[id].at});
-        } else if (best>0 && dps*30>=sim.damage*0.1 && predicted>=0.75*satelliteAngel(best+1)?.total) {
-          watch.push({id,best,predicted});
         }
         await new Promise(resolve => setTimeout(resolve, 0));
       }

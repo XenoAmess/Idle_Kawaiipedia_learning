@@ -589,3 +589,28 @@ test('attach solo evidence only when forecast inputs survive the entire native s
   assert.equal(changed.snapshot,undefined);
   assert.equal(changed.dps,undefined);
 });
+
+test('major single-step solo promotions have no direct fallback above the native threshold',async t=>{
+  const f=setup(t);
+  const unit={id:'a',position:1,constellation:2,element:'water'};
+  const entry={best:1,equipped:1};
+  Object.assign(f.state,{units:{a:unit},equipment:{byUnit:{}},satellite:{byUnit:{a:entry}},
+    challengeProgress:{stages:{}},fever:{charge:1},battlePhase:'battle',room:{},achievements:{earned:{}}});
+  let tier=2;
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,async()=>new Map([['a',50]]),
+    ()=>({}),()=>new Map(),null,()=>105,()=>({defeated:tier}),
+    n=>({total:100,damage:n/10}),()=>assert.fail());
+  const first=await api.forecast();
+  assert.deepEqual(first.watch,[{id:'a',best:1,predicted:105}]);
+  assert.deepEqual(first.candidates,[]);
+  const retry=await api.forecast({a:{at:123,best:1}});
+  assert.deepEqual(retry.watch,[{...first.watch[0],retryAt:123}]);
+  assert.deepEqual(retry.candidates,[]);
+  tier=3;
+  const multi=await api.forecast();
+  assert.equal(multi.watch,undefined);
+  assert.equal(multi.candidates[0].tier,3);
+  entry.best=entry.equipped=0;
+  tier=1;
+  assert.equal((await api.forecast()).candidates[0].tier,1);
+});

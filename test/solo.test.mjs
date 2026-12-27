@@ -72,3 +72,13 @@ test('a pending elixir review reserves the normal result ahead of solo, gear and
   assert.equal(p.decide({...s,invites:[3],resultLeft:8},1000,true).action,'invite');
   assert.equal(p.decide({...s,fever:{ready:true}},1000,true).action,'fever');
 });
+
+test('first attempts above the native target must recover their cost on both sample halves',()=>{
+  const chance={seedStart:512,need:5e6,share:.5,step:.04,samples:1024,halves:[200,220]};
+  const first={...candidate,chance,gain:200/512*.5*.04};
+  assert.ok(worthSolo(first));
+  assert.ok(worthSolo({...first,predicted:5e6}));
+  assert.equal(worthSolo({...first,predicted:3e6}),false);
+  assert.equal(worthSolo({...first,gain:50/512*.5*.04,chance:{...chance,halves:[400,50]}}),false);
+  assert.equal(worthSolo({...first,chance:{...chance,seedStart:2560}}),false);
+});

@@ -35,8 +35,7 @@ export function worthSolo(p,now=Date.now()) {
   const retry=p?.retryAt!==undefined;
   if (!c || !Number.isInteger(p.best) || p.best<1 || p.tier!==p.best+1 ||
       !Number.isFinite(p.predicted) || !(c.need>0) || !(p.predicted>=0.75*c.need) ||
-      (retry ? !(Number.isSafeInteger(p.retryAt) && now-p.retryAt>=240000 && p.predicted>=c.need) :
-        p.predicted>=c.need) ||
+      (retry && !(Number.isSafeInteger(p.retryAt) && now-p.retryAt>=240000 && p.predicted>=c.need)) ||
       !(c.share>=0.1 && c.share<=1) || !(c.step>0 && c.step<=1) ||
       c.samples!==1024 || c.seedStart!==(retry?2560:512) || !Array.isArray(c.halves) || c.halves.length!==2 ||
       !c.halves.every(n=>Number.isInteger(n) && n>=0 && n<=512)) return false;
@@ -56,10 +55,10 @@ async function evaluateSolo(engine,snapshot,watch,samples) {
     const seedStart=retryAt===undefined ? 512 : 2560;
     const result=soloTrials(engine,snapshot,unit,{samples:1024,seedStart});
     if (!result || result.native!==predicted || result.best!==best) continue;
-    const {need,share,samples:count,halves}=result;
+    const {need,share,samples:count,halves,median}=result;
     const step=(angels[best].damage-angels[best-1].damage)/(1+angels[best-1].damage);
     const gain=Math.min(...halves)/512*share*step;
-    const chance={seedStart,samples:count,halves,need,share,step};
+    const chance={seedStart,samples:count,halves,need,share,step,median};
     evaluated.push({id,name:unit.name,best,tier:best+1,predicted,gain,chance,retryAt});
   }
   return evaluated;
