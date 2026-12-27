@@ -635,3 +635,37 @@ test('settlement capture preserves the delayed signature queue separately withou
   f.focus();
   assert.equal(api.carrySnapshot(),null);
 });
+
+test('direct post-ending launches cannot repeat the story or a completed reward stage',t=>{
+  const f=setup(t);
+  const stages=Array.from({length:13},(_,i)=>({clearCount:i<11?1:0,bestDamage:0}));
+  Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages},
+    fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
+  f.button('#challenge-button');
+  let next=12,calls=0;
+  const args=[f.state,()=>[],null,()=>false,id=>({id,hp:id===12?5e12:15e12}),()=>next];
+  args.length=26;
+  const api=observe(...args,id=>{
+    calls++;
+    Object.assign(f.state,{battleMode:'challenge',challengeRun:{stage:{id}}});
+    return true;
+  });
+  for (const value of [12,13]) {
+    next=value;
+    const request=directChallenge({action:'challenge',view:'home',epoch:0,value,advance:true},api.snapshot());
+    for (const diff of [{advance:false},{value:11},{value:14},{value:11,advance:false},{epoch:9}])
+      assert.equal(api.click({...request,...diff}),false);
+    f.state.endingState.pendingVictory={};
+    assert.equal(api.click(request),false);
+    f.state.endingState.pendingVictory=null;
+    stages[value-2].clearCount=0;
+    assert.equal(api.click(request),false);
+    stages[value-2].clearCount=1;
+    assert.equal(api.click(request),true);
+    f.state.battleMode='normal';
+    stages[value-1].clearCount=1;
+    assert.equal(api.click(request),false);
+    assert.equal(api.click({...request,advance:false}),false);
+  }
+  assert.equal(calls,2);
+});

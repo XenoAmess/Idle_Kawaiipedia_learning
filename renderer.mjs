@@ -2,6 +2,7 @@ import { slotImpact } from './board-layout.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedAuditFailure,speedBatchReady } from './speed-batch.mjs';
 import { worthSolo } from './solo-chance.mjs';
+import { battleSeal,firstClear } from './seals.mjs';
 
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
 // Keep a single focus observer per page, including across controller restarts.
@@ -11,7 +12,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
-  speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady) {
+  speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
+  allowedSeal=battleSeal,advanceSeal=firstClear) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -350,13 +352,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           current.resultLeft!==request.recovery.resultLeft) return false;
     }
     if (action==='start' && view==='home') {
-      if (!startChallenge || !Number.isInteger(value) || value<1 || value>10 || !request.guard ||
+      if (!startChallenge || !allowedSeal(value) || !request.guard ||
           epoch!==lock.epoch || blocked() || screen()!=='home' || state.challengeSelecting || modalOpen()) return false;
       const s=snapshot();
       if (s.mode!=='normal' || s.phase!=='result' || !s.canChallenge || s.invites.length ||
           s.resultLeft<(request.advance?4:2) || s.skillActive || s.fever.ready || s.fever.running ||
           s.fever.charge>1750 || !(value<=s.nextSeal) ||
-          (request.advance ? value!==s.nextSeal || s.seals[value-1]?.[0] : !(s.seals[value-1]?.[0]>0)) ||
+          (request.advance ? value!==s.nextSeal || !advanceSeal(s,allowedSeal) :
+            value>10 || !(s.seals[value-1]?.[0]>0)) ||
           ['levels','formation','progress','equipped','endTick'].some(k=>s[k]!==request.guard[k]) ||
           epoch!==lock.epoch || blocked()) return false;
       // Same onStart as the seal selector, with no intermediate dialog to leave open.
@@ -418,7 +421,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     if (action === 'recruit' && request.prediction &&
         (request.prediction.id !== value || joinLevel(state.units[value])!==request.prediction.level)) return false;
-    if (action === 'start' && (value !== snapshot().selected || value === 11)) return false;
+    if (action==='start' || action==='select') {
+      if (!allowedSeal(value)) return false;
+      const live=snapshot();
+      if (action==='start' && value!==live.selected) return false;
+      if (value>10 && (!request.advance || value!==live.nextSeal || !advanceSeal(live,allowedSeal))) return false;
+    }
     if (action === 'equip' && !shown(element('#equipment-inventory .eq-total'))) return false;
     const button = element(selector);
     if (!available(button) || epoch !== lock.epoch || blocked()) return false;
@@ -1153,7 +1161,7 @@ export async function bind(cdp) {
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()});}`
+    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {

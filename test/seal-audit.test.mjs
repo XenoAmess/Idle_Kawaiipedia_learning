@@ -57,3 +57,8 @@ test('score pre-recorded weights on the same battles only, retaining older base 
   assert.deepEqual(results.fixedWeight,[1,34]);
   assert.deepEqual(results.scaledWeight,[1,10]);
 });
+
+test('include verified later first clears but exclude the story and unknown stages',()=>{
+  for (const id of [11,12,13,14])
+    assert.equal(auditSeals(events(id)).rows.length,[12,13].includes(id)?1:0);
+});

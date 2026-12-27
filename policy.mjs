@@ -1,6 +1,7 @@
 import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets } from './rewards.mjs';
 import { worthSolo } from './solo-chance.mjs';
+import { firstClear } from './seals.mjs';
 
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
 export const attackReserve=12;
@@ -75,15 +76,14 @@ export class Policy {
   readyToAdvance(s,now) {
     return this.damage.length>=5 && now-this.lastSeal>=180000 && now-this.lastAdvance>=900000 &&
       s.canChallenge && !s.fever.running && s.fever.charge<=1750 && s.resultLeft>=4 &&
-      s.nextSeal>0 && s.nextSeal<11 && s.nextHp>0 && !s.seals[s.nextSeal-1]?.[0] &&
+      firstClear(s) &&
       this.estimate()>=s.nextHp*0.95;
   }
   advanceWindow(s,now) {
     if (this.job || s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
         s.phase!=='result' || !s.canChallenge || s.fever.running || s.fever.ready ||
         s.fever.charge>1750 || s.invites.length || s.skillActive || !this.damage.length ||
-        !(s.nextSeal>0 && s.nextSeal<11 && s.nextHp>0) ||
-        s.seals[s.nextSeal-1]?.[0]) return;
+        !firstClear(s)) return;
     const remaining=Math.max(0,this.lastAdvance+900000-now,this.lastSeal+180000-now);
     const missing=Math.max(0,5-this.damage.length);
     // Once all five rounds are present use exactly the same eligibility
@@ -222,7 +222,8 @@ export class Policy {
           return;
         }
         if (age > 12000) return act('close');
-        return act(s.selected === job.value ? 'start' : 'select', job.value);
+        if (job.value>10 && (!job.advance || job.value!==s.nextSeal || !firstClear(s))) return act('close');
+        return {...act(s.selected === job.value ? 'start' : 'select', job.value),advance:job.advance};
       }
       if (age > 90000) this.job = null;
       return;

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { battleSeal } from './seals.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
@@ -18,7 +19,7 @@ function pair(window) {
   const {stage,endTick,remaining,model}=prediction;
   const epoch=start.receipt?.epoch;
   if (!Number.isInteger(epoch) || !Number.isInteger(endTick) || endTick!==round.endTick ||
-      !(stage>0 && stage<=10 && start.target===stage && outcome.target===stage) ||
+      !(battleSeal(stage) && start.target===stage && outcome.target===stage) ||
       outcome.resumed || outcome.forecast!==start.receipt.forecast ||
       !(remaining>1 && remaining<=30) || window.indexOf(start)>window.indexOf(prediction) ||
       !(time(round)<=time(start) && time(start)<time(prediction) && time(prediction)<time(outcome)) ||

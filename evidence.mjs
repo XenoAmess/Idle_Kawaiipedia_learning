@@ -1,3 +1,5 @@
+import { battleSeal } from './seals.mjs';
+
 const timed = action => action==='start' || action==='solo';
 
 // Store just enough information to observe a timed battle across a reconnect.
@@ -24,7 +26,8 @@ export class Evidence {
       if (!r || r.pid!==pid || !Number.isInteger(r.epoch) || r.epoch!==s.epoch ||
           !(now>=sent && now-sent<90000 && s.play>=r.play && s.play-r.play<=90) ||
           s.mode!==(solo?'solo':'challenge') || !['battle','result'].includes(s.phase) ||
-          (solo ? !e.prediction || e.prediction.id!==e.target : !r.items || !(e.target>0 && e.target<=10))) return;
+          (solo ? !e.prediction || e.prediction.id!==e.target :
+            !r.items || !battleSeal(e.target) || (e.target>10 && e.target!==s.battleStage))) return;
       this.expect(r,{action:e.event,value:e.target,prediction:e.prediction},sent,r.forecast);
       this.pending[0].resumed=true;
       return;

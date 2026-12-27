@@ -296,3 +296,26 @@ test('older elixir stages remain available after the ending without replaying st
     assert.equal(p.decide(later,900000),undefined);
   }
 });
+
+test('post-ending first clears require five rounds, a confirmed unlock and the correct HP',()=>{
+  for (const [id,hp] of [[12,5e12],[13,15e12]]) {
+    const seals=Array.from({length:13},(_,i)=>[i<id-1?1:0,0]);
+    const state={...s,seals,nextSeal:id,nextHp:hp,repeat:[]};
+    const p=Object.assign(new Policy(),{damage:Array(4).fill(hp/3),forecast:hp,gearId:1});
+    assert.equal(p.advanceWindow(state,900000).missing,1);
+    assert.equal(p.decide(state,900000),undefined);
+    p.damage.push(hp/3);
+    for (const diff of [{nextSeal:11},{nextSeal:14},{nextHp:hp-1},{seals:seals.slice(0,id-1)},
+        {seals:seals.with(id-2,[0,0])},{seals:seals.with(10,[0,0])},{seals:seals.with(id-1,[1,hp])}]) {
+      assert.equal(p.advanceWindow({...state,...diff},900000),undefined);
+      assert.equal(p.decide({...state,...diff},900000),undefined);
+    }
+    const req=p.decide(state,900000);
+    assert.equal(req.value,id);
+    assert.equal(req.advance,true);
+    p.done(state,req,true,900000);
+    const selector={...state,view:'seals',selected:id,ownSelector:true};
+    assert.equal(p.decide(selector,901000).advance,true);
+    assert.equal(p.decide({...selector,seals:seals.with(id-1,[1,hp])},902000).action,'close');
+  }
+});
