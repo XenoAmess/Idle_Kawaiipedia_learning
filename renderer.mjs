@@ -78,7 +78,8 @@ function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked) 
   function click(request) {
     const { action, value, view, epoch } = request;
     const selectors = {
-      welcome: { collect: '#offline-star-chart .osc-continue' },
+      welcome: { collect: element('#offline-star-chart .osc-continue')
+        ? '#offline-star-chart .osc-continue' : '#offline-star-chart .osc-cta' },
       home: { fever: '.fever-gauge.is-ready', gear: '#collection-equip-button',
         invite: '.ir-slot[data-rare="' + Number(value) + '"]', challenge: '#challenge-button' },
       invite: { letter: '.invite-screen .iv-letter', leave: '.invite-screen .screen-back',

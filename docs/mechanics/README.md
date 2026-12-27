@@ -36,4 +36,7 @@
 
 ## 核对位置
 
+- 离线结算已提前入账。收到可用函时，“继续冒险”有独立按钮。没有邀请函时，主按钮本身就是“继续冒险”。需先查独立按钮，再考虑主按钮。
+- 当前版本会在第二实例启动时恢复首个窗口。启动脚本必须先检查已有进程。渲染器在只有原生窗口可见、Electron 仍认为隐藏时可能不绘制首帧。
+
 在本机 `resources/app.asar` 中查看 `src/renderer/systems/` 下的 runtime、invitations、fever、challenge、rarity-unlock，以及 `data/challenges.json`。不复制游戏资产到仓库。实测状态见本目录运行时生成的 `live.md`，更新时间过旧时用 `node pilot.mjs status` 复查。

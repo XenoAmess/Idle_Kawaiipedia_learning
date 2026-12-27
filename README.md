@@ -1,0 +1,34 @@
+# Idle Kawaiipedia 自动游玩
+
+在 Windows 上通过 Chrome DevTools Protocol（CDP）操作 Steam 的 Starlit Archive: Idle Collector（4433840）。使用游戏自身的按钮招募、开启 FEVER、换装、挑战和继续离线结算。策略由本地 Node.js 进程执行，不需要每步调用模型。
+
+## 启动和停止
+
+已在 Windows 11、Node.js 24、Windows PowerShell 5.1 和游戏 1.1.2 上实测。先登录 Steam。在仓库目录运行以下命令。
+
+```powershell
+.\play.ps1
+node pilot.mjs status
+node pilot.mjs stop
+```
+
+- 第一行启动游戏和后台程序。游戏已运行就只尝试连接。重复启动会被拦截。普通 Steam 启动的实例如果没有调试口，脚本不会擅自重启它。
+- 第二行只查看当前状态。第三行停止自动操作，保留游戏窗口。可以随时自己切到游戏接管。离开游戏后至少等待 12 秒才恢复。手动打开的编队、装备和挑战面板需由玩家自行收尾。
+- 默认安装位置为 `Z:\SteamLibrary\steamapps\common\Idle Kawaiipedia`。其他路径先设置当前终端的 `$env:KAWAII_GAME_DIR`。无需安装 npm 包。用 `node --test` 运行回归测试。
+- 从游戏内正常退出可保存并关闭本次调试端口。游戏退出后程序会有限重试并退出。没有注册系统自启动项。
+
+## 接入方式与边界
+
+`launch.mjs` 只读定位本机 ASAR 启动代码，在启动阶段短暂使用主进程调试器。首个窗口以非激活方式显示，初始放到其他窗口之后。游戏可能记住窗口模式，之前的全屏状态可能需要手动恢复。初始放置完成后关闭主进程调试器。常驻程序不控制操作系统窗口，不发送桌面输入，也不使用 OCR、DLL、MCP、存档编辑或游戏文件补丁。
+
+渲染器调试端口使用随机端口号，仅允许本机回环地址。启动时检查端口所属进程、游戏路径和目标网页。调试接口权限很高，不要转发端口或在不受信任的多用户环境中运行。程序通过 CDP 读取模块作用域中的游戏状态，动作只允许点击已知按钮。游戏更新可能改变变量、页面结构和启动断点，遇到不兼容版本应重新核对。
+
+## 复盘
+
+- [游戏原生机制](docs/mechanics/README.md)
+- [游玩策略和交接](docs/strategy/README.md)
+- [实测结果与失败经验](docs/strategy/experiments.md)
+
+本地运行自动更新 `docs/mechanics/live.md` 和 `docs/strategy/live.md`，在动作、接管和界面变化时刷新，空闲约每 15 秒刷新。原始记录保留在 `.local/`。公开仓库只提交代码、规则、可复用的结论与经过筛选的实验数据。
+
+本项目按 [GPLv3](LICENSE) 发布，游戏本体及资产不随项目分发。
