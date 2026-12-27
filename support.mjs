@@ -3,20 +3,12 @@ import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
-import { elementRows } from './elements.mjs';
+import { elementRows, reaches } from './elements.mjs';
 import { replay, sameForecast } from './replay.mjs';
 import { withReplayWorkers } from './replay-worker.mjs';
 import { screenRepairs } from './row-repair.mjs';
 
-export function reaches(target,source,destination) {
-  const y=Math.floor(destination/5)-Math.floor(source/5), x=destination%5-source%5;
-  if (!x && !y) return false;
-  const directions=(target || '').split(' ');
-  if (!y && directions.includes('row')) return true;
-  if (Math.abs(x)>1 || Math.abs(y)>1) return false;
-  const direction=[['up','','down'][y+1],['left','','right'][x+1]].filter(Boolean).join('_');
-  return directions.includes(direction);
-}
+export { reaches };
 
 // Screen both directions before deciding whether elements can change.
 function* placements(units,dps,{explore=false,protectedIds=[]}={}) {

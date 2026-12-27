@@ -7,6 +7,7 @@ import { archive } from './archive.mjs';
 import { attach, local } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { replayRows, rowChoices } from './elements.mjs';
+import { writeFormationMap } from './formation-map.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
@@ -142,14 +143,15 @@ async function main(args) {
   const names=args.filter(x=>!x.startsWith('--'));
   const units=Object.values(snapshot.world.units);
   console.log({time:snapshot.time,roster:units.length});
-  if (args.includes('--rows')) {
-    console.log(JSON.stringify(await compareRows(estimate,snapshot),null,2));
-    return;
-  }
   if (snapshot.reference) {
     const reference=await replay(estimate,snapshot);
     if (!sameForecast(snapshot.reference,reference)) throw new Error('Replay mismatch, do not use this forecast');
     console.log('Matched native forecast and per-unit DPS.');
+    if (verify) writeFormationMap(snapshot);
+  }
+  if (args.includes('--rows')) {
+    console.log(JSON.stringify(await compareRows(estimate,snapshot),null,2));
+    return;
   }
   for (const seconds of names.length?[10,30,60]:[30]) {
     const control=await replay(estimate,snapshot,{seconds});

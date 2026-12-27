@@ -30,7 +30,7 @@ node pilot.mjs stop
 - 先运行 `node --experimental-vm-modules replay.mjs --verify`，再运行 `node --experimental-vm-modules support.mjs`。后者只读取已核对的本机战斗快照，保护两名主力和已匹配的元素行，搜索可增加定向支援的换位。按多种时长和样本量下最低的模拟增幅排序，不操作游戏。
 - `node --experimental-vm-modules support.mjs --explore --joint` 允许牺牲次要元素行，离线组合三对互不重叠的换位。输出每一步的增幅和 160 次模拟的复核结果。`qualifies` 表示通过离线条件。实际换位仍需在当前阵容通过原生模拟。
 - `node --experimental-vm-modules support.mjs --explore --extend A B C D` 对尚未执行的 A 与 B、C 与 D 两对预案，按新站位寻找下一对支援。可指定一至三对，使用真实角色名。只做离线计算，保护已记录的站位。
-- `node --experimental-vm-modules replay.mjs --verify --rows` 核对快照，比较不换位时能补齐或更换元素行的合法选项。省略 `--verify` 可复算已有的带元素选项的已核验快照。不会切换游戏内的元素。
+- `node --experimental-vm-modules replay.mjs --verify --rows` 核对快照，比较不换位时能补齐或更换元素行的合法选项。省略 `--verify` 可复算已有的带元素选项的已核验快照。不会切换游戏内的元素。核验后可用浏览器打开 `.local/formation-map.html` 查看支援方向和同行倍率。选择角色后可在图上试切元素，观察受影响的行。页面只读，显示快照采集时刻。
 - 加上 `--explore` 也搜索能强化支援角色特性的邻格，并允许试算失去次要元素行的代价。仍保留两名主力的位置、主力所在行的加成及已有换位记录涉及的角色。
 - `node trial.mjs Irise Shion` 是一次真实的双人换位实验。两个参数为角色当前显示名。脚本会先用 80 个样本比较原位置和拟交换位置。预测提升至少 15% 才会执行。已有实验备份时不会重复进行。
 - `node trial.mjs undo` 在位置仍符合实验记录时换回这两人。不会整档回滚。原位置保存在本机 `.local/formation-trial.json`。这两项操作都只在普通结算、没有 FEVER 或待领邀请且玩家没有接管时使用游戏原生换位处理函数。常驻循环不主动改阵。
