@@ -3,7 +3,7 @@ import {nearRecruit} from './rounds.mjs';
 // Compare opportunities to earn personal star bonuses. This is a
 // relative score, not a drop rate or an estimate of realized damage.
 // Avoid trading away progress on an ongoing collection search.
-export function rankStars(profile,sim,scenario=1) {
+export function rankStars(profile,sim,scenario=1,measured) {
   const {listed,cases,search,active}=profile;
   const current=cases.find(c=>c.id===active);
   const target=search ? listed.findIndex(u=>u.id===search.id) : -1;
@@ -18,7 +18,11 @@ export function rankStars(profile,sim,scenario=1) {
       !listed.every(u=>Number.isFinite(u.global) && u.global>=0 && u.drops?.length===3 &&
         u.drops.every(pair=>Array.isArray(pair) && pair.length===2 &&
           pair.every(n=>Number.isFinite(n) && n>=0 && n<=1))))) return [];
+  // Offline one-copy counterfactuals already include the global bonus.
+  // Preserve the cheap estimate for first drops and live comparisons.
+  if (measured && cases.some(c=>!Number.isFinite(measured.get(c.id)))) return [];
   const values=listed.map(({id,count,global})=>{
+    if (measured?.has(id)) return measured.get(id);
     const personal=count>=200 ? 0 : (dps.get(id) || 0)*30/sim.damage/(20+count);
     return personal+(modeled?global:0);
   });

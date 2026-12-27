@@ -116,7 +116,7 @@ export function sameForecast(expected,actual) {
   return [...ids].every(id=>(expected.dps[id] ?? 0)===(actual.dps[id] ?? 0));
 }
 
-async function capture(verify,gear=false) {
+async function capture(verify,gear=false,stars=false) {
   const {cdp}=await attach();
   try {
     const api=await bind(cdp);
@@ -126,12 +126,21 @@ async function capture(verify,gear=false) {
     if (!snapshot) throw new Error('Capture during normal combat without FEVER');
     if (verify) {
       const sim=await api.simulate([],40);
+      const encounter=stars && sim ? await api.encounters(true,sim.damage) : null;
       const after=await api.capture(gear);
       const end=await api.read();
       if (!sim || initial.paused || end.paused || initial.focused || end.focused ||
           sim.epoch!==initial.epoch || end.epoch!==initial.epoch || end.formation!==initial.formation ||
           JSON.stringify(snapshot)!==JSON.stringify(after))
         throw new Error('Wait for a stable, unattended normal round to verify');
+      if (stars) {
+        if (!encounter?.active || encounter.active!==end.collection?.starId ||
+            encounter.revision!==end.collection.starRevision || initial.endTick!==end.endTick ||
+            JSON.stringify(encounter.search)!==JSON.stringify(end.collection.search) ||
+            JSON.stringify(initial.collection.hunt)!==JSON.stringify(end.collection.hunt))
+          throw new Error('Star selection or encounter inputs changed');
+        snapshot.encounter=encounter;
+      }
       snapshot.epoch=initial.epoch;
       snapshot.formation=initial.formation;
       snapshot.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
@@ -145,8 +154,9 @@ async function capture(verify,gear=false) {
 
 async function main(args) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  const verify=args.includes('--verify');
-  const snapshot=verify || args.includes('--capture') ? await capture(verify,args.includes('--gear')) :
+  const stars=args.includes('--stars');
+  const verify=args.includes('--verify') || stars;
+  const snapshot=verify || args.includes('--capture') ? await capture(verify,args.includes('--gear'),stars) :
     JSON.parse(fs.readFileSync(snapshotFile,'utf8'));
   const estimate=await loadEstimator();
   const names=args.filter(x=>!x.startsWith('--'));
