@@ -2,17 +2,47 @@ import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {loadEstimator,replay,sameForecast} from './replay.mjs';
 import {soloTrials} from './solo-audit.mjs';
 
-// A failed trial keeps the current tier. Price only the next tier, even
-// when simulations reach higher tiers. Budget 25 extra seconds per hour.
-export function worthSolo(p) {
+// Only a matched, observed miss from the current cooldown may earn a
+// second attempt. A retry (even one that failed) cannot authorize another.
+export function soloMisses(events,soloAt,now) {
+  const pending=new Map(),misses={};
+  for (const event of events) {
+    if (event.event==='solo' && event.success) {
+      const {target:id,prediction:p}=event;
+      const at=soloAt[id],delta=Date.parse(event.time)-at;
+      delete misses[id];
+      pending.delete(id);
+      if (p?.id===id && p.retryAt===undefined && p.best>=1 && p.tier===p.best+1 &&
+          delta>=0 && delta<2000 && now-at>=240000 && now-at<3600000)
+        pending.set(id,{at,best:p.best});
+    } else if (event.event==='outcome' && event.action==='solo') {
+      const id=event.target,miss=pending.get(id);
+      pending.delete(id);
+      if (!miss || event.result!=='observed' || event.id!==id || event.improved!==false ||
+          event.before!==miss.best || event.best!==miss.best || event.equipped!==miss.best ||
+          event.targetTier!==miss.best+1) continue;
+      const elapsed=Date.parse(event.time)-miss.at;
+      if (elapsed>=5000 && elapsed<90000) misses[id]=miss;
+    }
+  }
+  return misses;
+}
+
+// A retry must recoup the cost before the original cooldown would expire.
+// Only count one tier, using the lower of two independent half-samples.
+export function worthSolo(p,now=Date.now()) {
   const c=p?.chance;
+  const retry=p?.retryAt!==undefined;
   if (!c || !Number.isInteger(p.best) || p.best<1 || p.tier!==p.best+1 ||
-      !Number.isFinite(p.predicted) || !(p.predicted<c.need && p.predicted>=0.75*c.need) ||
+      !Number.isFinite(p.predicted) || !(c.need>0) || !(p.predicted>=0.75*c.need) ||
+      (retry ? !(Number.isSafeInteger(p.retryAt) && now-p.retryAt>=240000 && p.predicted>=c.need) :
+        p.predicted>=c.need) ||
       !(c.share>=0.1 && c.share<=1) || !(c.step>0 && c.step<=1) ||
-      c.samples!==1024 || c.seedStart!==512 || !Array.isArray(c.halves) || c.halves.length!==2 ||
+      c.samples!==1024 || c.seedStart!==(retry?2560:512) || !Array.isArray(c.halves) || c.halves.length!==2 ||
       !c.halves.every(n=>Number.isInteger(n) && n>=0 && n<=512)) return false;
   const lower=Math.min(...c.halves)/512*c.share*c.step;
-  return lower>=25/3600 && Math.abs(p.gain-lower)<1e-10;
+  const horizon=retry ? 3600-(now-p.retryAt)/1000-25 : 3600;
+  return lower*horizon>=25 && Math.abs(p.gain-lower)<1e-10;
 }
 
 async function evaluateSolo(engine,snapshot,watch,samples) {
@@ -20,17 +50,17 @@ async function evaluateSolo(engine,snapshot,watch,samples) {
     await replay(engine.estimateDpsByUnit,snapshot,{seconds:30,samples}))) throw new Error('Solo forecast mismatch');
   const {angels,base}=engine.satelliteDefinition();
   const evaluated=[];
-  for (const {id,best,predicted} of watch.slice(0,2)) {
+  for (const {id,best,predicted,retryAt} of watch.slice(0,2)) {
     const unit=snapshot.world.units[id];
     if (!unit || best<1 || !(best<base)) continue;
-    const seedStart=512;
+    const seedStart=retryAt===undefined ? 512 : 2560;
     const result=soloTrials(engine,snapshot,unit,{samples:1024,seedStart});
     if (!result || result.native!==predicted || result.best!==best) continue;
     const {need,share,samples:count,halves}=result;
     const step=(angels[best].damage-angels[best-1].damage)/(1+angels[best-1].damage);
     const gain=Math.min(...halves)/512*share*step;
     const chance={seedStart,samples:count,halves,need,share,step};
-    evaluated.push({id,name:unit.name,best,tier:best+1,predicted,gain,chance});
+    evaluated.push({id,name:unit.name,best,tier:best+1,predicted,gain,chance,retryAt});
   }
   return evaluated;
 }

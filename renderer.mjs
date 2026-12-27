@@ -764,7 +764,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return report;
   }
-  async function forecast() {
+  async function forecast(misses={}) {
     const samples=24;
     // Capture before starting the async estimator. The game may change
     // favorite time or settle a battle while checking the 24 solo leaders.
@@ -787,6 +787,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           const improvement = (satelliteAngel(tier).damage - oldBonus) / (1 + oldBonus);
           const gain = dps * improvement / (sim.damage / 30);
           candidates.push({id,name,best,tier,gain,predicted});
+          if (misses[id]?.best===best && tier===best+1 && dps*30>=sim.damage*0.1)
+            watch.push({id,best,predicted,retryAt:misses[id].at});
         } else if (best>0 && dps*30>=sim.damage*0.1 && predicted>=0.75*satelliteAngel(best+1)?.total) {
           watch.push({id,best,predicted});
         }
@@ -1156,7 +1158,7 @@ export async function bind(cdp) {
     projectPin: (id,kind)=>call(function (input) {return this.projectPin(input);},{id,kind}),
     plate: request=>call(function (input) {return this.plate(input);},request),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
-    forecast: () => call(function () { return this.forecast(); }),
+    forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
     simulate: (swaps, samples, elixir, pin, seconds, gear) => call(function (input) {
       return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds, input.gear);
     }, { swaps, samples, elixir, pin, seconds, gear }),

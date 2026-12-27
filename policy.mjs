@@ -1,5 +1,6 @@
 import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets } from './rewards.mjs';
+import { worthSolo } from './solo-chance.mjs';
 
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
 export const attackReserve=12;
@@ -245,7 +246,8 @@ export class Policy {
       const pick = this.candidates.find(c => c.gain >= 0.002 && c.tier > c.best &&
         (!c.chance || (!nearRecruit(s) && s.resultLeft>=5 && c.epoch===s.epoch &&
           s.ranks?.[c.id]===c.rank && now>=c.at && now-c.at<300000)) &&
-        now - (this.soloAt[c.id] ?? -Infinity) >= 3600000);
+        (c.retryAt!==undefined ? c.retryAt===this.soloAt[c.id] && worthSolo(c,now) :
+          now - (this.soloAt[c.id] ?? -Infinity) >= 3600000));
       if (pick) {
         const {formation,equipped,progress,endTick}=s;
         return { ...act('solo',pick.id,2500),prediction:pick,

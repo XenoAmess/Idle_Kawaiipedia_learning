@@ -12,7 +12,7 @@ import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards } from './rewards.mjs';
-import { soloOdds,worthSolo } from './solo-chance.mjs';
+import { soloMisses,soloOdds,worthSolo } from './solo-chance.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
@@ -268,19 +268,23 @@ async function run() {
             }
           } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
-            const sim = await api.forecast();
+            const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
+            const misses=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000)
+              ? soloMisses(recentEvents(),policy.soloAt,now) : {};
+            const sim = await api.forecast(misses);
             policy.forecast = sim?.damage ?? null;
             policy.candidates = sim?.candidates ?? [];
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length});
             forecastAt = now + (sim ? 300000 : 15000);
-            if (sim?.watch?.length && now-policy.lastSolo>=240000 && !s.invites.length &&
-                sim.watch.some(u=>now-(policy.soloAt[u.id] ?? -Infinity)>=3600000)) {
+            const watch=sim?.watch?.filter(u=>u.retryAt!==undefined ||
+              now-(policy.soloAt[u.id] ?? -Infinity)>=3600000);
+            if (canReview && watch?.length) {
               const {snapshot}=sim;
               if (!snapshot) {
                 forecastAt=now+20000;
                 logEvent({event:'solo-odds-discarded',reason:'snapshot'});
               } else {
-                const {damage,dps,samples,watch}=sim;
+                const {damage,dps,samples}=sim;
                 const target=policy.candidates;
                 snapshot.reference={damage,dps};
                 // Publish to this forecast only. A replacement or invalidation
@@ -290,7 +294,7 @@ async function run() {
                   for (const p of results) {
                     const accepted=worthSolo(p);
                     logEvent({event:'solo-odds',name:p.name,best:p.best,gain:p.gain,
-                      hits:p.chance.halves,samples:p.chance.samples,accepted});
+                      hits:p.chance.halves,samples:p.chance.samples,retryAt:p.retryAt,accepted});
                     if (accepted) target.push({...p,at:now,epoch:s.epoch,rank:s.ranks[p.id]});
                   }
                   target.sort((a,b)=>b.gain-a.gain);

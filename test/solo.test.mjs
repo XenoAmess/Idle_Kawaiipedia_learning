@@ -2,10 +2,44 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { Evidence } from '../evidence.mjs';
+import { soloMisses,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
 const policy = () => Object.assign(new Policy(),{gearId:3,forecast:1e8,candidates:[candidate]});
+
+test('only the latest observed failed promotion can earn one early retry',()=>{
+  const time=t=>new Date(t).toISOString();
+  const a={event:'solo',success:true,prediction:candidate,target:'A',time:time(1010)};
+  const b={event:'outcome',action:'solo',result:'observed',improved:false,target:'A',
+    id:'A',best:6,before:6,equipped:6,targetTier:7,time:time(24000)};
+  const misses=(events,now=301000)=>soloMisses(events,{A:1000},now);
+  assert.deepEqual(misses([a,b]),{A:{at:1000,best:6}});
+  for (const change of [{result:'unknown'},{id:'B'},{best:7},{improved:true},{equipped:5},{time:time(93000)}])
+    assert.deepEqual(misses([a,{...b,...change}]),{});
+  for (const change of [{success:false},{time:time(4000)},{prediction:{...candidate,retryAt:50}}])
+    assert.deepEqual(misses([{...a,...change},b]),{});
+  for (const now of [240999,3601000]) assert.deepEqual(misses([a,b],now),{});
+});
+
+test('retry must recover its time before the ordinary cooldown ends and match the live evidence',()=>{
+  const chance={seedStart:2560,samples:1024,need:5e6,step:.04,share:.5,halves:[256,300]};
+  const retry={...candidate,gain:.01,chance,retryAt:1000,epoch:2,rank:7,at:300000};
+  const state={...s,epoch:2,resultLeft:9,ranks:{A:7}};
+  const p=policy();
+  p.soloAt.A=1000;
+  p.candidates=[candidate,retry];
+  const now=301000;
+  assert.ok(worthSolo(retry,now));
+  assert.equal(worthSolo(retry,1100000),false);
+  for (const diff of [{retryAt:now},{predicted:4e6},{gain:.02},{chance:{...chance,seedStart:512}}])
+    assert.equal(worthSolo({...retry,...diff},now),false);
+  for (const diff of [{epoch:3},{waiting:[[4,25]]},{ranks:{A:8}},{paused:true}])
+    assert.equal(p.decide({...state,...diff},now),undefined);
+  assert.equal(p.decide(state,now).prediction,retry);
+  p.soloAt.A=900;
+  assert.equal(p.decide(state,now),undefined);
+});
 
 test('solo respects FEVER, skills, the result window and per-character cooldown', () => {
   for (const override of [{paused:true},{focused:true},{fever:{charge:1760}},{fever:{running:true}},
