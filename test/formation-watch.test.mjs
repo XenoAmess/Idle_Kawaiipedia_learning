@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,reviewPlans} from '../formation-watch.mjs';
+import {FormationWatch,reviewPlans,splitRepairs} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -241,4 +241,28 @@ test('an active penultimate row still supplies a gap using only established memb
   for (const u of units.slice(20,22)) u.elementOptions=[u.element='fire'];
   data.rows.push([4,{}]);
   assert.deepEqual(reviewPlans(data).earlier,[]);
+});
+
+test('last row excludes protected donors, yet can trade its own partners or supply a prior gap',()=>{
+  const colors=[...Array(15).fill('water'),'fire','fire','fire','fire','light',
+    'dark','dark','dark','dark','fire'];
+  const units=colors.map((element,position)=>({id:String(position),name:'u'+position,
+    position,element,elementOptions:[element]}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[6,7].includes(u.position)?500:10]));
+  const data={world:{units},reference:{dps},rows:[0,1,2,3].map(i=>[i,{}])};
+  const dark=p=>p.color==='dark';
+  assert.equal(reviewPlans(data,['24']).fill.filter(dark).length,1);
+  assert.equal(reviewPlans(data,['19']).fill.filter(dark).length,0);
+  for (let i=15;i<25;i++) units[i].position=i<20?i+5:i-5;
+  data.rows[3]=[4,{}];
+  const supplied=reviewPlans(data,['24']);
+  assert.equal(supplied.mixed.filter(dark).length,1);
+  assert.equal(reviewPlans(data,['19']).mixed.filter(dark).length,0);
+});
+
+test('separate a small one-swap pool from the two-sample cut without duplication',()=>{
+  const singles=Array.from({length:18},()=>({swaps:[['a','b']]}));
+  const others=Array.from({length:520},()=>({swaps:[['a','b'],['c','d']]}));
+  assert.deepEqual(splitRepairs([...singles,...others]),{singles,others});
+  assert.deepEqual(splitRepairs(singles),{singles:[],others:singles});
 });

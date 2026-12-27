@@ -33,13 +33,20 @@ export function reviewPlans(data,partners=[]) {
   // An incomplete last row cannot itself activate a bonus. Its members
   // can still finish earlier rows without borrowing from any active row.
   const full=all.filter(u=>line(u)===last).length===5;
-  const fill=full ? repairs(all,frozen,last) : repairs(all,frozen,undefined,last);
+  const protectedIds=new Set(partners);
+  // A past trial can only release members of the row being repaired.
+  // Apply this before ranking, so invalid donors cannot displace finalists.
+  const forTarget=target=>new Set([...frozen,...all.filter(u=>
+    protectedIds.has(u.id) && line(u)!==target).map(u=>u.id)]);
+  const supply=()=>repairs(all,frozen,undefined,last)
+    .filter(p=>p.swaps.every(([,id])=>!protectedIds.has(id)));
+  const fill=full ? repairs(all,forTarget(last),last) : supply();
   // Receiving the fifth member doesn't remove the option to supply
   // earlier rows. A two-row repair may be found from either direction.
   const donors=[];
   if (full && !data.rows.some(([i])=>i===last)) {
     const known=new Set(fill.map(arrangement));
-    for (const p of repairs(all,frozen,undefined,last)) {
+    for (const p of supply()) {
       const key=arrangement(p);
       if (!known.has(key)) donors.push(p);
       known.add(key);
@@ -50,7 +57,7 @@ export function reviewPlans(data,partners=[]) {
   const mixed=[],earlier=[];
   const gap=recentGap(data,last);
   if (gap!=null) {
-    const fixed=new Set([...frozen,...partners]);
+    const fixed=forTarget(gap);
     const known=new Set([...fill,...donors].map(arrangement));
     for (const p of repairs(all,fixed,gap)) {
       if (known.has(arrangement(p))) continue;
@@ -58,26 +65,34 @@ export function reviewPlans(data,partners=[]) {
       // Keep older-only repairs in a separate shortlist. A new member
       // of an incompatible color must not veto a viable three-way repair.
       if (!sources.includes(last)) earlier.push(p);
-      else if (sources.some(i=>i!==last)) mixed.push(p);
+      else mixed.push(p);
     }
   }
   return {support,choices,fill,donors,mixed,earlier};
 }
 
+export function splitRepairs(fill) {
+  // Don't let the two-sample cut for large pools eliminate all
+  // single swaps. Rank these separately when there are alternatives.
+  const split=fill.length>32 && fill.some(p=>p.swaps.length>1);
+  const singles=split ? fill.filter(p=>p.swaps.length===1) : [];
+  return {singles,others:split ? fill.filter(p=>p.swaps.length!==1) : fill};
+}
+
 export async function analyzeFormation(data) {
-  const last=Math.max(...Object.values(data.world.units).map(line));
-  const gap=recentGap(data,last);
-  const {support,choices,fill,donors,mixed,earlier}=reviewPlans(data,gap==null ? [] : priorPartners(data,gap));
-  const plans=[...support,...choices,...fill];
+  const {support,choices,fill,donors,mixed,earlier}=reviewPlans(data,priorPartners(data));
+  const {singles,others}=splitRepairs(fill);
+  const plans=[...support,...choices,...others];
   const results=await withReplayWorkers(data,async send=>{
     const passed=[];
-    for (const group of [plans,donors,mixed,earlier]) {
+    for (const group of [singles,plans,donors,mixed,earlier]) {
       if (group.length) passed.push(...await screenRepairs(data,group,send));
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
-    support:support.length,choices:choices.length,fill:fill.length,donors:donors.length,mixed:mixed.length,earlier:earlier.length,results};
+    support:support.length,choices:choices.length,fill:fill.length,singles:singles.length,
+    donors:donors.length,mixed:mixed.length,earlier:earlier.length,results};
 }
 
 const identity=s=>JSON.stringify([s.formation,s.positions]);
@@ -130,7 +145,8 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
-          choices:report.choices,fill:report.fill,donors:report.donors,mixed:report.mixed,earlier:report.earlier,passed:report.results.length,
+          choices:report.choices,fill:report.fill,singles:report.singles,donors:report.donors,
+          mixed:report.mixed,earlier:report.earlier,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
       if (!allow || this.child || this.pending || this.complete===layout || now<this.next ||
