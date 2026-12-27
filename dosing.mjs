@@ -1,6 +1,7 @@
 import { compareElixirs,rivalFor } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
+import { CriticalWindow } from './crit-window.mjs';
 
 // Restore the rotation for installations that already used elixirs before streak tracking.
 export function recoverRotation(saved, events) {
@@ -58,6 +59,7 @@ export function selectRecipient(finalists, rounds) {
 }
 
 export class Dosing {
+  critical = new CriticalWindow();
   rounds = [];
   hold = {};
   failures = 0;
@@ -67,6 +69,7 @@ export class Dosing {
     this.persist = persist;
   }
   record(s, sample) {
+    const estimates=this.critical.observe(s,sample);
     if (this.formation !== s.formation || this.equipped !== s.equipped ||
         this.epoch !== s.epoch || this.progress !== s.progress) {
       this.rounds = [];
@@ -96,7 +99,15 @@ export class Dosing {
         s.ranks?.[this.followup.id]!==this.followup.rank || s.endTick>this.followup.tick ||
         (sample && sample.event!=='round'))) this.followup=undefined;
     if (sample?.event !== 'round' || !s.contributions) return report;
-    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns:s.critReturns,
+    let critReturns=s.critReturns;
+    if (estimates) {
+      critReturns={...critReturns};
+      for (const [id,value] of Object.entries(estimates)) critReturns[id]=value.weighted;
+      // Keep just the two highest contributors for comparing estimates in local logs.
+      sample.rateWindows=Object.entries(estimates).sort(([a],[b])=>s.contributions[b]-s.contributions[a])
+        .slice(0,2).map(([id,v])=>({id,...v,damage:s.contributions[id]}));
+    }
+    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns,
       ranks:sample.opening?.ranks ?? s.ranks, favoriteTimes:sample.opening?.favoriteTimes ?? s.favoriteTimes });
     if (this.rounds.length > 6) this.rounds.shift();
     return report;

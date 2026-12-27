@@ -269,6 +269,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
       contributions: state.battlePhase === 'result' && state.battleMode === 'normal'
         ? Object.fromEntries(Object.entries(state.lastBattleDamage?.byUnit || {}).map(([id,n])=>[id,Math.round(n)])) : null,
+      // Sample only current contributors on existing polls. Damage is cumulative
+      // within a battle, unrelated to the character's lifetime damageDealt.
+      rateWindow: state.battlePhase==='battle' && state.battleMode==='normal' && !blocked() &&
+        view==='home' && !state.skillRun && !state.battleFever && calculateStats && state.totalDamage>0 ?
+        Object.fromEntries(owned.flatMap(u=>{
+          const damage=state.battleDamageByUnit?.[u.id]?.damage;
+          return damage>=state.totalDamage*0.005 ? [[u.id,[Math.round(damage),critMarginal(u)]]] : [];
+        })) : null,
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),

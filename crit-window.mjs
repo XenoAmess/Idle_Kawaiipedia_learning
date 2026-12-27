@@ -1,0 +1,47 @@
+// Ordinary fights only. Match cumulative damage to the modifier seen at
+// the end of each interval. Reject incomplete coverage per character.
+export class CriticalWindow {
+  observe(s, sample) {
+    const previous=this.current;
+    if (s.paused || s.focused || s.mode!=='normal' || s.skillActive || s.fever?.running ||
+        s.view!=='home' || !Number.isFinite(s.endTick)) {
+      this.current=undefined;
+      return;
+    }
+    const same=previous && ['endTick','epoch','formation','equipped','progress'].every(k=>previous[k]===s[k]);
+    if (s.phase==='battle') {
+      const {endTick,epoch,formation,equipped,progress,battleLeft,rateWindow}=s;
+      if (!same) this.current={endTick,epoch,formation,equipped,progress,points:[]};
+      const {points}=this.current;
+      if (rateWindow && battleLeft>0 && battleLeft<=10 && battleLeft<(points.at(-1)?.left??11))
+        points.push({left:battleLeft,values:rateWindow});
+      return;
+    }
+    this.current=undefined;
+    if (!same || s.phase!=='result' || sample?.event!=='round' || sample.endTick!==s.endTick ||
+        !s.critReturns || !s.contributions) return;
+    const result={};
+    for (const [id,last] of Object.entries(s.critReturns)) {
+      const total=s.contributions[id];
+      if (!(total>0) || !Number.isFinite(last) || last<0) continue;
+      let left=10, prior=0, gain=0, windows=0, valid=true;
+      for (const point of previous.points) {
+        const entry=point.values[id];
+        if (!entry) continue;
+        const [damage,delta]=entry;
+        if (!(damage>=prior && damage<=total && Number.isFinite(delta) && delta>=0 && left-point.left<=3)) {
+          valid=false;
+          break;
+        }
+        if (damage>prior) windows++;
+        gain+=(damage-prior)*delta;
+        left=point.left;
+        prior=damage;
+      }
+      if (valid && windows>=3 && left<=3 && prior>=total*0.6) {
+        result[id]={weighted:(gain+(total-prior)*last)/total,last,windows,coverage:prior/total};
+      }
+    }
+    if (Object.keys(result).length) return result;
+  }
+}
