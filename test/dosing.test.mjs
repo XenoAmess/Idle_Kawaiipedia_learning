@@ -68,6 +68,23 @@ test('verified dose resets samples and imposes a persistent cooldown',async()=>{
   assert.equal(restarted.pick(s,d.saved.last+120000),'attack_up');
 });
 
+test('compare the final six attack bottles before expanding, retaining the multiplier reserve',async()=>{
+  for (const [item,stock,expected] of [['attack_up',5,3],['attack_up',6,6],['attack_up',9,6],
+      ['crit_mult_up',9,3],['crit_mult_up',12,6]]) {
+    const state={...s,items:{[item]:stock}};
+    const recipient={...unit,uses:{[item]:12},base:{critMult:3,critRate:25}};
+    const event=await ready().attempt({canDose:true,read:async()=>state,
+      simulate:async(_,n,plan)=>({units:[recipient],damage:100+(plan?.amount || 0),epoch:0}),
+      dose:async plan=>{
+        assert.equal(plan.amount,expected);
+        assert.ok(plan.amount<=plan.stock);
+        return {verified:true};
+      }
+    },state,500000);
+    assert.equal(event.amount,expected);
+  }
+});
+
 test('after three attack batches rotate to other eligible items without spending unsupported doses',()=>{
   const d=ready();
   const rich={...s,items:{attack_up:15,speed_up:1,crit_mult_up:10,crit_rate_up:20}};
@@ -158,4 +175,13 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(api.dose(larger),null);
   assert.equal(state.itemInventory.crit_mult_up,16);
   assert.equal(calls,2);
+  a.permanentItemUses.attack_up=117;
+  state.itemInventory.attack_up=6;
+  const last={...larger,...api.snapshot(),item:'attack_up',stock:6,used:117};
+  assert.equal(api.dose({...last,stock:5}),null);
+  assert.equal(api.dose({...last,used:8}),null);
+  assert.equal(api.dose(last).verified,true);
+  assert.equal(state.itemInventory.attack_up,0);
+  assert.equal(api.dose(last),null);
+  assert.equal(calls,3);
 });

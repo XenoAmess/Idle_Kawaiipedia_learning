@@ -95,7 +95,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
-  if (expand && ['attack_up','crit_mult_up'].includes(item) && stock>=12 && limit===3) {
+  if (expand && limit===3 && ((item==='attack_up' && stock>=6) || (item==='crit_mult_up' && stock>=12))) {
     const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
     if (best.used>=9 && best.gain>0 && best.screen>0) {
       const extra = {...best,amount:6};
