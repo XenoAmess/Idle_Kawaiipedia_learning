@@ -122,3 +122,26 @@ test('pair an unchanged fixed-seed preview with positive critical expectation on
   for(const override of [{item:'attack_up'},{gain:-1},{screen:-1},{expectedGain:0}])
     assert.equal(selectRecipient([{...plan,...override}],rounds),undefined);
 });
+
+test('a close rate rival permits only a repeatable six on high stock and two strong shares',async()=>{
+  const rounds=Array(3).fill({byUnit:{a:400,b:380},damage:1000,critReturns:{a:0.001,b:0.001}});
+  const api={
+    read:async()=>({view:'home',epoch:1,mode:'normal',fever:{},levels:3,items:{crit_rate_up:72}}),
+    simulate:async(_,n,p)=>({epoch:1,units:[
+      {...unit,uses:{crit_rate_up:24}},{...unit,id:'b',dps:175}],
+      damage:15000+(p?.amount||0)*(p?.id==='a'?6:5)})
+  };
+  const {finalists:[a,b]}=await compareElixirs(api,'crit_rate_up',3,rounds,true);
+  const plan=selectRecipient([a,b],rounds);
+  assert.equal(plan.rateReview.reason,'stable trial');
+  assert.equal(plan.stableRate,true);
+  assert.equal(plan.amount,6);
+  assert.equal(plan.rivalGain,16);
+  assert.deepEqual(plan.curve,{screen:[18,36],gain:[18,36]});
+  for (const diff of [{used:23},{share:0.29},{gain:16},{screen:15},{expectedGain:15},
+    ...[{screen:35},{gain:37},{amount:12},{stock:71},{expectedGain:38}].map(change=>({
+      expansion:{...a.expansion,...change}
+    }))]) assert.equal(selectRecipient([{...a,...diff},b],rounds).amount,3);
+  const reduced=rounds.map(r=>({...r,byUnit:{a:299,b:100}}));
+  assert.equal(selectRecipient([a,b],reduced).amount,3);
+});

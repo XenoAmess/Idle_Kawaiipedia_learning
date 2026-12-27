@@ -109,19 +109,22 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
     if (rate) for (const p of finalists) {
       const rival=rivalFor(p,finalists);
+      const stable=p===best && stock>=72 && p.used>=24 && p.share>=0.3 &&
+        p.expectedGain>=rival.gain && p.gain>=rival.gain && Math.abs(p.screen-p.gain)<=p.gain*0.15;
       const reason=p.used<9 ? 'usage' :
         p.amount!==3 || !(baseline.units.find(u=>u.id===p.id).base.critRate<=99.88) ? 'cap' :
         !(p.gain>0 && p.screen>0 && p.expectedGain>0) ? 'nonpositive' :
-        !(p.expectedGain>=rival.gain*1.5) ? 'rival' :
+        !(p.expectedGain>=rival.gain*1.5) ? (stable ? 'stable trial' : 'rival') :
         p!==best ? 'other simulation leader' : 'tested';
       p.rateReview={reason,rival};
     }
-    if (best.used>=9 && best.gain>0 && best.screen>0 && (!rate || best.rateReview.reason==='tested')) {
+    if (best.used>=9 && best.gain>0 && best.screen>0 && (!rate || ['tested','stable trial'].includes(best.rateReview.reason))) {
       const extra = {...best,amount:6};
       const screen=(await sample(8,extra)).damage-start.damage;
       const damage=(await sample(40,extra)).damage;
       best.expansion={amount:6,screen,damage,gain:damage-base,gainPercent:+((damage/base-1)*100).toFixed(3)};
       if (rate) {
+        best.expansion.stock=stock;
         best.expansion.expectedGain=best.expectedGain*2;
         best.expansion.expectedPercent=+(best.expansion.expectedGain/base*100).toFixed(4);
         const rival=best.rateReview.rival.gain;

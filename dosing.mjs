@@ -45,6 +45,12 @@ export function selectRecipient(finalists, rounds) {
   const rival=rivalFor(small,finalists).gain;
   if (rate && small.rateReview) small.rateReview={...small.rateReview,
     screen6:expansion.screen,gain6:expansion.gain,secondGain:nextGain};
+  if (rate && small.amount===3 && expansion.amount===6 && expansion.expectedGain===2*small.expectedGain &&
+      (small.expectedGain<rival*1.5 || nextGain<rival*1.5)) {
+    const candidate={...small,...expansion,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,
+      curve:{screen:[small.screen,expansion.screen],gain:[small.gain,expansion.gain]}};
+    if (confirmedRateBatch(candidate)) return {...candidate,stableRate:true};
+  }
   if (rate && (!(small.screen>0 && small.gain>0 && small.expectedGain>=rival*1.5) ||
       small.observedShare<0.2 || expansion.expectedGain!==2*small.expectedGain)) return small;
   if (!['attack_up','crit_mult_up','crit_rate_up'].includes(small.item) || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
