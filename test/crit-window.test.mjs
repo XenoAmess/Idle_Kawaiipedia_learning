@@ -60,3 +60,22 @@ test('per-unit fallback uses the original settlement, never leaks cumulative dat
   assert.deepEqual(end.rateWindows.map(u=>u.id),['a']);
   assert.ok(!Object.hasOwn(publicStatus({...battle,rateWindow:{a:[10,0]}}),'rateWindow'));
 });
+
+test('weight each critical dose size by interval damage and exclude incomplete curves',()=>{
+  function measure(change) {
+    const w=new CriticalWindow();
+    for (const [battleLeft,damage,curve] of [[8,20,[.1,.2,.4]],[6,20,null],
+         [4,60,change],[2,80,[.2,.4,.6]]])
+      w.observe({...battle,battleLeft,rateWindow:{a:[damage,.01,curve]}});
+    return w.observe({...done,rateCurves:{a:[.3,.6,.9]}},sample).a;
+  }
+  const good=measure([.2,.3,.4]);
+  assert.equal(good.windows,3);
+  for (const [i,v] of [.2,.36,.54].entries()) assert.ok(Math.abs(good.curve[i]-v)<1e-10);
+  for (const bad of [null,undefined,[.1,.2],[.2,.1,.3],[.1,NaN,.4],[.1,.3,Infinity]]) {
+    const partial=measure(bad);
+    assert.equal(partial.curve,undefined);
+    assert.equal(partial.weighted,good.weighted);
+  }
+  assert.equal('rateCurves' in publicStatus({...done,rateCurves:{a:[.1,.2,.3]}}),false);
+});

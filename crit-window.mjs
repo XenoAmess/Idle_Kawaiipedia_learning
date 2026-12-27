@@ -1,5 +1,8 @@
 // Ordinary fights only. Match cumulative damage to the modifier seen at
 // the end of each interval. Reject incomplete coverage per character.
+const validCurve=c=>Array.isArray(c) && c.length===3 &&
+  c.every((v,i)=>Number.isFinite(v) && v>=0 && (!i || v>=c[i-1]));
+
 export class CriticalWindow {
   observe(s, sample) {
     const previous=this.current;
@@ -25,6 +28,8 @@ export class CriticalWindow {
       const total=s.contributions[id];
       if (!(total>0) || !Number.isFinite(last) || last<0) continue;
       let left=10, prior=0, gain=0, windows=0, valid=true;
+      const end=s.rateCurves?.[id];
+      let curve=validCurve(end)?[0,0,0]:undefined;
       for (const point of previous.points) {
         const entry=point.values[id];
         if (!entry) continue;
@@ -33,13 +38,19 @@ export class CriticalWindow {
           valid=false;
           break;
         }
-        if (damage>prior) windows++;
+        if (damage>prior) {
+          windows++;
+          if (curve && validCurve(entry[2]))
+            curve=curve.map((sum,i)=>sum+(damage-prior)*entry[2][i]);
+          else curve=undefined;
+        }
         gain+=(damage-prior)*delta;
         left=point.left;
         prior=damage;
       }
       if (valid && windows>=3 && left<=3 && prior>=total*0.6) {
         result[id]={weighted:(gain+(total-prior)*last)/total,last,windows,coverage:prior/total};
+        if (curve) result[id].curve=curve.map((sum,i)=>(sum+(total-prior)*end[i])/total);
       }
     }
     if (Object.keys(result).length) return result;

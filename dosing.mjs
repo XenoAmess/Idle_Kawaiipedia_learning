@@ -114,7 +114,9 @@ export class Dosing {
       sample.rateWindows=Object.entries(estimates).sort(([a],[b])=>s.contributions[b]-s.contributions[a])
         .slice(0,2).map(([id,v])=>({id,...v,damage:s.contributions[id]}));
     }
-    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns,
+    const rateCurves=Object.fromEntries(Object.entries(estimates || {}).filter(([,v])=>v.curve)
+      .map(([id,v])=>[id,v.curve]));
+    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns,rateCurves,
       ranks:sample.opening?.ranks ?? s.ranks, favoriteTimes:sample.opening?.favoriteTimes ?? s.favoriteTimes });
     if (this.rounds.length > 6) this.rounds.shift();
     return report;

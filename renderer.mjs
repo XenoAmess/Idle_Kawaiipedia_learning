@@ -72,11 +72,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (dialogs.length || modalOpen() || state.challengeSelecting) return 'other';
     return 'home';
   }
-  function critMarginal(u) {
+  function critMarginal(u,amount=1) {
     if (!calculateStats || !getBaseStats || !u.permanentItemUses) return;
     const base = getBaseStats(u);
     if (base.critRate >= 100) return 0;
-    const uses = {...u.permanentItemUses,crit_rate_up:(u.permanentItemUses.crit_rate_up || 0)+1};
+    const uses = {...u.permanentItemUses,crit_rate_up:(u.permanentItemUses.crit_rate_up || 0)+amount};
     const changed = getBaseStats({...u,permanentItemUses:uses});
     // The favorite damage multiplier cancels in the critical expectation ratio.
     const expectation = stats => {
@@ -87,6 +87,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     };
     const delta = expectation(changed)/expectation(base) - 1;
     if (Number.isFinite(delta)) return Math.max(0,delta);
+  }
+  function rateCurve(u,damage,total) {
+    if (!(total>0 && damage>=total*0.005 && state.itemInventory?.crit_rate_up>=36) ||
+        !getBaseStats || !(getBaseStats(u).critRate<=99.76)) return;
+    return [3,6,12].map(n=>critMarginal(u,n));
   }
   function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
@@ -285,7 +290,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         view==='home' && !state.skillRun && !state.battleFever && calculateStats && state.totalDamage>0 ?
         Object.fromEntries(owned.flatMap(u=>{
           const damage=state.battleDamageByUnit?.[u.id]?.damage;
-          return damage>=state.totalDamage*0.005 ? [[u.id,[Math.round(damage),critMarginal(u)]]] : [];
+          return damage>=state.totalDamage*0.005 ? [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,state.totalDamage)]]] : [];
+        })) : null,
+      rateCurves: state.battlePhase==='result' && state.battleMode==='normal' && !blocked() &&
+        !state.battleFever && calculateStats ? Object.fromEntries(owned.flatMap(u=>{
+          const curve=rateCurve(u,state.lastBattleDamage?.byUnit?.[u.id],state.lastBattleDamage?.total);
+          return curve ? [[u.id,curve]] : [];
         })) : null,
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
