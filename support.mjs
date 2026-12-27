@@ -50,8 +50,12 @@ export function supportPairs(units,dps,options) {
 // Consider the actual choices of both travelers, including a change on
 // the way out of the lead row. Always keep every existing row bonus.
 export function supportPlans(units,dps,protectedIds=[]) {
+  return elementPlans(units,placements(units,dps,{explore:true,protectedIds}));
+}
+
+function elementPlans(units,candidates) {
   const plans=[];
-  for (const {a,b,proposal,rows} of placements(units,dps,{explore:true,protectedIds})) {
+  for (const {a,b,proposal,rows,helps} of candidates) {
     for (const x of a.elementOptions) for (const y of b.elementOptions) {
       const elements={};
       if (a.element!==x) elements[a.id]=x;
@@ -59,11 +63,39 @@ export function supportPlans(units,dps,protectedIds=[]) {
       const proposed=units.map(u=>elements[u.id]?{...u,element:elements[u.id]}:u);
       const changed=elementRows(proposed,proposal);
       if ([...rows].some(([i,c])=>changed.get(i)!==c)) continue;
-      plans.push({names:[a.name,b.name],swaps:[[a.id,b.id]],elements,rows:changed.size,
+      plans.push({names:[a.name,b.name],...(helps?{helps}:{}),swaps:[[a.id,b.id]],elements,rows:changed.size,
         positions:{[a.id]:b.position,[b.id]:a.position}});
     }
   }
   return plans;
+}
+
+// Give an existing support more opportunities to cast without moving
+// either damage leader or anyone currently buffing the primary leader.
+export function indirectSpeedPlans(units,dps) {
+  const leaders=units.toSorted((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
+  if (leaders.length<2) return [];
+  const lead=leaders[0];
+  const supports=units.filter(u=>reaches(u.trait?.target,u.position,lead.position));
+  const fixed=new Set([...leaders,...supports]);
+  const pos=new Map(units.map(u=>[u.id,u.position]));
+  const rows=elementRows(units,pos);
+  const candidates=[],seen=new Set();
+  for (const a of units) {
+    if (fixed.has(a) || !['speed_mult','speed_share','all_share'].includes(a.trait?.type)) continue;
+    for (const b of units) {
+      if (a===b || fixed.has(b) || reaches(a.trait.target,b.position,lead.position)) continue;
+      const helps=supports.filter(u=>reaches(a.trait.target,b.position,u.position) &&
+        !reaches(a.trait.target,a.position,u.position)).map(u=>u.name);
+      if (!helps.length) continue;
+      const key=JSON.stringify([a.id,b.id].sort());
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const proposal=new Map(pos).set(a.id,b.position).set(b.id,a.position);
+      candidates.push({a,b,proposal,rows,helps});
+    }
+  }
+  return elementPlans(units,candidates).filter(p=>p.rows===rows.size);
 }
 
 // A few high-scoring supports can compete for the same target. Evaluate
@@ -267,8 +299,9 @@ async function screenSupports(snapshot,options,simulate) {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const revisit=process.argv[2]==='--revisit';
-  if (revisit && process.argv.length>4) throw new Error('Use --revisit [SNAPSHOT]');
-  const file=revisit && process.argv[3] || path.join(local,'combat.json');
+  const indirect=process.argv[2]==='--indirect-speed';
+  if ((revisit || indirect) && process.argv.length>4) throw new Error('Expected one optional snapshot');
+  const file=(revisit || indirect) && process.argv[3] || path.join(local,'combat.json');
   const snapshot=JSON.parse(fs.readFileSync(file,'utf8'));
   const explore=process.argv.includes('--explore');
   const protectedIds=fs.readdirSync(local).filter(f=>/^formation-(?:trial|group(?:-\d+)?)\.json$/.test(f))
@@ -282,7 +315,14 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const extend=index<0 ? undefined : process.argv.slice(index+1);
   const joint=!!extend || process.argv.includes('--joint');
   const elements=process.argv.includes('--elements');
-  const result=revisit ? await revisitSupports(snapshot,protectedIds) :
+  let result;
+  if (indirect) {
+    if (!snapshot.reference) throw new Error('Expected verified roster');
+    const plans=indirectSpeedPlans(Object.values(snapshot.world.units),snapshot.reference.dps);
+    const results=await withReplayWorkers(snapshot,send=>screenRepairs(snapshot,plans,send),{count:2});
+    result={time:snapshot.time,screened:plans.length,
+      recolored:plans.filter(p=>Object.keys(p.elements).length).length,results};
+  } else result=revisit ? await revisitSupports(snapshot,protectedIds) :
     await compareSupports(null,snapshot,{explore,protectedIds,joint,extend,elements});
   console.log(JSON.stringify(result,null,2));
 }

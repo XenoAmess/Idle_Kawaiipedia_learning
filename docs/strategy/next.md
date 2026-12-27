@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 02:36。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 174112，242 人，47 行生效。第 11 至 13 次支援变更均已回读验证，勿重复。第 10 封印已首通，装备目标和星星保持 Melancia，第二定向位暂留空。46 枚徽章和 5 张贴纸已挂。下一步检查 `.local/revisit13.json` 和最新 `.local/row-audit.json`，查看 `s12phase-*` 与 `s13phase-*` 后的普通实战在对应预测分布中处于什么位置。单挑首轮概率核验、状态原子发布已上线。等待 FEVER 后继续看新 LR 补行。维护用 `.\play.ps1 -Reload`，勿重复启动。
+上海时间 2026-12-28 02:45。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 174112，243 人，47 行生效。第 11 至 13 次换阵已回读通过，勿重复。第 10 封印已首通，星星和装备目标仍为 Melancia，第二定向位留空。49 枚徽章和 6 张贴纸全部已挂。请检查关于是否自动挑战第 11 关和观看结局的用户回复。没有新选择时维持已有保护，其他模块继续。核查 `.local/eleven243*.json` 按帧命中、`.local/indirect243.json` 和新 LR 的常驻编队报告。队列快照改动随下一次维护加载，使用 `.\play.ps1 -Reload`，勿重复启动。
 
 ## 下一步
 

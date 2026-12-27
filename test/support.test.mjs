@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reaches, supportPairs, supportPlans, combinedSupports, revisitSupports, compareSupports, extensions, jointOptions, compareJoint } from '../support.mjs';
+import { reaches, supportPairs, supportPlans, indirectSpeedPlans, combinedSupports, revisitSupports, compareSupports, extensions, jointOptions, compareJoint } from '../support.mjs';
 
 test('respect diagonal, horizontal and row targets, including grid edges',()=>{
   assert.ok(reaches('row up_left up up_right',32,28));
@@ -177,4 +177,29 @@ test('only the offline history comparison can include an earlier support and its
   assert.deepEqual(result.results[0].elements,{0:'water',5:'fire'});
   assert.equal(result.combined,0);
   assert.deepEqual(data,original);
+});
+
+test('indirect speed can strengthen a stationary support through legal element switches',()=>{
+  const units=Array.from({length:10},(_,position)=>{
+    const element=position<5?'fire':'water';
+    return {id:String(position),name:'N'+position,position,element,
+      elementOptions:position%5===0?['fire','water']:[element],
+      trait:{type:'attack_mult',target:position===1?'right':'self'}};
+  });
+  const dps=Object.fromEntries(units.map(u=>[u.id,u.position===2?100:u.position===8?50:1]));
+  const speed=units[5];
+  speed.trait={type:'speed_share',target:'right'};
+  const original=structuredClone(units);
+  const plans=indirectSpeedPlans(units,dps);
+  assert.deepEqual(plans,[{names:['N5','N0'],helps:['N1'],swaps:[['5','0']],
+    elements:{0:'water',5:'fire'},positions:{0:5,5:0},rows:2}]);
+  assert.deepEqual(units,original);
+  assert.deepEqual(indirectSpeedPlans(units.toReversed(),dps),plans);
+  speed.trait.target='row';
+  assert.deepEqual(indirectSpeedPlans(units,dps),[]);
+  speed.trait={type:'attack_mult',target:'right'};
+  assert.deepEqual(indirectSpeedPlans(units,dps),[]);
+  speed.trait={type:'all_share',target:'right'};
+  speed.elementOptions=['water'];
+  assert.deepEqual(indirectSpeedPlans(units,dps),[]);
 });
