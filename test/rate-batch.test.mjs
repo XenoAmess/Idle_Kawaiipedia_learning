@@ -249,12 +249,14 @@ test('price the exact critical remainder only with matching measured windows and
     const step=Math.floor(stock/4);
     const sizes=[step,2*step,stock];
     const tail={amount:stock,values:sizes.map(n=>n*.0002)};
-    const series={tail,...(stock>=12?{primary:[3,6,12,24].filter(n=>n<=stock).map(n=>n*.0002)}:{}),
+    const series={tails:[tail],...(stock>=12?{primary:[3,6,12,24].filter(n=>n<=stock).map(n=>n*.0002)}:{}),
       ...(stock>36?{midpoints:[.0018,.0036,.0072]}:{})};
     for(const tick of [100,200,300]) {
       s.endTick=tick;
       for(const i of [1,2,3,4]) {
-        const row=tick===200 && i===2 && change.drop?{...series,tail:change.drop}:series;
+        const other={amount:stock-2,values:[.0002,.0004,.0002*(stock-2)]};
+        const row=tick===200 && i===2 && change.drop?{...series,tails:[change.drop]}:
+          change.loot && (tick<300 || i<=2)?{...series,tails:[other,tail]}:series;
         d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,row]}});
       }
       d.record({...s,rateCurves:{a:series}},{event:'round',damage:1000,endTick:tick});
@@ -290,6 +292,10 @@ test('price the exact critical remainder only with matching measured windows and
   for(const drop of [{},{amount:8,values:[.0002,.0004,.0014]},
     {amount:7,values:[.0002,.0004,0]},{amount:7,values:[.0002,.0004]}])
     assert.equal((await run(7,{drop})).amount,3);
+  for (const n of [9,10]) {
+    assert.equal((await run(n,{loot:true})).amount,n);
+    assert.equal((await run(n,{loot:true,drop:{amount:n-2,values:[.0002,.0004,.0014]}})).amount,3);
+  }
   assert.equal((await run(7,{cap:99.88})).amount,3);
   assert.equal((await run(7,{bad:true})).amount,3);
   assert.equal((await run(19,{drop:{}})).amount,12);

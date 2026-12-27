@@ -137,29 +137,36 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   function rateCurve(u,damage,total) {
     const stock=state.itemInventory?.crit_rate_up;
-    if (!(total>0 && damage>=total*0.005 && stock>=4) || !getBaseStats) return;
+    if (!(total>0 && damage>=total*0.005 && Number.isSafeInteger(stock) && stock>=2) || !getBaseStats) return;
     // Sample the next doubling tier on the dominant unit before more drops
     // arrive. Only hypothetical stat copies use this horizon. The live panel
     // and final receipt still require the actual, unchanged inventory.
-    const horizon=stock>=48 && damage>=total*.9 ? stock*2 : stock;
+    const dominant=damage>=total*.9;
+    const horizon=dominant ? stock>=48 ? stock*2 : stock+2 : stock;
     const limit=Math.min(horizon,Math.floor((100-getBaseStats(u).critRate)*50+1e-7),5000);
     // Keep exact, non-standard stacks separate from the doubling series.
-    let tail;
-    if (damage>=total*.9 && stock===limit && stock<48 && stock%12!==0) {
-      const step=Math.floor(stock/4);
-      tail={amount:stock,values:[step,2*step,stock].map(n=>critMarginal(u,n))};
+    const measured=new Map();
+    const price=n=>{
+      if (!measured.has(n)) measured.set(n,critMarginal(u,n));
+      return measured.get(n);
+    };
+    const tails=[];
+    if (dominant) for (let n=Math.max(4,stock);n<=limit && n<48;n++) {
+      if (n%12===0) continue;
+      const step=Math.floor(n/4);
+      tails.push({amount:n,values:[step,2*step,n].map(price)});
     }
-    if (limit<12) return tail?{tail}:undefined;
+    if (limit<12) return tails.length?{tails}:undefined;
     const sizes=[3,6,12];
     if (damage>=total*0.8) for (let n=24;n<=limit;n*=2) sizes.push(n);
-    const primary=sizes.map(n=>critMarginal(u,n));
-    if (damage<total*.8 || limit<36) return tail?{primary,tail}:primary;
+    const primary=sizes.map(price);
+    if (damage<total*.8 || limit<36) return tails.length?{primary,tails}:primary;
     const series=start=>{
       const values=[];
-      for (let n=start;n<=limit;n*=2) values.push(critMarginal(u,n));
+      for (let n=start;n<=limit;n*=2) values.push(price(n));
       return values;
     };
-    const result={primary,midpoints:series(9),...(tail?{tail}:{})};
+    const result={primary,midpoints:series(9),...(tails.length?{tails}:{})};
     // For a 48 -> 96 gap, measure 60 and 84 with their halves and quarters.
     if (damage>=total*.9 && limit>=60) result.lower=series(15);
     if (damage>=total*.9 && limit>=84) result.upper=series(21);

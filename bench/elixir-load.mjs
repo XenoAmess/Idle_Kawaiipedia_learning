@@ -92,13 +92,16 @@ async function run(t,rate,delay,interruptions=false) {
         captured:now,boardRevision:2,starRevision:2,formation:s.formation,worn:{},
         native:{10:.06,30:.06,60:.06},blocks:[now,now+160].map(seedStart=>({seedStart,firstTen:stats,full:stats}))};
     }
-    const stack=stock.crit_rate_up,step=Math.floor(stack/4);
-    const horizon=stack>=48?stack*2:stack;
+    const stack=stock.crit_rate_up;
+    const horizon=stack>=48?stack*2:stack>=2?stack+2:stack;
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
       .filter(n=>n<=Math.min(horizon,4500-used.crit_rate_up)).map(n=>.0002*n);
     const curve={primary:series(3),midpoints:series(9),lower:series(15),upper:series(21)};
-    if (stack>=4 && stack%12!==0 && stack<48 && stack<=4500-used.crit_rate_up)
-      curve.tail={amount:stack,values:[step,2*step,stack].map(n=>.0002*n)};
+    for(let amount=Math.max(stack,4);amount<=Math.min(horizon,47,4500-used.crit_rate_up);amount++) {
+      if (amount%12===0) continue;
+      const step=Math.floor(amount/4);
+      (curve.tails??=[]).push({amount,values:[step,2*step,amount].map(n=>.0002*n)});
+    }
     for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,curve]}});
     d.record({...s,rateCurves:{a:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];

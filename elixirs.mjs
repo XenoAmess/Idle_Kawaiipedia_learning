@@ -210,7 +210,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     }
     let tail=false;
     if (rate && stock<=cap && stock<48 && stock%12!==0 && stock-amount<12) {
-      const rows=recent.map(r=>r.rateTails?.[leader.id]);
+      const rows=recent.map(r=>r.rateSeries?.[leader.id]?.tails?.find(t=>t.amount===stock));
       const step=Math.floor(stock/4);
       if (rows.every(row=>row?.amount===stock && row.values?.length===3 &&
           row.values.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
