@@ -126,3 +126,20 @@ test('a nomination binds two completed audits to the original capture, checking 
   data.world.itemInventory.speed_up=3;
   assert.equal(nominateSpeed(data,audits,now),undefined);
 });
+
+test('send the trial with its control and stop both before starting the next stage',async()=>{
+  const calls=[];
+  const gate=Promise.withResolvers();
+  const send=async ({speedId,seconds,samples})=>{
+    calls.push([speedId,seconds,samples]);
+    if (!speedId && samples===8) await gate.promise;
+    return speedId?{damage:999}:snapshot.reference;
+  };
+  const report=speedCurve(snapshot,['A'],[2],send,{screen:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  const before=calls.slice();
+  gate.resolve();
+  assert.equal((await report).rows[0].failedAt,'preview');
+  assert.deepEqual(before,[[undefined,30,40],[undefined,30,8],['a',30,8]]);
+  assert.deepEqual(calls,before);
+});

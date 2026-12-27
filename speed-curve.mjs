@@ -33,15 +33,17 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
   for (const [key,seconds,samples] of [['preview',30,8],['check',30,40],['short',10,24],
       ['long',60,24],['fast',10,160],['full',30,160],['extended',60,160]]) {
     if (!active.length) break;
-    const base=seconds===30 && samples===referenceSamples ? reference.damage :
-      (await send({seconds,samples})).damage;
-    await Promise.all(active.map(async row=>{
-      const {speedId,amount}=row;
-      const trial=await send({speedId,amount,seconds,samples});
-      row.deltas[key]=trial.damage-base;
+    // The bounded pool has private copies of the same snapshot. Compare
+    // control and treatments together, then prune before the next stage.
+    const [{damage:base},...trials]=await Promise.all([
+      seconds===30 && samples===referenceSamples ? reference : send({seconds,samples}),
+      ...active.map(({speedId,amount})=>send({speedId,amount,seconds,samples}))
+    ]);
+    active.forEach((row,i)=>{
+      row.deltas[key]=trials[i].damage-base;
       row.gains[key]=row.deltas[key]/base;
       if (screen && !speedStage(row.deltas,key)) row.failedAt=key;
-    }));
+    });
     if (screen) active=active.filter(row=>!row.failedAt);
   }
   const stable=active.filter(r=>stableSpeed(r.deltas));
