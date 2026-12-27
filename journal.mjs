@@ -10,6 +10,22 @@ const holds = {player:'玩家接管',mini:'迷你模式',grace:'等待焦点切�
   'result-paused':'结算已手动暂停','not-ready':'游戏未就绪',settings:'设置面板仍打开',
   dialog:'存在其他面板',unowned:'保留玩家打开的面板'};
 
+// The single pilot publishes a complete sample even if a reader still
+// holds an open descriptor to the previous tick.
+export function publishStatus(file,status) {
+  fs.writeFileSync(file+'.tmp',JSON.stringify(status));
+  try {
+    fs.renameSync(file+'.tmp',file);
+    return true;
+  } catch (e) {
+    // Windows can refuse replacement while another process reads the
+    // destination. Keep the last complete status and retry on the next tick.
+    if (process.platform==='win32' && ['EPERM','EBUSY','EACCES'].includes(e.code) &&
+        fs.existsSync(file)) return false;
+    throw e;
+  }
+}
+
 export function publicStatus(s,job) {
   const {equipped,beforeAutoEquip,beforeCollection,beforeMilestone,worn,recommendations,formation,contributions,repeat,critReturns,rateWindow,ranks,positions,progress,favoriteTimes,...state}=s;
   const menus = {gear:'gear',bulk:'gear',invite:'invite',seals:'challenge'};

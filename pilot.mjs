@@ -6,7 +6,7 @@ import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilo
 import { bind } from './renderer.mjs';
 import { Policy, rankRecruits, directChallenge } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
-import { Journal, publicStatus } from './journal.mjs';
+import { Journal, publicStatus, publishStatus } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
@@ -78,7 +78,7 @@ async function run() {
     fs.writeFileSync(checkpoint+'.tmp',JSON.stringify({ lastGear, lastSeal, lastAdvance, gearId, lastSolo, soloAt, ratios }));
     fs.renameSync(checkpoint+'.tmp',checkpoint);
   }
-  let lastLog = 0, lastState, failures = 0, attachedPid;
+  let lastLog = 0, lastState, failures = 0, attachedPid, statusBlocked=false;
   try {
     while (!fs.existsSync(stop)) {
       let client;
@@ -186,8 +186,10 @@ async function run() {
             if (policy.damage.length > 18) policy.damage.shift();
           }
           const advance=policy.advanceWindow(s,now);
-          fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
-            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
+          const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
+            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance });
+          if (!published && !statusBlocked) logEvent({event:'status-deferred'});
+          statusBlocked=!published;
           const reserve = api.canDose && dosing.reserve(s,now);
           recheck=policy.challengePoll(s,now,dosing.saved,reserve && api.canStart,sample,recheck);
           if (recheck) {

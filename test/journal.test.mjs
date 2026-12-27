@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicStatus } from '../journal.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { publicStatus, publishStatus } from '../journal.mjs';
+
+test('status readers retain a complete sample even when replacement is blocked', t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pilot-status-'));
+  const file=path.join(dir,'status.json');
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const initial={epoch:7,paused:true},next={epoch:9,paused:false};
+  publishStatus(file,initial);
+  const fd=fs.openSync(file,'r');
+  try {
+    const published=publishStatus(file,next);
+    assert.deepEqual(JSON.parse(fs.readFileSync(fd)),initial);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)),published ? next : initial);
+  } finally { fs.closeSync(fd); }
+  const latest={epoch:10,paused:true};
+  assert.ok(publishStatus(file,latest));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)),latest);
+  assert.deepEqual(fs.readdirSync(dir),['status.json']);
+});
 
 test('a settings panel blocks actions without classifying an unfocused game as active player input',()=>{
   const s={view:'other',epoch:4,focused:false,paused:false,reason:'settings',
