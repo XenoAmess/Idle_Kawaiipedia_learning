@@ -316,3 +316,24 @@ test('price the exact critical remainder only with matching measured windows and
   assert.equal((await run(35,{drop:{}})).amount,24);
   assert.equal((await run(47,{drop:{}})).amount,36);
 });
+
+test('the new recipient must build a dose history and prove every early increment on both panels',()=>{
+  const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  const capped={id:'a',rate:100,native:[3000000,2970000,27000],rounds:Array(3).fill([1000,990,9])};
+  for (const [amount,used] of [[12,12],[24,48],[48,72]]) {
+    const step=amount/4;
+    const gain=[step,step*2,amount].map(n=>10*n);
+    const intervals=Array(3).fill([3,6,12,24,48].filter(n=>n<=amount).map(n=>n/2700));
+    const curve={step,capped,intervals,screen:gain,gain};
+    const plan={id:'b',item:'crit_rate_up',amount,stock:300,used,share:.009,observedShare:.009,
+      smallGain:gain[0],secondGain:gain[0],gain:gain[2],screen:gain[2],rivalGain:3,expectedGain:gain[2],curve};
+    assert.ok(guard(plan));
+    assert.equal(guard({...plan,used:used-1}),false);
+    assert.equal(guard({...plan,curve:{...curve,capped:undefined}}),false);
+    if (used<72) {
+      assert.equal(guard({...plan,curve:{...curve,step:undefined}}),false);
+      assert.equal(guard({...plan,curve:{...curve,screen:[gain[0],gain[0]*1.4,gain[2]]}}),false);
+      assert.equal(guard({...plan,curve:{...curve,gain:[gain[0],gain[0]*1.4,gain[2]]}}),false);
+    }
+  }
+});

@@ -174,8 +174,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const excluded=cappedUnit ? cappedUnit.dps*30 : 0;
   const pool=base-excluded;
   const nativeDamage=p=>baseline.units.find(u=>u.id===p.id).dps*30;
+  const minimum=rate ? (cappedUnit?12:72) : 48;
   const leader=finalists.find(p=>p.id!==cappedId && pool>0 && nativeDamage(p)>=.9*pool &&
-    p.share<=1 && p.amount===3 && p.screen>=0 && p.gain>=0 && p.used>=(rate?72:48));
+    p.share<=1 && p.amount===3 && p.screen>=0 && p.gain>=0 && p.used>=minimum);
   const recent=rounds.slice(-3);
   const primary=leader && recent.length===3 && recent.every(r=>{
     const eligible=r.damage-(cappedUnit?r.byUnit[cappedId]:0);
@@ -191,7 +192,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const available=recent.map(r=>r.rateCurves?.[leader.id]);
     const cap=rate?Math.floor((100-baseline.units.find(u=>u.id===leader.id).base.critRate)*50+1e-7):Infinity;
     const room=rate ? Math.min(3*2**(Math.min(...available.map(row=>row?.length??0))-1),cap) : Infinity;
-    let amount=doseTarget(item,stock,supply,room);
+    // Prove repeatability in smaller steps on a new recipient. Do not
+    // jump from pricing a dozen to a high-volume stack.
+    const learning=cappedUnit && leader.used<72;
+    const ceiling=learning ? Math.min(room,leader.used<48?12:24) : room;
+    let amount=doseTarget(item,stock,supply,ceiling);
     let intervals;
     // A temporary cap at the high end should not discard the supported
     // part of all three curves. Never extrapolate a larger dose.
@@ -205,7 +210,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // Check the largest measured intermediate dose first. Compare each
     // point with its primary counterpart, never infer it by interpolation.
     let midpoints,quarters;
-    if (rate && amount>=24) {
+    if (rate && !learning && amount>=24) {
       const limit=Math.min(stock,cap,Math.max(36,stock/2+6*supply));
       for (const [key,scale,offset] of [['upper',1.75,2],['midpoints',1.5,1],['lower',1.25,2]]) {
         const length=intervals[0].length-offset;
@@ -224,7 +229,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // Never widen by a quarter or more. Above an eleven-bottle remainder,
     // require sustained demand to cover the entire proposed dose as well.
     const remainder=stock-amount;
-    if (rate && stock<=cap && remainder>0 && (stock<48 ? remainder<12 :
+    if (rate && !learning && stock<=cap && remainder>0 && (stock<48 ? remainder<12 :
         amount>=48 && remainder<amount/4 && (remainder<12 || stock<=stock/2+6*supply))) {
       const rows=recent.map(r=>r.rateSeries?.[leader.id]?.tails?.find(t=>t.amount===stock));
       const step=Math.floor(stock/4);

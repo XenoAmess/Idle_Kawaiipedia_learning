@@ -13,10 +13,10 @@ import {speedBatchReady} from '../speed-batch.mjs';
 const fill=n=>Object.fromEntries(kinds.map(k=>[k,n]));
 const stats={samples:160,wins:120,gain:.06,standardError:.01,halves:[.05,.07]};
 const ticks=180;
-async function run(t,rate,delay,interruptions=false,nearCap=false) {
+async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false) {
   let now=900000,stock=fill(256),used=fill(100),income=0,job,stalls=0;
   if (nearCap) used.crit_rate_up=4488;
-  const uses={a:used,b:fill(100),c:fill(100)};
+  const uses={a:used,b:fill(fresh?0:100),c:fill(100)};
   const critical={a:0,b:0,c:0};
   const spent=fill(0),largest=fill(0),count=fill(0);
   const d=new Dosing(),review=new SpeedReview();
@@ -46,6 +46,10 @@ async function run(t,rate,delay,interruptions=false,nearCap=false) {
       assert.equal(recipient[item],p.used);
       if (item==='crit_rate_up') {
         assert.ok(p.used+amount<=4500);
+        if (fresh && p.id==='b' && p.used<72) {
+          assert.ok(amount<=(p.used<12?3:p.used<48?12:24));
+          if (amount>3) assert.ok(confirmedRateBatch(p));
+        }
         critical[p.id]+=amount;
       }
       assert.ok(stock[item]>=amount && amount>0);
@@ -190,4 +194,11 @@ test('a capped leader cannot consume the other two units’ critical allowance',
   assert.ok(r.mean.crit_rate_up<=65);
   assert.equal(r.critical.a+r.critical.b,r.spent.crit_rate_up);
   assert.equal(r.stock.crit_rate_up+r.spent.crit_rate_up,796);
+});
+
+test('a fresh second recipient grows from three bottles to a measured batch after the carry caps',async t=>{
+  const r=await run(t,8,60000,true,true,true);
+  assert.deepEqual(r.critical,{a:12,b:784,c:0});
+  assert.ok(r.atHour.crit_rate_up<=40);
+  assert.equal(r.stock.crit_rate_up,0);
 });
