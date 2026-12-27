@@ -136,13 +136,20 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (Number.isFinite(delta)) return Math.max(0,delta);
   }
   function rateCurve(u,damage,total) {
-    if (!(total>0 && damage>=total*0.005 && state.itemInventory?.crit_rate_up>=12) ||
-        !getBaseStats || !(getBaseStats(u).critRate<=99.76)) return;
+    const stock=state.itemInventory?.crit_rate_up;
+    if (!(total>0 && damage>=total*0.005 && stock>=4) || !getBaseStats) return;
+    const limit=Math.min(stock,Math.floor((100-getBaseStats(u).critRate)*50+1e-7),5000);
+    // Keep exact, non-standard stacks separate from the doubling series.
+    let tail;
+    if (damage>=total*.9 && stock===limit && stock<24 && stock!==12) {
+      const step=Math.floor(stock/4);
+      tail={amount:stock,values:[step,2*step,stock].map(n=>critMarginal(u,n))};
+    }
+    if (limit<12) return tail?{tail}:undefined;
     const sizes=[3,6,12];
-    const limit=Math.min(state.itemInventory.crit_rate_up,Math.floor((100-getBaseStats(u).critRate)*50+1e-7),5000);
     if (damage>=total*0.8) for (let n=24;n<=limit;n*=2) sizes.push(n);
     const primary=sizes.map(n=>critMarginal(u,n));
-    if (damage<total*.8 || limit<36) return primary;
+    if (damage<total*.8 || limit<36) return tail?{primary,tail}:primary;
     const midpoints=[];
     for (let n=9;n<=limit;n*=2) midpoints.push(critMarginal(u,n));
     return {primary,midpoints};

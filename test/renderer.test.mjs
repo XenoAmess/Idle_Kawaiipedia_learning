@@ -800,6 +800,21 @@ test('critical midpoint samples use exact integer doses within the inventory and
   assert.equal(api.snapshot().rateCurves.a.midpoints.length,5);
   state.itemInventory.crit_rate_up=12;
   assert.equal(api.snapshot().rateCurves.a.length,3);
+  for(const stock of [4,7,11,13,23]) {
+    state.itemInventory.crit_rate_up=stock;
+    priced.length=0;
+    const {tail,primary}=api.snapshot().rateCurves.a;
+    const step=Math.floor(stock/4);
+    assert.equal(tail.amount,stock);
+    assert.equal(tail.values.length,3);
+    assert.deepEqual(priced.filter(n=>n>1),[step,2*step,stock,...(stock>12?[3,6,12]:[])].filter(n=>n>1));
+    assert.equal(primary?.length,stock>12?3:undefined);
+    assert.equal(a.permanentItemUses.crit_rate_up,0);
+  }
   state.itemInventory.crit_rate_up=11;
+  a.baseCritRate=99.8;
+  assert.equal(api.snapshot().rateCurves.a,undefined);
+  a.baseCritRate=96;
+  state.itemInventory.crit_rate_up=3;
   assert.equal(api.snapshot().rateCurves.a,undefined);
 });

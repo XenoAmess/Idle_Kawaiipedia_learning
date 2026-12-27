@@ -222,3 +222,56 @@ test('an intermediate dose needs measured primary and additional points in every
   assert.equal((await run(288,true)).amount,192);
   assert.equal((await run(288,false,96)).amount,192);
 });
+
+test('price the exact critical remainder only with matching measured windows and both live panels',async()=>{
+  async function run(stock,change={}) {
+    const d=new Dosing();
+    const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
+      levels:10,items:{crit_rate_up:stock},contributions:{a:990,b:10},critReturns:{a:.0002,b:.00001}};
+    const step=Math.floor(stock/4);
+    const sizes=[step,2*step,stock];
+    const tail={amount:stock,values:sizes.map(n=>n*.0002)};
+    const series={tail,...(stock>=12?{primary:[.0006,.0012,.0024]}:{})};
+    for(const tick of [100,200,300]) {
+      s.endTick=tick;
+      for(const i of [1,2,3,4]) {
+        const row=tick===200 && i===2 && change.drop?{...series,tail:change.drop}:series;
+        d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,row]}});
+      }
+      d.record({...s,rateCurves:{a:series}},{event:'round',damage:1000,endTick:tick});
+    }
+    const calls=[];
+    const unit={base:{critRate:change.cap??20,critMult:5},uses:{crit_rate_up:200}};
+    const api={canDose:true,read:async()=>s,simulate:async(_,n,p)=>{
+      if(p?.id==='a' && p.amount!==3) calls.push([n,p.amount]);
+      const gain=p?.amount===stock && n===40 && change.bad ? 50:(p?.amount||0)*(p?.id==='a'?60:1);
+      return {epoch:8,damage:300000+gain,units:[{...unit,id:'a',dps:9900},{...unit,id:'b',dps:100}]};
+    },dose:async p=>{
+      if(p.amount>3) assert.ok(confirmedRateBatch(p));
+      return {verified:true};
+    }};
+    const e=await d.attempt(api,s,Date.now());
+    if(e.amount===stock)
+      assert.deepEqual(calls,sizes.filter(n=>n!==3).flatMap(n=>[[8,n],[40,n]]));
+    return e;
+  }
+  const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  for(const n of [4,5,6,7,8,9,10,11,13,17,23]) {
+    const e=await run(n);
+    assert.equal(e.amount,n);
+    assert.ok(guard(e));
+    const curve=e.curve;
+    for(const diff of [{used:71},{stock:n+1},{observedShare:.89},{share:.89},{rivalGain:100},
+      {smallGain:1},{secondGain:1},{screen:2},{gain:3},{expectedGain:2},
+      {curve:{...curve,step:9}},{curve:{...curve,intervals:curve.intervals.slice(1)}},
+      {curve:{...curve,intervals:[[.01,.02,.121],...curve.intervals.slice(1)]}},
+      {curve:{...curve,screen:[1,2,e.screen]}},{curve:{...curve,gain:[100,101,e.gain]}}])
+      assert.equal(guard({...e,...diff}),false);
+  }
+  for(const drop of [{},{amount:8,values:[.0002,.0004,.0014]},
+    {amount:7,values:[.0002,.0004,0]},{amount:7,values:[.0002,.0004]}])
+    assert.equal((await run(7,{drop})).amount,3);
+  assert.equal((await run(7,{cap:99.88})).amount,3);
+  assert.equal((await run(7,{bad:true})).amount,3);
+  assert.equal((await run(19,{drop:{}})).amount,12);
+});

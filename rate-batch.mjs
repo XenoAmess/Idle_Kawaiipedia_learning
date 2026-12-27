@@ -2,6 +2,31 @@
 // comparison, so a rare critical roll alone cannot authorize twelve bottles.
 export function confirmedRateBatch(plan) {
   const {item,amount,stock,used,share,observedShare,expectedGain,rivalGain,curve}=plan;
+  if (curve?.tail===true) {
+    const step=Math.floor(amount/4);
+    if (item!=='crit_rate_up' || !Number.isSafeInteger(amount) || amount<4 || amount>=24 || amount===12 ||
+        stock!==amount || curve.step!==step || !Number.isSafeInteger(used) || used<72 ||
+        !(share>=.9 && share<=1 && observedShare>=.9 && observedShare<=1) ||
+        !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
+        expectedGain<8*(amount/3)*rivalGain || curve.midpoints!=null ||
+        !Array.isArray(curve.intervals) || curve.intervals.length!==3 ||
+        !curve.intervals.every(row=>Array.isArray(row) && row.length===3 &&
+          row.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
+            Math.abs(v*step/[step,2*step,amount][i]-row[0])<=row[0]*.025))) return false;
+    // The last segment can be longer than both earlier segments together.
+    // Check each actual increment per bottle, including any odd remainder.
+    const expected=expectedGain/amount;
+    for (const panel of [curve.screen,curve.gain]) {
+      if (!Array.isArray(panel) || panel.length!==3 ||
+          !panel.every(v=>Number.isSafeInteger(v) && v>0)) return false;
+      const [a,b,c]=panel;
+      if (![a/step,(b-a)/step,(c-b)/(amount-2*step)]
+        .every(v=>v>=expected*.5 && v<=expected*2)) return false;
+    }
+    return plan.screen===curve.screen[2] && plan.gain===curve.gain[2] &&
+      plan.smallGain===curve.gain[0] && plan.secondGain===curve.gain[1]-plan.smallGain &&
+      Math.abs(plan.screen-plan.gain)<=plan.gain*.35;
+  }
   const measuredDozen=amount===12 && curve?.step===3;
   if (item==='crit_rate_up' && (amount>=24 || measuredDozen)) {
     const middle=amount>=36 && amount%9===0;

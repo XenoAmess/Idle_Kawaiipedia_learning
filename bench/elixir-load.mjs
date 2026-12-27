@@ -95,6 +95,9 @@ async function run(t,rate,delay,interruptions=false) {
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
       .filter(n=>n<=Math.min(stock.crit_rate_up,4500-used.crit_rate_up)).map(n=>.0002*n);
     const curve={primary:series(3),midpoints:series(9)};
+    const stack=stock.crit_rate_up,step=Math.floor(stack/4);
+    if (stack>=4 && stack!==12 && stack<24 && stack<=4500-used.crit_rate_up)
+      curve.tail={amount:stack,values:[step,2*step,stack].map(n=>.0002*n)};
     for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,curve]}});
     d.record({...s,rateCurves:{a:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];
@@ -142,6 +145,6 @@ for (const [rate,delay] of [[8,140000],['step',140000],[48,240000]])
     assert.ok(Object.values(r.atHour).reduce((a,b)=>a+b)<256*kinds.length);
     for(const k of kinds) {
       assert.ok(r.mean[k]<=baseline[k],k+' regressed against the interrupted baseline');
-      assert.ok(r.stock[k]<=3,k+' still queued after ten minutes with no arrivals');
+      assert.equal(r.stock[k],0,k+' still queued after ten minutes with no arrivals');
     }
   });

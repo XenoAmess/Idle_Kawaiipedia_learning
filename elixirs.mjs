@@ -171,7 +171,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const recent=rounds.slice(-3);
   const primary=leader && recent.length===3 && recent.every(r=>r.damage>0 && r.byUnit[leader.id]>=r.damage*0.9);
   if (allowPower && expand && limit===3 && primary && first.phase==='result' &&
-      (rate?stock>=12:stock>=4 && ['attack_up','crit_mult_up'].includes(item))) {
+      stock>=4 && (rate || ['attack_up','crit_mult_up'].includes(item))) {
     const rivalGain=rivalFor(leader,finalists).gain;
     const available=recent.map(r=>r.rateCurves?.[leader.id]);
     const cap=rate?Math.floor((100-baseline.units.find(u=>u.id===leader.id).base.critRate)*50+1e-7):Infinity;
@@ -201,7 +201,19 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         midpoints=extra;
       }
     }
-    const ready=rate ? amount>=12 && leader.expectedGain>=8*rivalGain :
+    let tail=false;
+    if (rate && stock<=cap && stock<24 && stock!==12) {
+      const rows=recent.map(r=>r.rateTails?.[leader.id]);
+      const step=Math.floor(stock/4);
+      if (rows.every(row=>row?.amount===stock && row.values?.length===3 &&
+          row.values.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
+            Math.abs(v*step/[step,2*step,stock][i]-row.values[0])<=row.values[0]*.025))) {
+        amount=stock;
+        intervals=rows.map(row=>row.values);
+        tail=true;
+      }
+    }
+    const ready=rate ? (tail || amount>=12) && leader.expectedGain>=8*rivalGain :
       amount>=4 && leader.gain>=4*rivalGain;
     const live=ready && rivalGain>0 && await api.read();
     leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
@@ -227,8 +239,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         const ratio=(midpoints??intervals).reduce((n,row,i)=>n+damage[i]*row.at(-1),0)/damage.reduce((a,b)=>a+b,0);
         const expectedGain=Math.round(ratio*leader.share*base);
         leader.largeRate={...price,expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
-          ...(amount===12?{smallGain:gain[0],secondGain:gain[1]-gain[0]}:{}),
-          curve:{screen,gain,intervals,step,...(midpoints?{midpoints}:{})}};
+          ...(tail || amount===12?{smallGain:gain[0],secondGain:gain[1]-gain[0]}:{}),
+          curve:{screen,gain,intervals,step,...(tail?{tail:true}:{}),...(midpoints?{midpoints}:{})}};
       } else {
         leader.largePower={...price,smallGain:gain[0],secondGain:gain[1]-gain[0],
           curve:{screen,gain,step}};

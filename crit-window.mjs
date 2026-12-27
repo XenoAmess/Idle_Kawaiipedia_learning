@@ -32,6 +32,8 @@ export class CriticalWindow {
       const end=series?.primary??series;
       let curve=validCurve(end)?end.map(()=>0):undefined;
       let midpoints=validCurve(series?.midpoints)?series.midpoints.map(()=>0):undefined;
+      const tail=series?.tail;
+      let exact=validCurve(tail?.values) && tail.values.length===3?tail.values.map(()=>0):undefined;
       const add=(totals,values,increment)=>totals && validCurve(values)
         ? totals.slice(0,values.length).map((sum,i)=>sum+increment*values[i]) : undefined;
       for (const point of previous.points) {
@@ -46,6 +48,9 @@ export class CriticalWindow {
           windows++;
           curve=add(curve,entry[2]?.primary??entry[2],damage-prior);
           midpoints=add(midpoints,entry[2]?.midpoints,damage-prior);
+          const pointTail=entry[2]?.tail;
+          exact=pointTail && pointTail.amount===tail?.amount && pointTail.values?.length===3 ?
+            add(exact,pointTail.values,damage-prior):undefined;
         }
         gain+=(damage-prior)*delta;
         left=point.left;
@@ -54,6 +59,8 @@ export class CriticalWindow {
       if (valid && windows>=3 && left<=3 && prior>=total*0.6) {
         result[id]={weighted:(gain+(total-prior)*last)/total,last,windows,coverage:prior/total};
         if (curve) result[id].curve=curve.map((sum,i)=>(sum+(total-prior)*end[i])/total);
+        if (exact) result[id].tail={amount:tail.amount,
+          values:exact.map((sum,i)=>(sum+(total-prior)*tail.values[i])/total)};
         if (curve && midpoints)
           result[id].midpoints=midpoints.map((sum,i)=>(sum+(total-prior)*series.midpoints[i])/total);
       }
