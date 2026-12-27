@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { median, RoundTracker } from '../rounds.mjs';
+import { median, RoundTracker, pollDelay } from '../rounds.mjs';
 
 test('median uses both middle values from six real samples', () => {
   const damage = [15234779,83475445,69203618,43233306,61796553,42435878];
@@ -11,6 +11,29 @@ test('median uses both middle values from six real samples', () => {
 const battle = { mode:'normal',phase:'battle',endTick:100,epoch:0,battleLeft:8,
   equipped:'a',formation:'b',fever:{round:0} };
 const result = { ...battle,phase:'result',battleLeft:0,lastDamage:123 };
+
+test('poll just past each phase boundary, accounting for work without busy waiting',()=>{
+  const s={...result,view:'home',resultLeft:1.62};
+  assert.equal(pollDelay(s,350),1520);
+  assert.equal(pollDelay({...s,phase:'battle',battleLeft:0.03},10),270);
+  assert.equal(pollDelay({...s,resultLeft:9.2},1400),1000);
+  assert.equal(pollDelay(s,6213),250);
+  assert.equal(pollDelay(s,6213,true),500);
+  for (const diff of [{paused:true},{focused:true},{view:'gear'},{mode:'challenge'},
+    {skillActive:true},{resultLeft:-1},{resultLeft:NaN}])
+    assert.equal(pollDelay({...s,...diff},350),2400);
+});
+
+test('record the first remaining battle time, preserving the unrounded late cutoff',()=>{
+  for (const [left,expected] of [[6.4999,'excluded-round'],[6.5,'round'],[undefined,'excluded-round']]) {
+    const tracker=new RoundTracker();
+    tracker.observe({...battle,battleLeft:left});
+    tracker.observe({...battle,battleLeft:3});
+    const r=tracker.observe(result);
+    assert.equal(r.event,expected);
+    assert.equal(r.firstLeft,left===undefined?undefined:6.5);
+  }
+});
 
 test('resume on a logged result without a second exclusion or a fabricated opening',()=>{
   const attach={event:'attached',pid:41};

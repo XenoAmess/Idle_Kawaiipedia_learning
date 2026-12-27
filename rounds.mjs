@@ -5,6 +5,17 @@ export function median(values) {
   return values.length % 2 ? sorted[i] : (sorted[i-1] + sorted[i])/2;
 }
 
+// Account for time spent simulating or applying an action before sleeping.
+// Observe the new phase shortly after the displayed timer runs out.
+export function pollDelay(s,workMs,hasJob=false) {
+  if (hasJob) return 500;
+  if (s.paused || s.focused || s.view!=='home' || s.mode!=='normal' || s.skillActive) return 2400;
+  const remaining=s.phase==='battle'?s.battleLeft:s.phase==='result'?s.resultLeft:null;
+  if (!Number.isFinite(remaining) || remaining<0 || !Number.isFinite(workMs) || workMs<0) return 2400;
+  const target=Math.min(2400,Math.round(remaining*1000)+250);
+  return Math.max(250,Math.round(target-workMs));
+}
+
 // damageClockSeconds advances in combat, then stops for the result screen.
 // Match a round by its projected end tick, never by its damage.
 export class RoundTracker {
@@ -43,7 +54,8 @@ export class RoundTracker {
     if (s.phase === 'battle' && s.endTick !== this.active?.endTick) {
       this.active = { endTick:s.endTick, epoch:s.epoch, formation:s.formation,
         ranks:s.ranks, favoriteTimes:s.favoriteTimes,
-        equipped:s.equipped, progress:s.progress, reject:s.battleLeft < 6.5 ? 'late' : null };
+        equipped:s.equipped, progress:s.progress, firstLeft:s.battleLeft,
+        reject:Number.isFinite(s.battleLeft) && s.battleLeft>=6.5 ? null : 'late' };
     }
     const a = this.active;
     // Preserve pre-drop evidence for the dose study only. All live decisions require the new build.
@@ -63,6 +75,8 @@ export class RoundTracker {
     const result = { event: reject ? 'excluded-round' : s.fever.round ? 'fever-round' : 'round',
       reason: reject || undefined, damage:s.lastDamage, roster:s.roster, levels:s.levels,
       feverRound:s.fever.round, endTick:s.endTick, rare:s.enemyRare, boost:s.reelBoost };
+    if (a?.endTick===s.endTick && Number.isFinite(a.firstLeft))
+      result.firstLeft=Number(a.firstLeft.toFixed(3));
     if (autoEquip) result.autoEquip=true;
     if (!reject || autoEquip) {
       // Only carry the first observation in memory. Avoid copying the roster to every JSONL event.

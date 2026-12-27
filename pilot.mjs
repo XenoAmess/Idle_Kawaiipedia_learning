@@ -7,7 +7,7 @@ import { bind } from './renderer.mjs';
 import { Policy, rankRecruits, directChallenge } from './policy.mjs';
 import { Journal, publicStatus } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
-import { RoundTracker } from './rounds.mjs';
+import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards } from './rewards.mjs';
@@ -84,6 +84,7 @@ async function run() {
         policy.review = null;
         logEvent({ event: 'attached', pid: client.pid });
         while (!fs.existsSync(stop)) {
+          const started=performance.now();
           const s = await api.read();
           failures = 0;
           const now = Date.now();
@@ -240,7 +241,7 @@ async function run() {
           }
           if (!req && !policy.job && !fs.existsSync(stop)) await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
-          await sleep(policy.job ? 500 : 2400);
+          await sleep(pollDelay(publicState,performance.now()-started,!!policy.job));
         }
       } catch (err) {
         policy.job = null;
