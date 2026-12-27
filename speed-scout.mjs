@@ -58,13 +58,17 @@ export async function scout(snapshot,measure,frames) {
   if (referenceSamples===40) bases.set('check',control.damage);
   const run=async (list,key,seconds,n)=>{
     if (!list.length) return list;
-    if (!bases.has(key)) bases.set(key,(await measure(null,seconds,n)).damage);
-    const base=bases.get(key);
-    await Promise.all(list.map(async entry=>{
-      const damage=(await measure(entry.id,seconds,n)).damage;
-      entry.deltas[key]=damage-base;
+    // Queue the control and variants in the same bounded worker pool.
+    // Waiting for a 160-sample control first leaves the other lanes idle.
+    const [{damage:base},...variants]=await Promise.all([
+      bases.has(key) ? {damage:bases.get(key)} : measure(null,seconds,n),
+      ...list.map(entry=>measure(entry.id,seconds,n))
+    ]);
+    bases.set(key,base);
+    list.forEach((entry,i)=>{
+      entry.deltas[key]=variants[i].damage-base;
       entry.gains[key]=entry.deltas[key]/base;
-    }));
+    });
     return list.sort((a,b)=>b.gains[key]-a.gains[key]);
   };
   const all=roster.map(({id,name})=>({id,name,gains:{},deltas:{}}));

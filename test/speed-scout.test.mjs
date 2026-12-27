@@ -322,3 +322,26 @@ test('discard stale build work once without relaunching or accepting late eviden
     assert.deepEqual(events,[{event:'speed-preview-discarded',reason,roster:239}]);
   }
 });
+
+test('speed variants can finish before their control without mixing candidates',async()=>{
+  const units=Object.fromEntries(['a','b'].map(id=>[id,{id,permanentItemUses:{}}]));
+  const reference={damage:1000,dps:{a:1,b:2}};
+  const s={world:{units,equipment:{byUnit:{}}},stats:{a:{speed:210},b:{speed:220}},reference};
+  let started=false;
+  const result=await scout(s,async(id,sec,n)=>{
+    if (sec===60 && n===160) {
+      if (!id) {
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(started,true);
+        return {damage:1500};
+      }
+      started=true;
+      if (id==='a') await new Promise(resolve=>setImmediate(resolve));
+      return {damage:id==='a'?1502:1499};
+    }
+    return id?{damage:id==='a'?1001:1002}:reference;
+  });
+  assert.deepEqual(result.picks.map(p=>p.id),['a']);
+  assert.equal(result.picks[0].deltas.extended,2);
+  assert.equal(result.picks[0].gains.extended,2/1500);
+});
