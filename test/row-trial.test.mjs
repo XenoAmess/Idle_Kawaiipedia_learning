@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {commitRows} from '../renderer.mjs';
+import {rowVariant} from '../row-audit.mjs';
+import {liveComparison} from '../row-trial.mjs';
+
+const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
+const after=[{id:'4',position:5,element:'water'},{id:'5',position:4,element:'fire'}];
+function fixture() {
+  const guard={formation:'a',equipped:'b',progress:'c',levels:6,roster:6,endTick:100,epoch:2};
+  const live={...guard,mode:'normal',phase:'result',resultLeft:9,invites:[],fever:{charge:1},view:'home'};
+  const all=['fire','fire','fire','fire','water','dark','dark'].map((element,position)=>({
+    element,position,id:String(position),elementOptions:[element,'fire'],constellation:position===6?0:1}));
+  const state={units:Object.fromEntries(all.map(u=>[u.id,u]))};
+  const rows=units=>units.filter(u=>u.position<5).every(u=>u.element==='fire') ?
+    new Map([[0,{multipliers:{attack:1.5}}]]) : new Map();
+  const places=cells=>new Map(all.map(u=>[u.id,cells.includes(u.id)?cells.indexOf(u.id):u.position]));
+  let calls=0;
+  const apply=({cells,elements})=>{
+    calls++;
+    const pos=places(cells);
+    for (const u of all) {u.position=pos.get(u.id);u.element=elements[u.id]??u.element;}
+    return true;
+  };
+  const run=(override={},map=places)=>commitRows.call({snapshot:()=>live},state,apply,map,rows,
+    {before,after,guard,...override});
+  return {run,live,state,calls:()=>calls};
+}
+test('a single native formation application covers both color and position and permits exact undo',()=>{
+  const f=fixture();
+  const original=structuredClone(f.state);
+  assert.deepEqual(f.run(),{verified:true,from:0,to:1});
+  assert.equal(f.calls(),1);
+  assert.equal(f.run(),null);
+  assert.equal(f.run({before:after,after:before}),null);
+  assert.deepEqual(f.run({before:after,after:before,undo:true}),{verified:true,from:1,to:0});
+  assert.deepEqual(f.state,original);
+});
+test('no mutation after a player edit, stale settlement, unknown color, collision or bench movement',()=>{
+  for (const diff of [{focused:true},{paused:true},{epoch:5},{phase:'battle'},{formation:'edited'},
+    {resultLeft:1},{invites:[4]},{fever:{running:true}},{levels:10},{progress:'new'}]) {
+    const f=fixture();
+    Object.assign(f.live,diff);
+    assert.equal(f.run(),null);
+    assert.equal(f.calls(),0);
+  }
+  const f=fixture();
+  for (const diff of [{position:5},{element:'wind'},{id:'6'},{id:'4'}])
+    assert.equal(f.run({after:[after[0],{...after[1],...diff}]}),null);
+  assert.equal(f.run({},cells=>new Map([...cells.map((id,i)=>[id,i]),['6',4]])),null);
+  assert.equal(f.calls(),0);
+});
+test('reject invalid permutations and unavailable elements offline',()=>{
+  const {state}=fixture();
+  const s={world:state,rows:[]};
+  for (const plan of [{positions:{4:5},elements:{}},{positions:{4:20},elements:{}},
+    {positions:{},elements:{5:'wind'}}]) assert.throws(()=>rowVariant(s,plan));
+});
+test('live comparison checks current membership and stops on a changed settlement',async()=>{
+  const {live}=fixture();
+  const api={read:async()=>live,previewRows:async layout=>({epoch:live.epoch,damage:layout?110:100,
+    units:before.map(u=>({...u,pos:u.position}))})};
+  assert.equal((await liveComparison(api,live,before,after)).length,3);
+  await assert.rejects(liveComparison(api,live,after,before),/original/i);
+  await assert.rejects(liveComparison(api,{...live,endTick:42},before,after),/interrupted/i);
+});

@@ -398,7 +398,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (typeof tasks?.yield==='function') return tasks.yield();
     return new Promise(resolve=>setTimeout(resolve,0));
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
       !!state.battleFever || !!state.fever.battles;
@@ -429,6 +429,18 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
     let world = state;
+    if (layout) {
+      if (gear || pin || elixir || swaps.length) return null;
+      const members={...state.units};
+      for (const {id,position,element} of layout) {
+        const unit=state.units[id];
+        if (!positions.has(id) || !unit.elementOptions.includes(element)) return null;
+        members[id]={...unit,element,position};
+        positions.set(id,position);
+      }
+      if (new Set(positions.values()).size!==positions.size) return null;
+      world={...state,units:members};
+    }
     if (gear) {
       if (pin || elixir || swaps.length || !eligibleGear(gear)) return null;
       const {unitId,slot,to}=gear;
@@ -741,6 +753,49 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
   return {search,current,withLR};
 }
 
+// Commit one complete, previously measured formation through the game's
+// formation screen handler. No intermediate layout, synthetic input or save edit.
+export function commitRows(state,apply,positionsFromCells,bonuses,request) {
+  const {before,after,guard,undo}=request;
+  const safe=()=>{
+    const s=this.snapshot();
+    return !s.paused && !s.focused && !s.skillActive && s.view==='home' && s.mode==='normal' &&
+      s.phase==='result' && s.resultLeft>=1.5 && !s.invites.length && !s.fever.running && !s.fever.ready &&
+      ['epoch','formation','progress','equipped','levels','endTick','roster'].every(k=>s[k]===guard[k]);
+  };
+  if (!safe() || !before.length || before.length!==after.length) return null;
+  const all=Object.values(state.units);
+  const old=new Map(all.map(u=>[u.id,{position:u.position,element:u.element}]));
+  const desired=new Map(after.map(u=>[u.id,u]));
+  if (desired.size!==after.length || new Set(before.map(u=>u.id)).size!==before.length) return null;
+  const matches=({id,position,element})=>state.units[id]?.position===position && state.units[id].element===element;
+  if (!before.every(u=>matches(u) && desired.has(u.id) && state.units[u.id].constellation>0)) return null;
+  const slots=new Set(before.map(u=>u.position));
+  const cells=[],elements={};
+  for (const u of all) {
+    const next=desired.get(u.id);
+    const pos=next ? next.position : u.position;
+    if (!Number.isSafeInteger(pos) || pos<0 || pos>=all.length || cells[pos]) return null;
+    if (next && (!slots.has(pos) || !u.elementOptions.includes(next.element))) return null;
+    if (u.constellation>0) cells[pos]=u.id;
+    if (next && u.element!==next.element) elements[u.id]=next.element;
+  }
+  const places=positionsFromCells(cells,all);
+  if (all.some(u=>places.get(u.id)!==(desired.get(u.id)?.position ?? u.position))) return null;
+  const owned=all.filter(u=>u.constellation>0);
+  const rows=group=>bonuses(group,new Map(group.map(u=>[u.position,u])));
+  const previous=rows(owned);
+  const planned=rows(owned.map(u=>({...u,...desired.get(u.id)})));
+  if (!undo && (planned.size<=previous.size || [...previous].some(([i,b])=>
+    JSON.stringify(b.multipliers)!==JSON.stringify(planned.get(i)?.multipliers)))) return null;
+  if (!safe() || !apply({cells,elements})) return null;
+  const current=rows(owned);
+  const verified=all.every(u=>matches({id:u.id,...(desired.get(u.id)??old.get(u.id))})) &&
+    current.size===planned.size && [...planned].every(([i,b])=>
+      JSON.stringify(b.multipliers)===JSON.stringify(current.get(i)?.multipliers));
+  return {verified,from:previous.size,to:current.size};
+}
+
 export async function bind(cdp) {
   const props = object => cdp.send('Runtime.getProperties', { objectId: object.objectId, ownProperties: true });
   const f = await cdp.send('Runtime.evaluate', { expression: 'window.__astralAudioDiagnostics' });
@@ -836,6 +891,20 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
+    previewRows: (layout,samples,seconds)=>call(function (input) {
+      return this.simulation([],input.samples,null,null,input.seconds,null,input.layout);
+    },{layout,samples,seconds}),
+    applyRows: async request=>{
+      const inputs=['gameState','applyFormation','positionsFromCells','computeRowElementBonuses'].map(name=>{
+        const objectId=vars.find(p=>p.name===name)?.value?.objectId;
+        if (!objectId) throw new Error('Missing formation callback '+name);
+        return {objectId};
+      });
+      const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:commitRows.toString(),arguments:[...inputs,{value:request}],returnByValue:true,userGesture:false});
+      if (reply.exceptionDetails) throw new Error('Inspect formation before retrying');
+      return reply.result.value;
+    },
     encounters: async () => {
       const picker=vars.find(p=>p.name==='pickStarEncounter')?.value;
       const stars=picker?.objectId ? await moduleVars(picker) : [];
