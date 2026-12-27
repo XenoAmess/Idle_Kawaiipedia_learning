@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {confirmGearEvidence,gearEvidence,reviewGear} from '../gear-evidence.mjs';
+import {tryGear} from '../gear-trial.mjs';
+
+const gear=instanceId=>({instanceId,ownerUnitId:'x',slot:'weapon',quality:5});
+function sample() {
+  return {
+    time:new Date().toISOString(),epoch:4,reference:{damage:1000,dps:{x:1}},
+    world:{units:{x:{id:'x',name:'X',position:1,element:'wind',permanentItemUses:{},constellation:1}},
+      stars:{byUnit:{}},satellite:{byUnit:{}},pinboard:{placed:[]},relics:{revision:0},
+      sacraments:{revision:0},achievements:{earned:{}},
+      equipment:{byUnit:{x:{items:[gear('a')],equipped:{weapon:'a'}}}}},
+    pool:{x:[gear('b')]}
+  };
+}
+const workers=(s,run)=>run(async({frames,gear,seedStart})=>frames?
+  {seedStart,samples:160,seconds:30,carry:false,firstTen:Array(160).fill(gear?102:100),
+    results:Array(160).fill(gear?306:300)}:gear?{damage:1020}:s.reference);
+const review=s=>reviewGear(s,'X','weapon','b',500,workers);
+
+test('review needs the native reference, two separate replay blocks and each horizon',async()=>{
+  const s=sample(), d=await review(s);
+  assert.equal(d.eligible,true);
+  assert.deepEqual(d.blocks.map(b=>b.seedStart),[500,660]);
+  for(const mutate of [
+    q=>q.panels.pop(), q=>q.pairs.pop(), q=>q.pairs[1].forEach(p=>p.seedStart--),
+    q=>q.pairs[1][1].seedStart++, q=>q.pairs[1][0].firstTen.pop(),
+    q=>q.pairs[0][1].results.fill(0), q=>q.pairs[0][0].carry=true,
+    q=>q.pairs[0][1].firstTen='1'.repeat(160)
+  ]) {
+    const q=structuredClone(d);
+    mutate(q);
+    assert.throws(()=>gearEvidence(q));
+  }
+  await assert.rejects(reviewGear(s,'X','weapon','b',-1,workers));
+  await assert.rejects(reviewGear(s,'X','weapon','b',500,(_,run)=>run(()=>({damage:999}))));
+  s.pool.x[0].quality=4;
+  await assert.rejects(review(s));
+});
+
+test('recompute from raw pairs, reject insufficient wins, high variance, weak halves or panel',async()=>{
+  const s=sample(),d=await review(s);
+  for(const mutate of [
+    q=>q.panels[2][1]=1000,
+    q=>q.pairs[0][1].firstTen.fill(98,0,79),
+    q=>q.pairs[0][1].firstTen.forEach((_,i,a)=>a[i]=i%2?104:100),
+    q=>q.pairs[1][1].results[0]=90000,
+    q=>q.pairs[1][1].results.fill(301)
+  ]) {
+    const q=structuredClone(d);
+    mutate(q);
+    assert.equal(gearEvidence(q).eligible,false);
+    assert.equal(confirmGearEvidence(q,s,s.epoch,Date.now()),undefined);
+  }
+});
+
+test('only the same build and control epoch within the fifteen minute review window qualify',async()=>{
+  const s=sample(),d=JSON.parse(JSON.stringify(await review(s))),t=Date.parse(s.time);
+  assert.ok(confirmGearEvidence(d,s,4,t));
+  for(const [epoch,at] of [[3,t],[4,t-1],[4,t+900000],[undefined,t]])
+    assert.equal(confirmGearEvidence(d,s,epoch,at),undefined);
+  assert.equal(confirmGearEvidence(null,s,4,t),undefined);
+  for(const mutate of [
+    w=>w.stars.byUnit.x={count:1}, w=>w.units.x.position++,
+    w=>w.units.x.permanentItemUses.attack_up=1,w=>w.equipment.byUnit.x.equipped.weapon='c',
+    w=>w.pinboard.placed.push({}),w=>w.achievements.earned.v=true
+  ]){
+    const other=structuredClone(s);
+    mutate(other.world);
+    assert.equal(confirmGearEvidence(d,other,4,t),undefined);
+  }
+  s.pool.x[0].locked=true;
+  assert.equal(confirmGearEvidence(d,s,4,t),undefined);
+});
+
+test('reviewed trial still requires a fresh forecast, free control, exact slot and readback',async()=>{
+  for(const mode of ['ok','focus','weak','wrong','stale','invite','ordinary']){
+    const s=sample(),d=await review(s);
+    const state={epoch:4,view:'home',mode:'normal',phase:'result',resultLeft:9,invites:[],
+      fever:{charge:900},worn:{x:{weapon:'a'}}};
+    const writes=[];
+    if(mode==='invite')state.waiting=[[5,18]];
+    if(mode==='stale')s.world.units.x.element='fire';
+    const api={canWear:true,read:async()=>state,capture:async pool=>{
+      assert.equal(pool,true);
+      if(mode==='focus')state.focused=true;
+      return s;
+    },simulate:async(_,n,_e,_p,seconds,g)=>{
+      assert.equal(n,mode==='ordinary'?80:160);
+      return {epoch:4,damage:g && !(mode==='weak' && seconds===30)?102:100};
+    },wear:async c=>{assert.equal(mode,'ok');state.worn.x.weapon=c.to;return true;}};
+    const change=mode==='wrong'?{...d.change,to:'c'}:d.change;
+    const run=tryGear(api,structuredClone(state),change,false,r=>writes.push(r.status),()=>false,
+      false,mode==='ordinary'?undefined:d);
+    if(mode==='ok') assert.ok((await run).evidence.eligible);
+    else await assert.rejects(run);
+    assert.deepEqual(writes,mode==='ok'?['pending','active']:[]);
+  }
+});

@@ -6,6 +6,7 @@ import { attach,local,profile } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
 import { nearRecruit } from './rounds.mjs';
+import { confirmGearEvidence } from './gear-evidence.mjs';
 
 const file=path.join(local,'gear-trial.json');
 export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
@@ -109,30 +110,40 @@ export function automaticReversal(previous,events,now) {
       (e.event==='paused' && ['player','grace'].includes(e.reason)));
 }
 
-export async function tryGear(api,first,change,undo,persist,stopped,recovered=false) {
+export async function tryGear(api,first,change,undo,persist,stopped,recovered=false,report) {
   const keys=['levels','formation','equipped','progress','gear','endTick','epoch'];
   const guard=Object.fromEntries(keys.map(k=>[k,first[k]]));
   const check=s=>{
     if (stopped() || !api.canWear || !safe(s,first.epoch) || s.phase!=='result' || s.resultLeft<1.6 ||
-        (recovered && nearRecruit(s,20)) ||
+        ((recovered || report) && nearRecruit(s,20)) ||
         keys.some(k=>s[k]!==guard[k]) || s.worn[change.unitId]?.[change.slot]!==change.from)
       throw new Error('Gear trial interrupted or slot changed');
   };
   check(first);
+  let evidence;
+  if (report) {
+    if (undo || recovered || ['unitId','slot','from','to'].some(k=>report.change?.[k]!==change[k]))
+      throw new Error('Wrong equipment proposal');
+    evidence=confirmGearEvidence(report,await api.capture(true),first.epoch,Date.now());
+    if (!evidence) throw new Error('Stale or inconclusive equipment review');
+    check(await api.read());
+  }
   const estimates=[];
-  const samples=recovered?160:80;
-  if (!undo) for (const [seconds,threshold] of [[10,recovered?1.02:1.05],[30,1.02]]) {
+  const samples=recovered || evidence?160:80;
+  const thresholds=evidence?[[10,1.01],[30,1.01]]:[[10,recovered?1.02:1.05],[30,1.02]];
+  if (!undo) for (const [seconds,threshold] of thresholds) {
     const sim=gear=>api.simulate([],samples,null,null,seconds,gear);
     const before=await sim();
     check(await api.read());
     const after=await sim(change);
     check(await api.read());
-    if (![before,after].every(x=>x?.epoch===first.epoch && x.damage>0) ||
+    if (![before,after].every(x=>x?.epoch===first.epoch && Number.isFinite(x.damage) && x.damage>0) ||
         after.damage<before.damage*threshold) throw new Error('Insufficient gear gain or interrupted forecast');
     estimates.push({seconds,before:before.damage,after:after.damage});
   }
   const now=Date.now();
-  const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,status:'pending'};
+  const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,status:'pending',
+    ...(evidence?{evidence}:{})};
   persist(record);
   if (stopped() || !await api.wear(change,guard) ||
       (await api.read()).worn[change.unitId]?.[change.slot]!==change.to)
@@ -146,15 +157,17 @@ async function trial(args) {
   const previous=readTrial();
   const undo=args.length===1 && args[0]==='undo';
   const recover=args.length===2 && args[0]==='recover';
+  const reviewed=args.length===2 && args[0]==='reviewed';
   if (previous?.status==='pending' || undo!==(previous?.status==='active'))
     throw new Error('Check the local trial and current slot');
-  if (!recover && !undo && args.length!==4) throw new Error('Supply unit ID, slot, old instance and new instance');
+  if (!reviewed && !recover && !undo && args.length!==4) throw new Error('Supply unit ID, slot, old instance and new instance');
   const [unitId,slot,from,to]=args;
   if (recover) {
     const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
     if (!automaticReversal(previous,events,Date.now())) throw new Error('No confirmed automatic reversal');
   }
-  const change=undo?reverse(previous.change):recover?previous.change:{unitId,slot,from,to};
+  const report=reviewed?JSON.parse(fs.readFileSync(args[1],'utf8').replace(/^\uFEFF/,'')):undefined;
+  const change=undo?reverse(previous.change):recover?previous.change:reviewed?report.change:{unitId,slot,from,to};
   const stopped=()=>fs.existsSync(path.join(local,'stop'));
   const {cdp}=await attach();
   try {
@@ -163,9 +176,9 @@ async function trial(args) {
     if (recover && Number(args[1])!==epoch) throw new Error('Control changed after audit');
     for (let i=0;i<60;i++) {
       const s=await api.read();
-      if (stopped() || !safe(s,epoch) || (recover && nearRecruit(s,20))) throw new Error('Game busy or control changed');
+      if (stopped() || !safe(s,epoch) || ((recover || reviewed) && nearRecruit(s,20))) throw new Error('Game busy or control changed');
       if (s.phase==='result' && s.resultLeft>=8.5) {
-        console.log(JSON.stringify(await tryGear(api,s,change,undo,saveTrial,stopped,recover)));
+        console.log(JSON.stringify(await tryGear(api,s,change,undo,saveTrial,stopped,recover,report)));
         return;
       }
       await sleep(375);
