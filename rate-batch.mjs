@@ -22,8 +22,20 @@ export function confirmedRateBatch(plan) {
       if (c<0.5*expectedGain || c>2*expectedGain ||
           Math.min(a,b-a,(c-b)/2)<Math.max(expectedGain/16,(amount/3)*rivalGain)) return false;
     }
-    return plan.screen===curve.screen[2] && plan.gain===curve.gain[2] &&
-      Math.abs(plan.screen-plan.gain)<=plan.gain*0.35;
+    if (plan.screen!==curve.screen[2] || plan.gain!==curve.gain[2]) return false;
+    if (Math.abs(plan.screen-plan.gain)<=plan.gain*0.35) return true;
+    // A single critical hit in the first six can inflate the small panel.
+    // The first eight are included in the forty. Remove that prefix to
+    // test the other 32 on their own, keeping the original totals intact.
+    if (amount!==24 || plan.screen<=plan.gain || Math.abs(plan.gain-expectedGain)>expectedGain*.35)
+      return false;
+    const [a,b,c]=curve.screen;
+    const [x,y,z]=curve.gain.map((v,i)=>v+(v-curve.screen[i])/4);
+    const later=[b-a,(c-b)/2,y-x,(z-y)/2];
+    const quarter=expectedGain/4;
+    return a>2*quarter && a<=expectedGain && Math.abs(z-expectedGain)<=expectedGain*.35 &&
+      [x,...later].every(v=>v>=Math.max(quarter*.6,8*rivalGain) && v<=quarter*1.4) &&
+      Math.min(...later)>=Math.max(...later)*.7;
   }
   // A high-stock six must beat the alternative per three bottles in both
   // halves, with matching gains on the small and larger simulation panels.

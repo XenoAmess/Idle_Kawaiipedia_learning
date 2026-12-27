@@ -120,3 +120,27 @@ test('a disputed 24 uses a directly measured six or twelve, never a fraction of 
   assert.ok(confirmedRateBatch(dozen));
   assert.equal(confirmedRateBatch({...dozen,observedShare:.89}),false);
 });
+
+test('isolate an early eight-sample jump only when the remaining 32 support all three steps',()=>{
+  const screen=[255864600407,308354568364,413334504277];
+  const gain=[117668989264,165562068957,275854657017];
+  const intervals=[.000386217,.00079019,.000431735].map(n=>[n,n*2,n*4,n*8]);
+  const largeRate={amount:24,stock:31,expectedGain:286895910183,rivalGain:62333295,
+    screen:screen[2],gain:gain[2],curve:{screen,gain,intervals}};
+  const observed=intervals.map(v=>({damage:1000,byUnit:{m:999},rateCurves:{m:v}}));
+  const selected=selectRecipient([{...small,used:367,share:.999,largeRate},rival],observed);
+  assert.equal(selected.amount,24);
+  assert.equal(selected.rateReview.splitSamples,true);
+  const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  assert.equal(guard(selected),true);
+  const check=(s,g,changes)=>guard({...selected,screen:s[2],gain:g[2],...changes,
+    curve:{screen:s,gain:g,intervals}});
+  assert.equal(check(screen,[52000000000,gain[1],gain[2]]),false);
+  assert.equal(check(screen,[gain[0],135000000000,gain[2]]),false);
+  assert.equal(check(screen,[gain[0],gain[1],205000000000]),false);
+  assert.equal(check([screen[0],355000000000,screen[2]],gain),false);
+  assert.equal(check(screen,gain,{expectedGain:190000000000}),false);
+  assert.equal(check(screen,gain,{rivalGain:5000000000}),false);
+  assert.equal(guard({...selected,amount:48,stock:48,curve:{screen,gain,
+    intervals:intervals.map(v=>[...v,v.at(-1)*2])}}),false);
+});

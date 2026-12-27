@@ -85,7 +85,11 @@ export function selectRecipient(finalists, rounds) {
   if (best?.largeRate) {
     const {largeRate, ...original}=best;
     const candidate={...original,...largeRate};
-    if (confirmedRateBatch(candidate)) return candidate;
+    if (confirmedRateBatch(candidate)) {
+      if (Math.abs(candidate.screen-candidate.gain)>candidate.gain*.35)
+        candidate.rateReview={...candidate.rateReview,splitSamples:true};
+      return candidate;
+    }
     original.rateReview={...original.rateReview,declinedLarge:largeRate.curve};
     reuseSmaller(original,largeRate);
     best=original;
