@@ -109,3 +109,27 @@ test('legacy live owner and replacement PID records survive cleanup',async t=>{
   await withPilotLock(dir,dir,()=>fs.writeFileSync(file,'123'));
   assert.equal(fs.readFileSync(file,'utf8'),'123');
 });
+
+test('only a live reload may take the idle tail of an already recorded result',async t=>{
+  const state={phase:'result',mode:'normal',view:'home',resultLeft:5.5,endTick:500,fever:{},invites:[],items:{attack_up:8}};
+  const dosing={saved:{attackStreak:1}};
+  const tail=(diff={})=>maintenanceWindow({...state,...diff},null,dosing,false,500);
+  assert.equal(tail(),true);
+  assert.equal(tail({resultLeft:2}),true);
+  for (const diff of [{resultLeft:1.99},{resultLeft:5.51},{endTick:600},{focused:true},{paused:true},{invites:[5]}])
+    assert.equal(tail(diff),false);
+  assert.equal(maintenanceWindow(state,null,dosing,true,500),false);
+  assert.equal(maintenanceWindow(state,null,dosing),false);
+  dosing.followup={tick:600};
+  assert.equal(tail(),false);
+  const dir=fixture(t);
+  for (const reload of [false,true]) {
+    let waiting;
+    await withPilotLock(dir,dir,async()=>{
+      waiting=requestMaintenance(dir,reload);
+      assert.equal(acceptMaintenance(dir,Date.now(),true),reload);
+      if (!reload) assert.ok(acceptMaintenance(dir));
+    });
+    await waiting;
+  }
+});

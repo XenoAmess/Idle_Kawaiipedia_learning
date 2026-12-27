@@ -130,8 +130,9 @@ async function run() {
           const publicState = publicStatus(s,policy.job);
           speedReview.observe(s,now,logEvent);
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
-          if (maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch)) && acceptMaintenance(local)) {
-            logEvent({event:'maintenance',endTick:s.endTick,battleLeft:s.battleLeft});
+          if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch),rounds.lastEnd) &&
+              acceptMaintenance(local,now,s.phase==='result')) {
+            logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});
             return;
           }
           const state = publicState.paused ? 'paused' : s.mode;
@@ -436,7 +437,7 @@ async function run() {
 if (mode === 'stop') {
   if (running(local)) fs.writeFileSync(stop, '');
   console.log('Stop requested. Game left open.');
-} else if (mode === 'drain') await requestMaintenance(local);
+} else if (mode === 'drain') await requestMaintenance(local,process.argv[3]==='--reload');
 else if (mode === 'run') await withPilotLock(local,profile,run);
 else if (mode === 'status') {
   const { cdp, pid, port } = await attach();

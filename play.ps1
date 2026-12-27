@@ -4,7 +4,7 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $node = (Get-Command node.exe).Source
     if ($Reload) {
-        & $node pilot.mjs drain
+        & $node pilot.mjs drain --reload
         if ($LASTEXITCODE -ne 0) { throw 'Reload cancelled' }
         if (!(Get-Process -Name 'Starlit Archive Idle Collector' -ErrorAction SilentlyContinue)) {
             throw 'Game closed during reload'

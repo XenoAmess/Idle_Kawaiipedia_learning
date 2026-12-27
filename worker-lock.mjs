@@ -21,33 +21,39 @@ export function running(directory) {
 
 // Maintenance is cooperative. The active loop acknowledges a request only at
 // a safe observation boundary, before deciding on any more actions.
-export function maintenanceWindow(s,job,dosing,speedPending=false) {
+export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd) {
+  // A recorded, idle result can cover most of the next worker's startup.
+  // Check the next battle's tick before surrendering an early follow-up.
+  const tail=s.phase==='result' && Number.isSafeInteger(lastEnd) && s.endTick===lastEnd &&
+    s.resultLeft>=2 && s.resultLeft<=5.5;
+  const opening=s.phase==='battle' && s.battleLeft>=9;
   // A live speed audit and an unspent proposal are owned by this process.
   // Explicit stop and game closure do not use the maintenance path.
   return !job && !speedPending && !s.focused && !s.paused && !s.reason && s.view==='home' &&
-    s.mode==='normal' && s.phase==='battle' && s.battleLeft>=9 && !s.skillActive &&
+    s.mode==='normal' && (opening || tail) && !s.skillActive &&
     !s.invites.length && !s.fever.ready && !s.fever.running &&
     !dosing.saved.pending && !dosing.saved.study &&
-    !(dosing.followup?.tick===s.endTick && s.items.attack_up>=6 && dosing.saved.attackStreak<3);
+    !(dosing.followup?.tick===s.endTick+(tail?100:0) && s.items.attack_up>=6 && dosing.saved.attackStreak<3);
 }
 
-export function acceptMaintenance(directory,now=Date.now()) {
+export function acceptMaintenance(directory,now=Date.now(),tail=false) {
   const file=path.join(directory,'maintenance');
   if (!fs.existsSync(file) || fs.existsSync(path.join(directory,'stop'))) return false;
   const token=owner(file);
-  const [pid,caller,at]=token?.split(' ').map(Number) || [];
+  const [pid,caller,at,reload]=token?.split(' ').map(Number) || [];
+  if (tail && reload!==1) return false;
   if (pid!==process.pid || !(now>=at && now-at<180000) || !Number.isSafeInteger(caller) || caller<1) return false;
   try { process.kill(caller,0); } catch { return false; }
   fs.writeFileSync(file+'.accepted',token);
   return true;
 }
 
-export async function requestMaintenance(directory) {
+export async function requestMaintenance(directory,reload=false) {
   const lock=path.join(directory,'worker.pid'),file=path.join(directory,'maintenance');
   const pid=owner(lock);
   if (!pid || !running(directory)) throw new Error('No active pilot to reload');
   const at=Date.now();
-  const token=[pid,process.pid,at].join(' ');
+  const token=[pid,process.pid,at,reload?1:0].join(' ');
   fs.writeFileSync(file,token);
   try {
     while (owner(lock)===pid && Date.now()-at<185000) {
