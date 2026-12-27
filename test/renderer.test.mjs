@@ -544,3 +544,26 @@ test('require independent solo gains and a matching live guard for a below-media
   assert.equal(api.click({...req,prediction}),false);
   assert.equal(starts,1);
 });
+
+test('attach solo evidence only when forecast inputs survive the entire native simulation',async t=>{
+  const f=setup(t);
+  const unit={id:'a',position:1,constellation:2,element:'water',favoriteSeconds:59};
+  Object.assign(f.state,{units:{a:unit},equipment:{byUnit:{}},satellite:{byUnit:{a:{best:1,equipped:1}}},
+    challengeProgress:{stages:{}},fever:{charge:1},battlePhase:'battle',room:{},achievements:{earned:{}}});
+  let advance=false;
+  const estimate=async()=>{
+    if (advance) unit.favoriteSeconds++;
+    return new Map([['a',50]]);
+  };
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,estimate,()=>({}),()=>new Map(),null,
+    ()=>90,()=>({defeated:1}),()=>({total:100,damage:1}),()=>assert.fail());
+  const stable=await api.forecast();
+  assert.equal(stable.snapshot.world.units.a.favoriteSeconds,59);
+  assert.deepEqual(stable.dps,{a:50});
+  advance=true;
+  const changed=await api.forecast();
+  assert.equal(changed.damage,1500);
+  assert.equal(changed.watch.length,1);
+  assert.equal(changed.snapshot,undefined);
+  assert.equal(changed.dps,undefined);
+});

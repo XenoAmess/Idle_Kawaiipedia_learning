@@ -275,8 +275,11 @@ async function run() {
             forecastAt = now + (sim ? 300000 : 15000);
             if (sim?.watch?.length && now-policy.lastSolo>=240000 && !s.invites.length &&
                 sim.watch.some(u=>now-(policy.soloAt[u.id] ?? -Infinity)>=3600000)) {
-              const snapshot=await api.capture();
-              if (snapshot) {
+              const {snapshot}=sim;
+              if (!snapshot) {
+                forecastAt=now+20000;
+                logEvent({event:'solo-odds-discarded',reason:'snapshot'});
+              } else {
                 const {damage,dps,samples,watch}=sim;
                 const target=policy.candidates;
                 snapshot.reference={damage,dps};
@@ -291,7 +294,11 @@ async function run() {
                     if (accepted) target.push({...p,at:now,epoch:s.epoch,rank:s.ranks[p.id]});
                   }
                   target.sort((a,b)=>b.gain-a.gain);
-                }).catch(e=>logEvent({event:'solo-odds-discarded',reason:e.message.slice(0,100)}));
+                }).catch(e=>{
+                  if (policy.candidates===target && policy.forecast===damage)
+                    forecastAt=Math.min(forecastAt,now+60000);
+                  logEvent({event:'solo-odds-discarded',reason:e.message.slice(0,100)});
+                });
               }
             }
           } else if (!policy.job && !advance?.collect && now >= policy.next) {

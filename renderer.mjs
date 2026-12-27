@@ -747,6 +747,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   async function forecast() {
     const samples=24;
+    // Capture before starting the async estimator. The game may change
+    // favorite time or settle a battle while checking the 24 solo leaders.
+    const initial=soloReach && startSoloBattle ? JSON.stringify(combatSnapshot()) : null;
     const sim = await simulation([],samples);
     if (!sim) return null;
     const candidates = [],watch=[];
@@ -771,8 +774,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
+    const snapshot=watch.length ? combatSnapshot() : null;
+    const stable=snapshot && initial===JSON.stringify(snapshot);
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
-      ...(watch.length?{watch,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))}:{}) };
+      ...(watch.length?{watch}:{}),
+      ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
   }
   return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
 }
