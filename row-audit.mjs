@@ -49,8 +49,17 @@ export function pairedFrames(before,after,seedStart) {
 // Keep one private estimator per side. Neither the seed stream nor
 // the warm-up is split across threads, including long paired holdouts.
 export async function auditRows(source,plan,options={},workers=withReplayWorkers) {
+  return (await auditRowGroup(source,[plan],options,workers))[0];
+}
+
+// Compare up to three finalists against one identical control. Keep the
+// same worker budget as other replays and a fresh VM per layout.
+export async function auditRowGroup(source,plans,options={},workers=withReplayWorkers) {
   const holdout=frameEvidence(options.seedStart,options.samples);
-  const {before,after,next}=rowVariant(source,plan);
+  if (!Array.isArray(plans) || !plans.length || plans.length>3) throw new Error('Expected 1 to 3 plans');
+  const variants=plans.map(plan=>rowVariant(source,plan));
+  const layouts=variants.map(v=>JSON.stringify(Object.values(v.next.world.units).map(u=>[u.position,u.element])));
+  if (new Set(layouts).size!==plans.length) throw new Error('Duplicate layout');
   if (!source.reference) throw new Error('Missing native reference');
   const horizons=[[30,40],[10,160],[30,160],[60,160]];
   const measure=snapshot=>workers(snapshot,async send=>{
@@ -68,17 +77,21 @@ export async function auditRows(source,plan,options={},workers=withReplayWorkers
       throw new Error('Incomplete paired holdout');
     return {damage,...frames};
   },{count:1});
-  const [a,b]=await Promise.all([measure(source),measure(next)]);
-  const native=horizons.map(([seconds,samples],i)=>({seconds,samples,gain:b.damage[i]/a.damage[i]-1}));
-  const frames=['firstTen','results'].map(k=>pairedFrames(a[k],b[k],holdout.seedStart));
-  const eligible=native.every(x=>x.gain>0) && frames.every(x=>x.halves.every(v=>v>0) &&
-    x.wins>holdout.samples/2 && x.gain>2*x.standardError);
-  return {time:source.time,from:source.rows.length,to:next.rows.length,native,holdout,frames,eligible,before,after};
+  const [a,...trials]=await Promise.all([measure(source),...variants.map(v=>measure(v.next))]);
+  return trials.map((b,index)=>{
+    const {next,before,after}=variants[index];
+    const native=horizons.map(([seconds,samples],i)=>({seconds,samples,gain:b.damage[i]/a.damage[i]-1}));
+    const frames=['firstTen','results'].map(k=>pairedFrames(a[k],b[k],holdout.seedStart));
+    const eligible=native.every(x=>x.gain>0) && frames.every(x=>x.halves.every(v=>v>0) &&
+      x.wins>holdout.samples/2 && x.gain>2*x.standardError);
+    return {time:source.time,from:source.rows.length,to:next.rows.length,native,holdout,frames,eligible,before,after};
+  });
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const [source,plan]=process.argv.slice(2,4).map(file=>JSON.parse(fs.readFileSync(file,'utf8')));
   const [seedStart,samples]=process.argv.slice(4).map(Number);
-  console.log(JSON.stringify(await auditRows(source,plan,{seedStart,samples}),null,2));
+  const audit=Array.isArray(plan)?auditRowGroup:auditRows;
+  console.log(JSON.stringify(await audit(source,plan,{seedStart,samples}),null,2));
 }

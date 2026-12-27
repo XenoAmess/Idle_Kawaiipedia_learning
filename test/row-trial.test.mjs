@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
-import {auditRows,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
+import {auditRows,auditRowGroup,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
 import {invitationDue,liveComparison} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
@@ -141,4 +141,31 @@ test('one worker per layout sees the full holdout and both must supply complete 
     started.length=0;
     await assert.rejects(auditRows(source,plan,settings,run(side)),/seeds/);
   }
+});
+
+test('audit a shortlist on one common control and reject partial or duplicate comparisons',async()=>{
+  const {state}=fixture();
+  const source={world:state,rows:[],reference:{damage:100,dps:{}}};
+  const plans=[4,3,2].map(i=>({positions:{[i]:5,5:i},elements:{},rows:0}));
+  const settings={seedStart:23000,samples:48};
+  let controls=0,checks=0;
+  const run=bad=>(snapshot,task,{count})=>{
+    const index=snapshot===source?0:5-snapshot.world.units[5].position;
+    assert.equal(count,1);
+    if (!index) controls++;
+    return task(async request=>{
+      if (!request.frames) return {damage:100+index,dps:{}};
+      checks++;
+      const hits=Array(48).fill(index===2?99:100+index);
+      return {seedStart:23000+Number(bad&&index===3),firstTen:hits,results:hits};
+    });
+  };
+  const reports=await auditRowGroup(source,plans,settings,run(false));
+  assert.equal(controls,1);
+  assert.equal(checks,4);
+  assert.deepEqual(reports.map(r=>r.eligible),[true,false,true]);
+  assert.deepEqual(reports.map(r=>r.frames[0].mean[1]),[101,99,103]);
+  await assert.rejects(auditRowGroup(source,[plans[0],plans[0]],settings,run(false)),/Duplicate/);
+  await assert.rejects(auditRowGroup(source,[...plans,plans[1]],settings,run(false)),/1 to 3/);
+  await assert.rejects(auditRowGroup(source,plans,settings,run(true)),/seeds/);
 });
