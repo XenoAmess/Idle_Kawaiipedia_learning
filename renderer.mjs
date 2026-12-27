@@ -133,7 +133,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return {
       view, epoch: lock.epoch, paused: !!blocked(), focused, reason,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
-      endTick: Math.round((state.damageClockSeconds + state.battleTimer) * 10),
+      // Snap to the native 60 Hz step before converting to the existing decisecond key.
+      endTick: Math.round((Math.round(state.damageClockSeconds * 60) + Math.round(state.battleTimer * 60))/6),
       battleLeft: state.battleTimer, skillActive: !!state.skillRun,
       resultLeft: state.resultTimer, satelliteCount: Object.keys(state.satellite?.byUnit || {}).length,
       solo: state.soloRun?.result && !state.soloRun.raid ? {

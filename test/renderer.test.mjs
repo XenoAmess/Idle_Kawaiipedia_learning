@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { observe } from '../renderer.mjs';
+import { RoundTracker } from '../rounds.mjs';
 
 function setup(t, swap) {
   const listeners = {};
@@ -22,6 +23,29 @@ function setup(t, swap) {
   }
   return { click:api.click, swap:api.swap, button, lock, state, listeners, count:()=>count, focus:()=>{focused=true;} };
 }
+
+test('the projected end stays stable across a floating-point half-decisecond boundary',t=>{
+  const {state}=setup(t);
+  Object.assign(state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{},
+    damageClockSeconds:0,battleTimer:10,battlePhase:'battle'});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1);
+  const tracker=new RoundTracker();
+  const old=new Set(), keys=new Set();
+  for (let i=0;i<129603;i++) state.damageClockSeconds+=1/60;
+  for (let i=0;i<600;i++) {
+    old.add(Math.round((state.damageClockSeconds+state.battleTimer)*10));
+    const s=api.snapshot();
+    keys.add(s.endTick);
+    tracker.observe(s);
+    state.damageClockSeconds+=1/60;
+    state.battleTimer=Math.max(0,state.battleTimer-1/60);
+  }
+  assert.deepEqual([...old],[21700,21701]);
+  assert.deepEqual([...keys],[21701]);
+  Object.assign(state,{battlePhase:'result',lastBattleDamage:{total:100},battleTimer:0});
+  assert.equal(tracker.observe(api.snapshot()).event,'round');
+  assert.equal(tracker.observe(api.snapshot()),undefined);
+});
 
 test('reject the pending click if focus changes between decision and execution', t => {
   const f = setup(t);
