@@ -26,3 +26,16 @@ test('new support can reach a stationary carry without sacrificing its dark row'
 test('require a verified snapshot before screening support combinations',async()=>{
   await assert.rejects(compareSupports(null,{}),/matching native reference/);
 });
+
+test('exploration may break a secondary row but never moves protected units or breaks a carry row',()=>{
+  const units=Array.from({length:15},(_,position)=>({
+    position,id:String(position),element:['fire','water','dark'][Math.floor(position/5)],
+    trait:{target:position===12?'down':position===14?'left':'self'}
+  }));
+  const dps=Object.fromEntries(units.map(u=>[u.id,Number([6,7].includes(u.position))]));
+  assert.deepEqual(supportPairs(units,dps),[]);
+  const pairs=supportPairs(units,dps,{explore:true});
+  assert.ok(pairs.some(([x,y])=>x==='1' && y==='12'));
+  assert.ok(!pairs.flat().includes('14'));
+  assert.deepEqual(supportPairs(units,dps,{explore:true,protectedIds:['12']}),[]);
+});
