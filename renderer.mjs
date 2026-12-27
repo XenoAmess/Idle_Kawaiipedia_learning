@@ -238,6 +238,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       ownSelector: ownsSelector(),
       canChallenge: available(element('#challenge-button')),
       nextSeal: next, nextHp: challenge(next)?.hp,
+      battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
       challengeResult: state.challengeRun?.result ? {
         stage: state.challengeRun.result.stageId, won: state.challengeRun.result.defeated,
         damage: Math.round(state.challengeRun.result.totalDamage),

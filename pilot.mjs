@@ -15,6 +15,7 @@ import { PinController } from './collection.mjs';
 import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints } from './speed-scout.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
+import { SealProjection } from './seal-projection.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -36,6 +37,7 @@ async function run() {
   const pins = new PinController();
   const trial = readTrial();
   const scout = new SpeedScout();
+  const projection = new SealProjection();
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
@@ -85,6 +87,8 @@ async function run() {
           const s = await api.read();
           failures = 0;
           const now = Date.now();
+          const prediction=projection.poll(s,now);
+          if (prediction) logEvent(prediction);
           const release=monitorTrial(trial,s,now);
           if (release) {
             trial.status=release;
@@ -204,6 +208,7 @@ async function run() {
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
             if (success && replayData) {
+              projection.start(replayData);
               try {
                 saveSealSnapshot(replayData);
                 logEvent({event:'seal-snapshot',stage:req.value,endTick:s.endTick});
@@ -248,6 +253,7 @@ async function run() {
         await sleep(3500);
       } finally {
         scout.close();
+        projection.close();
         client?.cdp.close();
       }
     }
