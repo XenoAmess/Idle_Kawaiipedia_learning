@@ -48,6 +48,30 @@ test('farm the highest predicted reward, shorten cooldown only for scarce high g
     assert.equal(p.decide({...s,...change},900000),undefined);
 });
 
+test('a series of repeat clears cannot keep a qualified new stage waiting indefinitely',()=>{
+  const p=Object.assign(new Policy(),{damage:Array(5).fill(200e6),gearId:1,forecast:600e6});
+  // Replay observed gaps between four stage-4 starts. The stage-7 estimate here is hypothetical.
+  const times=[0,194935,389051,584000];
+  for (const time of times) {
+    p.done(s,{action:'challenge',value:4,after:700},true,time-2000);
+    p.done(s,{action:'start',value:4,after:700},true,time);
+    assert.equal(p.lastAdvance,-Infinity);
+  }
+  const ready=times.at(-1)+180000;
+  assert.equal(p.decide(s,ready-1),undefined);
+  assert.equal(p.decide({...s,resultLeft:3},ready),undefined);
+  assert.equal(p.decide({...s,invites:[3]},ready).action,'invite');
+  const req=p.decide(s,ready,true);
+  assert.equal(req.advance,true);
+  assert.equal(req.value,7);
+  p.done(s,req,true,ready);
+  assert.equal(p.lastAdvance,-Infinity);
+  p.done(s,{action:'start',value:7,after:700},true,ready+2000);
+  assert.equal(p.lastAdvance,ready+2000);
+  assert.equal(p.decide(s,ready+901999),undefined);
+  assert.equal(p.decide(s,ready+902000).value,7);
+});
+
 test('match awarded items against inventory, even for multiple reward kinds',()=>{
   for(const actual of [3,4]){
     const e=new Evidence();

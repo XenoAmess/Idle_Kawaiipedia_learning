@@ -28,6 +28,7 @@ export class Policy {
   job = null;
   lastGear = -Infinity;
   lastSeal = -Infinity;
+  lastAdvance = -Infinity;
   lastSolo = -Infinity;
   soloAt = {};
   candidates = [];
@@ -41,6 +42,12 @@ export class Policy {
   observeChallenge({damage,forecast}) {
     const ratio = damage / forecast;
     if (Number.isFinite(ratio) && ratio > 0) this.ratios = [...this.ratios,ratio].slice(-12);
+  }
+  readyToAdvance(s,now) {
+    return this.damage.length>=5 && now-this.lastSeal>=180000 && now-this.lastAdvance>=900000 &&
+      s.canChallenge && !s.fever.running && s.fever.charge<=1750 && s.resultLeft>=4 &&
+      s.nextSeal>0 && s.nextSeal<11 && s.nextHp>0 && !s.seals[s.nextSeal-1]?.[0] &&
+      this.estimate()>=s.nextHp*0.95;
   }
   repeats(s) {
     if (!this.damage.length) return [];
@@ -113,6 +120,8 @@ export class Policy {
     if (s.phase !== 'result' || s.skillActive) return;
     if (s.resultLeft < 5 && (s.invites.length || (now-this.lastGear > 300000 && this.gearId !== s.gear))) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
+    // A farming run must not reset the first-clear retry clock or discard a qualifying window.
+    if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true };
     if (reserveDose) return;
     if (now - this.lastGear > 300000 && this.gearId !== s.gear) return act('gear');
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
@@ -126,10 +135,6 @@ export class Policy {
     if (!s.canChallenge || s.fever.running || s.fever.charge > 1750 || s.skillActive ||
         s.resultLeft < 2 || !this.damage.length ||
         now - this.lastSeal < 180000) return;
-    const estimate = this.estimate();
-    if (this.damage.length >= 5 && now - this.lastSeal >= 900000 &&
-        s.nextSeal < 11 && s.nextHp > 0 && estimate >= s.nextHp * 0.95 &&
-        !s.seals[s.nextSeal-1]?.[0]) return act('challenge', s.nextSeal);
     const review = this.review;
     if (!review || review.epoch !== s.epoch || review.endTick !== s.endTick ||
         review.levels !== s.levels || s.nextSeal > 11) return;
@@ -153,10 +158,13 @@ export class Policy {
     this.failures = 0;
     const {action, value} = request;
     if (['gear','challenge','invite'].includes(action))
-      this.job = { type: action, value, epoch: s.epoch, since: now };
+      this.job = { type: action, value, epoch: s.epoch, since: now, advance:request.advance };
     if (action === 'recommend') this.job.opened = true;
     if (action === 'back') { this.lastGear = now; this.gearId = s.gear; }
-    if (action === 'start') this.lastSeal = now;
+    if (action === 'start') {
+      this.lastSeal = now;
+      if (this.job?.advance && this.job.value===value) this.lastAdvance=now;
+    }
     if (action === 'solo') {
       this.lastSolo = now;
       this.soloAt[value] = now;

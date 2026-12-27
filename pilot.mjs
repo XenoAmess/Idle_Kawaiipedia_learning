@@ -42,12 +42,14 @@ async function run() {
     const saved = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
     if (saved.soloAt && typeof saved.soloAt === 'object') policy.soloAt = saved.soloAt;
     if (Array.isArray(saved.ratios)) policy.ratios = saved.ratios.slice(-12);
-    for (const key of ['lastGear','lastSeal','lastSolo','gearId'])
+    for (const key of ['lastGear','lastSeal','lastAdvance','lastSolo','gearId'])
       if (Number.isFinite(saved[key])) policy[key] = saved[key];
+    if (!Object.hasOwn(saved,'lastAdvance')) policy.lastAdvance=policy.lastSeal;
   }
   function persistPolicy() {
-    const { lastGear, lastSeal, gearId, lastSolo, soloAt, ratios } = policy;
-    fs.writeFileSync(checkpoint, JSON.stringify({ lastGear, lastSeal, gearId, lastSolo, soloAt, ratios }));
+    const { lastGear, lastSeal, lastAdvance, gearId, lastSolo, soloAt, ratios } = policy;
+    fs.writeFileSync(checkpoint+'.tmp',JSON.stringify({ lastGear, lastSeal, lastAdvance, gearId, lastSolo, soloAt, ratios }));
+    fs.renameSync(checkpoint+'.tmp',checkpoint);
   }
   let lastLog = 0, lastState, failures = 0, attachedPid;
   try {

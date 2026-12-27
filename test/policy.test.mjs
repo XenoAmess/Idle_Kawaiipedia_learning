@@ -55,7 +55,7 @@ test('skip ending, challenge only when ready, and wait after start', () => {
   const p = new Policy();
   p.gearId = 11;
   p.damage = [1,2,3,4,5].map(n=>n*1e8);
-  const s = normal({canChallenge:true,nextSeal:7,nextHp:6e8,seals:[],items:{}});
+  const s = normal({canChallenge:true,nextSeal:7,nextHp:6e8,seals:[],items:{},resultLeft:8,fever:{charge:200}});
   assert.equal(step(p, {...s, nextSeal:11}), undefined);
   assert.equal(step(p, {...s, phase:'battle'}), undefined);
   assert.equal(step(p, s).value, 7);
