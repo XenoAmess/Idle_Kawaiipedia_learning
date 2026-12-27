@@ -59,5 +59,27 @@ test('native placement is applied to copies and cannot swap real waiting charact
   base=10000;
   assert.deepEqual((await api.recruits(['y','z'])).samples,[8,24,64]);
   assert.equal(await api.recruits(['x']),null);
+  const seeds=[];
+  const factory=(world,seconds)=>(positions,max,dealt)=>{
+    const indices=[];
+    seeds.push(indices);
+    return { *steps(i) {
+      indices.push(i);
+      dealt.set('x',(dealt.get('x') || 0)+base*seconds);
+      dealt.set('z',(dealt.get('z') || 0)+world.units.z.constellation*seconds);
+      yield;
+    }};
+  };
+  const fast=observe(state,()=>[],()=>8,()=>false,()=>null,()=>1,
+    async world=>new Map([['x',base],['z',world.units.z.constellation]]),()=>({}),()=>({}),
+    ...Array(11).fill(null),(all,u)=>{[u.position,all[1].position]=[all[1].position,u.position];},
+    ()=>false,u=>!u.constellation,...Array(8).fill(null),factory);
+  for (const [value,count] of [[10000,64],[100,24]]) {
+    base=value;
+    seeds.length=0;
+    const ids=['y','z'];
+    assert.deepEqual(await fast.recruits(ids),await fast.recruits(ids,false));
+    assert.deepEqual(seeds,Array(3).fill(Array.from({length:count},(_,i)=>i)));
+  }
   assert.deepEqual(state,before);
 });

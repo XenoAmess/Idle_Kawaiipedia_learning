@@ -6,7 +6,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   estimateDps, getBaseStats, getRowBonuses, performSwap,
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
-  bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth, impact=slotImpact) {
+  bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
+  formationEstimator, impact=slotImpact) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -542,7 +543,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     saveRoom();
     return {verified:matches(room),rate,seconds:state.units[id].favoriteSeconds,play:s.play};
   }
-  async function recruits(ids) {
+  async function recruits(ids,reuse=true) {
     if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady || !isInvitable ||
         !Array.isArray(ids) || ids.length < 1 || ids.length>3 || new Set(ids).size!==ids.length) return null;
     const start=snapshot();
@@ -566,11 +567,35 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const samples=[];
     const predictions=[];
     const cases=[{world:state},...candidates];
+    const yieldControl=globalThis.scheduler?.yield ? ()=>globalThis.scheduler.yield() :
+      ()=>new Promise(resolve=>setTimeout(resolve,0));
+    // The native estimator starts each comparison from seed zero. Keep the
+    // same private units and cumulative per-character damage for each prefix.
+    const helpers={getBaseStats,getRowBonuses};
+    async function measure(entry,n) {
+      if (!entry.steps) return estimateDps(entry.world,30,{positions:entry.positions,samples:n},
+        helpers,{sliceMs:4,cancelled:cancel,yieldControl});
+      let since=performance.now();
+      for (;entry.count<n;entry.count++) {
+        for (const _ of entry.steps(entry.count)) {
+          if (performance.now()-since<4) continue;
+          await yieldControl();
+          if (cancel() || screen()!==start.view) return null;
+          since=performance.now();
+        }
+      }
+      return new Map([...entry.dealt].map(([id,value])=>[id,value/n/30]));
+    }
     for (const entry of cases) {
       const {id,name,level,position,world}=entry;
       const positions=new Map(Object.values(world.units).filter(u=>u.constellation>0).map(u=>[u.id,u.position]));
       if (new Set(positions.values()).size!==positions.size) return null;
       entry.positions=positions;
+      if (reuse && formationEstimator) {
+        entry.count=0;
+        entry.dealt=new Map();
+        entry.steps=formationEstimator(world,30,helpers)(positions,64,entry.dealt).steps;
+      }
       predictions.push({id,name,level,position,estimates:[]});
     }
     for (const n of [8,24,64]) {
@@ -580,10 +605,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
             ranked.slice(1).some(p=>p.estimates[0]>=ranked[0].estimates[0])) break;
       }
       samples.push(n);
-      for (const [i,{world,positions}] of cases.entries()) {
+      for (const [i,entry] of cases.entries()) {
         if (cancel() || screen()!==start.view) return null;
-        const result=await estimateDps(world,30,{positions,samples:n},{getBaseStats,getRowBonuses},
-          {sliceMs:4,cancelled:cancel});
+        const result=await measure(entry,n);
         if (!result || cancel()) return null;
         const total=Math.round([...result.values()].reduce((a,b)=>a+b,0)*30);
         if (!(total>0 && Number.isFinite(total))) return null;
@@ -701,6 +725,10 @@ export async function bind(cdp) {
   const startId=vars.find(p=>p.name==='startChallengeBattle' && p.value?.type==='function')?.value.objectId;
   args.push(startId?{objectId:startId}:{value:null});
   for (let i=0;i<4;i++) args.push(roomIds[i]?{objectId:roomIds[i]}:{value:null});
+  const estimate=vars.find(p=>p.name==='estimateDpsByUnit')?.value;
+  const factory=estimate?.objectId && (await moduleVars(estimate))
+    .find(p=>p.name==='formationEstimator' && p.value?.type==='function')?.value;
+  args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
     functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()});}`
@@ -729,7 +757,7 @@ export async function bind(cdp) {
       if (Number.isFinite(ready) && ready<=clock+14000) data.surgeReadyAt=ready;
       return data;
     },
-    recruits: ids=>call(function (value) {return this.recruits(value);},ids),
+    recruits: (ids,reuse=true)=>call(function (value) {return this.recruits(value.ids,value.reuse);},{ids,reuse}),
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),
     canPlate: roomIds.length===4 && roomIds.every(Boolean),

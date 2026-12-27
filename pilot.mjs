@@ -211,9 +211,11 @@ async function run() {
           let success = false;
           if (req && !fs.existsSync(stop)) {
             if (req.action==='recruit' && !s.fever.running && s.offers.length>1 && s.offers.length<=3) {
+              const begin=performance.now();
               const report = await api.recruits(s.offers.map(o=>o.id));
+              const elapsed=Math.round(performance.now()-begin);
               const best = rankRecruits(s.offers,report);
-              logEvent({event:'recruit-preview',fallback:req.value,choice:best?.id ?? req.value,report});
+              logEvent({event:'recruit-preview',elapsed,fallback:req.value,choice:best?.id ?? req.value,report});
               if (best) {
                 req.value=best.id;
                 req.prediction=best;
