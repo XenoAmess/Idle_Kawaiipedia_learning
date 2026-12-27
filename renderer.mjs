@@ -711,6 +711,34 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
 }
 
+// On-demand read for the encounter audit. Never roll the game's random stream.
+export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities) {
+  const s=this.snapshot();
+  if (s.focused || s.paused || s.view!=='home' || s.mode!=='normal') return null;
+  const hunted=targets(),star=starUnit(state),cd=roomCd(state);
+  const search=s.collection?.search;
+  const units=Object.values(state.units);
+  function distribution(unlocked) {
+    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
+    const odds=probabilities(pool,weights(spawn,unlocked),hunted,star,cd);
+    if (odds.length!==pool.length || !odds.every(v=>Number.isFinite(v) && v>=0 && v<=1) ||
+        Math.abs(odds.reduce((a,b)=>a+b,0)-1)>1e-9) throw new Error('Invalid encounter probabilities');
+    const rarity={};
+    const selected=[];
+    for (const [i,u] of pool.entries()) {
+      rarity[u.rare]=(rarity[u.rare] || 0)+odds[i];
+      if (hunted.includes(u.id) || star===u.id || cd?.id===u.id || search?.id===u.id)
+        selected.push({name:u.name,rare:u.rare,chance:odds[i],hunt:hunted.includes(u.id),
+          star:star===u.id,cd:cd?.id===u.id,search:search?.id===u.id});
+    }
+    return {pool:pool.length,rarity,selected};
+  }
+  const unlocked=state.unlockedRares;
+  const current=distribution(unlocked);
+  const withLR=unlocked.includes(4) && !unlocked.includes(5) ? distribution([...unlocked,5]) : undefined;
+  return {search,current,withLR};
+}
+
 export async function bind(cdp) {
   const props = object => cdp.send('Runtime.getProperties', { objectId: object.objectId, ownProperties: true });
   const f = await cdp.send('Runtime.evaluate', { expression: 'window.__astralAudioDiagnostics' });
@@ -806,6 +834,21 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
+    encounters: async () => {
+      const picker=vars.find(p=>p.name==='pickStarEncounter')?.value;
+      const stars=picker?.objectId ? await moduleVars(picker) : [];
+      const entries=['gameState','SPAWN_WEIGHTS','getEquipmentTargetUnitIds','firstMeetings','isAngelUnit',
+        'activeStarUnitId','roomCdEncounter','huntEncounterWeights','starEncounterProbabilities'];
+      const inputs=entries.map(name=>{
+        const objectId=[...vars,...stars].find(p=>p.name===name)?.value?.objectId;
+        if (!objectId) throw new Error('Encounter model unavailable, missing '+name);
+        return {objectId};
+      });
+      const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:encounterProfile.toString(),arguments:inputs,returnByValue:true,userGesture:false});
+      if (reply.exceptionDetails) throw new Error('Cannot read encounter model');
+      return reply.result.value;
+    },
     capture: (includeGear=false) => call(function (input) {
       return this.combatSnapshot(input.gear);
     },{gear:includeGear}),

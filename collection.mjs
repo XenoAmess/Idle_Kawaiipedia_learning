@@ -154,10 +154,26 @@ export class PinController {
   }
 }
 
+// Mean number of normal fights to reach pity if the selection stays fixed,
+// every encounter is won, and no earlier random drop ends the search.
+export function searchHorizon(report) {
+  if (!report?.search) return report;
+  const remaining=600-report.search.wins;
+  if (!Number.isInteger(remaining) || remaining<0 || remaining>600) throw new Error('Invalid search progress');
+  const add=distribution=>{
+    if (!distribution) return;
+    const chance=distribution.selected.find(u=>u.search)?.chance;
+    return {...distribution,expectedFightsToPity:chance>0 ? remaining/chance : null};
+  };
+  return {...report,remaining,current:add(report.current),withLR:add(report.withLR)};
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const {cdp} = await attach();
   try {
-    const result=await comparePins(await bind(cdp),process.argv[2]);
+    const api=await bind(cdp);
+    const result=process.argv[2]==='--encounters' ? searchHorizon(await api.encounters()) :
+      await comparePins(api,process.argv[2]);
     console.log(result ? JSON.stringify(result,null,2) : 'Deferred until a stable normal round.');
   } finally { cdp.close(); }
 }
