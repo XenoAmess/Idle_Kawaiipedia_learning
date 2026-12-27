@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { feverAudit } from '../fever-audit.mjs';
+import { feverAudit, overkillAudit } from '../fever-audit.mjs';
 
 const time=i=>new Date(20000*i).toISOString();
 const start={time:time(0),event:'fever',success:true};
@@ -8,6 +8,26 @@ const confirmed={event:'outcome',action:'fever',result:'observed'};
 const regular=i=>({event:'round',endTick:i*100,damage:100,feverRound:0});
 const boosted=i=>({time:time(i),event:'fever-round',endTick:i*100,damage:300,feverRound:i});
 const run=[start,confirmed,regular(0),...Array.from({length:6},(_,i)=>boosted(i+1))];
+
+test('separate enough raw damage for common enemies from the actual enemy threshold',()=>{
+  const hits=[{rare:1,damage:7109961016,feverRound:4},{rare:4,damage:2e10},{rare:2,damage:3e10},
+    {rare:5,damage:Infinity},{rare:3,damage:150000000001},{damage:9e9}];
+  const result=overkillAudit(hits);
+  assert.deepEqual([result.known,result.common,result.enoughForCommon,result.above,result.boundary],[4,1,3,1,1]);
+  assert.equal(result.best.rare,3);
+  assert.deepEqual(overkillAudit(hits.slice(0,2)).best,
+    {rare:1,damage:7109961016,feverRound:4,hp:100,multiple:71099610.16,remaining:2890038984});
+  assert.equal(overkillAudit([{rare:0,damage:1e10},{damage:5e9}]).best,null);
+});
+
+test('only attribute overkill to complete boosted rounds, including their build changes',()=>{
+  const events=[...run,{...boosted(7),event:'excluded-round',reason:'build',rare:1,damage:1e10+1}];
+  assert.equal(feverAudit(events).rows[0].overkill,undefined);
+  const row=feverAudit([...events,regular(8)]).rows[0];
+  assert.equal(row.overkill.known,1);
+  assert.equal(row.overkill.above,1);
+  assert.equal(row.overkill.best.feverRound,7);
+});
 
 test('include build-changing drops and extensions once, never the current unboosted battle',()=>{
   const events=[...Array.from({length:6},(_,i)=>regular(i-6)),...run,

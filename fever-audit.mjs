@@ -4,6 +4,28 @@ import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { median } from './rounds.mjs';
 
+// Ordinary opponent HP by rarity in this build. Older logs may omit rarity.
+// A rounded settlement cannot establish whether a boundary hit unlocked it.
+const hpByRarity=[0,100,300,1500,24000,2000000];
+export function overkillAudit(rounds) {
+  let best=null,known=0,common=0,enoughForCommon=0,above=0,boundary=0;
+  for (const {rare,damage,feverRound} of rounds) {
+    if (!Number.isSafeInteger(damage) || damage<=0) continue;
+    if (damage>hpByRarity[1]*1e8) enoughForCommon++;
+    const hp=hpByRarity[rare];
+    if (!Number.isInteger(rare) || !(hp>0)) continue;
+    known++;
+    if (rare===1) common++;
+    const target=hp*1e8;
+    if (damage===target) boundary++;
+    if (damage>target) above++;
+    const multiple=Math.max(1,damage/hp);
+    if (!best || multiple>best.multiple)
+      best={feverRound,rare,hp,damage,multiple,remaining:Math.max(0,target-damage)};
+  }
+  return {known,common,enoughForCommon,above,boundary,best};
+}
+
 // FEVER can start while an ordinary battle is already running. Use the
 // game's battle index and verify the end from the next normal result or a
 // recharging gauge on the same settlement. Build changes count towards LR.
@@ -16,7 +38,8 @@ export function feverAudit(events) {
     const cause=reason || (!run.confirmed?'unconfirmed':rounds<6?'short':null);
     const row={time:run.time,rounds,reason:cause};
     if (!cause) {
-      row.total=run.hits.reduce((a,b)=>a+b,0);
+      row.total=run.hits.reduce((a,b)=>a+b.damage,0);
+      row.overkill=overkillAudit(run.hits);
       row.buildChanges=run.changed;
       if (run.before.length===6) {
         row.recentMedian=median(run.before);
@@ -44,7 +67,7 @@ export function feverAudit(events) {
       else run.confirmed=true;
       continue;
     }
-    if (run?.hits.length && e.event==='normal' && e.charge>0 && e.lastDamage===run.hits.at(-1) &&
+    if (run?.hits.length && e.event==='normal' && e.charge>0 && e.lastDamage===run.hits.at(-1).damage &&
         Date.parse(e.time)-run.lastAt>=0 && Date.parse(e.time)-run.lastAt<20000) {
       finish();
       continue;
@@ -74,7 +97,7 @@ export function feverAudit(events) {
     run.tick=e.endTick;
     run.lastAt=Date.parse(e.time);
     run.changed+=Number(changed);
-    run.hits.push(e.damage);
+    run.hits.push(e);
   }
   finish('pending');
   const complete=rows.filter(r=>!r.reason);
