@@ -13,10 +13,13 @@ function laterPositive(d) {
   return d.full*160>d.check*40;
 }
 
+function stableShort(d) {
+  return d.short>=0 && d.fast>=0 && d.fast*160>=d.short*24;
+}
+
 export function stableSpeed(d) {
-  return d.short>=0 && d.long>0 && d.preview>0 && d.check>0 &&
-    d.full>0 && laterPositive(d) && d.fast>=0 && d.extended>0 &&
-    d.fast*160>=d.short*24 && d.extended*160>d.long*24;
+  return stableShort(d) && d.long>0 && d.preview>0 && d.check>0 &&
+    d.full>0 && laterPositive(d) && d.extended>0 && d.extended*160>d.long*24;
 }
 
 const nextSeed=speedHoldout.seedStart+speedHoldout.samples;
@@ -39,6 +42,8 @@ export async function scout(snapshot,measure,frames) {
     throw new Error('Speed replay mismatch: reference '+reference?.damage+', replay '+control?.damage);
   const roster=Object.values(world.units);
   const bases=new Map();
+  if (referenceSamples===8) bases.set('preview',control.damage);
+  if (referenceSamples===40) bases.set('check',control.damage);
   const run=async (list,key,seconds,n)=>{
     if (!list.length) return list;
     if (!bases.has(key)) bases.set(key,(await measure(null,seconds,n)).damage);
@@ -78,15 +83,19 @@ export async function scout(snapshot,measure,frames) {
     if (!shortlist.length) continue;
     screened+=shortlist.length;
     await run(shortlist,'short',10,24);
-    await run(shortlist,'long',60,24);
-    const batch=shortlist.filter(e=>e.gains.short>=0 && e.gains.long>0)
+    // Keep the original shortlist cutoffs, but don't run the 60s forecast
+    // on a candidate that already failed the required short field test.
+    const survivors=shortlist.filter(e=>e.deltas.short>=0);
+    await run(survivors,'long',60,24);
+    const batch=survivors.filter(e=>e.gains.long>0)
       .sort((a,b)=>b.gains.check-a.gains.check).slice(0,5);
     await run(batch,'full',30,160);
     finalists.push(...batch);
     const robust=batch.filter(e=>laterPositive(e.deltas)).slice(0,3);
     await run(robust,'fast',10,160);
-    await run(robust,'extended',60,160);
-    qualified=robust.filter(e=>stableSpeed(e.deltas));
+    const stable=robust.filter(e=>stableShort(e.deltas));
+    await run(stable,'extended',60,160);
+    qualified=stable.filter(e=>stableSpeed(e.deltas));
     if (qualified.length && frames) {
       await verify(qualified,'holdout',speedHoldout.seedStart);
       qualified=qualified.filter(e=>passesFrames(e.holdout));

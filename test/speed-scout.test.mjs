@@ -28,7 +28,8 @@ test('a second speed screen combines skipped runners-up and new candidates only 
     assert.deepEqual(r.picks.map(p=>p.id),win==='29'?[]:[win]);
     assert.equal(r.checked,win==='1'?14:28);
     assert.equal(r.screened,win==='1'?7:14);
-    for (const key of ['10/24','60/24','30/8']) assert.equal(controls[key],1);
+    for (const key of ['10/24','30/8','30/40']) assert.equal(controls[key],1);
+    assert.equal(controls['60/24']??0,win==='29'?0:1);
   }
 });
 
@@ -257,4 +258,26 @@ test('reserve two minutes for speed and ignore a late reply after the roster cha
   child.emit('exit',1);
   assert.equal(worker.child,null);
   assert.deepEqual(events,[{event:'speed-preview-discarded',reason:'formation',roster:220}]);
+});
+
+test('skip only disqualified long runs and reuse the verified 8-sample control',async()=>{
+  const units=Object.fromEntries(['a','b','c','d'].map(id=>[id,{id,permanentItemUses:{}}]));
+  const reference={damage:10000,dps:{}};
+  const data={reference,referenceSamples:8,world:{units,equipment:{byUnit:{}}},
+    stats:Object.fromEntries(Object.keys(units).map(id=>[id,{speed:200}]))};
+  const calls=[];
+  const result=await scout(data,async(id,seconds,n)=>{
+    calls.push([id,seconds,n]);
+    if (!id) return reference;
+    if (seconds===10) {
+      if (n===24 && id==='a') return {damage:9999};
+      if (n===160 && id==='b') return {damage:10001};
+      if (id==='d') return {damage:10000};
+    }
+    return {damage:10100};
+  });
+  assert.deepEqual(result.picks.map(p=>p.id).sort(),['c','d']);
+  assert.equal(calls.filter(([id,h,n])=>!id && h===30 && n===8).length,1);
+  assert.deepEqual(calls.filter(([id,h,n])=>id && h===60 && n===24).map(x=>x[0]).sort(),['b','c','d']);
+  assert.deepEqual(calls.filter(([id,h,n])=>id && h===60 && n===160).map(x=>x[0]).sort(),['c','d']);
 });
