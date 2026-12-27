@@ -1,6 +1,27 @@
 import { battleSeal } from './seals.mjs';
 
 const timed = action => action==='start' || action==='solo';
+const gearWindow=15*60000;
+
+// Count a change only when selected rows and actual occupied slots agree,
+// including the case where both recommendations belong to one character.
+export function observedGear(prev,s,selected) {
+  if (!selected?.length || !prev.worn || !s.worn) return;
+  const missing=[...selected],slots=[];
+  for (const [id,old] of Object.entries(prev.worn)) {
+    const current=s.worn[id];
+    if (!current) return;
+    for (const slot of ['weapon','jewel']) {
+      const from=old[slot]??null,to=current[slot]??null;
+      if (from===to) continue;
+      const i=missing.indexOf(id);
+      if (i===-1 || !to) return;
+      missing.splice(i,1);
+      slots.push({id,slot,from,to});
+    }
+  }
+  if (!missing.length) return slots;
+}
 
 // Store just enough information to observe a timed battle across a reconnect.
 export function battleReceipt(pid,s,request,forecast) {
@@ -12,9 +33,30 @@ export function battleReceipt(pid,s,request,forecast) {
 // A successful .click() is not evidence that a delayed game action took effect.
 export class Evidence {
   pending = [];
+  recentGear = new Map();
+
+  noteGear(slots,epoch,at) {
+    return slots.map(item=>{
+      const {id,slot,from,to}=item;
+      const key=id+'/'+slot;
+      const prior=this.recentGear.get(key);
+      this.recentGear.set(key,{epoch,from,to,at});
+      if (prior && epoch===prior.epoch && prior.from===to && prior.to===from &&
+          at>prior.at && at-prior.at<=gearWindow)
+        return {...item,reversedAfterMs:at-prior.at};
+      return {id,slot,from,to};
+    });
+  }
 
   resume(events,pid,s,now) {
     if (this.pending.length || !Number.isInteger(pid) || pid<1 || s.focused) return;
+    this.pid=pid;
+    for (const e of events) {
+      if (e.event!=='outcome' || e.action!=='equip' || e.result!=='observed' ||
+          e.pid!==pid || e.epoch!==s.epoch || !Array.isArray(e.slots)) continue;
+      const at=Date.parse(e.time);
+      if (now>=at && now-at<=gearWindow) this.noteGear(e.slots,s.epoch,at);
+    }
     for (let i=events.length-1;i>=0;i--) {
       const e=events[i];
       if (['control-change','game-closed','round','fever-round','excluded-round'].includes(e.event) ||
@@ -34,14 +76,16 @@ export class Evidence {
     }
   }
 
-  expect(s, { action, value, prediction }, now, forecast) {
+  expect(s, { action, value, prediction, bestUnits, omitInactive, omitOwner }, now, forecast) {
+    const selected=action==='equip' && Array.isArray(bestUnits) ?
+      bestUnits.filter(id=>id!==omitOwner && !omitInactive?.includes(id)) : undefined;
     if (['equip','recruit','fever','start','collect','solo'].includes(action))
-      this.pending.push({ action, value, now, s, forecast, prediction });
+      this.pending.push({ action, value, now, s, forecast, prediction,selected });
   }
 
   update(s, now) {
     const events = [];
-    this.pending = this.pending.filter(({action, value, s:prev, now:sent, forecast, prediction,resumed}) => {
+    this.pending = this.pending.filter(({action, value, s:prev, now:sent, forecast, prediction,resumed,selected}) => {
       const event = { event: 'outcome', action, target: value };
       if (resumed) event.resumed=true;
       if (s.epoch !== prev.epoch || s.focused) {
@@ -57,8 +101,14 @@ export class Evidence {
         change = { roster:s.roster,level:s.ranks?.[value],position:s.positions?.[value] };
         if (prediction) change.matched = prediction.position===change.position && prediction.level===change.level;
       }
-      if (action === 'equip' && s.equipped && prev.equipped !== s.equipped)
-        change = { equipmentChanged: true };
+      if (action === 'equip' && s.equipped && prev.equipped !== s.equipped) {
+        if (!selected) change={equipmentChanged:true};
+        else {
+          const slots=observedGear(prev,s,selected);
+          if (slots) change={equipmentChanged:true,pid:this.pid,epoch:s.epoch,
+            slots:this.noteGear(slots,s.epoch,now)};
+        }
+      }
       if (action === 'fever' && s.fever.running) change = { charge: s.fever.charge };
       if (action === 'collect' && s.view !== 'welcome') change = { view: s.view };
       if (action === 'start' && s.challengeResult?.stage === value) {

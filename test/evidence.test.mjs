@@ -111,3 +111,48 @@ test('only reconnect to the same post-ending stage and check each first-clear re
     assert.equal(outcome[0].resumed,true);
   }
 });
+
+const beforeGear={epoch:1,equipped:'first',worn:{x:{weapon:'f',jewel:'a'},y:{weapon:'p'},z:{}}};
+const afterGear={epoch:1,equipped:'second',worn:{x:{weapon:'p',jewel:'b'},y:{weapon:'p'},z:{}}};
+const best={action:'equip',bestUnits:['x','y','z','x'],omitInactive:['z'],omitOwner:'y'};
+
+test('match equipment changes to selected owners including a double and a partial read',()=>{
+  const e=new Evidence();
+  e.resume([],3,beforeGear,800);
+  e.expect(beforeGear,best,1000);
+  const partial={...afterGear,equipped:'partial',worn:{...afterGear.worn,x:{weapon:'p',jewel:'a'}}};
+  assert.deepEqual(e.update(partial,1200),[]);
+  const [ok]=e.update(afterGear,1500);
+  assert.equal(ok.result,'observed');
+  assert.deepEqual(ok.slots,[{id:'x',slot:'weapon',from:'f',to:'p'},{id:'x',slot:'jewel',from:'a',to:'b'}]);
+  e.expect(afterGear,{action:'equip',bestUnits:['x']},2000);
+  const [reverse]=e.update(partial,2250);
+  assert.deepEqual(reverse.slots,[{id:'x',slot:'jewel',from:'b',to:'a',reversedAfterMs:750}]);
+});
+
+test('unexpected owners, missing slots and unselected changes are not credited',()=>{
+  for(const worn of [{...afterGear.worn,y:{weapon:'t'}},{x:afterGear.worn.x},
+    {...afterGear.worn,x:{weapon:null,jewel:'b'}},{...afterGear.worn,x:{weapon:'p',jewel:'a'}}]){
+    const e=new Evidence();
+    e.expect(beforeGear,best,1000);
+    assert.deepEqual(e.update({...afterGear,worn},1200),[]);
+    assert.equal(e.update({...afterGear,worn},17000)[0].result,'unconfirmed');
+    assert.equal(e.recentGear.size,0);
+  }
+});
+
+test('only report a recent reversal in the same game and control period after maintenance',()=>{
+  const e=new Evidence();
+  e.resume([],3,beforeGear,900);
+  e.expect(beforeGear,best,1000);
+  const [outcome]=e.update(afterGear,1500);
+  const log=[{...outcome,time:new Date(1500).toISOString()}];
+  for (const [pid,epoch,at,elapsed] of [[3,1,41500,40000],[4,1,61500],[3,2,61500],[3,1,901501]]){
+    const f=new Evidence();
+    f.resume(log,pid,{...afterGear,epoch},at-1000);
+    f.expect({...afterGear,epoch},best,at-500);
+    const [answer]=f.update({...beforeGear,epoch},at);
+    assert.equal(answer.slots.length,2);
+    assert.ok(answer.slots.every(slot=>slot.reversedAfterMs===elapsed));
+  }
+});
