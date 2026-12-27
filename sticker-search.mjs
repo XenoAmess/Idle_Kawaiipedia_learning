@@ -75,7 +75,7 @@ async function start() {
         throw new Error('No uninterrupted search window');
       if (s.phase==='result' && s.resultLeft>=4) {
         fs.renameSync(report,report+'.attempted');
-        const result=await api.selectSticker({id,epoch,endTick:s.endTick});
+        const result=await api.selectSearch({id,kind:'sticker',epoch,endTick:s.endTick});
         const {search}= (await api.read()).collection;
         if (!result?.verified || search?.id!==id || search.kind!=='sticker')
           throw new Error('No confirmed change, inspect search status');
@@ -88,8 +88,52 @@ async function start() {
   } finally {cdp.close();}
 }
 
+// Expected target victories to obtain both drops. The second object can
+// drop naturally throughout the first search, before its own guarantee.
+export function expectedPairWins(first,second,cap=600) {
+  if (![first,second].every(p=>Number.isFinite(p) && p>=0 && p<=1) ||
+      !Number.isInteger(cap) || cap<1 || cap>600) throw new Error('Invalid collection probabilities');
+  const additional=second===0?cap:-Math.expm1(cap*Math.log1p(-second))/second;
+  let total=0;
+  for (let t=1;t<=cap;t++) {
+    const probability=(1-first)**(t-1)*(t===cap?1:first);
+    total+=probability*(t+(1-second)**t*additional);
+  }
+  return total;
+}
+
+async function completeSet(name,kind,epoch) {
+  if (!name || !['sacrament','relic'].includes(kind) || !Number.isSafeInteger(epoch))
+    throw new Error('Specify the audited favorite, missing item and control epoch');
+  const {cdp}=await attach();
+  try {
+    const api=await bind(cdp);
+    for (let i=0;i<50;i++) {
+      const s=await api.read();
+      const c=s.collection;
+      if (s.epoch!==epoch || s.paused || s.focused || s.skillActive || s.invites.length ||
+          s.fever.running || s.fever.ready || s.mode!=='normal' || s.view!=='home' ||
+          c?.search!==null || c.star!==name || c.hunt.length!==1 || c.hunt[0]!==name ||
+          fs.existsSync(path.join(local,'stop'))) throw new Error('Search interrupted');
+      if (s.phase==='result' && s.resultLeft>=4) {
+        const id=c.starId;
+        const result=await api.selectSearch({id,kind,epoch,endTick:s.endTick});
+        const search=(await api.read()).collection?.search;
+        if (!result?.verified || search?.id!==id || search.kind!==kind)
+          throw new Error('Unconfirmed search, inspect the current target before retrying');
+        console.log(search);
+        return;
+      }
+      await sleep(400);
+    }
+    throw new Error('No settlement');
+  } finally { cdp.close(); }
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   if (process.argv[2]==='preview') await preview(process.argv[3]);
   else if (process.argv[2]==='apply') await withPilotLock(local,profile,start);
-  else throw new Error('Use preview NAME or apply');
+  else if (process.argv[2]==='set' && process.argv.length===6)
+    await withPilotLock(local,profile,()=>completeSet(process.argv[3],process.argv[4],Number(process.argv[5])));
+  else throw new Error('Use preview NAME, apply or set NAME KIND EPOCH');
 }

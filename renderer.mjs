@@ -900,25 +900,34 @@ export async function changeStar(state,select,onSelect,targets,active,req) {
 
 // Use only the inventory's own selector and save callbacks. Never add a
 // hunted unit, replace an active search or write encounter counters.
-export async function selectSticker(state,setHunt,onChange,save,{id,epoch,endTick}) {
+export async function selectSearch(state,setHunt,onChange,save,{id,kind,epoch,endTick}) {
   const s=this.snapshot();
   if (!id || s.epoch!==epoch || s.endTick!==endTick || s.focused || s.paused || s.skillActive ||
       s.view!=='home' || s.mode!=='normal' || s.phase!=='result' || !(s.resultLeft>=3) ||
       s.invites.length || s.fever.running || s.fever.ready ||
       state.collectionSearch?.target!==null || state.equipment.targetUnitId!==id ||
       state.equipment.extraTargetUnitIds?.length || state.favoriteUnitId!==id ||
-      !(state.units[id]?.constellation>0) || !(state.pinboard.pins[id]>0) || state.pinboard.stickers[id] ||
-      !s.collection?.boards.some(b=>b.sticker>0)) return null;
+      !(state.units[id]?.constellation>0) || !(state.pinboard.pins[id]>0)) return null;
+  if (kind==='sticker') {
+    if (state.pinboard.stickers[id] || !s.collection?.boards.some(b=>b.sticker>0)) return null;
+  } else {
+    if (!['sacrament','relic'].includes(kind) || state.stars.selectedUnitId!==id ||
+        !state.stars.byUnit?.[id]?.count || !state.pinboard.stickers[id] ||
+        !state.room?.cds?.[id] || !state.room?.plates?.[id] || !state.room?.lamps?.[id] ||
+        !state.sacraments?.byUnit || !state.relics?.byUnit || state[kind+'s'].byUnit[id]?.count ||
+        (kind==='relic' && !state.sacraments.byUnit[id]?.count) ||
+        s.fever.charge>=1750 || s.waiting?.some(([,n])=>n<=40)) return null;
+  }
   const star=state.stars.selectedUnitId;
   const progress=JSON.stringify(state.collectionSearch.progress);
-  if (!setHunt(id,'sticker')) return null;
+  if (!setHunt(id,kind)) return null;
   onChange();
   await save();
   const t=state.collectionSearch.target;
-  const verified=t?.unitId===id && t.kind==='sticker' && state.equipment.targetUnitId===id &&
+  const verified=t?.unitId===id && t.kind===kind && state.equipment.targetUnitId===id &&
     !state.equipment.extraTargetUnitIds?.length && state.favoriteUnitId===id &&
     state.stars.selectedUnitId===star && JSON.stringify(state.collectionSearch.progress)===progress;
-  return {verified,id,kind:'sticker',name:state.units[id].name};
+  return {verified,id,kind,name:state.units[id].name};
 }
 
 // Commit one complete, previously measured formation through the game's
@@ -1083,7 +1092,7 @@ export async function bind(cdp) {
       if (reply.exceptionDetails) throw new Error('Inspect the star choice before retrying');
       return reply.result.value;
     },
-    selectSticker: async request=>{
+    selectSearch: async request=>{
       const scope=scopes && (await props(scopes.value)).result.find(p=>
         p.value.description==='Closure (createEquipmentUI)');
       const ui=scope ? (await props(scope.value)).result : [];
@@ -1095,7 +1104,7 @@ export async function bind(cdp) {
         return {objectId};
       });
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
-        functionDeclaration:selectSticker.toString(),arguments:[...inputs,{value:request}],
+        functionDeclaration:selectSearch.toString(),arguments:[...inputs,{value:request}],
         returnByValue:true,userGesture:false,awaitPromise:true});
       if (reply.exceptionDetails) throw new Error('Check the collection target before retrying');
       return reply.result.value;

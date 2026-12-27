@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 00:05。单例 207288，先核对两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。229 人中 44 行有加成，下一位招募将补满第 46 行。第 9 封印已首通。Carne 武器在 00:04:48 恢复并回读，00:31:48 起跟踪 80 及 160 样本复核。Mina 提前复试失败，禁止连续提前重试。Melancia 贴纸和第三枚徽章均已挂好，星星与装备均为 Melancia，手动操作优先。原生可选收集仅剩圣物和遗物，优先核实圣物。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
+最后核对时间为上海时间 2026-12-28 00:10。单例 204644，先核对两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。230 人有 45 行加成。复核 Beni 与 Lucika、Nijika 与 Brocadia 的支援对照。第 9 封印已首通。Carne 武器 00:04:48 恢复并回读，00:31:48 起跟踪 80 及 160 样本复核。Mina 提前复试失败，禁止连续提前重试。Melancia 贴纸和第三枚徽章均已挂好，星星与装备均为 Melancia。00:08:45 已开启 Melancia 圣物保底，确认获得后复核遗物，玩家取消或改选优先。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
 
 ## 下一步
 
