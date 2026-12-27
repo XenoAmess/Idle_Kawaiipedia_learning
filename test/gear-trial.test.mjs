@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterTrial, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
+import { automaticReversal,filterTrial, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
 const back={...change,from:'b',to:'a'};
@@ -8,6 +8,27 @@ const record={change,status:'active',until:200};
 const eq={action:'equip',view:'bulk'};
 const state=()=>({view:'home',epoch:4,mode:'normal',phase:'result',resultLeft:9,levels:8,
   invites:[],fever:{charge:500},worn:{x:{weapon:'a'}}});
+
+test('recover only an observed automatic reversal once, never after player control or a stale trial',async()=>{
+  const trial={...record,status:'slot-changed',review:{estimates:[10,30].map(seconds=>({seconds,current:103,prior:100}))}};
+  const events=[{event:'equip',success:true,time:new Date(300).toISOString()},
+    {event:'gear-release',reason:'slot-changed',time:new Date(800).toISOString()},
+    {event:'outcome',action:'equip',result:'observed',equipmentChanged:true}];
+  assert.ok(automaticReversal(trial,events,900));
+  for (const event of ['control-change','attached','disconnected','equip','paused'])
+    assert.equal(automaticReversal(trial,[...events,{event,reason:'player'}],900),false);
+  assert.equal(automaticReversal(trial,events.slice(0,2),900),false);
+  assert.equal(automaticReversal(trial,events,600800),false);
+  assert.equal(automaticReversal({...trial,recovered:true},events,900),false);
+  const s=state();
+  const api={canWear:true,read:async()=>s,simulate:async(_,n,_e,_p,_sec,g)=>{
+    assert.equal(n,160);
+    return {epoch:4,damage:g?103:100};
+  },wear:async()=>{s.worn.x.weapon='b';return true;}};
+  const result=await tryGear(api,structuredClone(s),change,false,()=>{},()=>false,true);
+  assert.equal(result.recovered,true);
+  assert.equal(result.status,'active');
+});
 
 test('protect only an exact reversal and release on player changes or timeout',()=>{
   const s=state();

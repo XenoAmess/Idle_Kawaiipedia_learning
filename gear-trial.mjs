@@ -82,18 +82,41 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
     review:{at,until:trial.until,renew,estimates,samples,confirmed:confirm,endTick:first.endTick}};
 }
 
-export async function tryGear(api,first,change,undo,persist,stopped) {
+// Manual research command only. Require evidence that a recent automatic
+// bulk recommendation reversed this trial, with no intervening takeover.
+export function automaticReversal(previous,events,now) {
+  if (previous?.status!=='slot-changed' || previous.recovered || previous.undo ||
+      !previous.change || !previous.review?.estimates?.length ||
+      ![10,30].every((seconds,i)=>{
+        const e=previous.review.estimates[i];
+        return e?.seconds===seconds && e.prior>0 && e.current>=1.02*e.prior;
+      })) return false;
+  const i=events.findLastIndex(e=>e.event==='gear-release');
+  const release=events[i],outcome=events[i+1],equip=events[i-1];
+  const at=Date.parse(release?.time);
+  return release?.reason==='slot-changed' && equip?.event==='equip' && equip.success===true &&
+    at>=previous.until && now>=at && now-at<600000 &&
+    at>=Date.parse(equip.time) && at-Date.parse(equip.time)<5000 &&
+    outcome?.event==='outcome' && outcome.action==='equip' && outcome.result==='observed' &&
+    outcome.equipmentChanged===true && !events.slice(i+2).some(e=>
+      ['control-change','attached','disconnected','equip'].includes(e.event) ||
+      (e.event==='paused' && ['player','grace'].includes(e.reason)));
+}
+
+export async function tryGear(api,first,change,undo,persist,stopped,recovered=false) {
   const keys=['levels','formation','equipped','progress','gear','endTick','epoch'];
   const guard=Object.fromEntries(keys.map(k=>[k,first[k]]));
   const check=s=>{
     if (stopped() || !api.canWear || !safe(s,first.epoch) || s.phase!=='result' || s.resultLeft<1.6 ||
+        (recovered && nearRecruit(s,20)) ||
         keys.some(k=>s[k]!==guard[k]) || s.worn[change.unitId]?.[change.slot]!==change.from)
       throw new Error('Gear trial interrupted or slot changed');
   };
   check(first);
   const estimates=[];
-  if (!undo) for (const [seconds,threshold] of [[10,1.05],[30,1.02]]) {
-    const sim=gear=>api.simulate([],80,null,null,seconds,gear);
+  const samples=recovered?160:80;
+  if (!undo) for (const [seconds,threshold] of [[10,recovered?1.02:1.05],[30,1.02]]) {
+    const sim=gear=>api.simulate([],samples,null,null,seconds,gear);
     const before=await sim();
     check(await api.read());
     const after=await sim(change);
@@ -103,7 +126,7 @@ export async function tryGear(api,first,change,undo,persist,stopped) {
     estimates.push({seconds,before:before.damage,after:after.damage});
   }
   const now=Date.now();
-  const record={change,undo,estimates,at:now,until:now+1800000,endTick:first.endTick,status:'pending'};
+  const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,status:'pending'};
   persist(record);
   if (stopped() || !await api.wear(change,guard) ||
       (await api.read()).worn[change.unitId]?.[change.slot]!==change.to)
@@ -116,21 +139,27 @@ export async function tryGear(api,first,change,undo,persist,stopped) {
 async function trial(args) {
   const previous=readTrial();
   const undo=args.length===1 && args[0]==='undo';
+  const recover=args.length===2 && args[0]==='recover';
   if (previous?.status==='pending' || undo!==(previous?.status==='active'))
     throw new Error('Check the local trial and current slot');
-  if (!undo && args.length!==4) throw new Error('Supply unit ID, slot, old instance and new instance');
+  if (!recover && !undo && args.length!==4) throw new Error('Supply unit ID, slot, old instance and new instance');
   const [unitId,slot,from,to]=args;
-  const change=undo?reverse(previous.change):{unitId,slot,from,to};
+  if (recover) {
+    const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+    if (!automaticReversal(previous,events,Date.now())) throw new Error('No confirmed automatic reversal');
+  }
+  const change=undo?reverse(previous.change):recover?previous.change:{unitId,slot,from,to};
   const stopped=()=>fs.existsSync(path.join(local,'stop'));
   const {cdp}=await attach();
   try {
     const api=await bind(cdp);
     const {epoch}=await api.read();
+    if (recover && Number(args[1])!==epoch) throw new Error('Control changed after audit');
     for (let i=0;i<60;i++) {
       const s=await api.read();
-      if (stopped() || !safe(s,epoch)) throw new Error('Game busy or control changed');
+      if (stopped() || !safe(s,epoch) || (recover && nearRecruit(s,20))) throw new Error('Game busy or control changed');
       if (s.phase==='result' && s.resultLeft>=8.5) {
-        console.log(JSON.stringify(await tryGear(api,s,change,undo,saveTrial,stopped)));
+        console.log(JSON.stringify(await tryGear(api,s,change,undo,saveTrial,stopped,recover)));
         return;
       }
       await sleep(375);
