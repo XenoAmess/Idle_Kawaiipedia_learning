@@ -87,7 +87,7 @@ export class Policy {
     return this.forecast ? Math.round(this.forecast * 0.7 + observed * 0.3) : observed;
   }
 
-  decide(s, now, reserveDose = false) {
+  decide(s, now, reserveDose = false, holdBuild = false) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
@@ -131,14 +131,15 @@ export class Policy {
     if (s.fever.ready && !s.fever.running) return act('fever', null, 4000);
     // Preserve a clean round and leave time for the multi-step dialog during normal results.
     if (s.phase !== 'result' || s.skillActive) return;
-    if (s.resultLeft < 5 && (s.invites.length || (now-this.lastGear > 300000 && this.gearId !== s.gear))) return;
+    const gearDue = !holdBuild && now-this.lastGear > 300000 && this.gearId !== s.gear;
+    if (s.resultLeft < 5 && (s.invites.length || gearDue)) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
     // A farming run must not reset the first-clear retry clock or discard a qualifying window.
     if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true };
     if (reserveDose || this.advanceWindow(s,now)?.collect) return;
-    if (now - this.lastGear > 300000 && this.gearId !== s.gear) return act('gear');
+    if (gearDue) return act('gear');
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
-    if (this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
+    if (!holdBuild && this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
         s.phase === 'result' && s.resultLeft >= 1.5 && now - this.lastSolo >= 240000) {
       const pick = this.candidates.find(c => c.gain >= 0.002 && c.tier > c.best &&
         now - (this.soloAt[c.id] ?? -Infinity) >= 3600000);

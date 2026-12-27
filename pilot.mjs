@@ -9,6 +9,7 @@ import { Journal, publicStatus } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
+import { protectStudy } from './dose-study.mjs';
 import { valueRewards } from './rewards.mjs';
 import { PinController } from './collection.mjs';
 import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
@@ -149,7 +150,7 @@ async function run() {
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
           const reserve = api.canDose && dosing.reserve(s,now);
-          let req = policy.decide(s, now, reserve);
+          let req = policy.decide(s, now, reserve,protectStudy(dosing.saved.study,s));
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
             if (adjusted!==req) logEvent({event:'gear-retained',slot:trial.change.slot,

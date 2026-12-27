@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beginStudy } from '../dose-study.mjs';
+import { beginStudy, protectStudy } from '../dose-study.mjs';
 import { Dosing } from '../dosing.mjs';
 
 const s = {epoch:1,endTick:300,play:600,formation:'f',equipped:'e',progress:'p',ranks:{a:6},contributions:{a:35}};
@@ -9,6 +9,22 @@ const first = {damage:100,byUnit:{a:10},ranks:{a:6}};
 const baseline = [first,{...first,ranks:{a:5}},first,first];
 const normal = {event:'round',damage:110};
 const make = () => beginStudy(s,plan,'p',baseline);
+
+test('only give an active, comparable post-dose settlement a short equipment and solo hold',()=>{
+  const study=make();
+  const end={...s,phase:'result',mode:'normal',fever:{},play:620};
+  assert.ok(!protectStudy(study,end));
+  study.after.push({});
+  assert.ok(protectStudy(study,end));
+  study.after.push({});
+  assert.ok(protectStudy(study,{...end,play:679}));
+  for (const diff of [{play:680},{play:599},{epoch:2},{endTick:400},{fever:{running:true}},
+    {paused:true},{phase:'battle'},{mode:'solo'}]) assert.ok(!protectStudy(study,{...end,...diff}));
+  assert.ok(!protectStudy({...study,before:{count:2}},end));
+  study.after.push({});
+  assert.ok(!protectStudy(study,end));
+  assert.ok(!protectStudy(undefined,end));
+});
 
 test('track identical builds across controller restarts and exclude the dosing result and FEVER',()=>{
   let disk;

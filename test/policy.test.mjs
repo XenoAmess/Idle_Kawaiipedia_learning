@@ -38,6 +38,23 @@ test('fever before high rarity invitations, then select by expected damage', () 
   assert.equal(step(p, {...cards,offers:[a]}, 12100).value, 'a');
 });
 
+test('a dose observation postpones equipment and solo but leaves invites, FEVER and first clears eligible',()=>{
+  const p=new Policy();
+  const s=normal({resultLeft:9,fever:{charge:100}});
+  const decide=change=>p.decide({...s,...change},1,false,true);
+  assert.equal(decide(),undefined);
+  assert.equal(p.decide(s,1).action,'gear');
+  p.gearId=s.gear;
+  p.forecast=900e6;
+  p.candidates=[{id:'m',gain:0.02,tier:8,best:7}];
+  assert.equal(decide(),undefined);
+  assert.equal(p.decide(s,1).action,'solo');
+  assert.equal(decide({invites:[4]}).action,'invite');
+  assert.equal(decide({fever:{ready:true}}).action,'fever');
+  p.damage=Array(5).fill(250e6);
+  assert.equal(decide({canChallenge:true,seals:[],nextSeal:7,nextHp:600e6}).advance,true);
+});
+
 test('gear confirmation needs a recommendation and a nonempty plan', () => {
   for (const ready of [false,true]) {
     const p = new Policy();

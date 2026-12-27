@@ -1,5 +1,13 @@
 import { median } from './rounds.mjs';
 
+// Preserve the remaining ordinary samples only after one usable post-dose observation.
+export function protectStudy(study,s) {
+  return !!study && study.before.count===3 && [1,2].includes(study.after.length) &&
+    s.play>=study.play && s.play-study.play<80 && s.endTick===study.lastTick &&
+    s.phase==='result' && s.mode==='normal' && !s.fever.running &&
+    !s.paused && !s.focused && s.epoch===study.epoch;
+}
+
 function summary(rows) {
   const own = rows.reduce((n,r)=>n+r.own,0);
   const team = rows.reduce((n,r)=>n+r.team,0);
