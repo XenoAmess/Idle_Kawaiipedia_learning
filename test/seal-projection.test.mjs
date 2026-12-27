@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { SealProjection,combineSealFrames } from '../seal-projection.mjs';
+import { SealProjection,combineSealFrames,liveSealFrames } from '../seal-projection.mjs';
 
 const data={time:1000,stage:7,endTick:57602,epoch:144};
 const s={battleStage:7,battleLeft:20,mode:'challenge',phase:'battle',epoch:144};
@@ -82,5 +82,44 @@ test('separate the launch, worker and live confirmation without credit for late 
     assert.deepEqual(event.timing,{toLaunch:50,worker:6000,toPoll:now-t});
     assert.equal(event.elapsed,Object.values(event.timing).reduce((n,t)=>n+t,0));
     assert.equal(event.event,now===9500?'seal-projection':'seal-projection-skipped');
+  }
+});
+
+test('two or four lanes preserve every seed and live timer in the same 24-sample estimate',async()=>{
+  const d={snapshot:{units:1},clock:400,dynamic:{a:7},surgeReadyAt:6000};
+  const values=Array.from({length:24},(_,i)=>i**2+1);
+  for (const n of [2,4]) {
+    const seen=[];
+    const result=await liveSealFrames(d,n,async(snapshot,run,{count})=>{
+      assert.equal(snapshot,d.snapshot);
+      assert.equal(count,n);
+      return run(async({liveSeal,seedStart,samples})=>{
+        assert.equal(liveSeal.dynamic,d.dynamic);
+        assert.equal(liveSeal.surgeReadyAt,6000);
+        assert.equal(liveSeal.clock,400);
+        assert.equal(samples,24/n);
+        seen.push(seedStart);
+        return {seedStart,results:values.slice(seedStart,seedStart+samples)};
+      });
+    });
+    assert.deepEqual(seen,n===2?[0,12]:[0,6,12,18]);
+    assert.deepEqual(result.results,values);
+    assert.equal(result.mean,Math.round(values.reduce((a,b)=>a+b)/24));
+  }
+  await assert.rejects(liveSealFrames(d,3));
+  const chunks=[0,6,12,18].map(seedStart=>({seedStart,results:Array(6).fill(1)}));
+  assert.throws(()=>combineSealFrames(chunks.with(3,chunks[0])));
+  assert.throws(()=>combineSealFrames(chunks.with(2,{seedStart:12,results:Array(5).fill(1)})));
+});
+
+test('require the exact live first-clear threshold and a complete hit count',()=>{
+  const valid={...report,frameHp:5e12,frameClears:20,frameSamples:24};
+  for(const diff of [{},{frameClears:0},{frameClears:24},{frameClears:-1},{frameClears:25},
+      {frameClears:2.5},{frameHp:15e12},{frameSamples:23}]){
+    const {projection,workers}=run();
+    projection.start({...data,hp:5e12});
+    workers.at(-1).emit('message',{...valid,...diff});
+    const ok=Object.keys(diff).length===0 || [0,24].includes(diff.frameClears);
+    assert.equal(projection.poll(s,9000).event,ok?'seal-projection':'seal-projection-skipped');
   }
 });

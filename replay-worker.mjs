@@ -21,7 +21,8 @@ if (!isMainThread && workerData?.snapshot) {
   parentPort.on('message',async options=>{
     if (options.liveSeal) {
       const {seedStart,samples,liveSeal}=options;
-      const {results}=projectCombat(engine,{...liveSeal,snapshot:data},
+      const fast={...engine,refreshEquipmentStats:cachedStats(engine.refreshEquipmentStats)};
+      const {results}=projectCombat(fast,{...liveSeal,snapshot:data},
         {seconds:30,samples,seedStart,hz:60,measured:true,carry:true});
       parentPort.postMessage({seedStart,results});
       return;

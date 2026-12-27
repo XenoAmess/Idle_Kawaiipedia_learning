@@ -132,6 +132,10 @@ test('only collect matching direct launch snapshots while the action has time to
   for (const diff of [{last:0},{endTick:4000},{epoch:7},{surgeReadyAt:undefined}])
     assert.equal(await sealSnapshot({carry:async()=>({...record,...diff})},s,request),undefined);
   const collected=await sealSnapshot(api,s,request);
+  assert.equal(collected.hp,undefined);
+  const first=await sealSnapshot(api,{...s,nextSeal:12,nextHp:5e12},{...request,value:12,advance:true});
+  assert.equal(first.hp,5e12);
+  assert.equal((await sealSnapshot(api,{...s,nextSeal:12,nextHp:5e12},request)).hp,undefined);
   const start={event:'start',time:new Date(1600).toISOString(),receipt:{epoch:4},success:true,target:7};
   const outcome={event:'outcome',action:'start',stage:7,result:'observed',time:new Date(32000).toISOString(),damage:650};
   assert.equal(nextBattle(collected,[source,start,outcome]).actual,650);
