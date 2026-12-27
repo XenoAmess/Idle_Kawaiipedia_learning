@@ -51,17 +51,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     for (const row of rows) {
       const checked=row.getAttribute('aria-checked'), id=row.dataset.unit;
       if (!['true','false'].includes(checked) || !Object.hasOwn(state.units,id) ||
-          !(state.units[id].constellation>0)) return [];
+          !Number.isInteger(state.units[id]?.constellation) || state.units[id].constellation<0) return [];
       if (checked==='true') ids.push(id);
     }
     return ids.length===Number(tally[1]) ? ids : [];
   }
-  function omitBestOwner(owner,ids,epoch) {
+  function omitBestOwners(owners,ids,epoch) {
     const panel=bestPanel();
-    const rest=ids.filter(id=>id!==owner);
+    const rest=ids.filter(id=>!owners.has(id));
     if (!rest.length || rest.length===ids.length) return false;
     for (const row of panel.querySelectorAll('button.bgs-row')) {
-      if (row.dataset.unit!==owner || row.getAttribute('aria-checked')!=='true') continue;
+      if (!owners.has(row.dataset.unit) || row.getAttribute('aria-checked')!=='true') continue;
       if (epoch!==lock.epoch || blocked() || panel!==bestPanel() || screen()!=='bulk' ||
           !available(row)) return false;
       row.click();
@@ -69,7 +69,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     const selected=bestSelection();
     return epoch===lock.epoch && !blocked() && panel===bestPanel() && screen()==='bulk' &&
-      state.battleMode==='normal' && selected?.length===rest.length && rest.every((id,i)=>id===selected[i]);
+      state.battleMode==='normal' && selected?.length===rest.length &&
+      rest.every((id,i)=>id===selected[i] && state.units[id].constellation>0);
   }
   function markSelector() {
     const dialog=element('#challenge-dialog[open]');
@@ -478,8 +479,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         const ids=bestSelection();
         if (!ids?.length || request.omit || !Array.isArray(request.bestUnits) ||
             ids.length!==request.bestUnits.length || ids.some((id,i)=>id!==request.bestUnits[i])) return false;
-        if (request.omitOwner!==undefined && !omitBestOwner(request.omitOwner,ids,epoch)) return false;
-      } else if (request.bestUnits || request.omitOwner!==undefined ||
+        const inactive=ids.filter(id=>state.units[id].constellation===0);
+        const omitted=request.omitInactive??[];
+        if (!Array.isArray(omitted) || inactive.length!==omitted.length ||
+            inactive.some((id,i)=>id!==omitted[i])) return false;
+        const owners=new Set(inactive);
+        if (request.omitOwner!==undefined) {
+          if (!ids.includes(request.omitOwner)) return false;
+          owners.add(request.omitOwner);
+        }
+        if (owners.size && !omitBestOwners(owners,ids,epoch)) return false;
+      } else if (request.bestUnits || request.omitInactive || request.omitOwner!==undefined ||
           !shown(element('#equipment-inventory .eq-total'))) return false;
     }
     const button = element(selector);

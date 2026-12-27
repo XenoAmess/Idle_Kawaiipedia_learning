@@ -170,3 +170,10 @@ test('retain only the protected owner in a mixed best-gear selection',()=>{
     assert.equal(filterTrial(req,record,{bestUnits:['y','x']}).action,'cancel');
   }
 });
+
+test('do not submit an empty set after excluding both inactive and protected owners',()=>{
+  const req={...eq,bestUnits:['x','z','z'],omitInactive:['z','z']};
+  assert.equal(filterTrial(req,record,req).action,'cancel');
+  req.bestUnits.push('y');
+  assert.deepEqual(filterTrial(req,record,req),{...req,omitOwner:'x'});
+});

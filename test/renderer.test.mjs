@@ -750,11 +750,26 @@ test('skip both protected gear rows and confirm only a complete remaining select
   assert.equal(api.click({...req,epoch:1}),false);
   assert.equal(api.click({...req,omitOwner:'z'}),false);
   assert.ok(rows.every(r=>r.checked==='true'));
+  f.state.units.x.constellation=0;
+  const active=p.decide(api.snapshot(),9200);
+  assert.deepEqual(active.omitInactive,['x','x']);
+  assert.equal(api.click(req),false);
+  assert.equal(api.click({...active,omitInactive:['x']}),false);
+  f.state.units.y.constellation=0;
+  assert.equal(p.decide(api.snapshot(),9300).action,'cancel');
+  assert.equal(api.click(active),false);
+  f.state.units.y.constellation=1;
+  f.state.units.x.constellation=1;
+  assert.equal(api.click(active),false);
+  f.state.units.x.constellation=0;
+  assert.equal(api.click(active),true);
+  assert.deepEqual(api.snapshot().bestUnits,['y']);
+  f.state.units.x.constellation=1;
   for(mode of ['stuck','drift','ok','focus']){
     for(const row of rows)row.checked='true';
     assert.equal(api.click(req),mode==='ok');
     if (mode==='ok')assert.deepEqual(api.snapshot().bestUnits,['y']);
     if (mode==='focus')assert.equal(rows[2].checked,'true');
   }
-  assert.equal(f.count(),1);
+  assert.equal(f.count(),2);
 });

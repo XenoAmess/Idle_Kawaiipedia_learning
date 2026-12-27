@@ -46,7 +46,8 @@ export function filterTrial(req,trial,s) {
   // The 1.1.3 dialog exposes selected owners but no trustworthy slot IDs.
   const omitOwner=trial.change.unitId;
   if (s.bestUnits?.includes(omitOwner)) {
-    if (!s.bestUnits.some(id=>id!==omitOwner) || !Array.isArray(req.bestUnits) ||
+    if (!s.bestUnits.some(id=>id!==omitOwner && !req.omitInactive?.includes(id)) ||
+        !Array.isArray(req.bestUnits) ||
         req.bestUnits.length!==s.bestUnits.length || req.bestUnits.some((id,i)=>id!==s.bestUnits[i]))
       return {...req,action:'cancel'};
     return {...req,omitOwner};

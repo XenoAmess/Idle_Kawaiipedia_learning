@@ -217,7 +217,9 @@ export class Policy {
           if (s.bulkReady) {
             if (s.bestUnits===undefined) return act('equip');
             if (s.bestUnits===null) return age>9000?act('cancel'):undefined;
-            return s.bestUnits.length ? {...act('equip'),bestUnits:s.bestUnits} : act('cancel');
+            const omitInactive=s.bestUnits.filter(id=>!(s.ranks?.[id]>0));
+            if (omitInactive.length===s.bestUnits.length) return act('cancel');
+            return {...act('equip'),bestUnits:s.bestUnits,...(omitInactive.length?{omitInactive}:{})};
           }
           if (age > 9000 || (s.changes && !s.changes.includes('…'))) return act('cancel');
         }

@@ -205,7 +205,8 @@ async function run() {
             const adjusted=filterTrial(req,trial,s);
             if (adjusted!==req) logEvent({event:'gear-retained',slot:trial.change.slot,
               id:trial.change.unitId,remaining:adjusted.action==='cancel'?0:
-                adjusted.omitOwner?s.bestUnits.filter(id=>id!==adjusted.omitOwner).length:s.recommendations.length-1});
+                adjusted.omitOwner?s.bestUnits.filter(id=>id!==adjusted.omitOwner &&
+                  !adjusted.omitInactive?.includes(id)).length:s.recommendations.length-1});
             req=adjusted;
           }
           if (!req && (!reserve || refill) && !fs.existsSync(stop)) {
@@ -261,6 +262,8 @@ async function run() {
             }
             if (success && ['start','back','solo'].includes(req.action)) persistPolicy();
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
+              ...(req.omitInactive?.length?{inactiveRows:req.omitInactive.length,
+                selectedRows:req.bestUnits.filter(id=>id!==req.omitOwner && !req.omitInactive.includes(id)).length}:{}),
               sealEstimate:success && req.action==='start'?policy.sealEstimate():undefined,
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
             if (success && replayData) {
