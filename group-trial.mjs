@@ -19,7 +19,8 @@ function check(s,first,positions) {
 }
 
 export async function preview(api,first,names,prior=[]) {
-  if (![4,6].includes(names.length) || new Set(names).size!==names.length) throw new Error('Expected two or three distinct pairs');
+  if (![4,6,8].includes(names.length) || new Set(names).size!==names.length)
+    throw new Error('Expected two to four distinct pairs');
   const control=await api.simulate([],80);
   if (!control || control.epoch!==first.epoch) throw new Error('Interrupted');
   const units=names.map(name=>{

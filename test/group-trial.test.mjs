@@ -27,6 +27,33 @@ function fixture() {
   return {api,state,calls,writes,save:r=>writes.push(structuredClone(r))};
 }
 
+test('four pairs preserve intermediate progress and unwind the exact completed prefix on takeover',async()=>{
+  const {api,state,save,writes,calls}=fixture();
+  const all=Array.from('abcdefgh');
+  const expanded=all.map((id,pos)=>({id,name:id,pos}));
+  state.positions=Object.fromEntries(expanded.map(u=>[u.id,u.pos]));
+  state.roster=all.length;
+  const opening=structuredClone(state);
+  api.simulate=async swaps=>({epoch:1,units:expanded,damage:swaps.length===4?120:100});
+  await assert.rejects(preview(api,opening,[...all,'i','j']),/distinct/);
+  await assert.rejects(preview(api,opening,[...all.slice(0,7),'a']),/distinct/);
+  await assert.rejects(preview(api,opening,all,[expanded[7]]),/protected/);
+  const group=await preview(api,opening,all);
+  const interrupt=r=>{save(r); if (r.applied===3) state.epoch++;};
+  await assert.rejects(applyGroup(api,opening,group,false,interrupt),/interrupted/);
+  assert.equal(writes.at(-1).applied,3);
+  assert.equal(writes.at(-1).pending,undefined);
+  assert.equal(state.positions.g,6);
+  await applyGroup(api,structuredClone(state),group,true,save);
+  assert.deepEqual(calls,['a','c','e','e','c','a']);
+  assert.deepEqual(state.positions,opening.positions);
+  await applyGroup(api,structuredClone(state),group,false,save);
+  assert.equal(writes.at(-1).applied,4);
+  assert.equal(state.positions.g,7);
+  await applyGroup(api,structuredClone(state),group,true,save);
+  assert.deepEqual(state.positions,opening.positions);
+});
+
 test('persist each intent and receipt, then unwind only the recorded exchanges in reverse order',async()=>{
   const {api,state,calls,writes,save}=fixture();
   const group=await preview(api,first,names);
