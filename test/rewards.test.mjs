@@ -70,3 +70,25 @@ test('three clean rounds with a forecast enable repeats but not new stages',()=>
   p.damage.push(250e6,250e6);
   assert.equal(p.decide(s,900000).value,7);
 });
+
+test('replenish a scarce high-return drop after one exceptional round only on proven repeat stages',()=>{
+  const state={...s,items:{attack_up:2,crit_rate_up:30},seals:[[1],[1],[1],[5,247797327],[1]]};
+  const strategy=()=>Object.assign(new Policy(),{forecast:384641366,damage:[95294729],gearId:1,lastSeal:0,
+    review:{epoch:1,endTick:500,levels:4500,values:[{id:4,item:'attack_up',gain:0.022}]}});
+  const p=strategy();
+  p.review=undefined;
+  assert.deepEqual(p.pricing(state,180000).map(t=>t.id),[4]);
+  assert.equal(strategy().decide(state,180000).value,4);
+  assert.equal(strategy().decide(state,179999),undefined);
+  assert.equal(strategy().decide({...state,nextSeal:7,nextHp:1},900000).value,4);
+  for (const change of [{forecast:0},{forecast:120e6},{damage:[]},{damage:[95e6,40e6]}]) {
+    const weak=Object.assign(strategy(),change);
+    assert.equal(weak.decide(state,900000),undefined);
+    assert.deepEqual(weak.repeats(state),[]);
+  }
+  for (const change of [{items:{attack_up:7}},{seals:s.seals},{seals:[[],[],[],[3,25e6]]}])
+    assert.equal(strategy().decide({...state,...change},900000),undefined);
+  const poor=strategy();
+  poor.review.values[0].gain=0.009;
+  assert.equal(poor.decide(state,900000),undefined);
+});
