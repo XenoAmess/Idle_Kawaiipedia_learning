@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {StarFocus,starPlan,rankStars} from '../star-focus.mjs';
-import {changeStar} from '../renderer.mjs';
+import {changeStar,encounterProfile} from '../renderer.mjs';
 
 const profile={active:'a',revision:8,hunted:['b'],search:{id:'b'},listed:[
   {id:'a',name:'A',count:1},{id:'b',name:'B',count:3}],
@@ -75,5 +75,40 @@ test('final star guard rejects stale evidence or interruptions and never retries
     f.s,1,()=>false),/lost/);
   const next=new StarFocus(f.disk.at(-1),()=>assert.fail());
   await next.attempt(f.api,f.s,2000000,()=>false);
+  assert.deepEqual(f.count(),[0,0]);
+});
+
+test('weight actual drop probabilities and require the same winner under all damage scenarios',()=>{
+  const a={...profile.listed[0],global:0.002,drops:Array(3).fill([0.01,0.02])};
+  const b={...profile.listed[1],global:0.002,drops:Array(3).fill([0.01,0.02])};
+  const modeled={...profile,damageLevels:[650,1000,1350],listed:[a,b]};
+  const plan=starPlan(modeled,[sim,sim]);
+  assert.equal(plan.to.id,'b');
+  const score=0.3*0.01*(0.05/21+0.002)+0.7*0.02*(0.95/23+0.002);
+  assert.ok(Math.abs(plan.to.score-score)<1e-12);
+  for(const alt of [{...a,drops:[[0.1,0.9],...a.drops.slice(1)]},{...a,global:NaN},
+    {...a,drops:[[0.3,1.1],...a.drops.slice(1)]},{...a,drops:undefined}])
+    assert.equal(starPlan({...modeled,listed:[alt,b]},[sim,sim]),undefined);
+  const capped={...modeled,listed:[a,{...b,count:200}]};
+  assert.equal(starPlan(capped,[sim,sim]),undefined);
+  assert.equal(starPlan({...modeled,search:{id:'a'}},[sim,sim]),undefined);
+});
+
+test('apply target and matched quality once, use per-enemy HP and count global gains above the personal cap',()=>{
+  const f=trial();
+  Object.assign(f.state,{units:{a:{id:'a',rare:1,constellation:5},b:{id:'b',rare:2,constellation:4}},
+    stars:{revision:1,byUnit:{a:{count:200},b:{count:2}}},unlockedRares:[1,2]});
+  const profile=encounterProfile.call({snapshot:()=>f.s},f.state,{},()=>['b'],u=>u,()=>false,
+    ()=> 'a',()=>null,()=>[],()=>[0.5,0.5],true,3000,{1:100,2:800},
+    ()=>0.25,(q,matched)=>matched?2*q:q,
+    ({acquisition,overkill,qualityBonus,matches})=>acquisition*overkill*qualityBonus*(matches?1.3:1)/100,
+    ()=>({attack:0.25}),n=>n*0.005,10);
+  assert.deepEqual(profile.damageLevels,[650,1000,1350]);
+  const [a,b]=profile.listed;
+  assert.ok(Math.abs(a.global-0.004)<1e-12);
+  assert.deepEqual(a.drops[1],[0.025,0.065]);
+  assert.deepEqual(b.drops[0],[0,0]);
+  assert.equal(b.drops[1][0],0.03125);
+  assert.equal(b.drops[1][1],0.08125);
   assert.deepEqual(f.count(),[0,0]);
 });

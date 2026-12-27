@@ -3,20 +3,32 @@ import {nearRecruit} from './rounds.mjs';
 // Compare opportunities to earn personal star bonuses. This is a
 // relative score, not a drop rate or an estimate of realized damage.
 // Avoid trading away progress on an ongoing collection search.
-export function rankStars(profile,sim) {
+export function rankStars(profile,sim,scenario=1) {
   const {listed,cases,search,active}=profile;
   const current=cases.find(c=>c.id===active);
   const target=search ? listed.findIndex(u=>u.id===search.id) : -1;
   if (!current || (search && target<0) || !(sim?.damage>0)) return [];
   const dps=new Map(sim.units.map(u=>[u.id,u.dps]));
-  const values=listed.map(({id,count})=>count>=200 ? 0 : (dps.get(id) || 0)*30/sim.damage/(20+count));
+  const modeled=profile.damageLevels!==undefined;
+  if (modeled && (!Array.isArray(profile.damageLevels) || profile.damageLevels.length!==3 ||
+      !profile.damageLevels.every(n=>Number.isSafeInteger(n) && n>0) ||
+      !listed.every(u=>Number.isFinite(u.global) && u.global>=0 && u.drops?.length===3 &&
+        u.drops.every(pair=>Array.isArray(pair) && pair.length===2 &&
+          pair.every(n=>Number.isFinite(n) && n>=0 && n<=1))))) return [];
+  const values=listed.map(({id,count,global})=>{
+    const personal=count>=200 ? 0 : (dps.get(id) || 0)*30/sim.damage/(20+count);
+    return personal+(modeled?global:0);
+  });
   const options=[];
   for (const c of cases) {
     const pos=listed.findIndex(u=>u.id===c.id);
     if (pos<0 || !(listed[pos].count>0) || c.odds.length!==listed.length ||
         !c.odds.every(n=>Number.isFinite(n) && n>=0 && n<=1) ||
         Math.abs(c.odds.reduce((a,b)=>a+b,0)-1)>1e-9) return [];
-    const score=c.odds.reduce((a,p,i)=>a+p*values[i]*(i===pos?1.3:1),0);
+    const score=c.odds.reduce((a,p,i)=>{
+      const rate=modeled ? listed[i].drops[scenario][Number(i===pos)] : (i===pos?1.3:1);
+      return a+p*values[i]*rate;
+    },0);
     options.push({id:c.id,name:listed[pos].name,score,chance:c.odds[pos],
       searchChance:target<0 ? null : c.odds[target]});
   }
@@ -25,9 +37,12 @@ export function rankStars(profile,sim) {
 
 export function starPlan(profile,sims) {
   if (sims.length!==2) return;
-  const [a,b]=sims.map(sim=>rankStars(profile,sim));
-  if (!a.length || a[0].id!==b[0]?.id || a[0].id===profile.active) return;
-  for (const list of [a,b]) {
+  const b=rankStars(profile,sims[1]);
+  if (!b.length || b[0].id===profile.active) return;
+  const scenarios=profile.damageLevels ? [0,1,2] : [1];
+  for (const sim of sims) for (const index of scenarios) {
+    const list=rankStars(profile,sim,index);
+    if (list[0]?.id!==b[0].id) return;
     const [winner,runner]=list;
     const current=list.find(p=>p.id===profile.active);
     if (!current || !runner || !(winner.score>runner.score*1.1) ||
@@ -62,8 +77,6 @@ export class StarFocus {
     if (!state || state.manual || state.pending || !state.expected ||
         state.expected!==s.collection?.starId || now<this.next || !ready(s) || stopped()) return;
     this.next=now+60000;
-    const profile=await api.encounters(true);
-    if (profile?.active!==state.expected || profile.revision!==s.collection.starRevision) return;
     const sims=[];
     for (const count of [8,40]) {
       if (stopped()) return;
@@ -71,9 +84,17 @@ export class StarFocus {
       if (!sim || sim.epoch!==s.epoch) return;
       sims.push(sim);
     }
+    if (stopped()) return;
+    const profile=await api.encounters(true,sims[1].damage);
+    if (profile?.active!==state.expected || profile.revision!==s.collection.starRevision) return;
     const plan=starPlan(profile,sims);
     this.next=now+900000;
-    if (!plan) return {event:'star-review',checked:profile.cases.length,selected:s.collection.star};
+    if (!plan) {
+      const [winner,runner]=rankStars(profile,sims[1]);
+      return {event:'star-review',checked:profile.cases.length,selected:s.collection.star,
+        damageLevels:profile.damageLevels,winner:winner?.name,score:winner?.score,
+        runner:runner?.name,second:runner?.score};
+    }
     const end=await api.read();
     const guard={};
     for (const key of ['epoch','endTick','formation','progress','equipped','levels']) {

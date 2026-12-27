@@ -792,7 +792,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
 }
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
-export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities,compareStars=false) {
+export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities,compareStars=false,
+    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier) {
   const s=this.snapshot();
   if (s.focused || s.paused || s.view!=='home' || s.mode!=='normal') return null;
   const hunted=targets(),star=starUnit(state),cd=roomCd(state);
@@ -825,7 +826,26 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
           Math.abs(odds.reduce((a,b)=>a+b,0)-1)>1e-9) throw new Error('Invalid encounter probabilities');
       return {id,odds};
     });
-    return {active:star,revision:state.stars.revision,listed,cases,hunted,search,cd:cd?.id || null};
+    let damageLevels;
+    if (referenceDamage!==undefined) {
+      const q=quality(state),attack=collection(state).attack;
+      if (!(Number.isFinite(referenceDamage) && referenceDamage>0 && Number.isFinite(q) &&
+          Number.isFinite(attack) && attack>=0 && Number.isFinite(targetMultiplier) && targetMultiplier>=1))
+        throw new Error('Missing star yield inputs');
+      // Scale the 30 s reference to a normal 10 s fight. No reel,
+      // FEVER, extra enemy multiplier, or guaranteed drops in this model.
+      damageLevels=[0.65,1,1.35].map(k=>Math.round(referenceDamage*k/3));
+      for (const u of listed) {
+        const health=hp[state.units[u.id].rare];
+        if (!(Number.isFinite(health) && health>0)) throw new Error('Missing enemy health');
+        const acquisition=hunted.includes(u.id)?targetMultiplier:1;
+        u.global=(globalAttack(u.count+1)-globalAttack(u.count))/(1+attack);
+        u.drops=damageLevels.map(damage=>[false,true].map(matches=>damage<health?0:
+          finalRate({overkill:damage/health,acquisition,qualityBonus:starQuality(q,matches),matches})));
+      }
+    }
+    return {active:star,revision:state.stars.revision,listed,cases,hunted,search,cd:cd?.id || null,
+      ...(damageLevels?{damageLevels}:{})};
   }
   const current=distribution(unlocked);
   const withLR=unlocked.includes(4) && !unlocked.includes(5) ? distribution([...unlocked,5]) : undefined;
@@ -1079,18 +1099,24 @@ export async function bind(cdp) {
       if (reply.exceptionDetails) throw new Error('Inspect formation before retrying');
       return reply.result.value;
     },
-    encounters: async (compareStars=false) => {
+    encounters: async (compareStars=false,referenceDamage) => {
       const picker=vars.find(p=>p.name==='pickStarEncounter')?.value;
       const stars=picker?.objectId ? await moduleVars(picker) : [];
       const entries=['gameState','SPAWN_WEIGHTS','getEquipmentTargetUnitIds','firstMeetings','isAngelUnit',
         'activeStarUnitId','roomCdEncounter','huntEncounterWeights','starEncounterProbabilities'];
-      const inputs=entries.map(name=>{
+      const resolve=name=>{
         const objectId=[...vars,...stars].find(p=>p.name===name)?.value?.objectId;
         if (!objectId) throw new Error('Encounter model unavailable, missing '+name);
         return {objectId};
-      });
+      };
+      const inputs=[...entries.map(resolve),{value:compareStars}];
+      if (compareStars && referenceDamage!==undefined) {
+        const multiplier=vars.find(p=>p.name==='EQUIPMENT_TARGET_DROP_MULTIPLIER')?.value?.value;
+        inputs.push({value:referenceDamage},...['ENEMY_HP','totalQualityBonus','starQualityBonus',
+          'starFinalDropRate','collectionBonuses','starGlobalAttack'].map(resolve),{value:multiplier});
+      }
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
-        functionDeclaration:encounterProfile.toString(),arguments:[...inputs,{value:compareStars}],returnByValue:true,userGesture:false});
+        functionDeclaration:encounterProfile.toString(),arguments:inputs,returnByValue:true,userGesture:false});
       if (reply.exceptionDetails) throw new Error('Cannot read encounter model');
       return reply.result.value;
     },
