@@ -61,5 +61,7 @@ export function doseTarget(item,stock,rate=0,room=Infinity) {
   if (!['attack_up','crit_mult_up'].includes(item) || limit<4) return 0;
   // Price the exact stock when the rounded proposal would exhaust it.
   const available=room>=stock ? stock : 12*Math.floor(limit/12);
-  return Math.min(available,12*Math.max(4,Math.ceil(demand/12)));
+  const rounded=Math.min(available,12*Math.max(4,Math.ceil(demand/12)));
+  // Include a remainder smaller than the next lot in this same trial.
+  return room>=stock && stock-rounded<12 ? stock : rounded;
 }

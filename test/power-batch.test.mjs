@@ -52,7 +52,7 @@ test('compare and persist real high-stock plans only on the regular rotation',as
 });
 
 test('size the first comparison to real stock and check all three power increments before spending',async()=>{
-  for (const [item,stock,amount] of [['attack_up',43,43],['crit_mult_up',93,48],['attack_up',240,120],['crit_mult_up',12,12],['attack_up',20,20],['crit_mult_up',5,5],['attack_up',9,9],['crit_mult_up',6,6],['attack_up',4,4]]) {
+  for (const [item,stock,amount] of [['attack_up',59,59],['crit_mult_up',51,51],['attack_up',43,43],['crit_mult_up',93,48],['attack_up',240,120],['crit_mult_up',12,12],['attack_up',20,20],['crit_mult_up',5,5],['attack_up',9,9],['crit_mult_up',6,6],['attack_up',4,4]]) {
     const state={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:0,
       endTick:100,levels:10,items:{[item]:stock,crit_rate_up:200},contributions:{a:98,b:2},
       combatCounts:stock===43?{a:{attacks:7}}:undefined};
