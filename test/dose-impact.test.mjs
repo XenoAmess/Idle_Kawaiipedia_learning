@@ -40,3 +40,34 @@ test('report recipient and teammate DPS separately and reject wrong per-unit ref
   s.reference.dps.a=10;
   await assert.rejects(doseImpact(engine,s,'A','speed_up',1),/control/);
 });
+
+test('hold the real combat phase fixed and match only a clean following ordinary fight',async()=>{
+  const {dosePhase}=await import('../dose-phase.mjs');
+  const d={snapshot:data(),clock:1400,surgeReadyAt:8200,endTick:100,last:200,time:1000,
+    dynamic:{a:{atkGauge:.3}}};
+  const original=structuredClone(d);
+  const events=[{event:'round',time:new Date(900).toISOString(),endTick:100,damage:200},
+    {event:'round',time:new Date(21000).toISOString(),endTick:200,damage:400}];
+  const verified=[];
+  const check=async(_,s)=>verified.push(s.stats.a.speed);
+  const simulate=(_,input,options)=>{
+    assert.deepEqual(verified.slice(-2),[201,202]);
+    assert.deepEqual(options,{samples:24,seconds:30,carry:true,measured:true,hz:60,seedStart:23000,split:true});
+    assert.equal(input.clock,1400);
+    assert.equal(input.dynamic.a.atkGauge,.3);
+    const value=input.snapshot.stats.a.speed;
+    return {firstTen:Array(24).fill(value),results:Array(24).fill(value*3)};
+  };
+  const run=(e,callback=simulate,input=d,seed=23000)=>dosePhase({},input,'A','speed_up',1,seed,e,check,callback);
+  const result=await run(events);
+  assert.deepEqual(result.observed,{damage:400,predicted:202});
+  assert.equal(result.firstTen.wins,24);
+  assert.equal(result.full.gain,1/201);
+  assert.equal(result.surgeIn,6800);
+  for (const event of ['paused','elixir','gear-change','progress-change'])
+    assert.equal((await run([events[0],{event,time:new Date(2000).toISOString()},events[1]])).observed,undefined);
+  await assert.rejects(run(events,()=>({firstTen:[1]})),/Incomplete/);
+  await assert.rejects(run(events,simulate,{...d,dynamic:{}}),/Missing/);
+  await assert.rejects(run(events,simulate,d,42),/seed/);
+  assert.deepEqual(d,original);
+});
