@@ -110,10 +110,9 @@ async function run() {
           updateMap(s.collection,pins.saved,now);
           if (recheck) {
             logEvent({event:'challenge-recheck',reason:recheck.reason,endTick:recheck.endTick,
-              elapsed:now-recheck.at,available:s.canChallenge,remaining:s.resultLeft,
+              attempt:recheck.attempt,elapsed:now-recheck.at,available:s.canChallenge,remaining:s.resultLeft,
               sameResult:s.epoch===recheck.epoch && s.endTick===recheck.endTick &&
                 s.phase==='result' && !s.paused && !s.focused});
-            recheck=undefined;
           }
           const prediction=projection.poll(s,now);
           if (prediction) logEvent(prediction);
@@ -188,16 +187,11 @@ async function run() {
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
           const reserve = api.canDose && dosing.reserve(s,now);
-          // RoundTracker emits once per result. Re-enter through the normal focus
-          // and eligibility checks even if the button still hasn't refreshed.
-          if (sample?.event==='round') {
-            const reason=policy.challengeRecheck(s,now,dosing.saved,reserve && api.canStart);
-            if (reason) {
-              recheck={reason,endTick:s.endTick,epoch:s.epoch,at:now};
-              journal.record(s,policy,null,false,now,outcomes);
-              await sleep(550);
-              continue;
-            }
+          recheck=policy.challengePoll(s,now,dosing.saved,reserve && api.canStart,sample,recheck);
+          if (recheck) {
+            journal.record(s,policy,null,false,now,outcomes);
+            await sleep(recheck.delay);
+            continue;
           }
           const refill = !!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
           const holdBuild=protectStudy(dosing.saved.study,s);

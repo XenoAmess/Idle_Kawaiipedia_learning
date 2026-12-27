@@ -108,6 +108,17 @@ export class Policy {
     if (this.advanceWindow(enabled,now)?.collect) return 'advance';
     if (mayRefill && this.refillWindow(enabled,now,ledger)) return 'refill';
   }
+  // Only a completed ordinary round may start this short wait. A slow UI
+  // refresh can span the first read, but never extend the wait indefinitely.
+  challengePoll(s,now,ledger,mayRefill,sample,previous) {
+    const fresh=sample?.event==='round';
+    if (!fresh && !(previous?.attempt===1 && previous.epoch===s.epoch &&
+        previous.endTick===s.endTick && now>=previous.at && now-previous.at<1000)) return;
+    const reason=this.challengeRecheck(s,now,ledger,mayRefill);
+    if (!reason || (!fresh && previous.reason!==reason)) return;
+    return {reason,endTick:s.endTick,epoch:s.epoch,at:fresh?now:previous.at,
+      attempt:fresh?1:2,delay:fresh?550:700};
+  }
   // One review before a partial attack batch or an unintended switch at zero stock.
   // Never borrow a first-clear window or use a speculative higher-stage reward.
   refillWindow(s,now,ledger) {

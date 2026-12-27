@@ -89,6 +89,31 @@ test('recheck only a fresh result that would otherwise lose a refill or first cl
   assert.equal(p.decide(live,now+550,true).advance,true);
 });
 
+test('allow a second read for a delayed seal button without ever starting on a disabled button',()=>{
+  const p=Object.assign(new Policy(),{forecast:24338155688,
+    damage:[7850160522,7820027475,9700280389,6573166498]});
+  const state={...s,nextSeal:9,nextHp:25e9,endTick:179008,canChallenge:false,resultLeft:9.87};
+  const sample={event:'round'};
+  const first=p.challengePoll(state,100,{},false,sample);
+  assert.deepEqual(first,{reason:'advance',epoch:1,endTick:179008,attempt:1,at:100,delay:550});
+  const late={...state,resultLeft:9.283};
+  const again=p.challengePoll(late,684,{},false,null,first);
+  assert.deepEqual(again,{...first,attempt:2,delay:700});
+  assert.equal(p.challengePoll(late,900,{},false,null,again),undefined);
+  assert.equal(p.challengePoll(late,1100,{},false,null,first),undefined);
+  assert.equal(p.challengePoll(late,684,{},false,{event:'excluded-round'}),undefined);
+  for (const diff of [{epoch:2},{endTick:179108},{mode:'challenge'},{view:'other'},{paused:true},
+    {focused:true},{invites:[4]},{fever:{ready:true}},{canChallenge:true},{resultLeft:7.99}])
+    assert.equal(p.challengePoll({...late,...diff},684,{},false,null,first),undefined);
+  p.damage.push(1);
+  assert.equal(p.estimate(),Math.round(.7*24338155688+.9*7820027475));
+  assert.equal(p.readyToAdvance(late,1384),false);
+  assert.equal(p.decide(late,1384).action,'gear');
+  assert.ok(p.decide({...late,canChallenge:true},1384).advance);
+  p.forecast=1e9;
+  assert.equal(p.challengePoll(late,684,{},false,null,first),undefined);
+});
+
 test('filter by confirmed clears, observed shortfalls and guaranteed reward size',()=>{
   const ids=(hp,ratios)=>repeatTargets(s,hp,ratios).map(x=>x.id);
   assert.deepEqual(ids(120e6),[4,5]);
