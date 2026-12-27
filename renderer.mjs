@@ -1032,7 +1032,8 @@ export function commitRows(state,apply,positionsFromCells,bonuses,request) {
   const owned=all.filter(u=>u.constellation>0);
   const rows=group=>bonuses(group,new Map(group.map(u=>[u.position,u])));
   const previous=rows(owned);
-  const planned=rows(owned.map(u=>({...u,...desired.get(u.id)})));
+  const proposed=owned.map(u=>({...u,...desired.get(u.id)}));
+  const planned=rows(proposed);
   // A measured pair exchange can strengthen an existing row. Any
   // switches must be legal and leave all native bonuses in place.
   const owners=new Map(before.map(u=>[u.position,u.id]));
@@ -1042,8 +1043,26 @@ export function commitRows(state,apply,positionsFromCells,bonuses,request) {
       const to=desired.get(u.id).position;
       return to!==u.position && desired.get(owners.get(to))?.position===u.position;
     });
-  if (!undo && ((!support && planned.size<=previous.size) || [...previous].some(([i,b])=>
-    JSON.stringify(b.multipliers)!==JSON.stringify(planned.get(i)?.multipliers)))) return null;
+  const differs=([i,b])=>JSON.stringify(b.multipliers)!==JSON.stringify(planned.get(i)?.multipliers);
+  if (!undo && request.conversion) {
+    const {row,from,to}=request.conversion;
+    const onRow=u=>Math.floor(u.position/5)===row;
+    const color=(group,expected)=>{
+      const line=group.filter(onRow);
+      return line.length===5 && line.some(u=>u.element===expected) &&
+        line.every(u=>u.element===expected || u.element==='light');
+    };
+    const moves=before.filter(u=>desired.get(u.id).position!==u.position);
+    const changed=[...previous].filter(differs);
+    if (!request.support || request.pairs || !Number.isSafeInteger(row) ||
+        planned.size!==previous.size || !planned.has(row) || changed.length!==1 || changed[0][0]!==row ||
+        from===to || !color(owned,from) || !color(proposed,to) || before.length<3 ||
+        moves.length!==2 || moves.filter(onRow).length!==1 ||
+        !moves.every((u,i)=>desired.get(u.id).position===moves[1-i].position &&
+          (!onRow(u) || desired.get(u.id).element===u.element)) ||
+        !before.every(u=>moves.includes(u) || (onRow(u) && u.element===from && desired.get(u.id).element===to)))
+      return null;
+  } else if (!undo && ((!support && planned.size<=previous.size) || [...previous].some(differs))) return null;
   if (!safe() || !apply({cells,elements})) return null;
   const current=rows(owned);
   const verified=all.every(u=>matches({id:u.id,...(desired.get(u.id)??old.get(u.id))})) &&

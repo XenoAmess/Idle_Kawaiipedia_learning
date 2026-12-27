@@ -41,7 +41,7 @@ export function matchesReview(s,record) {
 // A multi-pair support change has no extra row as a safety margin.
 // Require the exact final layout, other members and control period to
 // agree across two captures, with disjoint independent replay seeds.
-export function confirmedPairs(record,other) {
+function matchingAudits(record,other) {
   const n=record.before?.length;
   const valid=r=>r?.eligible===true && r.from===r.to && Number.isSafeInteger(r.from) &&
     Number.isSafeInteger(r.guard?.epoch) && !!r.guard.formation && !!r.guard.positions &&
@@ -56,16 +56,42 @@ export function confirmedPairs(record,other) {
       h?.samples===r.holdout.samples && Number.isInteger(h.wins) && h.wins>h.samples/2 && h.wins<=h.samples &&
       Number.isFinite(h.gain) && Number.isFinite(h.standardError) && h.standardError>=0 && h.gain>2*h.standardError &&
       Array.isArray(h.halves) && h.halves.length===2 && h.halves.every(x=>Number.isFinite(x) && x>0));
-  if (![4,6,8].includes(n) || !valid(record) || !valid(other) || record.from!==other.from ||
+  if (!valid(record) || !valid(other) || record.from!==other.from ||
       !(Date.parse(record.time)>Date.parse(other.time)) ||
       ['before','after','guard'].some(k=>JSON.stringify(record[k])!==JSON.stringify(other[k]))) return;
   const [a,b]=[record.holdout,other.holdout].sort((x,y)=>x.seedStart-y.seedStart);
-  if (a.seedStart+a.samples>b.seedStart) return;
+  return a.seedStart+a.samples<=b.seedStart;
+}
+
+export function confirmedPairs(record,other) {
+  const n=record.before?.length;
+  if (![4,6,8].includes(n) || !matchingAudits(record,other)) return;
   const moves=new Map(record.after.map(u=>[u.id,u.position]));
   const owners=new Map(record.before.map(u=>[u.position,u.id]));
   if (moves.size!==n || owners.size!==n || new Set(owners.values()).size!==n) return;
   if (record.before.every(u=>moves.get(u.id)!==u.position &&
       moves.get(owners.get(moves.get(u.id)))===u.position)) return n/2;
+}
+
+// One reciprocal exchange plus stationary switches on a single active
+// row. The renderer verifies the original and proposed native bonuses.
+export function confirmedConversion(record,other) {
+  const n=record.before?.length;
+  if (!(n>=3 && n<=6) || !matchingAudits(record,other)) return;
+  const before=record.before,after=new Map(record.after.map(u=>[u.id,u]));
+  if (after.size!==n || new Set(before.map(u=>u.id)).size!==n ||
+      new Set(before.map(u=>u.position)).size!==n ||
+      !before.every(u=>after.has(u.id) && record.guard.positions[u.id]===u.position)) return;
+  const changed=before.filter(u=>after.get(u.id).position===u.position);
+  const moves=before.filter(u=>!changed.includes(u));
+  if (moves.length!==2 || !moves.every((u,i)=>after.get(u.id).position===moves[1-i].position)) return;
+  const row=Math.floor(changed[0].position/5), from=changed[0].element, to=after.get(changed[0].id).element;
+  const onRow=u=>Math.floor(u.position/5)===row;
+  if (!['fire','water','wind','dark'].includes(from) || !['fire','water','wind','dark'].includes(to) ||
+      from===to || !changed.every(u=>onRow(u) && u.element===from && after.get(u.id).element===to) ||
+      moves.filter(onRow).length!==1 || !moves.every(u=>onRow(u) ?
+        u.element===from && after.get(u.id).element===from : [to,'light'].includes(after.get(u.id).element))) return;
+  return {row,from,to};
 }
 
 // An invitation that becomes usable during native forecasts invalidates
@@ -95,7 +121,8 @@ export async function liveComparison(api,first,before,after) {
 async function trial(api,action,record,file) {
   const undo=action==='undo';
   const pairs=confirmedPairs(record,record.confirmation);
-  if (action==='apply' && record.from===record.to && record.before.length!==2 && !pairs)
+  const conversion=confirmedConversion(record,record.confirmation);
+  if (action==='apply' && record.from===record.to && record.before.length!==2 && !pairs && !conversion)
     throw new Error('Expected two matching support audits');
   const {before,after}=undo ? {before:record.after,after:record.before} : record;
   const {epoch}=await api.read();
@@ -115,7 +142,7 @@ async function trial(api,action,record,file) {
       record.pending={action,gains,endTick,time:new Date().toISOString()};
       save(file,record);
       const support=record.from===record.to && record.eligible;
-      const result=await api.applyRows({before,after,guard,undo,support,pairs});
+      const result=await api.applyRows({before,after,guard,undo,support,pairs,conversion});
       if (!result?.verified) throw new Error('Inspect the live layout before continuing');
       record[action]={...record.pending,...result};
       delete record.pending;
@@ -140,7 +167,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     if (action==='apply' && record.from===record.to && record.before.length!==2) {
       if (!confirmation) throw new Error('Supply the older independent audit as a second file');
       record.confirmation=JSON.parse(fs.readFileSync(confirmation,'utf8'));
-      if (!confirmedPairs(record,record.confirmation)) throw new Error('Inconsistent support audits');
+      if (!confirmedPairs(record,record.confirmation) && !confirmedConversion(record,record.confirmation))
+        throw new Error('Inconsistent support audits');
     }
     const {cdp}=await attach();
     try { await trial(await bind(cdp),action,record,file); }

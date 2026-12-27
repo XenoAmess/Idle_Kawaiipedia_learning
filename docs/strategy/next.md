@@ -1,6 +1,6 @@
 # 实验交接
 
-上海时间 2026-12-28 03:14。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。244 人，47 行有效。第 14 次换阵已验证，15 未应用。第 10 封印已首通，若仍未收到关于结局的选择则保留第 11 关。装备与星星目标 Melancia，手改优先。51 枚徽章、6 张贴纸已挂。核实挂板让行、速度并行、装备方向三项单例上线和后续 row-review.equipped。Serina 专属宝石向下覆盖主力，不可仅看基础技能。继续跟踪间接支援、速度用药窗口与暴击率 intervalRate。维护只用 `.\play.ps1 -Reload`。
+上海时间 2026-12-28 03:23。单例 93168 已加载 06421d8，244 人 47 行有效。先核对两份 live.md、`node pilot.mjs status` 和 `node --test`。14 已核验，15 未应用。03:23:05 Melancia 单挑已升 10 阶并装备。第 10 封印已首通，若仍未收到关于结局的选择则保留第 11 关。装备与星星目标 Melancia，手改优先。51 枚徽章、6 张贴纸已挂。第 8 行换风方案看 experiments.md 最新段。检查本机 wind244a-0、wind244b-0、wind244c-0 和 wind244a-phases，评估后续是否允许试验。不得使用不匹配的阵型或控制权旧报告。关注 FEVER 和下次邀请。继续查看跳过速度后的重读时间、暴击率 intervalRate。维护只用 `.\play.ps1 -Reload`。
 
 ## 下一步
 
