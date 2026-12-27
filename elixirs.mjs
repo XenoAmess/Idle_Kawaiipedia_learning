@@ -78,14 +78,14 @@ export async function screenPower(api,s,item,stopped) {
   if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4 ||
       s.phase!=='battle' || !sameOpening(s,s)) return;
   const tick=performance.now();
-  const base=await api.simulate([],8);
+  const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (base?.epoch!==s.epoch) return;
   const plans=choices(base.units,{[item]:3},item);
   if (plans.length<=3) return;
   const pool=plans.map(p=>p.id);
   for (const p of plans) {
     if (stopped() || performance.now()-tick>1550) return;
-    const sim=await api.simulate([],8,p);
+    const sim=await api.simulate([],8,p,null,30,null,s.favoriteTimes);
     if (!sim || sim.epoch!==s.epoch) return;
     p.gain=sim.damage-base.damage;
   }
@@ -107,7 +107,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   if (busy(first)) throw new Error('Wait for uninterrupted normal play');
   async function sample(n, plan, seconds=30) {
     await sleep(6);
-    const result = await api.simulate([],n,plan,null,seconds);
+    const result = await api.simulate([],n,plan,null,seconds,null,first.favoriteTimes);
     if (!result || result.epoch !== first.epoch) throw new Error('Simulation interrupted');
     return result;
   }
@@ -116,7 +116,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const screen=(await sample(8,plan)).damage;
       return {screen,damage:(await sample(40,plan)).damage};
     }
-    const result=await api.elixirPanels(plan);
+    const result=await api.elixirPanels(plan,first.favoriteTimes);
     if (!result || result.epoch!==first.epoch || !Number.isSafeInteger(result.screen) ||
         result.screen<=0 || !Number.isSafeInteger(result.damage) || result.damage<=0)
       throw new Error('Paired simulation interrupted');

@@ -145,3 +145,22 @@ test('a close rate rival permits only a repeatable six on high stock and two str
   const reduced=rounds.map(r=>({...r,byUnit:{a:299,b:100}}));
   assert.equal(selectRecipient([a,b],reduced).amount,3);
 });
+
+test('pass one opening time to small, paired and long dose panels across a minute rollover',async()=>{
+  for(const item of ['attack_up','speed_up','crit_rate_up']) {
+    let minute=59;
+    const readings=[];
+    const s={epoch:0,mode:'normal',view:'home',fever:{},items:{[item]:6}};
+    const api={read:async()=>({...s,favoriteTimes:{a:minute++}}),
+      simulate:async(_,n,p,pin,seconds,gear,times)=>{
+        readings.push(times.a);
+        return {units:[unit],epoch:0,damage:10000+(p?10:0)};
+      },elixirPanels:async(p,times)=>{
+        readings.push(times.a);
+        return {epoch:0,screen:10010,damage:10010};
+      }};
+    await compareElixirs(api,item,item==='speed_up'?1:3);
+    assert.equal(readings.length,item==='speed_up'?7:3);
+    assert.ok(readings.every(v=>v===59));
+  }
+});

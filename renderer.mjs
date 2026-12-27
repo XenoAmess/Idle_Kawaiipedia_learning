@@ -553,7 +553,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (typeof tasks?.yield==='function') return tasks.yield();
     return new Promise(resolve=>setTimeout(resolve,0));
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false, favoriteTimes) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
       !!state.battleFever || !!state.fever.battles;
@@ -586,6 +586,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
     let world = state;
+    // Favorite time can jump by a minute halfway through a settlement.
+    // Keep a comparison on the opening values, never change live units.
+    if (favoriteTimes!=null) {
+      if (layout || gear || pin || swaps.length || typeof favoriteTimes!=='object' ||
+          Array.isArray(favoriteTimes) || Object.keys(favoriteTimes).some(id=>!positions.has(id))) return null;
+      const members={...state.units};
+      for (const u of units) {
+        const seconds=Object.hasOwn(favoriteTimes,u.id)?favoriteTimes[u.id]:0;
+        if (!Number.isFinite(seconds) || seconds<0 || !(seconds<=(u.favoriteSeconds??0))) return null;
+        members[u.id]={...u,favoriteSeconds:seconds};
+      }
+      world={...state,units:members};
+    }
     if (layout) {
       if (gear || pin || elixir || swaps.length) return null;
       const members={...state.units};
@@ -1381,12 +1394,13 @@ export async function bind(cdp) {
     plate: request=>call(function (input) {return this.plate(input);},request),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
-    elixirPanels: factory?.objectId ? plan=>call(function (input) {
-      return this.simulation([],40,input,null,30,null,null,true);
-    },plan) : undefined,
-    simulate: (swaps, samples, elixir, pin, seconds, gear) => call(function (input) {
-      return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds, input.gear);
-    }, { swaps, samples, elixir, pin, seconds, gear }),
+    elixirPanels: factory?.objectId ? (plan,favoriteTimes)=>call(function (input) {
+      return this.simulation([],40,input.plan,null,30,null,null,true,input.favoriteTimes);
+    },{plan,favoriteTimes}) : undefined,
+    simulate: (swaps, samples, elixir, pin, seconds, gear, favoriteTimes) => call(function (input) {
+      return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds, input.gear,
+        null,false,input.favoriteTimes);
+    }, { swaps, samples, elixir, pin, seconds, gear, favoriteTimes }),
     swap: (pair, epoch, guard) => call(function (input) { return this.swap(input); }, {pair, epoch, guard}),
     click: request => call(function (request) { return this.click(request); }, request)
   };

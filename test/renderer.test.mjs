@@ -818,3 +818,35 @@ test('critical midpoint samples use exact integer doses within the inventory and
   state.itemInventory.crit_rate_up=3;
   assert.equal(api.snapshot().rateCurves.a,undefined);
 });
+
+test('an elixir control and its panels keep opening favorite minutes even as the live room ticks',async t=>{
+  const {state}=setup(t);
+  const a={id:'a',constellation:1,position:1,favoriteSeconds:153660,permanentItemUses:{}};
+  const b={id:'b',constellation:1,position:2,favoriteSeconds:0,permanentItemUses:{}};
+  Object.assign(state,{units:{a,b},fever:{},itemInventory:{attack_up:4}});
+  const read=u=>({attack:1+(u.permanentItemUses.attack_up??0)});
+  const score=(world,helpers)=>world.units.a.favoriteSeconds+world.units.b.favoriteSeconds+
+    helpers.getBaseStats(world.units.b).attack;
+  const estimator=async(world,seconds,options,helpers)=>{
+    a.favoriteSeconds+=60;
+    b.favoriteSeconds+=60;
+    return new Map([['a',score(world,helpers)]]);
+  };
+  const factory=(world,seconds,helpers)=>(positions,n,dealt)=>({
+    *steps(){dealt.set('a',(dealt.get('a')??0)+score(world,helpers)*seconds);}
+  });
+  const api=observe(state,()=>[],null,()=>false,null,null,estimator,read,()=>({}),...Array(22).fill(null),factory);
+  const opening={a:153660};
+  const plan={id:'b',item:'attack_up',amount:3};
+  const project=(dose,panels=false,times=opening)=>api.simulation([],40,dose,null,30,null,null,panels,times);
+  const base=await project(null);
+  assert.equal(base.damage,153661*30);
+  assert.equal((await project(plan)).damage,base.damage+90);
+  const panels=await project(plan,true);
+  assert.equal(panels.damage,base.damage+90);
+  assert.equal(panels.screen,base.damage+90);
+  assert.deepEqual([a.favoriteSeconds,b.favoriteSeconds],[153780,120]);
+  assert.deepEqual(b.permanentItemUses,{});
+  for (const bad of [{a:-1},{a:999999},{unknown:1},{b:NaN},[]])
+    assert.equal(await project(plan,false,bad),null);
+});

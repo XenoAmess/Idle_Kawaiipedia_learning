@@ -32,7 +32,7 @@ export function repeatTargets(s, estimate, ratios = [], forecast) {
 
 export async function valueRewards(api, s, targets) {
   if (!targets.length) return [];
-  const baseline = await api.simulate([],8);
+  const baseline = await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (!baseline || baseline.epoch !== s.epoch) return [];
   const values = [];
   for (const {item,count,id,stress} of targets) {
@@ -47,7 +47,7 @@ export async function valueRewards(api, s, targets) {
         const unit = baseline.units.find(u=>u.id === plan.id);
         gain = priority(unit,item) * count * 30 / baseline.damage;
       } else {
-        const sim = await api.simulate([],8,{...plan,rewardStage:id});
+        const sim = await api.simulate([],8,{...plan,rewardStage:id},null,30,null,s.favoriteTimes);
         if (!sim || sim.epoch !== s.epoch) return [];
         gain = sim.damage / baseline.damage - 1;
       }
