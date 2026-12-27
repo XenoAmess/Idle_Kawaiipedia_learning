@@ -340,7 +340,7 @@ async function run() {
           const idle=!req && !policy.job && !fs.existsSync(stop);
           scout.observeFormation(s,now,logEvent);
           let reviewed=false;
-          if (idle && performance.now()-started<500 && trial?.status==='active') {
+          if (idle && performance.now()-started<500 && trial) {
             const result=await reviewRetention(trial,api,s,now,()=>fs.existsSync(stop));
             if (result) {
               Object.assign(trial,result);

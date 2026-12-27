@@ -16,11 +16,24 @@ export function saveTrial(data) {
 
 const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
 
+// A short-field gain below the entry threshold can still justify keeping
+// the equipped item. Permit one larger check only after two positive margins.
+export function confirmRetention(trial,now) {
+  const r=trial?.review;
+  return !!(r && ['active','expired'].includes(trial.status) && r.until===trial.until &&
+    now>=r.at && now<trial.until+180000 && r.renew===false && !r.confirmed &&
+    r.estimates?.length===2 && [10,30].every((seconds,i)=>{
+      const e=r.estimates[i];
+      return e?.seconds===seconds && Number.isFinite(e.current) && e.prior>0 &&
+        e.current>=1.02*e.prior;
+    }));
+}
+
 export function monitorTrial(trial,s,now) {
-  if (!trial || trial.status!=='active') return;
+  if (trial?.status!=='active' && !confirmRetention(trial,now)) return;
   const {unitId,slot,to}=trial.change;
   if (s.worn[unitId]?.[slot]!==to) return 'slot-changed';
-  if (now>=trial.until) return 'expired';
+  if (trial.status==='active' && now>=trial.until) return 'expired';
 }
 
 // Only omit the exact reversal. A newly recommended item in this slot remains eligible.
@@ -39,18 +52,21 @@ function safe(s,epoch) {
 // Re-evaluate an exact reversal near expiry without wearing either
 // item. A conclusive failure leaves the original expiry in force.
 export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now) {
-  if (trial?.status!=='active' || !(trial.until>now && trial.until-now<=180000) ||
-      trial.review?.until===trial.until || !api.canWear || stopped()) return;
+  const confirm=confirmRetention(trial,now);
+  if (!confirm && (trial?.status!=='active' || !(trial.until>now && trial.until-now<=180000) ||
+      trial.review?.until===trial.until)) return;
+  if (!api.canWear || stopped()) return;
   const change=reverse(trial.change);
   const valid=s=>safe(s,first.epoch) && s.phase==='battle' && !nearRecruit(s) &&
     s.worn[change.unitId]?.[change.slot]===change.from &&
     ['levels','formation','progress','equipped','gear','endTick'].every(k=>s[k]===first[k]);
-  if (!valid(first) || !(first.battleLeft>=8)) return;
+  if (!valid(first) || !(first.battleLeft>=8) || (confirm && first.endTick===trial.review.endTick)) return;
   const estimates=[];
-  for (const [seconds,minimum] of [[10,1.05],[30,1.02]]) {
+  const samples=confirm?160:80;
+  for (const [seconds,minimum] of [[10,confirm?1.02:1.05],[30,1.02]]) {
     const damage=[];
     for (const gear of [null,change]) {
-      const result=await api.simulate([],80,null,null,seconds,gear);
+      const result=await api.simulate([],samples,null,null,seconds,gear);
       if (result?.epoch!==first.epoch || !(Number.isFinite(result?.damage) && result.damage>0) ||
           stopped() || !valid(await api.read())) return;
       damage.push(result.damage);
@@ -59,10 +75,11 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
     estimates.push({seconds,current,prior,pass:current>=minimum*prior});
   }
   const at=clock();
-  if (stopped() || !(at>=now && at<trial.until)) return;
+  if (stopped() || !(at>=now && at<trial.until+(confirm?180000:0))) return;
   const renew=estimates.every(t=>t.pass);
   const until=renew?at+1800000:trial.until;
-  return {until,review:{at,until:trial.until,renew,estimates,endTick:first.endTick}};
+  return {until,...(renew?{status:'active'}:{}),
+    review:{at,until:trial.until,renew,estimates,samples,confirmed:confirm,endTick:first.endTick}};
 }
 
 export async function tryGear(api,first,change,undo,persist,stopped) {

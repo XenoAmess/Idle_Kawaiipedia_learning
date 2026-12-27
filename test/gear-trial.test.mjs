@@ -82,3 +82,37 @@ test('no retention simulation outside the final three minutes or without a clean
     [record,{waiting:[[4,32]]}],[record,{battleLeft:6}],[record,{fever:{running:true}}]])
     assert.equal(await reviewRetention(trial,api,{...s,...diff},100,()=>false),undefined);
 });
+
+test('confirm a smaller two-horizon advantage once with 160 fresh samples, never equip on expiry',async()=>{
+  const trial={...record,until:900,status:'expired',review:{renew:false,at:300,endTick:20,until:900,
+    estimates:[{seconds:10,current:9386812246,prior:8949502901},{seconds:30,current:28921752350,prior:27777481602}]}};
+  const s={...state(),worn:{x:{weapon:'b'}},phase:'battle',battleLeft:9,endTick:30};
+  assert.equal(monitorTrial(trial,s,950),undefined);
+  assert.equal(monitorTrial(trial,{...s,worn:{x:{weapon:'a'}}},950),'slot-changed');
+  assert.equal(filterTrial(eq,trial,{recommendations:[back]}),eq);
+  let current=103,calls=0;
+  const api={canWear:true,read:async()=>s,wear:()=>assert.fail(),simulate:async(_,n,_e,_p,seconds,g)=>{
+    assert.equal(n,160);
+    calls++;
+    return {epoch:s.epoch,damage:g?100:seconds===10?current:103};
+  }};
+  const run=(t=trial,start=950,first=s)=>reviewRetention(t,api,first,start,()=>false,()=>start+5);
+  const weak=structuredClone(trial);
+  weak.review.estimates[0].current=9000000000;
+  assert.equal(await run(weak),undefined);
+  assert.equal(await run(trial,180900),undefined);
+  assert.equal(await run(trial,950,{...s,endTick:20}),undefined);
+  assert.equal(await run(trial,950,{...s,focused:true}),undefined);
+  assert.equal(calls,0);
+  const renewed=await run();
+  assert.equal(renewed.status,'active');
+  assert.equal(renewed.until,1800955);
+  assert.equal(renewed.review.confirmed,true);
+  assert.equal(renewed.review.renew,true);
+  current=101;
+  const failed=await run();
+  assert.equal(failed.review.renew,false);
+  assert.equal(failed.until,900);
+  assert.equal(await run({...trial,...failed},2000,{...s,endTick:40}),undefined);
+  assert.equal(calls,8);
+});
