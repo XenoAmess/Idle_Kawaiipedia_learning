@@ -136,7 +136,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     button.click();
     return true;
   }
-  async function simulation(swaps = [], samples = 8) {
+  async function simulation(swaps = [], samples = 8, elixir = null) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
       !!state.battleFever || !!state.fever.battles;
@@ -150,15 +150,27 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       positions.set(a, positions.get(b));
       positions.set(b, pos);
     }
+    // Only the forecast's base-stat callback receives the hypothetical unit.
+    let base = getBaseStats;
+    if (elixir) {
+      const {id, item, amount} = elixir;
+      const u = state.units[id];
+      if (!positions.has(id) || !['attack_up','crit_rate_up','crit_mult_up','speed_up'].includes(item) ||
+          !Number.isSafeInteger(amount) || amount < 1 || !(state.itemInventory[item] >= amount)) return null;
+      const uses = { ...u.permanentItemUses, [item]:(u.permanentItemUses[item] || 0) + amount };
+      if (item === 'crit_rate_up' && uses[item] > Math.ceil((100-u.baseCritRate)*50)) return null;
+      base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
+    }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
-    const result = await estimateDps(state, 30, { positions, samples }, { getBaseStats, getRowBonuses },
+    const result = await estimateDps(state, 30, { positions, samples }, { getBaseStats:base, getRowBonuses },
       { sliceMs: 4, cancelled: cancel });
     if (!result || cancel()) return null;
     const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * 30);
     if (!Number.isFinite(damage) || damage <= 0) return null;
     return { damage, epoch, units: units.map(u => ({
       id:u.id, name:u.name, pos:u.position, element:u.element, target:u.trait?.target || '',
-      dps: Math.round(result.get(u.id) || 0)
+      dps: Math.round(result.get(u.id) || 0), rawAttack:u.baseAttack, base:getBaseStats(u),
+      uses:{...u.permanentItemUses}
     })) };
   }
   function swap({ pair, epoch }) {
@@ -238,9 +250,9 @@ export async function bind(cdp) {
   return {
     read: () => call(function () { return this.snapshot(); }),
     forecast: () => call(function () { return this.forecast(); }),
-    simulate: (swaps, samples) => call(function (input) {
-      return this.simulation(input.swaps, input.samples);
-    }, { swaps, samples }),
+    simulate: (swaps, samples, elixir) => call(function (input) {
+      return this.simulation(input.swaps, input.samples, input.elixir);
+    }, { swaps, samples, elixir }),
     swap: (pair, epoch) => call(function (input) { return this.swap(input); }, {pair, epoch}),
     click: request => call(function (request) { return this.click(request); }, request)
   };

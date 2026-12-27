@@ -1,0 +1,69 @@
+import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { attach } from './game.mjs';
+import { bind } from './renderer.mjs';
+
+const items = ['attack_up','crit_rate_up','crit_mult_up','speed_up'];
+
+// First-order screening only. Gear, attack thresholds and teammate interactions require simulation.
+export function priority(u,item) {
+  const { critRate,critMult,speed } = u.base;
+  const expected = 1+critRate*(critMult-1)/100;
+  switch (item) {
+    case 'attack_up': return u.dps*100/(u.rawAttack+100*u.uses.attack_up);
+    case 'crit_rate_up': return critRate >= 100 ? 0 : u.dps*0.0002*(critMult-1)/expected;
+    case 'crit_mult_up': return u.dps*critRate*0.0001/expected;
+    case 'speed_up': return u.dps/speed;
+    default: return 0;
+  }
+}
+
+export function choices(units, inventory, item) {
+  const stock = inventory[item] || 0;
+  if (!items.includes(item) || !stock) return [];
+  const ranked = units.map(u => ({ u, score:priority(u,item) }))
+    .filter(x => Number.isFinite(x.score) && x.score > 0).sort((a,b) => b.score-a.score);
+  const carry = [...ranked].sort((a,b)=>b.u.dps-a.u.dps)[0];
+  return [...new Set([...ranked.slice(0,5),carry])].filter(Boolean).map(({u}) => ({
+    id:u.id,name:u.name,item,amount:item==='crit_rate_up'
+      ? Math.min(stock, Math.ceil(Number(((100-u.base.critRate)*50).toFixed(6)))) : stock
+  }));
+}
+
+export async function compareElixirs(api, item) {
+  const first = await api.read();
+  const busy = s => s.paused || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
+    s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation;
+  if (busy(first)) throw new Error('Wait for uninterrupted normal play');
+  async function sample(n, plan) {
+    await sleep(60);
+    const result = await api.simulate([],n,plan);
+    if (!result || result.epoch !== first.epoch) throw new Error('Simulation interrupted');
+    return result;
+  }
+  const start = await sample(8);
+  const plans = choices(start.units, first.items, item);
+  if (!plans.length) return {item,available:false};
+  for (const p of plans) p.screen = (await sample(8,p)).damage - start.damage;
+  const finalists = plans.sort((a,b)=>b.screen-a.screen).slice(0,3);
+  const base = (await sample(40)).damage;
+  for (const plan of finalists) {
+    const sim = await sample(40,plan);
+    plan.damage = sim.damage;
+    plan.gain = sim.damage - base;
+    plan.gainPercent = +(plan.gain/base*100).toFixed(3);
+  }
+  const end = await api.read();
+  if (busy(end) || end.items[item] !== first.items[item] || end.levels !== first.levels)
+    throw new Error('Inventory, level or lineup changed. Discard comparison.');
+  return {item, samples:40, baseline:base, roster:end.roster, levels:end.levels,
+    finalists:finalists.sort((a,b)=>b.damage-a.damage)};
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const item = process.argv[2] ?? 'attack_up';
+  if (!items.includes(item)) throw new Error('Expected one of ' + items.join(', '));
+  const { cdp } = await attach();
+  try { console.log(JSON.stringify(await compareElixirs(await bind(cdp), item), null, 2)); }
+  finally { cdp.close(); }
+}
