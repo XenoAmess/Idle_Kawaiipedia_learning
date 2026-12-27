@@ -44,7 +44,13 @@ export function monitorTrial(trial,s,now) {
 export function filterTrial(req,trial,s) {
   if (trial?.status!=='active' || req.action!=='equip') return req;
   // The 1.1.3 dialog exposes selected owners but no trustworthy slot IDs.
-  if (s.bestUnits?.includes(trial.change.unitId)) return {...req,action:'cancel'};
+  const omitOwner=trial.change.unitId;
+  if (s.bestUnits?.includes(omitOwner)) {
+    if (!s.bestUnits.some(id=>id!==omitOwner) || !Array.isArray(req.bestUnits) ||
+        req.bestUnits.length!==s.bestUnits.length || req.bestUnits.some((id,i)=>id!==s.bestUnits[i]))
+      return {...req,action:'cancel'};
+    return {...req,omitOwner};
+  }
   if (!Array.isArray(s.recommendations)) return req;
   const omit=reverse(trial.change);
   if (!s.recommendations.some(p=>Object.keys(omit).every(k=>p[k]===omit[k]))) return req;

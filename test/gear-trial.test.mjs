@@ -161,3 +161,12 @@ test('protect a retained owner when the new dialog does not identify affected sl
   assert.equal(filterTrial(eq,record,{bestUnits:['y']}),eq);
   assert.equal(filterTrial(req,{...record,status:'expired'},{bestUnits:['x']}),req);
 });
+
+test('retain only the protected owner in a mixed best-gear selection',()=>{
+  for(const ids of [['x','y'],['x','y','x','y']]){
+    const req={...eq,bestUnits:ids};
+    assert.deepEqual(filterTrial(req,record,{bestUnits:ids}),{...req,omitOwner:'x'});
+    assert.equal(filterTrial(req,record,{bestUnits:['x','x']}).action,'cancel');
+    assert.equal(filterTrial(req,record,{bestUnits:['y','x']}).action,'cancel');
+  }
+});

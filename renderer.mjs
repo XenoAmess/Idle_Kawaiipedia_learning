@@ -36,14 +36,40 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function bestSelection() {
     const panel=bestPanel();
     if (!shown(panel)) return;
+    // Recommendation rows are appended in batches. The native tally already
+    // counts rows not yet in the DOM, and excludes signature-item decisions.
+    const rows=panel.querySelectorAll('button.bgs-row');
+    const tally=panel.querySelector('.bgs-list .bgs-list-head span b')?.textContent?.trim()
+      .match(/^(\d+)\s*\/\s*(\d+)$/);
+    if (tally && Number(tally[2])>rows.length) return null;
+    if (!tally || Number(tally[2])!==rows.length) return [];
+    for (const pick of panel.querySelectorAll('.bgs-pick')) {
+      if (pick.querySelector('.is-keep')?.getAttribute('aria-checked')!=='true' ||
+          pick.querySelector('.is-swap')?.getAttribute('aria-checked')!=='false') return [];
+    }
     const ids=[];
-    for (const row of panel.querySelectorAll('button.bgs-row')) {
+    for (const row of rows) {
       const checked=row.getAttribute('aria-checked'), id=row.dataset.unit;
       if (!['true','false'].includes(checked) || !Object.hasOwn(state.units,id) ||
           !(state.units[id].constellation>0)) return [];
       if (checked==='true') ids.push(id);
     }
-    return ids;
+    return ids.length===Number(tally[1]) ? ids : [];
+  }
+  function omitBestOwner(owner,ids,epoch) {
+    const panel=bestPanel();
+    const rest=ids.filter(id=>id!==owner);
+    if (!rest.length || rest.length===ids.length) return false;
+    for (const row of panel.querySelectorAll('button.bgs-row')) {
+      if (row.dataset.unit!==owner || row.getAttribute('aria-checked')!=='true') continue;
+      if (epoch!==lock.epoch || blocked() || panel!==bestPanel() || screen()!=='bulk' ||
+          !available(row)) return false;
+      row.click();
+      if (row.getAttribute('aria-checked')!=='false') return false;
+    }
+    const selected=bestSelection();
+    return epoch===lock.epoch && !blocked() && panel===bestPanel() && screen()==='bulk' &&
+      state.battleMode==='normal' && selected?.length===rest.length && rest.every((id,i)=>id===selected[i]);
   }
   function markSelector() {
     const dialog=element('#challenge-dialog[open]');
@@ -452,7 +478,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         const ids=bestSelection();
         if (!ids?.length || request.omit || !Array.isArray(request.bestUnits) ||
             ids.length!==request.bestUnits.length || ids.some((id,i)=>id!==request.bestUnits[i])) return false;
-      } else if (request.bestUnits || !shown(element('#equipment-inventory .eq-total'))) return false;
+        if (request.omitOwner!==undefined && !omitBestOwner(request.omitOwner,ids,epoch)) return false;
+      } else if (request.bestUnits || request.omitOwner!==undefined ||
+          !shown(element('#equipment-inventory .eq-total'))) return false;
     }
     const button = element(selector);
     if (!available(button) || epoch !== lock.epoch || blocked()) return false;

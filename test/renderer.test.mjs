@@ -677,7 +677,9 @@ test('recheck the selected owners and focus on the 1.1.3 best gear screen',t=>{
     resultTimer:7,battleTimer:0,damageClockSeconds:1});
   const checked={x:'true',y:'false'};
   const panel={checkVisibility:()=>true,closest:key=>key==='#equipment-inventory',
-    querySelectorAll:()=>Object.keys(checked).map(unit=>({dataset:{unit},getAttribute:()=>checked[unit]}))};
+    querySelector:()=>({textContent:Object.values(checked).filter(c=>c==='true').length+' / 2'}),
+    querySelectorAll:k=>k==='button.bgs-row'?Object.keys(checked).map(unit=>({
+      dataset:{unit},getAttribute:()=>checked[unit]})):[]};
   const old=document.querySelector;
   f.button('#equipment-inventory.is-open');
   f.button('#equipment-inventory .bgs [data-focus="best-go"]');
@@ -705,5 +707,54 @@ test('recheck the selected owners and focus on the 1.1.3 best gear screen',t=>{
   assert.equal(api.click(req),true);
   f.focus();
   assert.equal(api.click(req),false);
+  assert.equal(f.count(),1);
+});
+
+test('skip both protected gear rows and confirm only a complete remaining selection',t=>{
+  const f=setup(t);
+  Object.assign(f.state,{units:{x:{id:'x',constellation:1},y:{id:'y',constellation:1}},
+    equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{charge:10},battlePhase:'result',
+    resultTimer:7,battleTimer:0,damageClockSeconds:1});
+  let extra=0,mode,signature='false';
+  const rows=['x','y','x'].map(unit=>({
+    dataset:{unit},checkVisibility:()=>true,closest:()=>null,checked:'true',
+    getAttribute(){return this.checked;},click(){
+      assert.equal(this.dataset.unit,'x');
+      if(mode!=='stuck')this.checked='false';
+      if(mode==='focus')f.focus();
+      if(mode==='drift')rows[1].checked='false';
+    }
+  }));
+  const pick={querySelector:k=>({getAttribute:()=>k==='.is-swap'?signature:'true'})};
+  const panel={checkVisibility:()=>true,closest:key=>key==='#equipment-inventory',
+    querySelector:()=>({textContent:rows.filter(r=>r.checked==='true').length+' / '+(rows.length+extra)}),
+    querySelectorAll:k=>k==='button.bgs-row'?rows:[pick]};
+  const old=document.querySelector;
+  f.button('#equipment-inventory.is-open');
+  f.button('#equipment-inventory .bgs [data-focus="best-go"]');
+  document.querySelector=k=>k==='#equipment-inventory .bgs[role="dialog"]'?panel:old(k);
+  document.querySelectorAll=k=>k.startsWith('dialog[')?[panel]:[];
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1);
+  const req={action:'equip',view:'bulk',epoch:0,bestUnits:['x','y','x'],omitOwner:'x'};
+  extra=1;
+  const p=new Policy();
+  p.job={type:'gear',opened:true,since:0,epoch:0};
+  assert.equal(api.snapshot().bestUnits,null);
+  assert.equal(p.decide(api.snapshot(),2000),undefined);
+  assert.equal(p.decide(api.snapshot(),9100).action,'cancel');
+  assert.equal(api.click(req),false);
+  extra=0;
+  signature='true';
+  assert.equal(api.click(req),false);
+  signature='false';
+  assert.equal(api.click({...req,epoch:1}),false);
+  assert.equal(api.click({...req,omitOwner:'z'}),false);
+  assert.ok(rows.every(r=>r.checked==='true'));
+  for(mode of ['stuck','drift','ok','focus']){
+    for(const row of rows)row.checked='true';
+    assert.equal(api.click(req),mode==='ok');
+    if (mode==='ok')assert.deepEqual(api.snapshot().bestUnits,['y']);
+    if (mode==='focus')assert.equal(rows[2].checked,'true');
+  }
   assert.equal(f.count(),1);
 });

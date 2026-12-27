@@ -214,6 +214,7 @@ export class Policy {
         if (s.view === 'bulk' && job.opened) {
           if (s.bulkReady) {
             if (s.bestUnits===undefined) return act('equip');
+            if (s.bestUnits===null) return age>9000?act('cancel'):undefined;
             return s.bestUnits.length ? {...act('equip'),bestUnits:s.bestUnits} : act('cancel');
           }
           if (age > 9000 || (s.changes && !s.changes.includes('…'))) return act('cancel');
