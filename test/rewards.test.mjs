@@ -202,6 +202,20 @@ test('near a first clear keep three good samples until five are collected',()=>{
   assert.equal(p.decide(s,900000).value,7);
 });
 
+test('a qualifying five-round estimate receives the same button recheck as a strong native forecast',()=>{
+  const p=Object.assign(new Policy(),{forecast:550e6,damage:Array(4).fill(220e6)});
+  const early={...s,canChallenge:false};
+  assert.equal(p.challengeRecheck(early,0,{},false),undefined);
+  assert.equal(p.advanceWindow(s,0),undefined);
+  p.damage.push(220e6);
+  assert.equal(p.estimate(),583e6);
+  assert.equal(p.challengeRecheck(early,0,{},false),'advance');
+  assert.equal(p.decide(early,0,true),undefined);
+  assert.ok(p.decide(s,550,true).advance);
+  p.damage=Array(5).fill(190e6);
+  assert.equal(p.challengeRecheck(early,1000,{},false),undefined);
+});
+
 test('protect the next five-round window without blocking unrelated play or stale estimates',()=>{
   const p=Object.assign(new Policy(),{damage:[175049056,186198882],forecast:652679383,gearId:2,
     lastAdvance:0,lastSeal:0});

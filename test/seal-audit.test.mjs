@@ -44,3 +44,16 @@ test('the result dialog does not suppress a verified loss on the same observatio
   assert.equal(auditSeals([r,s,p,dialog,{...o,won:false}]).rows.length,1);
   assert.equal(auditSeals([r,s,p,{...dialog,time:at(18)},o]).rows.length,0);
 });
+
+test('score pre-recorded weights on the same battles only, retaining older base reports',()=>{
+  const old=events(),fresh=events(7,60),bad=events(7,120);
+  fresh[1].sealEstimate={native:104,observed:204,rounds:1,weight:0.06,estimate:110,fixedWeight:134};
+  bad[1].sealEstimate={...fresh[1].sealEstimate,fixedWeight:100};
+  bad[2].model={...model,scaledWeight:100,fixedWeight:100};
+  const {summary}=auditSeals([...old,...fresh,...bad]);
+  const results=Object.fromEntries(summary.map(r=>[r.model,[r.samples,r.mae]]));
+  assert.deepEqual(results.decision,[3,10]);
+  assert.deepEqual(results.nativeAtDecision,[1,4]);
+  assert.deepEqual(results.fixedWeight,[1,34]);
+  assert.deepEqual(results.scaledWeight,[1,10]);
+});

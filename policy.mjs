@@ -58,11 +58,13 @@ export class Policy {
     if (this.job || s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
         s.phase!=='result' || !s.canChallenge || s.fever.running || s.fever.ready ||
         s.fever.charge>1750 || s.invites.length || s.skillActive || !this.damage.length ||
-        !(s.nextSeal>0 && s.nextSeal<11 && s.nextHp>0 && this.forecast>=s.nextHp*0.95) ||
+        !(s.nextSeal>0 && s.nextSeal<11 && s.nextHp>0) ||
         s.seals[s.nextSeal-1]?.[0]) return;
     const remaining=Math.max(0,this.lastAdvance+900000-now,this.lastSeal+180000-now);
     const missing=Math.max(0,5-this.damage.length);
-    if (!missing && this.estimate()<s.nextHp*0.95) return;
+    // Once all five rounds are present use exactly the same eligibility
+    // threshold as readyToAdvance, including during a delayed UI refresh.
+    if (!((missing?this.forecast:this.estimate())>=s.nextHp*0.95)) return;
     // A repeat would lock out any new challenge for the next three minutes.
     if (remaining>180000) return;
     return {missing,remaining,collect:remaining<=Math.max(1,missing)*20000};
@@ -109,10 +111,18 @@ export class Policy {
     if (now-this.lastSeal < 900000 && !targets.some(t=>s.items[t.item] <= 6)) return [];
     return targets;
   }
+  sealEstimate() {
+    const native=this.forecast,rounds=this.damage.length;
+    if (!rounds) return {native,rounds,estimate:native};
+    const observed=3*median(this.damage);
+    if (!native) return {native,rounds,observed,weight:1,estimate:observed};
+    const weight=Math.min(5,rounds)*0.06;
+    return {native,rounds,observed,weight,
+      estimate:Math.round(native*(1-weight)+observed*weight),
+      fixedWeight:Math.round(native*0.7+observed*0.3)};
+  }
   estimate() {
-    if (!this.damage.length) return this.forecast;
-    const observed = 3 * median(this.damage);
-    return this.forecast ? Math.round(this.forecast * 0.7 + observed * 0.3) : observed;
+    return this.sealEstimate().estimate;
   }
 
   decide(s, now, reserveDose = false, holdBuild = false, refill = false) {

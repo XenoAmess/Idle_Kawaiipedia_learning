@@ -238,6 +238,7 @@ async function run() {
             }
             if (success && ['start','back','solo'].includes(req.action)) persistPolicy();
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
+              sealEstimate:success && req.action==='start'?policy.sealEstimate():undefined,
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
             if (success && replayData) {
               projection.start(replayData);
@@ -251,7 +252,7 @@ async function run() {
             const sim = await api.forecast();
             policy.forecast = sim?.damage ?? null;
             policy.candidates = sim?.candidates ?? [];
-            if (sim) logEvent({ event: 'forecast', damage: sim.damage, solo:sim.candidates.length });
+            if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length});
             forecastAt = now + (sim ? 300000 : 15000);
           } else if (!policy.job && !advance?.collect && now >= policy.next) {
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),currentHints(scout.report,s,now));

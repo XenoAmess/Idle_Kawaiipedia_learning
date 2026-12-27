@@ -37,6 +37,19 @@ test('challenge estimate falls back to observed median without simulation', () =
   assert.equal(p.estimate(),345);
 });
 
+test('a lone normal result carries one fifth of the full five-round weight',()=>{
+  const p=Object.assign(new Policy(),{forecast:1000});
+  assert.equal(p.estimate(),1000);
+  for (const expected of [1030,1060,1090,1120,1150,1150]) {
+    p.damage.push(500);
+    assert.equal(p.estimate(),expected);
+    assert.equal(p.sealEstimate().fixedWeight,1150);
+  }
+  p.damage=[500];
+  assert.deepEqual(p.sealEstimate(),{native:1000,rounds:1,observed:1500,weight:0.06,
+    estimate:1030,fixedWeight:1150});
+});
+
 test('reconnect can observe an ongoing timed battle once without sending an action',()=>{
   const before={epoch:4,play:4400,items:{attack_up:11}};
   for (const req of [{action:'solo',value:'m',prediction:{id:'m',predicted:14306131,tier:8}},

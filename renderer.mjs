@@ -553,7 +553,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return {samples,baseline,predictions};
   }
   async function forecast() {
-    const sim = await simulation();
+    const samples=24;
+    const sim = await simulation([],samples);
     if (!sim) return null;
     const candidates = [];
     if (soloReach && satelliteProgress && satelliteAngel && startSoloBattle) {
@@ -575,7 +576,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
-    return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
+    return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
   return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, recruits, wear };
 }

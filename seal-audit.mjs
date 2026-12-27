@@ -25,10 +25,20 @@ function pair(window) {
       !(time(prediction)-time(start)<26000 && time(outcome)-time(start)<60000)) return;
   const observed=nextBattle({stage,endTick,last:round.damage,time:time(start),epoch},window);
   if (observed?.stage!==stage || !positive(observed.actual) || observed.actual!==outcome.damage) return;
-  const estimates={...model,decision:outcome.forecast};
+  const estimates=Object.fromEntries(models.map(k=>[k,k==='decision'?outcome.forecast:model?.[k]]));
   if (!models.every(k=>positive(estimates[k]))) return;
+  const detail=start.sealEstimate;
+  if (detail?.estimate===outcome.forecast && Number.isInteger(detail.rounds) && detail.rounds>0 &&
+      detail.rounds<=18 && positive(detail.native) && positive(detail.observed) &&
+      detail.weight===Math.min(5,detail.rounds)*0.06 &&
+      Math.round(detail.native*(1-detail.weight)+detail.observed*detail.weight)===detail.estimate &&
+      Math.round(detail.native*0.7+detail.observed*0.3)===detail.fixedWeight) {
+    estimates.nativeAtDecision=detail.native;
+    estimates.fixedWeight=detail.fixedWeight;
+    estimates.scaledWeight=detail.estimate;
+  }
   return {stage,endTick,leadMs:time(outcome)-time(prediction),actual:observed.actual,
-    error:Object.fromEntries(models.map(k=>[k,estimates[k]-observed.actual]))};
+    error:Object.fromEntries(Object.entries(estimates).map(([k,v])=>[k,v-observed.actual]))};
 }
 
 // Score the recorded live predictions only. A later replay must not become a holdout.
@@ -49,9 +59,11 @@ export function auditSeals(events) {
   }
   const summary=[];
   for (const stage of new Set(rows.map(r=>r.stage))) {
-    const group=rows.filter(r=>r.stage===stage);
-    const samples=group.length;
-    for (const model of models) {
+    const records=rows.filter(r=>r.stage===stage);
+    for (const model of [...models,'nativeAtDecision','fixedWeight','scaledWeight']) {
+      const group=records.filter(r=>Number.isFinite(r.error[model]));
+      const samples=group.length;
+      if (!samples) continue;
       const errors=group.map(r=>r.error[model]);
       const pct=group.map(r=>100*r.error[model]/r.actual);
       summary.push({stage,model,samples,mae:Math.round(errors.reduce((n,v)=>n+Math.abs(v),0)/samples),
