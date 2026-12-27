@@ -24,6 +24,50 @@ function setup(t, swap) {
   return { click:api.click, swap:api.swap, button, lock, state, listeners, count:()=>count, focus:()=>{focused=true;} };
 }
 
+test('native gear actions reject protected items, focus changes and stale slot recommendations',t=>{
+  const f=setup(t);
+  const owner={equipped:{weapon:'a'},items:['a','b'].map(instanceId=>({
+    instanceId,slot:'weapon',ownerUnitId:'x',quality:5
+  }))};
+  Object.assign(f.state,{units:{x:{id:'x',constellation:1}},equipment:{byUnit:{x:owner}},
+    challengeProgress:{stages:{}},fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,
+    damageClockSeconds:1});
+  const change={unitId:'x',slot:'weapon',from:'a',to:'b'}, calls=[];
+  const omit={...change,from:'b',to:'a'}, other={...change,unitId:'y'};
+  const bulk={open:true,mode:'best',plan:[omit,other]};
+  const args=[f.state,()=>[],null,()=>false,()=>null,()=>1];
+  args.length=23;
+  const api=observe(...args,bulk,()=>{bulk.open=false;},plan=>{
+    calls.push(plan);
+    owner.equipped.weapon='b';
+    return [plan[0].unitId];
+  });
+  const guard=api.snapshot();
+  owner.items[0].quality=6;
+  assert.equal(api.wear({change,guard}),false);
+  owner.items[0].quality=5;
+  owner.items[1].locked=true;
+  assert.equal(api.wear({change,guard}),false);
+  owner.items[1].locked=false;
+  assert.equal(api.wear({change,guard}),true);
+  assert.equal(api.wear({change,guard}),false);
+  const query=document.querySelector;
+  const dialog={checkVisibility:()=>true,closest:k=>k==='#equipment-inventory',classList:{contains:()=>true}};
+  document.querySelectorAll=()=>[dialog];
+  f.button('#equipment-inventory.is-open');
+  f.button('#equipment-inventory [data-focus="bulk-go"]');
+  document.querySelector=k=>['#equipment-inventory .eq-total','#eq-bulk-title'].includes(k)?
+    (bulk.open?dialog:null):query(k);
+  const req={epoch:0,view:'bulk',action:'equip',omit};
+  assert.equal(api.click({...req,omit:change}),false);
+  assert.equal(api.click(req),true);
+  bulk.open=true;
+  f.focus();
+  assert.equal(api.click(req),false);
+  assert.deepEqual(calls,[[change],[other]]);
+  assert.equal(f.count(),0);
+});
+
 test('the projected end stays stable across a floating-point half-decisecond boundary',t=>{
   const {state}=setup(t);
   Object.assign(state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{},

@@ -11,6 +11,7 @@ import { RoundTracker } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { valueRewards } from './rewards.mjs';
 import { PinController } from './collection.mjs';
+import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -25,6 +26,7 @@ function logEvent(event) {
 async function run() {
   const policy = new Policy();
   const pins = new PinController();
+  const trial = readTrial();
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
@@ -74,6 +76,12 @@ async function run() {
           const s = await api.read();
           failures = 0;
           const now = Date.now();
+          const release=monitorTrial(trial,s,now);
+          if (release) {
+            trial.status=release;
+            saveTrial(trial);
+            logEvent({event:'gear-release',reason:release});
+          }
           const publicState = publicStatus(s,policy.job);
           const state = publicState.paused ? 'paused' : s.mode;
           const marker = state + '/' + publicState.reason;
@@ -135,7 +143,13 @@ async function run() {
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
           const reserve = api.canDose && dosing.reserve(s,now);
-          const req = policy.decide(s, now, reserve);
+          let req = policy.decide(s, now, reserve);
+          if (req?.action==='equip') {
+            const adjusted=filterTrial(req,trial,s);
+            if (adjusted!==req) logEvent({event:'gear-retained',slot:trial.change.slot,
+              id:trial.change.unitId,remaining:s.recommendations.length-1});
+            req=adjusted;
+          }
           if (!req && !reserve && !fs.existsSync(stop)) {
             const targets = policy.pricing(s, now);
             if (targets.length) {

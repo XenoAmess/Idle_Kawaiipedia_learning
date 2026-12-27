@@ -1,0 +1,96 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { attach,local,profile } from './game.mjs';
+import { bind } from './renderer.mjs';
+import { withPilotLock } from './worker-lock.mjs';
+
+const file=path.join(local,'gear-trial.json');
+export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
+export function saveTrial(data) {
+  fs.writeFileSync(file+'.tmp',JSON.stringify(data));
+  fs.renameSync(file+'.tmp',file);
+}
+
+const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
+
+export function monitorTrial(trial,s,now) {
+  if (!trial || trial.status!=='active') return;
+  const {unitId,slot,to}=trial.change;
+  if (s.worn[unitId]?.[slot]!==to) return 'slot-changed';
+  if (now>=trial.until) return 'expired';
+}
+
+// Only omit the exact reversal. A newly recommended item in this slot remains eligible.
+export function filterTrial(req,trial,s) {
+  if (trial?.status!=='active' || req.action!=='equip' || !Array.isArray(s.recommendations)) return req;
+  const omit=reverse(trial.change);
+  if (!s.recommendations.some(p=>Object.keys(omit).every(k=>p[k]===omit[k]))) return req;
+  return s.recommendations.length===1 ? {...req,action:'cancel'} : {...req,omit};
+}
+
+function safe(s,epoch) {
+  return !s.paused && !s.focused && s.mode==='normal' && s.view==='home' && !s.skillActive &&
+    s.epoch===epoch && !s.fever.ready && !s.fever.running && s.fever.charge<1750 && !s.invites.length;
+}
+
+export async function tryGear(api,first,change,undo,persist,stopped) {
+  const keys=['levels','formation','equipped','progress','gear','endTick','epoch'];
+  const guard=Object.fromEntries(keys.map(k=>[k,first[k]]));
+  const check=s=>{
+    if (stopped() || !api.canWear || !safe(s,first.epoch) || s.phase!=='result' || s.resultLeft<1.6 ||
+        keys.some(k=>s[k]!==guard[k]) || s.worn[change.unitId]?.[change.slot]!==change.from)
+      throw new Error('Gear trial interrupted or slot changed');
+  };
+  check(first);
+  const estimates=[];
+  if (!undo) for (const [seconds,threshold] of [[10,1.05],[30,1.02]]) {
+    const sim=gear=>api.simulate([],80,null,null,seconds,gear);
+    const before=await sim();
+    check(await api.read());
+    const after=await sim(change);
+    check(await api.read());
+    if (![before,after].every(x=>x?.epoch===first.epoch && x.damage>0) ||
+        after.damage<before.damage*threshold) throw new Error('Insufficient gear gain or interrupted forecast');
+    estimates.push({seconds,before:before.damage,after:after.damage});
+  }
+  const now=Date.now();
+  const record={change,undo,estimates,at:now,until:now+1800000,endTick:first.endTick,status:'pending'};
+  persist(record);
+  if (stopped() || !await api.wear(change,guard) ||
+      (await api.read()).worn[change.unitId]?.[change.slot]!==change.to)
+    throw new Error('Unconfirmed change, inspect current equipment before retrying');
+  record.status=undo?'restored':'active';
+  persist(record);
+  return record;
+}
+
+async function trial(args) {
+  const previous=readTrial();
+  const undo=args.length===1 && args[0]==='undo';
+  if (previous?.status==='pending' || undo!==(previous?.status==='active'))
+    throw new Error('Check the local trial and current slot');
+  if (!undo && args.length!==4) throw new Error('Supply unit ID, slot, old instance and new instance');
+  const [unitId,slot,from,to]=args;
+  const change=undo?reverse(previous.change):{unitId,slot,from,to};
+  const stopped=()=>fs.existsSync(path.join(local,'stop'));
+  const {cdp}=await attach();
+  try {
+    const api=await bind(cdp);
+    const {epoch}=await api.read();
+    for (let i=0;i<60;i++) {
+      const s=await api.read();
+      if (stopped() || !safe(s,epoch)) throw new Error('Game busy or control changed');
+      if (s.phase==='result' && s.resultLeft>=8.5) {
+        console.log(JSON.stringify(await tryGear(api,s,change,undo,saveTrial,stopped)));
+        return;
+      }
+      await sleep(375);
+    }
+    throw new Error('No safe settlement');
+  } finally { cdp.close(); }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+  await withPilotLock(local,profile,()=>trial(process.argv.slice(2)));

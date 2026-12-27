@@ -3,7 +3,8 @@
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
   estimateDps, getBaseStats, getRowBonuses, performSwap,
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
-  placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable) {
+  placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
+  bulk, closeBulk, wearPlan) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -173,6 +174,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       positions: Object.fromEntries(owned.map(u=>[u.id,u.position])),
       favoriteTimes: Object.fromEntries(owned.filter(u=>u.favoriteSeconds>0).map(u=>[u.id,u.favoriteSeconds])),
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
+      worn: Object.fromEntries(owned.map(u=>[u.id,state.equipment.byUnit[u.id]?.equipped || {}])),
+      recommendations: view==='bulk' && bulk?.open && bulk.mode==='best' ? bulk.plan : null,
       equipped: owned.map(u => {
         const gear = state.equipment.byUnit[u.id]?.equipped;
         return (gear?.jewel || '') + '/' + (gear?.weapon || '');
@@ -201,7 +204,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     };
   }
 
-  // One synchronous check + one regular game button per action. No input events on the OS.
+  // Synchronous guard for buttons and native handlers. No input events on the OS.
   function click(request) {
     const { action, value, view, epoch } = request;
     if (action === 'solo') {
@@ -244,10 +247,38 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (action === 'equip' && !shown(element('#equipment-inventory .eq-total'))) return false;
     const button = element(selector);
     if (!available(button) || epoch !== lock.epoch || blocked()) return false;
+    if (action==='equip' && request.omit) {
+      if (!bulk?.open || bulk.mode!=='best' || !Array.isArray(bulk.plan) || !closeBulk || !wearPlan) return false;
+      const plan=bulk.plan.filter(p=>!['unitId','slot','from','to'].every(k=>p[k]===request.omit[k]));
+      if (!plan.length || plan.length!==bulk.plan.length-1 ||
+          plan.some(p=>p.unitId===request.omit.unitId && p.slot===request.omit.slot)) return false;
+      closeBulk();
+      if (epoch!==lock.epoch || blocked() || screen()!=='gear') return false;
+      return wearPlan(plan).length>0;
+    }
     button.click();
     return true;
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30) {
+  function eligibleGear({unitId,slot,from,to}) {
+    const e=state.equipment.byUnit[unitId];
+    if (!e || !['jewel','weapon'].includes(slot) || e.equipped[slot]!==from || from===to ||
+        !(state.units[unitId]?.constellation>0)) return false;
+    const [a,b]=[from,to].map(id=>e.items.find(t=>t.instanceId===id && t.ownerUnitId===unitId &&
+      t.slot===slot && !t.locked && !t.legacy && t.quality>=1 && t.quality<=5));
+    return !!a && !!b && a.quality===b.quality;
+  }
+  function wear({change,guard}) {
+    if (!wearPlan || !eligibleGear(change) || blocked() || screen()!=='home') return false;
+    const s=snapshot();
+    if (s.mode!=='normal' || s.phase!=='result' || s.resultLeft<1.5 || s.skillActive || s.invites.length ||
+        s.fever.running || s.fever.ready || s.fever.charge>=1750 ||
+        ['levels','formation','equipped','progress','gear','endTick','epoch'].some(k=>s[k]!==guard[k]) ||
+        guard.epoch!==lock.epoch || blocked()) return false;
+    const changed=wearPlan([change]);
+    return changed.length===1 && changed[0]===change.unitId &&
+      state.equipment.byUnit[change.unitId].equipped[change.slot]===change.to;
+  }
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
       !!state.battleFever || !!state.fever.battles;
@@ -278,6 +309,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
     let world = state;
+    if (gear) {
+      if (pin || elixir || swaps.length || !eligibleGear(gear)) return null;
+      const {unitId,slot,to}=gear;
+      const owner=state.equipment.byUnit[unitId];
+      const trial={...owner,equipped:{...owner.equipped,[slot]:to}};
+      world={...state,equipment:{...state.equipment,byUnit:{...state.equipment.byUnit,[unitId]:trial}}};
+    }
     if (pin) {
       const {id,kind,board} = pin;
       const c = collection();
@@ -462,7 +500,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, pin, recruits };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, pin, recruits, wear };
 }
 
 export async function bind(cdp) {
@@ -529,6 +567,13 @@ export async function bind(cdp) {
     const objectId=vars.find(p=>p.name===name)?.value?.objectId;
     args.push(objectId ? {objectId} : {value:null});
   }
+  const gearUI=vars.find(p=>p.name==='equipmentUI')?.value;
+  const refresh=gearUI?.objectId && (await props(gearUI)).result.find(p=>p.name==='refresh')?.value;
+  const scopes=refresh?.objectId && (await props(refresh)).internalProperties?.find(p=>p.name==='[[Scopes]]');
+  const block=scopes && (await props(scopes.value)).result.find(p=>p.value.description==='Block (createEquipmentUI)');
+  const gearVars=block ? (await props(block.value)).result : [];
+  const gearIds=['bulk','closeBulk','wearPlan'].map(k=>gearVars.find(p=>p.name===k)?.value?.objectId);
+  for (const objectId of gearIds) args.push(objectId ? {objectId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
   });
@@ -548,12 +593,14 @@ export async function bind(cdp) {
     recruits: ids=>call(function (value) {return this.recruits(value);},ids),
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),
+    canWear: gearIds.every(Boolean),
+    wear: (change,guard)=>call(function (value) {return this.wear(value);},{change,guard}),
     pin: plan=>call(function (input) {return this.pin(input);},plan),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),
-    simulate: (swaps, samples, elixir, pin, seconds) => call(function (input) {
-      return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds);
-    }, { swaps, samples, elixir, pin, seconds }),
+    simulate: (swaps, samples, elixir, pin, seconds, gear) => call(function (input) {
+      return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds, input.gear);
+    }, { swaps, samples, elixir, pin, seconds, gear }),
     swap: (pair, epoch, guard) => call(function (input) { return this.swap(input); }, {pair, epoch, guard}),
     click: request => call(function (request) { return this.click(request); }, request)
   };
