@@ -4,23 +4,14 @@ import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect, until } from './cdp.mjs';
 import { attach, dir, exe, local, owner, windows } from './game.mjs';
+import { archive } from './archive.mjs';
 
 // Read only two small scripts, in place. Never unpack or change the Steam installation.
 function startupLocations() {
-  const fd = fs.openSync(path.join(dir,'resources','app.asar'), 'r');
-  function read(offset, size) {
-    if (!Number.isSafeInteger(offset) || !(size > 0 && size < 100_000_000)) throw new Error('Unexpected ASAR');
-    const buf = Buffer.alloc(size);
-    if (fs.readSync(fd, buf, 0, size, offset) !== size) throw new Error('Truncated ASAR');
-    return buf;
-  }
+  const packageFile = archive();
   try {
-    const head = read(0,16);
-    const start = 8 + head.readUInt32LE(4);
-    const root = JSON.parse(read(16, head.readUInt32LE(12)));
     function location(name, marker) {
-      const meta = name.split('/').reduce((p,k) => p.files[k], root);
-      const text = read(start + Number(meta.offset), meta.size).toString('utf8');
+      const text = packageFile.get(name);
       const i = text.indexOf(marker);
       if (i < 0 || i !== text.lastIndexOf(marker)) throw new Error('Unrecognized startup code in ' + name);
       const lines = text.slice(0,i).split('\n');
@@ -29,7 +20,7 @@ function startupLocations() {
     }
     return [location('src/main/game-window.cjs','new BaseWindow('),
       location('main.js','if(initial.maximized)win.maximize();else win.show();if(initial.fullscreen)')];
-  } finally { fs.closeSync(fd); }
+  } finally { packageFile.close(); }
 }
 
 async function start() {

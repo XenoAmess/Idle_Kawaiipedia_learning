@@ -46,7 +46,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (base.critRate >= 100) return 0;
     const uses = {...u.permanentItemUses,crit_rate_up:(u.permanentItemUses.crit_rate_up || 0)+1};
     const changed = getBaseStats({...u,permanentItemUses:uses});
-    // Favorite boosts apply to attack and speed. Both cancel in the critical expectation ratio.
+    // The favorite damage multiplier cancels in the critical expectation ratio.
     const expectation = stats => {
       const {critRate,critMult} = calculateStats(stats,u.equipmentCombat || {},{},
         u.rowElementBonus?.multipliers || {},u.activeBuffs || [],u.relicBonuses,
@@ -87,6 +87,26 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return {search,free,boards,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
+  }
+  function combatSnapshot() {
+    if (state.battleMode !== 'normal' || state.fever.battles || state.battleFever ||
+        state.skillRun || !getBaseStats || !getRowBonuses) return null;
+    const owned = Object.values(state.units).filter(u=>u.constellation>0);
+    const rows = [...getRowBonuses(owned,new Map(owned.map(u=>[u.position,u])))]
+      .map(([index,bonus])=>[index,{multipliers:bonus.multipliers}]);
+    const units = {}, stats = {}, byUnit = {};
+    for (const u of owned) {
+      const keys = ['id','name','position','element','trait','rare','constellation','baseAttack','baseSpeed',
+        'baseCritRate','baseCritMult','permanentItemUses','feverDamage','nearbyElements','signatureKin','favoriteSeconds'];
+      units[u.id] = Object.fromEntries(keys.map(k=>[k,u[k]]));
+      stats[u.id] = getBaseStats(u);
+      const owner = state.equipment.byUnit[u.id];
+      if (owner) byUnit[u.id] = {equipped:owner.equipped,
+        items:owner.items.filter(i=>i.instanceId===owner.equipped[i.slot])};
+    }
+    const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory} = state;
+    return { rows,stats,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
+      achievements:{earned:achievements.earned},room:{lamps:state.room.lamps},itemInventory} };
   }
   function snapshot() {
     const view = screen();
@@ -313,7 +333,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot };
 }
 
 export async function bind(cdp) {
@@ -370,6 +390,7 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
+    capture: () => call(function () { return this.combatSnapshot(); }),
     canDose: !!useId,
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),

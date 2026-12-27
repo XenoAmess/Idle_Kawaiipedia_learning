@@ -1,0 +1,105 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { pathToFileURL } from 'node:url';
+import { archive } from './archive.mjs';
+import { attach, local } from './game.mjs';
+import { bind } from './renderer.mjs';
+
+const snapshotFile=path.join(local,'combat.json');
+
+export async function loadEstimator() {
+  if (!vm.SourceTextModule) throw new Error('Use node --experimental-vm-modules replay.mjs');
+  const a=archive();
+  const modules=new Map();
+  const context=vm.createContext(vm.constants.DONT_CONTEXTIFY,{codeGeneration:{strings:false,wasm:false}});
+  Object.assign(context,{performance,setTimeout});
+  const load=id=>{
+    if (!/^src\/renderer\/[\w/-]+\.js$/.test(id)) throw new Error('Unsupported game dependency '+id);
+    if (!modules.has(id)) modules.set(id,new vm.SourceTextModule(a.get(id),{context,identifier:id}));
+    return modules.get(id);
+  };
+  try {
+    const root=load('src/renderer/systems/offline.js');
+    await root.link((specifier,ref)=>{
+      if (!specifier.startsWith('./') && !specifier.startsWith('../')) throw new Error('Relative imports only');
+      return load(path.posix.join(path.posix.dirname(ref.identifier),specifier));
+    });
+    await root.evaluate({timeout:5000});
+    const data=name=>JSON.parse(a.get('data/'+name+'.json'));
+    const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
+    system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
+    system('satellite').configureSatellites(data('satellite-angels'));
+    return root.namespace.estimateDpsByUnit;
+  } finally { a.close(); }
+}
+
+export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId}={}) {
+  const {world,stats,rows}=snapshot;
+  if (Object.values(world.units).some(u=>!Number.isFinite(u.favoriteSeconds)))
+    throw new Error('Missing favorite time. Capture a fresh combat snapshot.');
+  if (speedId && (!Object.hasOwn(stats,speedId) || !(world.itemInventory.speed_up>=1)))
+    throw new Error('Speed preview requires a known character and a bottle');
+  const units=Object.values(world.units);
+  const positions=new Map(units.map(u=>[u.id,u.position]));
+  const output=await estimate(world,seconds,{positions,samples},{
+    getBaseStats:u=>u.id===speedId?{...stats[u.id],speed:stats[u.id].speed+1}:stats[u.id],
+    getRowBonuses:()=>new Map(rows)
+  },{sliceMs:25});
+  const damage=Math.round([...output.values()].reduce((sum,n)=>sum+n,0)*seconds);
+  if (!Number.isFinite(damage) || damage<=0) throw new Error('Invalid replay result');
+  return {damage,dps:Object.fromEntries([...output].map(([id,n])=>[id,Math.round(n)]))};
+}
+
+export function sameForecast(expected,actual) {
+  if (expected.damage !== actual.damage) return false;
+  const ids=new Set([...Object.keys(expected.dps),...Object.keys(actual.dps)]);
+  return [...ids].every(id=>(expected.dps[id] ?? 0)===(actual.dps[id] ?? 0));
+}
+
+async function capture(verify) {
+  const {cdp}=await attach();
+  try {
+    const api=await bind(cdp);
+    const snapshot=await api.capture();
+    if (!snapshot) throw new Error('Capture during normal combat without FEVER');
+    if (verify) {
+      const sim=await api.simulate([],40);
+      if (!sim || JSON.stringify(snapshot)!==JSON.stringify(await api.capture()))
+        throw new Error('Wait for a stable, unattended normal round to verify');
+      snapshot.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
+    }
+    snapshot.time=new Date().toISOString();
+    fs.mkdirSync(local,{recursive:true});
+    fs.writeFileSync(snapshotFile,JSON.stringify(snapshot));
+    return snapshot;
+  } finally { cdp.close(); }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  const args=process.argv.slice(2);
+  const verify=args.includes('--verify');
+  const snapshot=verify || args.includes('--capture') ? await capture(verify) : JSON.parse(fs.readFileSync(snapshotFile,'utf8'));
+  const estimate=await loadEstimator();
+  const names=args.filter(x=>!x.startsWith('--'));
+  const units=Object.values(snapshot.world.units);
+  console.log({time:snapshot.time,roster:units.length});
+  if (snapshot.reference) {
+    const reference=await replay(estimate,snapshot);
+    if (!sameForecast(snapshot.reference,reference)) throw new Error('Replay mismatch, do not use this forecast');
+    console.log('Matched native forecast and per-unit DPS.');
+  }
+  for (const seconds of names.length?[10,30,60]:[30]) {
+    const control=await replay(estimate,snapshot,{seconds});
+    const result={seconds,baseline:control.damage};
+    for (const name of names) {
+      const unit=units.find(u=>u.name===name);
+      if (!unit) throw new Error('Unknown unit '+name);
+      const next=await replay(estimate,snapshot,{seconds,speedId:unit.id});
+      result[name]=+((next.damage/control.damage-1)*100).toFixed(4);
+    }
+    console.log(result);
+  }
+}

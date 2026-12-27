@@ -37,6 +37,18 @@ node pilot.mjs stop
 
 用 `node collection.mjs` 查看定向收集、星星目标和空余板位。优先模拟第一件可用徽章或贴纸，没有闲置物品时可以预估当前追踪目标掉落后的效果。输出的 `owned: false` 表示假设掉落。不会移动已有摆放或改动追踪目标。
 
+## 离线回放
+
+在安装游戏的本机，用 Node 24 加载 Steam 游戏包里的模拟器。只在内存中读取依赖，运行时调低回放进程优先级。Node 会提示 VM Modules 仍是实验功能。
+
+```powershell
+node --experimental-vm-modules replay.mjs --capture
+node --experimental-vm-modules replay.mjs Melancia Mina Carne
+node --experimental-vm-modules replay.mjs --verify
+```
+
+第一行只读取普通战斗数据并保存到本机 `.local/combat.json`。第二行完全离线，分别试算给指定角色 1 瓶速度灵药，输出 10、30 和 60 秒相对全队基准的增幅百分数。第三行只在无人接管、无弹窗的稳定普通战斗中运行，重新采集并对照渲染器模拟的总伤害和逐人 DPS。出现差异时停用该次回放结果。这些命令不参与实时用药。
+
 - [游戏原生机制](docs/mechanics/README.md)
 - [游玩策略和交接](docs/strategy/README.md)
 - [实测结果与失败经验](docs/strategy/experiments.md)
