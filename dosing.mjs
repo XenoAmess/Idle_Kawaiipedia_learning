@@ -99,12 +99,12 @@ export class Dosing {
     const untilNext = Math.max(0,Math.min(10,s.resultLeft || 0)) * 1000 + 10000;
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
-  async attempt(api, s, now, stopped = () => false) {
+  async attempt(api, s, now, stopped = () => false, speedHints = []) {
     const item = this.pick(s,now);
     if (!item || !api.canDose || stopped()) return;
     this.next = now + 12000;
     let comparison;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true); }
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints); }
     catch (err) {
       if (++this.failures >= 2) {
         this.next = now + 120000;

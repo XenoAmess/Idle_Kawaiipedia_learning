@@ -44,7 +44,19 @@ export function measuredCritical(units, rounds) {
   });
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false) {
+export function previewPlans(units,stock,item,hints=[]) {
+  const candidates=choices(units,{[item]:stock},item);
+  if (item!=='speed_up' || stock!==1 || !hints.length) return candidates;
+  const picks=hints.flatMap(h=>{
+    const u=units.find(x=>x.id===h.id && x.pos===h.position && x.base.speed===h.speed &&
+      (x.uses.speed_up || 0)===h.used);
+    return u ? [{id:u.id,name:u.name,item,amount:1}] : [];
+  });
+  // The scout can nominate a unit only. All damage numbers come from a new live comparison.
+  return picks.length?picks:candidates;
+}
+
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints = []) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
@@ -60,7 +72,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const stock = first.items[item];
   const rate = item === 'crit_rate_up';
   const units = rate ? measuredCritical(start.units,rounds) : start.units;
-  const plans = choices(units, { [item]:Math.min(limit,stock) }, item);
+  const plans = previewPlans(units,Math.min(limit,stock),item,hints);
   if (!plans.length) return {item,available:false};
   for (const p of plans) p.screen = (await sample(8,p)).damage - start.damage;
   // For tiny critical-rate increments retain the highest expected values even with zero changed rolls.

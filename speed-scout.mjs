@@ -1,0 +1,103 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fork } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { local } from './game.mjs';
+import { loadEstimator, replay, sameForecast } from './replay.mjs';
+
+// Recheck the later seeds separately. All gains here are fractions of team damage.
+export function stableSpeed(g) {
+  return g.short>=0 && g.long>0 && g.preview>0 && g.check>0 &&
+    g.full>0 && g.full*160>g.check*40 && g.fast>=0 && g.extended>0 &&
+    g.fast*160>=g.short*24 && g.extended*160>g.long*24;
+}
+
+export async function scout(snapshot,measure) {
+  const {reference,world,referenceSamples=40}=snapshot;
+  if (!reference || !sameForecast(reference,await measure(null,30,referenceSamples)))
+    throw new Error('Speed replay mismatch');
+  const roster=Object.values(world.units);
+  const run=async (list,key,seconds,n)=>{
+    const base=(await measure(null,seconds,n)).damage;
+    for (const entry of list) {
+      const damage=(await measure(entry.id,seconds,n)).damage;
+      entry.gains[key]=(damage-base)/base;
+    }
+    return list.sort((a,b)=>b.gains[key]-a.gains[key]);
+  };
+  const all=roster.map(({id,name})=>({id,name,gains:{}}));
+  const initial=await run(all,'preview',30,8);
+  const checked=await run(initial.filter(e=>e.gains.preview>0).slice(0,14),'check',30,40);
+  const shortlist=checked.filter(e=>e.gains.check>0).slice(0,7);
+  await run(shortlist,'short',10,24);
+  await run(shortlist,'long',60,24);
+  const finalists=shortlist.filter(e=>e.gains.short>=0 && e.gains.long>0)
+    .sort((a,b)=>b.gains.check-a.gains.check).slice(0,5);
+  await run(finalists,'full',30,160);
+  const robust=finalists.filter(e=>e.gains.full*160>e.gains.check*40).slice(0,3);
+  await run(robust,'fast',10,160);
+  await run(robust,'extended',60,160);
+  const picks=robust.filter(e=>stableSpeed(e.gains)).sort((a,b)=>b.gains.full-a.gains.full).map(e=>{
+    const unit=world.units[e.id];
+    return {...e,position:unit.position,speed:snapshot.stats[e.id].speed,used:unit.permanentItemUses.speed_up || 0,
+      worn:world.equipment.byUnit[e.id]?.equipped || {}};
+  });
+  return {time:snapshot.time,roster:roster.length,checked:checked.length,finalists,picks};
+}
+
+export function currentHints(report,state,now) {
+  const age=now-Date.parse(report?.time);
+  if (!(age>=0 && age<900000) || !report?.picks?.length) return [];
+  return report.picks.filter(p=>p.position===state.positions[p.id] &&
+    ['weapon','jewel'].every(slot=>p.worn[slot]===state.worn[p.id]?.[slot]));
+}
+
+export class SpeedScout {
+  next=0;
+  child;
+  report;
+  async start(api,s,now,log) {
+    if (this.child || now<this.next || !s.items.speed_up || s.view!=='home' ||
+        s.mode!=='normal' || s.phase!=='battle' || s.paused || s.focused || s.fever.running ||
+        s.skillActive || s.battleLeft<4) return;
+    this.next=now+30000;
+    const data=await api.capture();
+    if (!data) return;
+    const baseline=await api.simulate([],8);
+    if (!baseline || baseline.epoch!==s.epoch) return;
+    data.reference={damage:baseline.damage,dps:Object.fromEntries(baseline.units.map(u=>[u.id,u.dps]))};
+    data.referenceSamples=8;
+    data.time=new Date(now).toISOString();
+    const child=this.child=fork(import.meta.filename,[],{
+      windowsHide:true,execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']
+    });
+    const fail=message=>log({event:'speed-preview-error',message:String(message).slice(0,120)});
+    child.on('error',error=>fail(error.message));
+    child.on('message',msg=>{
+      if (msg.error) return fail(msg.error);
+      this.report=msg;
+      this.next=Date.now()+300000;
+      log({event:'speed-preview',roster:msg.roster,checked:msg.checked,picks:msg.picks.map(p=>p.name)});
+    });
+    child.on('exit',()=>{this.child=null;});
+    child.send(data);
+    this.next=now+120000;
+  }
+  close() { this.child?.kill(); }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  const analyze=async data=>{
+    const estimator=await loadEstimator();
+    return scout(data,(id,seconds,samples)=>replay(estimator,data,{seconds,samples,speedId:id}));
+  };
+  if (process.send) {
+    process.once('message',async data=>{
+      try { process.send(await analyze(data)); }
+      catch (e) { process.send({error:e.message}); }
+      finally { process.disconnect(); }
+    });
+  } else console.log(JSON.stringify(await analyze(JSON.parse(fs.readFileSync(path.join(local,'combat.json'))))));
+}

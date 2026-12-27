@@ -12,6 +12,7 @@ import { Dosing, recoverRotation } from './dosing.mjs';
 import { valueRewards } from './rewards.mjs';
 import { PinController } from './collection.mjs';
 import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
+import { SpeedScout, currentHints } from './speed-scout.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -32,6 +33,7 @@ async function run() {
   const policy = new Policy();
   const pins = new PinController();
   const trial = readTrial();
+  const scout = new SpeedScout();
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
@@ -191,7 +193,7 @@ async function run() {
             if (sim) logEvent({ event: 'forecast', damage: sim.damage, solo:sim.candidates.length });
             forecastAt = now + (sim ? 300000 : 15000);
           } else if (!policy.job && !advance?.collect && now >= policy.next) {
-            const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop));
+            const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),currentHints(scout.report,s,now));
             if (event) logEvent(event);
             if (!event && !reserve && !dosing.saved.study) {
               const pin = await pins.attempt(api,s,now,()=>fs.existsSync(stop));
@@ -207,6 +209,7 @@ async function run() {
               outcomes.push({...event,action:'elixir',result:event.verified?'observed':'unconfirmed'});
             }
           }
+          if (!req && !policy.job && !fs.existsSync(stop)) await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(policy.job ? 500 : 2400);
         }
@@ -219,7 +222,10 @@ async function run() {
         logEvent({ event: 'disconnected', message: err.message.slice(0,240) });
         if (++failures >= 4) throw err;
         await sleep(3500);
-      } finally { client?.cdp.close(); }
+      } finally {
+        scout.close();
+        client?.cdp.close();
+      }
     }
   } finally {
     logEvent({ event: 'stopped' });
