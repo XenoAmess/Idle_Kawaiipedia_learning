@@ -233,12 +233,16 @@ export class Dosing {
     if (this.rounds.length < 3 || s.resultLeft < 6) return;
     return this.due(s,now);
   }
-  allowDuringCollection(s,now,advance,forecast) {
-    // Once the native component alone clears the decision threshold,
-    // let the last two rounds finish if the challenge will be available.
-    // This is a floor on the estimate, never a guarantee of victory.
-    if (advance?.missing<=2 && advance.remaining<=advance.missing*20000 &&
-        s.nextHp>0 && forecast*.7>=s.nextHp*.95) return false;
+  allowDuringCollection(s,now,advance,forecast,damage=[]) {
+    // The final estimate uses 70% of the native forecast plus 90% of
+    // the five-round median. Put zeros in every still-missing round.
+    // This bounds the decision with the current forecast, not the win.
+    if (advance?.missing<=2 && advance.remaining<=advance.missing*20000 && s.nextHp>0) {
+      const k=advance.missing;
+      const floor=damage.length===5-k && damage.every(v=>Number.isFinite(v) && v>0)
+        ? damage.toSorted((a,b)=>a-b)[2-k] : 0;
+      if (forecast*.7+floor*.9>=s.nextHp*.95) return false;
+    }
     return !!(advance?.missing && backlog(s,this.saved,now) && this.pick(s,now));
   }
   reserve(s, now) {

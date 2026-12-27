@@ -358,3 +358,29 @@ test('let two remaining first-clear battles finish only when even the forecast f
   assert.equal(p.decide(state,now+40000,true).value,13);
   assert.equal(p.decide({...state,focused:true,paused:true},now+40000,true),undefined);
 });
+
+test('the last two samples can be protected by the guaranteed median at a fixed forecast',()=>{
+  const state={...s,nextSeal:18,nextHp:500e12,items:{crit_rate_up:25,crit_mult_up:6,attack_up:3},
+    seals:Array.from({length:20},(_,i)=>[i<17?1:0,0])};
+  const p=Object.assign(new Policy(),{forecast:592550471922352,damage:[286e12,86e12,164e12]});
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  const now=900000;
+  const items={...state.items,speed_up:0};
+  d.track({...state,items:{...items,crit_rate_up:0}},7,now-60000);
+  d.track({...state,items},7,now);
+  const pick=(damage,remaining=0,missing=2)=>d.allowDuringCollection(state,now,
+    {missing,remaining},p.forecast,damage);
+  assert.ok(d.pick(state,now));
+  assert.equal(pick(p.damage,40000),false);
+  assert.equal(pick(p.damage,40001),true);
+  assert.equal(pick([286e12,86e12,1]),true);
+  assert.equal(pick([286e12,86e12,1,164e12],20000,1),false);
+  assert.equal(pick([286e12,1,1,164e12],20000,1),true);
+  assert.equal(pick([286e12,86e12]),true);
+  assert.equal(pick([286e12,86e12,NaN]),true);
+  for (const a of [1,86e12,300e12]) for (const b of [1,86e12,300e12]) {
+    p.damage=[286e12,86e12,164e12,a,b];
+    assert.ok(p.readyToAdvance(state,now));
+  }
+});
