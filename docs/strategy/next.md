@@ -1,6 +1,6 @@
 # 实验交接
 
-上海时间 2026-12-28 03:04。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 259896，243 人，47 行有效。第 14 次换阵已验证，15 未应用。第 10 封印已首通，若仍未收到关于结局的选择则保留第 11 关。装备与星星目标 Melancia，手改优先。49 枚徽章、6 张贴纸已挂。待核实挂板让行版本上线、速度用药窗口被抢占、暴击率 intervalRate 实战，以及第 14 次换阵后 Ecoria 方案独立复算。维护只用 `.\play.ps1 -Reload`。
+上海时间 2026-12-28 03:14。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。244 人，47 行有效。第 14 次换阵已验证，15 未应用。第 10 封印已首通，若仍未收到关于结局的选择则保留第 11 关。装备与星星目标 Melancia，手改优先。51 枚徽章、6 张贴纸已挂。核实挂板让行、速度并行、装备方向三项单例上线和后续 row-review.equipped。Serina 专属宝石向下覆盖主力，不可仅看基础技能。继续跟踪间接支援、速度用药窗口与暴击率 intervalRate。维护只用 `.\play.ps1 -Reload`。
 
 ## 下一步
 

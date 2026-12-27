@@ -6,7 +6,8 @@ import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
-import {supportPlans} from './support.mjs';
+import {supportPlans,extraSupports} from './support.mjs';
+import {loadEstimator} from './replay.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
 import {auditShortlist} from './row-audit.mjs';
@@ -20,7 +21,7 @@ function recentGap(data,last) {
   return [last-1,last-2].find(i=>i>=0 && !data.rows.some(([r])=>r===i));
 }
 
-export function reviewPlans(data,partners=[]) {
+export function reviewPlans(data,partners=[],engine) {
   const all=Object.values(data.world.units);
   const {dps}=data.reference;
   const front=all.toSorted((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
@@ -29,7 +30,11 @@ export function reviewPlans(data,partners=[]) {
   // Look beyond the most recent row after a partial row starts. Older
   // pair records remain unchanged, these are read-only comparisons.
   const protectedIds=new Set(partners);
-  const support=supportPlans(all,dps,[...core,...protectedIds]).filter(p=>p.swaps[0].some(id=>line(data.world.units[id])>=last-1));
+  const fixed=[...core,...protectedIds];
+  const recent=p=>p.swaps[0].some(id=>line(data.world.units[id])>=last-1);
+  const basic=supportPlans(all,dps,fixed);
+  const support=basic.filter(recent);
+  const equipped=engine ? extraSupports(data,engine,fixed,basic).filter(recent) : [];
   const choices=rowChoices(all).filter(p=>!p.before).map(p=>({...p,swaps:[],positions:{},rows:data.rows.length+1}));
   const frozen=new Set([...core,...all.filter(u=>front.some(a=>Math.abs(line(a)-line(u))<=1)).map(u=>u.id)]);
   // An incomplete last row cannot itself activate a bonus. Its members
@@ -73,7 +78,7 @@ export function reviewPlans(data,partners=[]) {
   // can still be completed together. Keep all older partners fixed.
   const end=full ? last : last-1;
   const paired=end>0 ? pairedRepairs(all,new Set([...frozen,...protectedIds]),end-1,end) : [];
-  return {support,choices,fill,donors,mixed,earlier,paired};
+  return {support,equipped,choices,fill,donors,mixed,earlier,paired};
 }
 
 export function splitRepairs(fill) {
@@ -93,12 +98,13 @@ export function splitRepairs(fill) {
 }
 
 export async function analyzeFormation(data,notify) {
-  const {support,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data));
+  const engine=await loadEstimator({combat:true});
+  const {support,equipped,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data),engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
   const results=await withReplayWorkers(data,async send=>{
     const passed=[];
-    for (const group of [paired,singles,doubles,plans,donors,mixed,earlier]) {
+    for (const group of [paired,singles,doubles,plans,equipped,donors,mixed,earlier]) {
       if (!group.length) continue;
       const results=await screenRepairs(data,group,send);
       passed.push(...results);
@@ -108,7 +114,7 @@ export async function analyzeFormation(data,notify) {
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
-    support:support.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
+    support:support.length,equipped:equipped.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,paired:paired.length,results};
 }
 
@@ -177,7 +183,7 @@ export class FormationWatch {
         if (report.results.length) this.queue=report;
         this.next=0;
         this.waitingSince=undefined;
-        log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
+        log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
           mixed:report.mixed,earlier:report.earlier,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});

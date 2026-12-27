@@ -24,7 +24,8 @@ export async function loadEstimator({combat=false,solo=false,recruit=false}={}) 
       if (id==='src/renderer/systems/offline.js') {
         if (combat || solo) extra='\nexport {simulateCombatSecond,comparisonDice,seededRandom,nextAbilitySurgeAt,refreshEquipmentStats,'+
           'collectionBonuses,achievementBonuses,starStatMultiplier,pinUnitBonuses,satelliteDamageMultiplier,'+
-          'getEquipmentModifiers,resetEquipmentSpecials};';
+          'getEquipmentModifiers,resetEquipmentSpecials};'+
+          "\nexport {getEquipmentAbilityProfile,abilityReachTokens,equipmentTargetPositions} from './equipment-combat.js';";
         if (recruit) extra+='\nexport {formationEstimator};';
         if (solo) extra+="\nexport {soloReach,soloFight} from './satellite-all.js';"+
           "\nexport {satelliteDefinition,satelliteProgress} from './satellite.js';";

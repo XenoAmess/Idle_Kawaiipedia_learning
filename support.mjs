@@ -4,26 +4,48 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { elementRows, reaches } from './elements.mjs';
-import { replay, sameForecast } from './replay.mjs';
+import { loadEstimator, replay, sameForecast } from './replay.mjs';
 import { withReplayWorkers } from './replay-worker.mjs';
 import { screenRepairs } from './row-repair.mjs';
 
 export { reaches };
 
+// Use the equipped ability for geometry only. Its cooldown, potency and
+// conditional effects still have to pass the native combat simulation.
+export function equippedReach(snapshot,engine) {
+  const {equipment,units}=snapshot.world;
+  const profiles=new Map();
+  for (const u of Object.values(units)) {
+    const modifiers=engine.getEquipmentModifiers(equipment,u.id);
+    const profile=engine.getEquipmentAbilityProfile(u,modifiers);
+    const tokens=engine.abilityReachTokens(profile);
+    if (!Array.isArray(tokens) || tokens.some(k=>typeof k!=='string')) throw new Error('Invalid ability reach');
+    profiles.set(u.id,{tokens,positions:new Map()});
+  }
+  return (u,from,to)=>{
+    if (from===to) return false;
+    const {tokens,positions}=profiles.get(u.id);
+    if (!positions.has(from)) positions.set(from,new Set(engine.equipmentTargetPositions(from,tokens)));
+    return positions.get(from).has(to);
+  };
+}
+
+const basicReach=(unit,from,to)=>reaches(unit.trait?.target,from,to);
+
 // Screen both directions before deciding whether elements can change.
-function* placements(units,dps,{explore=false,protectedIds=[]}={}) {
+function* placements(units,dps,{explore=false,protectedIds=[],reach=basicReach}={}) {
   const leads=[...units].sort((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
   const pos=new Map(units.map(u=>[u.id,u.position]));
   const rows=elementRows(units,pos);
   const fixed=new Set([...protectedIds,...leads.map(u=>u.id)]);
   const protectedRows=[...rows].filter(([i])=>!explore || leads.some(u=>Math.floor(u.position/5)===i));
-  const supports=units.filter(u=>leads.some(lead=>reaches(u.trait?.target,u.position,lead.position)));
+  const supports=units.filter(u=>leads.some(lead=>reach(u,u.position,lead.position)));
   const helps=(donor,other)=>{
     const potency=donor.trait?.type==='trait_potency_add';
     const targets=explore && potency ? [...leads,...supports] : leads;
-    return targets.some(u=>u!==donor && u!==other && reaches(donor.trait?.target,other.position,u.position)
+    return targets.some(u=>u!==donor && u!==other && reach(donor,other.position,u.position)
       && !(potency && u.trait?.type==='trait_potency_add')
-      && !reaches(donor.trait?.target,donor.position,u.position));
+      && !reach(donor,donor.position,u.position));
   };
   for (const [i,a] of units.entries()) {
     if (fixed.has(a.id)) continue;
@@ -49,8 +71,19 @@ export function supportPairs(units,dps,options) {
 
 // Consider the actual choices of both travelers, including a change on
 // the way out of the lead row. Always keep every existing row bonus.
-export function supportPlans(units,dps,protectedIds=[]) {
-  return elementPlans(units,placements(units,dps,{explore:true,protectedIds}));
+export function supportPlans(units,dps,protectedIds=[],reach=basicReach) {
+  return elementPlans(units,placements(units,dps,{explore:true,protectedIds,reach}));
+}
+
+// Keep the additional candidates in their own screen so a large new
+// search cannot push an existing candidate below the shortlist cutoff.
+export function extraSupports(snapshot,engine,protectedIds=[],original) {
+  const units=Object.values(snapshot.world.units),dps=snapshot.reference.dps;
+  const known=original ?? supportPlans(units,dps,protectedIds);
+  const key=p=>JSON.stringify([p.swaps,p.elements]);
+  const seen=new Set(known.map(key));
+  const reach=equippedReach(snapshot,engine);
+  return supportPlans(units,dps,protectedIds,reach).filter(p=>!seen.has(key(p)));
 }
 
 function elementPlans(units,candidates) {
@@ -72,11 +105,11 @@ function elementPlans(units,candidates) {
 
 // Give an existing support more opportunities to cast without moving
 // either damage leader or anyone currently buffing the primary leader.
-export function indirectSpeedPlans(units,dps) {
+export function indirectSpeedPlans(units,dps,reach=basicReach) {
   const leaders=units.toSorted((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
   if (leaders.length<2) return [];
   const lead=leaders[0];
-  const supports=units.filter(u=>reaches(u.trait?.target,u.position,lead.position));
+  const supports=units.filter(u=>reach(u,u.position,lead.position));
   const fixed=new Set([...leaders,...supports]);
   const pos=new Map(units.map(u=>[u.id,u.position]));
   const rows=elementRows(units,pos);
@@ -84,9 +117,9 @@ export function indirectSpeedPlans(units,dps) {
   for (const a of units) {
     if (fixed.has(a) || !['speed_mult','speed_share','all_share'].includes(a.trait?.type)) continue;
     for (const b of units) {
-      if (a===b || fixed.has(b) || reaches(a.trait.target,b.position,lead.position)) continue;
-      const helps=supports.filter(u=>reaches(a.trait.target,b.position,u.position) &&
-        !reaches(a.trait.target,a.position,u.position)).map(u=>u.name);
+      if (a===b || fixed.has(b) || reach(a,b.position,lead.position)) continue;
+      const helps=supports.filter(u=>reach(a,b.position,u.position) &&
+        !reach(a,a.position,u.position)).map(u=>u.name);
       if (!helps.length) continue;
       const key=JSON.stringify([a.id,b.id].sort());
       if (seen.has(key)) continue;
@@ -300,8 +333,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const revisit=process.argv[2]==='--revisit';
   const indirect=process.argv[2]==='--indirect-speed';
-  if ((revisit || indirect) && process.argv.length>4) throw new Error('Expected one optional snapshot');
-  const file=(revisit || indirect) && process.argv[3] || path.join(local,'combat.json');
+  const equipped=process.argv[2]==='--equipped';
+  if ((revisit || indirect || equipped) && process.argv.length>4) throw new Error('Expected one optional snapshot');
+  const file=(revisit || indirect || equipped) && process.argv[3] || path.join(local,'combat.json');
   const snapshot=JSON.parse(fs.readFileSync(file,'utf8'));
   const explore=process.argv.includes('--explore');
   const protectedIds=fs.readdirSync(local).filter(f=>/^formation-(?:trial|group(?:-\d+)?)\.json$/.test(f))
@@ -316,9 +350,11 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const joint=!!extend || process.argv.includes('--joint');
   const elements=process.argv.includes('--elements');
   let result;
-  if (indirect) {
+  if (indirect || equipped) {
     if (!snapshot.reference) throw new Error('Expected verified roster');
-    const plans=indirectSpeedPlans(Object.values(snapshot.world.units),snapshot.reference.dps);
+    const engine=await loadEstimator({combat:true});
+    const plans=equipped ? extraSupports(snapshot,engine) :
+      indirectSpeedPlans(Object.values(snapshot.world.units),snapshot.reference.dps,equippedReach(snapshot,engine));
     const results=await withReplayWorkers(snapshot,send=>screenRepairs(snapshot,plans,send),{count:2});
     result={time:snapshot.time,screened:plans.length,
       recolored:plans.filter(p=>Object.keys(p.elements).length).length,results};

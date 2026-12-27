@@ -430,3 +430,24 @@ test('cancel queued or finished audits on a control change, even with unchanged 
     assert.equal(f.watch.audited,undefined);
   }
 });
+
+test('an equipped direction adds legal support options once and respects prior partners',()=>{
+  const units=Array.from({length:10},(_,position)=>({id:String(position),name:'u'+position,
+    element:'fire',elementOptions:['fire'],position,trait:{target:position===8?'right':'self'}}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[1,4].includes(u.position)?500:10]));
+  const data={world:{units,equipment:{8:['up']}},reference:{dps},rows:[[0,{}],[1,{}]]};
+  const engine={
+    getEquipmentModifiers:(inventory,id)=>inventory[id]||[],
+    getEquipmentAbilityProfile:(u,mods)=>[u.trait.target,...mods],
+    abilityReachTokens:p=>p,
+    equipmentTargetPositions:(from,tokens)=>tokens.map(k=>k==='right'?from+1:k==='up'?from-5:from)
+  };
+  const copy=structuredClone(data);
+  const plans=reviewPlans(data,[],engine);
+  assert.deepEqual(plans.support.map(p=>p.names),[['u0','u8'],['u3','u8']]);
+  assert.deepEqual(plans.equipped.map(p=>p.names),[['u6','u8'],['u8','u9']]);
+  assert.deepEqual(reviewPlans(data,['8'],engine).equipped,[]);
+  assert.deepEqual(data,copy);
+  data.world.equipment={};
+  assert.deepEqual(reviewPlans(data,[],engine).equipped,[]);
+});
