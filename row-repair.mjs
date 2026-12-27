@@ -112,6 +112,24 @@ export function priorPartners(snapshot,target) {
   return frozen;
 }
 
+// When all leaders rely on one exchange, one timing regression can
+// invalidate the entire shortlist. Keep the strongest independent fallback
+// for each shared swap, plus one other color, without displacing a leader.
+export function shortlist(ranked,limit) {
+  if (ranked.length<=limit) return ranked;
+  const keep=ranked.slice(0,limit);
+  const first=ranked[0];
+  if (first.swaps.length<2) return keep;
+  const leaders=ranked.slice(0,4);
+  const has=(p,[a,b])=>p.swaps.some(([x,y])=>(a===x && b===y) || (a===y && b===x));
+  const shared=first.swaps.filter(pair=>leaders.every(p=>has(p,pair)));
+  if (!shared.length) return keep;
+  const reserve=p=>{if (p && !keep.includes(p)) keep.push(p);};
+  for (const pair of shared) reserve(ranked.find(p=>!has(p,pair)));
+  reserve(ranked.find(p=>p.color && p.color!==first.color && shared.every(pair=>!has(p,pair))));
+  return keep;
+}
+
 export async function screenRepairs(snapshot,plans,send) {
   const measure=(plan,seconds,samples)=>send({swaps:plan.swaps,elements:plan.elements,seconds,samples});
   const baseline=await measure({},30,40);
@@ -129,7 +147,8 @@ export async function screenRepairs(snapshot,plans,send) {
     await Promise.all(candidates.map(async p=>{
       p.gains[key]=(await measure(p,seconds,samples)).damage/base.damage-1;
     }));
-    candidates=candidates.filter(p=>p.gains[key]>0).sort((a,b)=>b.gains[key]-a.gains[key]).slice(0,limit);
+    const ranked=candidates.filter(p=>p.gains[key]>0).sort((a,b)=>b.gains[key]-a.gains[key]);
+    candidates=shortlist(ranked,limit);
   }
   return candidates.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
 }

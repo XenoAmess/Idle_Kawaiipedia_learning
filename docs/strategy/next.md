@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 01:44。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 189200，240 人含 Claridia，46 行生效，第 5 行保留支援。第 9 封印已首通，Mina 单挑第 9 阶。41 枚徽章和 5 张贴纸已挂，旧物未动。Mina 速度 220，余 5 瓶。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器保护到 01:58:10。第 48 行 9010 套补行初筛完，前三未过逐帧。复核 `.local/r48-alt-frame-0.json` 和 `r48-3pair-0.json` 各至 -2，旧档仅供研究。FEVER 后用新快照和不同种子重审优秀方案，临场核验历史配对、三档及旧行。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
+最后核对时间为上海时间 2026-12-28 01:48。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 189200，240 人，46 行生效，第 5 行保留支援。第 9 封印已首通，Mina 单挑第 9 阶。44 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器保护到 01:58:10。第 48 行避开 Rubetonia ↔ Yomi，优先检查 `.local/r48-confirm-0.json` 至 `-2.json`，种子 24200 起 128 对，新快照 r48-pre-confirm。优先复核含 Oneira 的两对换位。应用要临场核验原生三档、控制权和旧行。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
 
 ## 下一步
 

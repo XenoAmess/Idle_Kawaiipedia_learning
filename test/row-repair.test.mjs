@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {elementRows} from '../elements.mjs';
-import {repairs,screenRepairs} from '../row-repair.mjs';
+import {repairs,screenRepairs,shortlist} from '../row-repair.mjs';
 import {trialFile} from '../row-trial.mjs';
 
 function team() {
@@ -108,4 +108,30 @@ test('recheck shared donors together and count each newly completed row exactly 
     assert.equal(rows.get(0),p.color);
     assert.equal(rows.get(2),'water');
   }
+});
+
+test('keep a distinct donor and color when all four leaders depend on the same swap',()=>{
+  const plans=Array.from({length:10},(_,i)=>({i,color:i<8?'wind':'fire',
+    swaps:[['a',String(i)],i===1?['y','b']:['b',i<6?'y':String(i+10)]]}));
+  const ids=list=>list.map(p=>p.i);
+  assert.deepEqual(ids(shortlist(plans,4)),[0,1,2,3,6,8]);
+  assert.deepEqual(ids(shortlist(plans,8)),[0,1,2,3,4,5,6,7,8]);
+  assert.deepEqual(ids(shortlist(plans.slice(4),4)),[4,5,6,7]);
+  assert.deepEqual(ids(shortlist(plans.slice(0,6),4)),[0,1,2,3]);
+  assert.deepEqual(ids(plans),[0,1,2,3,4,5,6,7,8,9]);
+});
+
+test('reserve candidates must pass every stage, including the sixty-second forecast',async()=>{
+  const reference={damage:1000,dps:{}};
+  const plans=Array.from({length:80},(_,i)=>({i,color:i<70?'wind':'fire',
+    swaps:[['a',String(i)],['b',i<50?'y':String(i+100)]]}));
+  const checks=[];
+  const results=await screenRepairs({reference},plans,async ({seconds,swaps,samples})=>{
+    if (!swaps) return reference;
+    const i=Number(swaps[0][1]);
+    if (seconds===60) checks.push(i);
+    return {damage:i===50 && samples===8 || i===70 && seconds===60 ? 999 : 1100-i};
+  });
+  assert.deepEqual(checks,[0,1,2,3,51,70]);
+  assert.deepEqual(results.map(p=>p.i),[0,1,2,3,51]);
 });
