@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { cachedStats,frameGauge,initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
+import { forecastFromTotals,cachedStats,frameGauge,initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
 import { planFormation,compareFormationFrames } from '../formation-frames.mjs';
 
 test('a formation copy recomputes rows without modifying the reference',()=>{
@@ -70,6 +70,7 @@ test('frame warmup resets attack progress per sample and only counts measured da
   const result=projectCombat(engine,{snapshot},{...params,byUnit:true});
   assert.deepEqual(result.results,[1200,1200,1200]);
   assert.deepEqual(result.damageByUnit,{a:1200});
+  assert.deepEqual(result.forecast,{damage:1200,dps:{a:120}});
   assert.equal(projectCombat(engine,{snapshot},params).damageByUnit,undefined);
   const seeds=[],indices=[];
   const later=projectCombat({...engine,seededRandom:s=>seeds.push(s),comparisonDice:(_,i)=>indices.push(i)},
@@ -248,4 +249,14 @@ test('never suppress moving effects, scheduled landings or signature ticks',()=>
     assert.equal(tick(),6);
     assert.equal(tick(),7);
   }
+});
+
+test('regroup the exact native damage in first-hit order before rounding',()=>{
+  const entries=[['main',11164409914995.21875],['aux',0.09375],['last',0.1875]];
+  const totals=new Map(entries.map(([id,n])=>[id,n*4]));
+  const control=forecastFromTotals(totals,4,30);
+  assert.equal(Math.round(entries.reduce((sum,[,n])=>sum+n,0)),11164409914996);
+  assert.equal(control.damage,11164409914995);
+  assert.deepEqual(control.dps,{main:372146997167,aux:0,last:0});
+  assert.notEqual(control.damage,control.dps.main*30);
 });

@@ -119,6 +119,20 @@ export function cachedStats(refresh) {
   };
 }
 
+// Native estimates divide each unit's accumulated damage by samples and
+// seconds before summing unrounded DPS in first-damage order. Summing the
+// per-tick totals first can round differently at the half-unit boundary.
+export function forecastFromTotals(dealt,samples,seconds) {
+  const dps={};
+  let total=0;
+  for (const [id,amount] of dealt) {
+    const value=amount/samples/seconds;
+    total+=value;
+    dps[id]=Math.round(value);
+  }
+  return {damage:Math.round(total*seconds),dps};
+}
+
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
 export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false,
                                           split=false,seedStart=0}={}) {
@@ -174,16 +188,15 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   return {mean:Math.round(results.reduce((a,b)=>a+b,0)/samples),
     median:Math.round(median(results)),samples,seconds,carry,results,
     ...(split?{firstTen}:{}),...(minute?{firstThirty}:{}),
-    ...(byUnit?{damageByUnit:Object.fromEntries([...dealt].map(([id,total])=>[id,total/samples]))}:{})};
+    ...(byUnit?{damageByUnit:Object.fromEntries([...dealt].map(([id,total])=>[id,total/samples])),
+      forecast:forecastFromTotals(dealt,samples,seconds)}:{})};
 }
 
 export async function verifyWarmControl(engine,plan,source=plan,swaps=[]) {
   const options={seconds:30,samples:24};
   const reference=await replay(engine.estimateDpsByUnit,source,{...options,swaps});
   const control=projectCombat(engine,{snapshot:plan},{...options,carry:false,byUnit:true});
-  const dps=Object.fromEntries(Object.entries(control.damageByUnit)
-    .map(([id,d])=>[id,Math.round(d/options.seconds)]));
-  if (!sameForecast(reference,{damage:control.mean,dps})) throw new Error('Warm control mismatch');
+  if (!sameForecast(reference,control.forecast)) throw new Error('Warm control mismatch');
 }
 
 async function capture(seconds) {
@@ -210,12 +223,12 @@ async function capture(seconds) {
 
 export async function compareCarry(engine,data,seconds,samples=24,frames=false,frameSummary) {
   const reference=await replay(engine.estimateDpsByUnit,data.snapshot,{seconds,samples});
-  const control=projectCombat(engine,data,{seconds,samples,carry:false});
-  if (control.mean!==reference.damage) throw new Error('Control does not match native forecast');
+  const control=projectCombat(engine,data,{seconds,samples,carry:false,byUnit:true});
+  if (!sameForecast(reference,control.forecast)) throw new Error('Control does not match native forecast');
   const live=projectCombat(engine,data,{seconds,samples});
   const timed=Number.isFinite(data.surgeReadyAt) ?
     projectCombat(engine,data,{seconds,samples,measured:true}) : undefined;
-  const model={baseline:control.mean,withCarry:live.mean,withSurge:timed?.mean};
+  const model={baseline:control.forecast.damage,withCarry:live.mean,withSurge:timed?.mean};
   if (!frames) return model;
   const frame=frameSummary ? await frameSummary() :
     projectCombat(engine,data,{seconds,samples,measured:true,hz:60});
