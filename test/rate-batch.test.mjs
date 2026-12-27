@@ -249,8 +249,13 @@ test('price the exact critical remainder only with matching measured windows and
     const step=Math.floor(stock/4);
     const sizes=[step,2*step,stock];
     const tail={amount:stock,values:sizes.map(n=>n*.0002)};
-    const series={tails:[tail],...(stock>=12?{primary:[3,6,12,24].filter(n=>n<=stock).map(n=>n*.0002)}:{}),
-      ...(stock>36?{midpoints:[.0018,.0036,.0072]}:{})};
+    const tiers=n=>Array.from({length:11},(_,i)=>n*2**i).filter(x=>x<=stock).map(x=>x*.0002);
+    const series={tails:[tail],primary:tiers(3),midpoints:tiers(9),lower:tiers(15),upper:tiers(21)};
+    const now=Date.now();
+    if (change.incoming) {
+      d.track({...s,items:{crit_rate_up:0,attack_up:0,crit_mult_up:0,speed_up:0}},7,now-60000);
+      d.track({...s,items:{...s.items,attack_up:0,crit_mult_up:0,speed_up:0}},7,now);
+    }
     for(const tick of [100,200,300]) {
       s.endTick=tick;
       for(const i of [1,2,3,4]) {
@@ -292,6 +297,15 @@ test('price the exact critical remainder only with matching measured windows and
   for(const drop of [{},{amount:8,values:[.0002,.0004,.0014]},
     {amount:7,values:[.0002,.0004,0]},{amount:7,values:[.0002,.0004]}])
     assert.equal((await run(7,{drop})).amount,3);
+  for (const n of [49,53,59,67,83,95,108,191,239,330,432]) {
+    const e=await run(n,{incoming:true});
+    assert.equal(e.amount,n);
+    assert.ok(e.curve.tail && guard(e));
+    assert.equal(guard({...e,curve:{...e.curve,quarters:e.curve.intervals}}),false);
+  }
+  assert.equal((await run(53,{drop:{}})).amount,48);
+  assert.equal((await run(108)).amount,96);
+  assert.equal((await run(432)).amount,384);
   for (const n of [9,10]) {
     assert.equal((await run(n,{loot:true})).amount,n);
     assert.equal((await run(n,{loot:true,drop:{amount:n-2,values:[.0002,.0004,.0014]}})).amount,3);

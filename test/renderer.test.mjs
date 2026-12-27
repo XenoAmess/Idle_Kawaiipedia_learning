@@ -796,8 +796,11 @@ test('critical samples look one doubling ahead on the leader without exceeding t
   const series=api.snapshot().rateCurves.a;
   assert.equal(series.primary.length,8);
   assert.equal(series.midpoints.length,7);
-  assert.deepEqual(priced.filter(n=>n>=3),[3,6,12,24,48,96,192,384,9,18,36,72,144,288,576,
-    15,30,60,120,240,480,21,42,84,168,336]);
+  assert.equal(series.tails[0].amount,289);
+  assert.equal(series.tails.at(-1).amount,335);
+  const tailPoints=series.tails.flatMap(({amount:n})=>[Math.floor(n/4),2*Math.floor(n/4),n]);
+  assert.deepEqual(priced.filter(n=>n>=3),[...new Set([...tailPoints,3,6,12,24,48,96,192,384,9,18,36,72,144,288,576,
+    15,30,60,120,240,480,21,42,84,168,336])]);
   assert.equal(series.lower.length,6);
   assert.equal(series.upper.length,5);
   assert.equal(state.itemInventory.crit_rate_up,288);

@@ -4,7 +4,8 @@ export function confirmedRateBatch(plan) {
   const {item,amount,stock,used,share,observedShare,expectedGain,rivalGain,curve}=plan;
   if (curve?.tail===true) {
     const step=Math.floor(amount/4);
-    if (item!=='crit_rate_up' || !Number.isSafeInteger(amount) || amount<4 || amount>=48 || amount%12===0 ||
+    if (item!=='crit_rate_up' || !Number.isSafeInteger(amount) || amount<4 || amount>5000 ||
+        (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) ||
         stock!==amount || curve.step!==step || !Number.isSafeInteger(used) || used<72 ||
         !(share>=.9 && share<=1 && observedShare>=.9 && observedShare<=1) ||
         !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||

@@ -209,7 +209,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
     let tail=false;
-    if (rate && stock<=cap && stock<48 && stock%12!==0 && stock-amount<12) {
+    // Never widen by a quarter or more. Above an eleven-bottle remainder,
+    // require sustained demand to cover the entire proposed dose as well.
+    const remainder=stock-amount;
+    if (rate && stock<=cap && remainder>0 && (stock<48 ? remainder<12 :
+        amount>=48 && remainder<amount/4 && (remainder<12 || stock<=stock/2+6*supply))) {
       const rows=recent.map(r=>r.rateSeries?.[leader.id]?.tails?.find(t=>t.amount===stock));
       const step=Math.floor(stock/4);
       if (rows.every(row=>row?.amount===stock && row.values?.length===3 &&
@@ -218,6 +222,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         amount=stock;
         intervals=rows.map(row=>row.values);
         midpoints=undefined;
+        quarters=undefined;
         tail=true;
       }
     }

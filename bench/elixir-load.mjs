@@ -97,8 +97,8 @@ async function run(t,rate,delay,interruptions=false) {
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
       .filter(n=>n<=Math.min(horizon,4500-used.crit_rate_up)).map(n=>.0002*n);
     const curve={primary:series(3),midpoints:series(9),lower:series(15),upper:series(21)};
-    for(let amount=Math.max(stack,4);amount<=Math.min(horizon,47,4500-used.crit_rate_up);amount++) {
-      if (amount%12===0) continue;
+    for(let amount=Math.max(stack,4);amount<=Math.min(horizon,stack>=48?stack+48:47,4500-used.crit_rate_up);amount++) {
+      if (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) continue;
       const step=Math.floor(amount/4);
       (curve.tails??=[]).push({amount,values:[step,2*step,amount].map(n=>.0002*n)});
     }
@@ -145,7 +145,7 @@ for (const [rate,delay] of [[8,140000],['step',140000],[48,240000]])
     // Compare exposure to the measured interrupted baseline. A four-minute
     // speed proof alone accumulates 192 arrivals at the highest rate.
     // Individual growing queues at minute 60 remain visible in the report.
-    const baseline={attack_up:167,crit_mult_up:161,crit_rate_up:163,speed_up:425};
+    const baseline={attack_up:167,crit_mult_up:161,crit_rate_up:138,speed_up:425};
     assert.ok(r.peak.speed_up<=728,'startup speed stack left a second review in the queue');
     assert.ok(Object.values(r.atHour).reduce((a,b)=>a+b)<256*kinds.length);
     for(const k of kinds) {

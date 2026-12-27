@@ -154,8 +154,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       return measured.get(n);
     };
     const tails=[];
-    if (dominant) for (let n=Math.max(4,stock);n<=limit && n<48;n++) {
-      if (n%12===0) continue;
+    // At larger stocks retain one minute of high-rate arrivals as exact
+    // trials too. Standard tiers always need their own full evidence.
+    const last=Math.min(limit,stock>=48?stock+48:47);
+    if (dominant) for (let n=Math.max(4,stock);n<=last;n++) {
+      if (n%12===0 && (n<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(n/k))))) continue;
       const step=Math.floor(n/4);
       tails.push({amount:n,values:[step,2*step,n].map(price)});
     }
