@@ -96,22 +96,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const existing=neighbors.map(n=>{
       const angle=(n.r || 0)*Math.PI/180;
       const extent=half(n.kind)*(Math.abs(Math.cos(angle))+Math.abs(Math.sin(angle)));
-      return {x:n.x*w,y:n.y*h,gap:extent+half(kind),ring:!n.r && (n.kind || 'pin')==='pin'};
+      return {x:n.x*w,y:n.y*h,gap:extent+half(kind),side:2*half(n.kind)};
     });
-    const fits=(x,y,compact=false)=>existing.every(n=>{
+    const fits=(x,y)=>existing.every(n=>{
       const dx=Math.abs(n.x-x*w),dy=Math.abs(n.y-y*h);
-      if (dx>=n.gap-1e-8 || dy>=n.gap-1e-8) return true;
-      // Five staggered pin rows have 0.41 vertical pitch on a 1.64 high area.
-      // Allow only the outer 0.01 of two upright pin faces at a diagonal.
-      return compact && n.ring && dx>=w/11-1e-8 && dy>=h/4-1e-8;
+      return dx>=n.gap-1e-8 || dy>=n.gap-1e-8;
     });
+    const staggered=[];
     if (kind==='pin') {
       // Prefer the grid that leaves the most usable slots with the present layout.
-      const staggered=[];
       for (const row of [0,2,4,1,3]) {
         for (let col=0;col<6;col++) {
           const x=(col*2+row%2)/11,y=row/4;
-          if (fits(x,y,true)) staggered.push({x,y});
+          if (fits(x,y)) staggered.push({x,y});
         }
       }
       let best=staggered;
@@ -124,7 +121,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         }
         if (aligned.length>=best.length) best=aligned;
       }
-      if (best.length) return best.find(({x,y})=>fits(x,y)) || best[0];
+      if (best.length) return best[0];
     }
     // Search the edges of all occupied rectangles for space between manual placements.
     const xs=[0],ys=[0];
@@ -136,6 +133,24 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     ys.sort((a,b)=>a-b);
     for (const y of ys) for (const x of xs)
       if (x<=1 && y<=1 && fits(x,y)) return {x,y};
+    // No clear rectangle remains on this board. Limit the covered area of
+    // every pair and the sum on the new face, leaving both centres clear.
+    const side=2*half(kind);
+    let best;
+    function consider(x,y) {
+      let total=0;
+      for (const n of existing) {
+        const dx=n.gap-Math.abs(n.x-x*w),dy=n.gap-Math.abs(n.y-y*h);
+        if (dx<=0 || dy<=0) continue;
+        const edge=Math.min(n.side,side);
+        if (!(Math.min(dx,dy)<=edge*0.20 && dx*dy<=edge*edge*0.12)) return;
+        total+=dx*dy/(side*side);
+        if (total>0.20 || total>=best?.overlap) return;
+      }
+      best={x,y,overlap:total};
+    }
+    for (let row=0;row<=32;row++) for (let col=0;col<=55;col++) consider(col/55,row/32);
+    return best;
   }
   function collection() {
     const p = state.pinboard;
@@ -166,7 +181,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const kinds=new Set(free.filter(item=>item.recruited).map(item=>item.kind));
     if (kinds.size) for (const b of boards) {
       const neighbors=p.placed.filter(n=>n.board===b.board);
-      b.fits=Object.fromEntries([...kinds].map(k=>[k,b[k]>0 && !!pinSpot(neighbors,k)]));
+      b.fits={};
+      b.overlap={};
+      for (const k of kinds) {
+        const spot=b[k]>0 && pinSpot(neighbors,k);
+        b.fits[k]=!!spot;
+        if (spot?.overlap) b.overlap[k]=spot.overlap;
+      }
     }
     return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
@@ -528,9 +549,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         !s.collection.boards.some(b=>b.board===board && b[kind]>0)) return null;
     const p=state.pinboard;
     const neighbors=p.placed.filter(x=>x.board===board);
-    // Reserve a clear area for the new piece. Never move, remove or replace an existing one.
+    // Re-evaluate the exact board immediately before the native call.
     const spot=pinSpot(neighbors,kind);
-    if (!spot) return null;
+    if (!spot || (spot.overlap && (plan.allowOverlap!==true || spot.overlap!==plan.overlap))) return null;
     const previous=JSON.stringify(p.placed);
     const count=p.placed.length;
     const before=pinBonuses(p,id);
@@ -543,7 +564,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const verified=placed.id===nextId && placed.unitId===id && placed.board===board &&
       (placed.kind || 'pin')===kind && p.placed.length===count+1 &&
       previous===JSON.stringify(p.placed.slice(0,count)) && Object.keys(after).some(k=>after[k]>before[k]);
-    return {verified,placement:placed.id,before,after};
+    return {verified,placement:placed.id,overlap:spot.overlap || 0,before,after};
   }
   async function recruits(ids) {
     if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady || !isInvitable ||

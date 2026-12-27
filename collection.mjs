@@ -7,7 +7,8 @@ export function pinChoices(c, name) {
   const choices = c.free.filter(p=>p.recruited!==false && (!name || p.name===name));
   if (!choices.length && c.search && (!name || c.search.name===name)) choices.push(c.search);
   return choices.slice(0,2).flatMap(item=>['pin','sticker'].includes(item.kind) ?
-    c.boards.filter(board=>board[item.kind]>0 && board.fits?.[item.kind]!==false).map(({board})=>({
+    c.boards.filter(board=>board[item.kind]>0 && board.fits?.[item.kind]!==false).map(({board,overlap})=>({
+      overlap:overlap?.[item.kind] || 0,
       id:item.id, name:item.name, kind:item.kind, board, owned:item!==c.search, fresh:item.fresh
     })) : []);
 }
@@ -76,7 +77,10 @@ export class PinController {
     try {
       const report=await comparePins(api,first.name,first);
       if (!report) return;
-      const options=report.plans.filter(p=>p.owned && p.damage>report.baseline);
+      // Every unobstructed board with a positive forecast gets first refusal,
+      // even if the highest damage estimate comes from a crowded board.
+      const options=report.plans.filter(p=>p.owned && p.damage>report.baseline)
+        .sort((a,b)=>Number(a.overlap>0)-Number(b.overlap>0));
       if (!options.length) {
         this.hold.set(key(first),now+300000);
         return {event:'pin-deferred',reason:'no positive open board',name:first.name};
@@ -87,7 +91,7 @@ export class PinController {
         const test=await api.simulate([],8,null,plan);
         if (!test || test.epoch!==s.epoch || stopped()) return;
         if (test.damage>control.damage) {
-          best={...plan,gain:plan.damage-report.baseline,checkGain:test.damage-control.damage};
+          best={...plan,allowOverlap:plan.overlap>0,gain:plan.damage-report.baseline,checkGain:test.damage-control.damage};
           break;
         }
       }

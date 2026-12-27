@@ -32,6 +32,7 @@ test('an empty board can reach the 30-pin achievement, with sticker limits and r
       },()=>{},()=>{},p=>({attack:p.placed.length*0.2}));
     window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
     const capacity=kind==='mixed'?6:kind==='pin'?30:10;
+    let partial=0;
     for (let i=0;i<=capacity;i++) {
       const s=api.snapshot();
       const plan={...s,owned:true,id:'a',kind:kind==='mixed'?'pin':kind,board:'attack',
@@ -41,7 +42,16 @@ test('an empty board can reach the 30-pin achievement, with sticker limits and r
         break;
       }
       const previous=structuredClone(board.placed);
-      assert.equal(api.pin(plan)?.verified,true);
+      const overlap=s.collection.boards[0].overlap[plan.kind] || 0;
+      if (overlap>0) {
+        assert.equal(api.pin(plan),null);
+        assert.equal(api.pin({...plan,allowOverlap:true,overlap:overlap+0.001}),null);
+        assert.ok(overlap<=0.2);
+        partial++;
+      }
+      const result=api.pin({...plan,allowOverlap:overlap>0,overlap});
+      assert.equal(result?.verified,true);
+      assert.equal(result.overlap,overlap);
       assert.deepEqual(board.placed.slice(0,-1),previous);
       const added=board.placed.at(-1);
       assert.ok(added.x>=0 && added.y>=0 && added.x<=1 && added.y<=1);
@@ -49,9 +59,15 @@ test('an empty board can reach the 30-pin achievement, with sticker limits and r
         const dx=Math.abs(added.x-old.x)*2.84,dy=Math.abs(added.y-old.y)*1.64;
         if (old.r) assert.ok(Math.max(dx,dy)>=0.21+0.27*(0.5+Math.sqrt(3)/2)-1e-8);
         else if (kind==='sticker') assert.ok(Math.max(dx,dy)>=0.54-1e-8);
-        else assert.ok(Math.hypot(dx,dy)>=0.42-1e-8,'centre distance '+Math.hypot(dx,dy));
+        else if (!overlap) assert.ok(Math.max(dx,dy)>=0.42-1e-8);
+        else {
+          assert.ok(Math.max(dx,dy)>=0.42*0.8-1e-8);
+          assert.ok(Math.max(0,0.42-dx)*Math.max(0,0.42-dy)<=0.42**2*0.12+1e-8);
+        }
       }
     }
+    if (kind==='pin') assert.equal(partial,2);
+    else assert.equal(partial,0);
   }
 });
 
@@ -156,6 +172,24 @@ function scenario() {
   }),pin:async p=>{placed.push(p);return {verified:true};}};
   return {s,api,placed,piece};
 }
+
+test('try available clear boards first, even when a partial overlap has a much higher gain',async()=>{
+  for (const clearGain of [1,0]) {
+    const {s,api,placed}=scenario();
+    s.collection.boards=[{board:'attack',pin:1,overlap:{pin:0.04}},{board:'critRate',pin:1}];
+    const checked=[];
+    api.simulate=async(_,n,e,p)=>{
+      if (n===8 && p) checked.push(p.board);
+      return {epoch:1,damage:1000+(!p?0:p.board==='attack'?300:n===40?10:clearGain)};
+    };
+    const p=new PinController();
+    const result=await p.attempt(api,s,0,()=>false);
+    assert.deepEqual(checked,clearGain?['critRate']:['critRate','attack']);
+    assert.equal(result.board,clearGain?'critRate':'attack');
+    assert.equal(placed[0].allowOverlap,!clearGain);
+    assert.equal(placed[0].overlap,clearGain?0:0.04);
+  }
+});
 
 test('accept small positive unrounded deltas on a seen piece and retry the next consistent board',async()=>{
   const {s,api,placed}=scenario();
