@@ -1,0 +1,6 @@
+/.local/
+*.log
+/docs/*/live.md
+save.json*
+app.asar*
+node_modules/

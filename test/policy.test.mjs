@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Policy, score } from '../policy.mjs';
+
+const normal = overrides => ({ view: 'home', mode: 'normal', phase: 'result', epoch: 2,
+  gear: 11, invites: [], fever: {}, canChallenge: false, ...overrides });
+function step(p, s, now = 0, ok = true) {
+  const req = p.decide(s, now);
+  if (req) p.done(s, req, ok, now);
+  return req;
+}
+
+test('unowned dialogs, user control, focus changes and existing battles veto actions', () => {
+  for (const changed of [{focused:true},{paused:true},{epoch:3},{mode:'challenge'}]) {
+    const p = new Policy();
+    assert.equal(step(p, normal()).action, 'gear');
+    assert.equal(step(p, normal({view:'gear', ...changed}), 3000), undefined);
+    assert.equal(p.job, null);
+    assert.equal(step(p, normal({view:'gear'}), 5000), undefined);
+  }
+  for (const view of ['other','invite','bulk','seals'])
+    assert.equal(step(new Policy(), normal({view})), undefined);
+});
+
+test('fever before high rarity invitations, then select by expected damage', () => {
+  const p = new Policy();
+  const s = normal({ invites:[2,4] });
+  assert.equal(step(p, {...s, fever:{ready:true}}).action,'fever');
+  assert.equal(step(p, s, 4100).value, 4);
+  assert.equal(step(p, {...s, view:'invite', stage:'sealed'}, 5000).action,'letter');
+  const a = {level:1,attack:2000,speed:200,crit:30,mult:2,id:'a'};
+  const b = {...a,id:'b',level:35};
+  assert.ok(score(b)>score(a));
+  const cards = {...s,view:'invite',stage:'cards',offers:[a,b]};
+  assert.equal(step(p, cards, 6600).value, 'b');
+  assert.equal(step(p, cards, 6800), undefined);
+  assert.equal(step(p, {...cards,stage:'chosen'}, 11200), undefined);
+  assert.equal(step(p, {...cards,offers:[a]}, 12100).value, 'a');
+});
+
+test('gear confirmation needs a recommendation and a nonempty plan', () => {
+  for (const ready of [false,true]) {
+    const p = new Policy();
+    step(p, normal());
+    assert.equal(step(p, normal({view:'gear'}), 1000).action, 'recommend');
+    assert.equal(step(p, normal({view:'bulk',changes:'…'}), 2000), undefined);
+    assert.equal(step(p, normal({view:'bulk',bulkReady:ready,changes:'done'}), 4000).action,
+      ready?'equip':'cancel');
+    assert.equal(step(p, normal({view:'gear'}), 5000).action,'back');
+    assert.equal(step(p, normal(), 400000), undefined);
+  }
+});
+
+test('skip ending, challenge only when ready, and wait after start', () => {
+  const p = new Policy();
+  p.gearId = 11;
+  p.damage = [1,2,3,4,5].map(n=>n*1e8);
+  const s = normal({canChallenge:true,nextSeal:7,nextHp:6e8,seals:[],items:{}});
+  assert.equal(step(p, {...s, nextSeal:11}), undefined);
+  assert.equal(step(p, {...s, phase:'battle'}), undefined);
+  assert.equal(step(p, s).value, 7);
+  assert.equal(step(p, {...s, view:'seals',selected:4}, 1000).action,'select');
+  assert.equal(step(p, {...s, view:'seals',selected:7}, 2000).action,'start');
+  assert.equal(step(p, s, 100000), undefined);
+});
+
+test('three rejected clicks trigger a cooldown', () => {
+  const p = new Policy();
+  for (const t of [0,1000,2000]) step(p, normal(), t, false);
+  assert.equal(step(p, normal(), 40000), undefined);
+});

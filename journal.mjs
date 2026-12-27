@@ -1,0 +1,55 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const docs = name => path.join(import.meta.dirname, 'docs', name, 'live.md');
+const tier = ['—', 'C', 'UC', 'R', 'SR', 'LR'];
+const n = x => Number(x).toLocaleString('en-US');
+const pct = x => x === null ? '已解锁全部档位' : (100*x).toFixed(5) + '%';
+const label = { invite:'打开邀请', letter:'拆信', recruit:'选择角色', gear:'打开装备',
+  recommend:'计算推荐', equip:'确认更换', cancel:'取消空方案', back:'返回', leave:'离开邀请',
+  fever:'启动 FEVER', challenge:'打开挑战', select:'选关', start:'开始挑战', close:'关闭选关',
+  collect:'继续冒险' };
+
+export class Journal {
+  start;
+  actions = [];
+  last = 0;
+  key = '';
+
+  record(s, policy, req, ok, now) {
+    this.start ??= s;
+    const time = new Date(now).toISOString();
+    if (req) {
+      const id = req.value ?? '';
+      this.actions.push('- ' + time + ' ' + label[req.action] + ' ' + id + (ok ? ' · 已点击' : ' · 已跳过'));
+      this.actions = this.actions.slice(-20);
+    }
+    const key = [s.view, s.mode, s.paused, s.roster, s.nextSeal, s.invites.join()].join('/');
+    if (!req && key === this.key && now - this.last < 15000) return;
+    this.last = now;
+    this.key = key;
+    const common = '本地自动记录，' + time + '。关闭后保留最后一次观测。\n\n';
+    const rows = s.seals.map(([count,best],i) => count || best ? '| ' + (i+1) + ' | ' + count +
+      ' | ' + n(best) + ' |' : '').filter(Boolean);
+    const summary = [
+      '# 实时机制观察', '', common + '- 当前为 ' + s.mode + ' / ' + s.phase + '，界面为 ' + s.view + '。',
+      '- 稀有度累计进度 ' + pct(s.unlock) + '。第 ' + s.nextSeal + ' 封印目标为 ' + n(s.nextHp) + '。',
+      '- FEVER 充能 ' + s.fever.charge + ' 秒，' + (s.fever.running ? '正在进行' : s.fever.ready ? '可开启' : '充能中') + '。',
+      '- 可用邀请档位 ' + (s.invites.map(i=>tier[i]).join('、') || '无') + '。',
+      '- 邀请倒计时 ' + (s.waiting.map(([i,sec]) => tier[i] + ' ' + sec + ' 秒').join('，') || '无') + '。',
+      '', '| 封印 | 胜场 | 最高伤害 |', '|---|---:|---:|', ...rows, ''
+    ];
+    const median = [...policy.damage].sort((a,b)=>a-b)[Math.floor(policy.damage.length/2)];
+    const history = [
+      '# 本次运行交接', '', common + (s.paused ? '暂停操作，等待玩家离开或游戏就绪。' :
+        '当前流程为 ' + (policy.job?.type ?? s.mode) + '。'),
+      '', '- 角色数 ' + this.start.roster + ' → ' + s.roster + '，等级合计 ' + this.start.levels + ' → ' + s.levels + '。',
+      '- 稀有度进度 ' + pct(this.start.unlock) + ' → ' + pct(s.unlock) + '。',
+      '- 近期普通结算样本 ' + policy.damage.length + ' 场，中位伤害 ' + (median ? n(median) : '待采样') + '。',
+      '', '## 最近操作', '', '点击只表示按钮触发。用角色数、胜场和库存核对实际收益。手动操作也会改变数据。', '',
+      ...this.actions, ''
+    ];
+    fs.writeFileSync(docs('mechanics'), summary.join('\n'));
+    fs.writeFileSync(docs('strategy'), history.join('\n'));
+  }
+}

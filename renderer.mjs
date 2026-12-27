@@ -1,0 +1,136 @@
+// Sent to the game renderer via Runtime.callFunctionOn. State is read only.
+// Keep a single focus observer per page, including across controller restarts.
+function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked) {
+  const key = Symbol.for('kawaiipedia.background.guard.v1');
+  if (!window[key]) {
+    const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
+    const yieldControl = () => {
+      lock.epoch++;
+      lock.idleAt = performance.now() + 12000;
+    };
+    window.addEventListener('focus', yieldControl);
+    window.addEventListener('blur', yieldControl);
+    window.gameApi.onWindowState(({ focused, mini }) => {
+      if (lock.focused !== null && (focused !== lock.focused || mini !== lock.mini)) yieldControl();
+      Object.assign(lock, { focused, mini });
+    });
+  }
+  const lock = window[key];
+  const element = selector => document.querySelector(selector);
+  const shown = el => !!el?.checkVisibility() && !el.closest('[inert],[aria-hidden="true"]');
+  const available = el => shown(el) && !el.disabled && el.ariaDisabled !== 'true';
+  const blocked = () => document.hasFocus() || lock.focused !== false || lock.mini ||
+    performance.now() < lock.idleAt || !window.battleStageReady || !state.starterSelectionDone ||
+    state.isResultPaused || state.endingOpen || !!state.endingState.pendingVictory;
+
+  function screen() {
+    const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')]
+      .filter(shown);
+    if (shown(element('#equipment-inventory.is-open'))) {
+      if (dialogs.some(d => !d.closest('#equipment-inventory'))) return 'other';
+      if (shown(element('#eq-bulk-title')) && shown(element('#equipment-inventory .eq-total'))) return 'bulk';
+      return dialogs.length === 1 && dialogs[0].classList.contains('eq-screen') ? 'gear' : 'other';
+    }
+    if (dialogs.length > 1) return 'other';
+    if (shown(element('#offline-star-chart.is-open'))) return 'welcome';
+    if (shown(element('.invite-screen.is-open'))) return 'invite';
+    if (shown(element('#challenge-dialog[open]'))) return 'seals';
+    if (dialogs.length || modalOpen() || state.challengeSelecting) return 'other';
+    return 'home';
+  }
+  function snapshot() {
+    const view = screen();
+    const rows = invitations();
+    const next = unlocked(state.challengeProgress);
+    const owned = Object.values(state.units).filter(u => u.constellation > 0);
+    const offers = [];
+    if (view === 'invite') {
+      for (const b of document.querySelectorAll('.invite-screen .recruit-select[id^="invite-pick-"]')) {
+        const id = b.id.slice('invite-pick-'.length);
+        const u = state.units[id];
+        if (!u || !available(b) || !state.invitations.rares[u.rare]?.offer.includes(id)) continue;
+        offers.push({ id, name: u.name, level: joinLevel(u), attack: u.baseAttack,
+          speed: u.baseSpeed, crit: u.baseCritRate, mult: u.baseCritMult, trait: u.trait?.type });
+      }
+    }
+    return {
+      view, epoch: lock.epoch, paused: !!blocked(), focused: document.hasFocus() || lock.focused,
+      mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
+      lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
+      roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
+      items: state.itemInventory, gear: state.equipment.nextId,
+      fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
+        running: !!(state.fever.battles || state.battleFever) },
+      invites: rows.filter(r => r.usable).map(r => r.rare),
+      waiting: rows.filter(r => r.next > 0).map(r => [r.rare, Math.ceil(r.next)]),
+      unlock: rows.find(r => r.unlock)?.unlock?.share ?? null,
+      offers, stage: element('.invite-screen.is-open')?.dataset.stage,
+      selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
+      canChallenge: available(element('#challenge-button')),
+      nextSeal: next, nextHp: challenge(next)?.hp,
+      seals: Object.values(state.challengeProgress.stages).map(s => [s.clearCount, Math.floor(s.bestDamage)]),
+      bulkReady: available(element('#equipment-inventory [data-focus="bulk-go"]')),
+      changes: element('#equipment-inventory .eq-total')?.innerText?.slice(0,90)
+    };
+  }
+
+  // One synchronous check + one regular game button per action. No input events on the OS.
+  function click(request) {
+    const { action, value, view, epoch } = request;
+    const selectors = {
+      welcome: { collect: '#offline-star-chart .osc-continue' },
+      home: { fever: '.fever-gauge.is-ready', gear: '#collection-equip-button',
+        invite: '.ir-slot[data-rare="' + Number(value) + '"]', challenge: '#challenge-button' },
+      invite: { letter: '.invite-screen .iv-letter', leave: '.invite-screen .screen-back',
+        recruit: '.invite-screen #invite-pick-' + CSS.escape(String(value)) },
+      gear: { recommend: '#equipment-inventory .eq-recommend-all', back: '#equipment-inventory .screen-back' },
+      bulk: { equip: '#equipment-inventory [data-focus="bulk-go"]',
+        cancel: '#equipment-inventory [data-focus="bulk-cancel"]' },
+      seals: { select: '#challenge-dialog .cg-node[data-stage="' + Number(value) + '"]',
+        start: '#challenge-dialog .cg-go', close: '#challenge-dialog .screen-back' }
+    };
+    const selector = selectors[view]?.[action];
+    if (!selector || view !== screen() || state.battleMode !== 'normal') return false;
+    if (action === 'invite' && !invitations().some(r => r.usable && r.rare === value)) return false;
+    if (action === 'recruit' && (element('.invite-screen')?.dataset.stage !== 'cards' ||
+        !snapshot().offers.some(o => o.id === value))) return false;
+    if (action === 'start' && (value !== snapshot().selected || value === 11)) return false;
+    if (action === 'equip' && !shown(element('#equipment-inventory .eq-total'))) return false;
+    const button = element(selector);
+    if (!available(button) || epoch !== lock.epoch || blocked()) return false;
+    button.click();
+    return true;
+  }
+  return { snapshot, click };
+}
+
+export async function bind(cdp) {
+  const props = object => cdp.send('Runtime.getProperties', { objectId: object.objectId, ownProperties: true });
+  const f = await cdp.send('Runtime.evaluate', { expression: 'window.__astralAudioDiagnostics' });
+  if (f.result.type !== 'function') throw new Error('Renderer not ready');
+  const scopes = (await props(f.result)).internalProperties.find(p => p.name === '[[Scopes]]');
+  const module = (await props(scopes.value)).result.find(p => p.value.description === 'Module');
+  const vars = (await props(module.value)).result;
+  const args = ['gameState','invitationRows','getJoinLevel','isAnyModalOpen','getChallengeStage',
+    'getUnlockedChallengeStage'].map(name => {
+    const objectId = vars.find(p => p.name === name)?.value?.objectId;
+    if (!objectId) throw new Error('Unsupported game version, missing ' + name);
+    return { objectId };
+  });
+  const result = await cdp.send('Runtime.callFunctionOn', {
+    objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
+  });
+  if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
+  async function call(fn, value) {
+    const reply = await cdp.send('Runtime.callFunctionOn', {
+      objectId: result.result.objectId, functionDeclaration: fn.toString(),
+      arguments: value ? [{ value }] : [], returnByValue: true, userGesture: false
+    });
+    if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || 'Snapshot error');
+    return reply.result.value;
+  }
+  return {
+    read: () => call(function () { return this.snapshot(); }),
+    click: request => call(function (request) { return this.click(request); }, request)
+  };
+}
