@@ -938,6 +938,6 @@ test('replay 2, 2 and 4 new critical bottles at settlement with the real interva
     d.record({...s,rateCurves:observed.snapshot().rateCurves},{event:'round',endTick:s.endTick,damage:1000});
     await d.attempt(api,s,now);
   }
-  assert.deepEqual(receipts,[[3,10],[10,2],[17,4]]);
+  assert.deepEqual(receipts,[[3,10],[10,2],[16,4]]);
   assert.equal(items.crit_rate_up,0);
 });

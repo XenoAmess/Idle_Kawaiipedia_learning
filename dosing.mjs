@@ -9,8 +9,13 @@ import { kinds as rotation,observeSupply,recordSpend,supplyRates } from './elixi
 // One successful dose invalidates all earlier samples. Three fresh normal
 // results still take about a minute. Leave a regular opening for gear,
 // farming and collection work after two accelerated intervals.
-function backlog(s,saved,now) {
+function backlog(s,saved,now,collecting=false) {
   const rates=supplyRates(saved.flow,now)?.items;
+  // Four bottles can fund a full measured trial. Clear verified leftovers
+  // and steady small drops sooner, without resetting a first-clear sample
+  // or bringing forward an unpriced speed comparison.
+  if (!collecting && rotation.some(k=>k!=='speed_up' && s.items[k]>=4 &&
+      (rates?.[k].rate>=1 || (saved.recent?.item===k && saved.recent.after?.stock>0)))) return true;
   return rotation.reduce((n,k)=>n+(s.items[k]||0),0)>=48 ||
     rotation.some(item=>s.items[item]>=36 || (s.items[item]>0 && rates?.[item].rate>=2));
 }
@@ -249,7 +254,7 @@ export class Dosing {
         ? damage.toSorted((a,b)=>a-b)[2-k] : 0;
       if (forecast*.7+floor*.9>=s.nextHp*.95) return false;
     }
-    return !!(advance?.missing && backlog(s,this.saved,now) && this.pick(s,now));
+    return !!(advance?.missing && backlog(s,this.saved,now,true) && this.pick(s,now));
   }
   reserve(s, now) {
     // The next settlement is the remaining result time plus one 10-second normal battle.

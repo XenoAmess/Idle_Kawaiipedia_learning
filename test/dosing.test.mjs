@@ -449,3 +449,27 @@ test('an expired comparison never enters pending or prevents a quote at the next
     }
   }
 });
+
+test('a verified remainder or steady trickle can shorten the wait without breaking first-clear collection',()=>{
+  const d=ready();
+  const now=900000;
+  const state={...s,items:{crit_rate_up:6,attack_up:0,crit_mult_up:0,speed_up:0}};
+  d.saved={last:now-55000,recent:{item:'crit_rate_up',after:{stock:6}}};
+  assert.equal(d.pick(state,now),'crit_rate_up');
+  assert.equal(d.allowDuringCollection(state,now,{missing:2,remaining:0},0),false);
+  assert.equal(d.pick({...state,items:{crit_rate_up:3}},now),undefined);
+  assert.equal(d.pick({...state,items:{attack_up:7}},now),undefined);
+  d.saved.study={};
+  assert.equal(d.pick(state,now),undefined);
+  delete d.saved.study;
+  d.saved.quickDoses=2;
+  assert.equal(d.pick(state,now),undefined);
+  assert.equal(d.pick(state,now+35000),'crit_rate_up');
+  d.saved={last:now-55000};
+  d.track({...state,items:{...state.items,crit_rate_up:1}},7,now-300000);
+  d.track(state,7,now);
+  assert.equal(d.pick(state,now),'crit_rate_up');
+  assert.equal(d.allowDuringCollection(state,now,{missing:2,remaining:0},0),false);
+  d.saved.flow.changes[0].count=4;
+  assert.equal(d.pick(state,now),undefined);
+});
