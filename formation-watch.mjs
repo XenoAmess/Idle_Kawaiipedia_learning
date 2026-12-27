@@ -7,7 +7,7 @@ import {local} from './game.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
 import {supportPlans} from './support.mjs';
-import {repairs,screenRepairs,priorPartners} from './row-repair.mjs';
+import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
@@ -68,7 +68,11 @@ export function reviewPlans(data,partners=[]) {
       else mixed.push(p);
     }
   }
-  return {support,choices,fill,donors,mixed,earlier};
+  // After the first recruit of a new row, the last two full rows
+  // can still be completed together. Keep all older partners fixed.
+  const end=full ? last : last-1;
+  const paired=end>0 ? pairedRepairs(all,new Set([...frozen,...protectedIds]),end-1,end) : [];
+  return {support,choices,fill,donors,mixed,earlier,paired};
 }
 
 export function splitRepairs(fill) {
@@ -80,19 +84,19 @@ export function splitRepairs(fill) {
 }
 
 export async function analyzeFormation(data) {
-  const {support,choices,fill,donors,mixed,earlier}=reviewPlans(data,priorPartners(data));
+  const {support,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data));
   const {singles,others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
   const results=await withReplayWorkers(data,async send=>{
     const passed=[];
-    for (const group of [singles,plans,donors,mixed,earlier]) {
+    for (const group of [paired,singles,plans,donors,mixed,earlier]) {
       if (group.length) passed.push(...await screenRepairs(data,group,send));
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,choices:choices.length,fill:fill.length,singles:singles.length,
-    donors:donors.length,mixed:mixed.length,earlier:earlier.length,results};
+    donors:donors.length,mixed:mixed.length,earlier:earlier.length,paired:paired.length,results};
 }
 
 const identity=s=>JSON.stringify([s.formation,s.positions]);
@@ -150,7 +154,7 @@ export class FormationWatch {
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
           choices:report.choices,fill:report.fill,singles:report.singles,donors:report.donors,
-          mixed:report.mixed,earlier:report.earlier,passed:report.results.length,
+          mixed:report.mixed,earlier:report.earlier,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
       if (!allow || this.child || this.pending || this.complete===layout || now<this.next ||

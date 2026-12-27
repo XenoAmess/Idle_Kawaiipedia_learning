@@ -283,3 +283,38 @@ test('a recruit during a long row review gets the first free battle before speed
   assert.equal(f.maps.length,2);
   assert.equal(f.saved.length,0);
 });
+
+test('complete two adjacent full rows with one additional loan even after the next recruit',()=>{
+  const colors=[...Array(15).fill('water'),'dark','dark','light','dark','dark',
+    'fire','light','wind','water','dark','wind','wind','fire','light','fire'];
+  const units=colors.map((element,position)=>({id:String(position),position,name:'u'+position,
+    element,elementOptions:position===23?['water','wind']:[element]}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[6,7].includes(u.position)?500:10]));
+  const data={world:{units},reference:{dps},rows:[0,1,2,3].map(i=>[i,{}])};
+  const original=structuredClone(units);
+  const {paired}=reviewPlans(data);
+  assert.ok(paired.length>0);
+  const key=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
+  assert.equal(new Set(paired.map(key)).size,paired.length);
+  for (const p of paired) {
+    assert.equal(p.rows,6);
+    assert.equal(p.swaps.length,3);
+    assert.equal(new Set(p.swaps.flat()).size,6);
+    assert.equal(p.elements[23],'wind');
+    assert.equal(p.positions[17],24);
+    const placed=units.map(u=>({...u,position:p.positions[u.id]??u.position,element:p.elements[u.id]??u.element}));
+    assert.equal(new Set(placed.map(u=>u.position)).size,30);
+    for (const [row,color] of [[3,'dark'],[p.row,p.color],[p.secondRow,p.secondColor]]) {
+      const group=placed.filter(u=>Math.floor(u.position/5)===row);
+      assert.ok(group.every(u=>u.element===color||u.element==='light'));
+    }
+  }
+  assert.deepEqual(units,original);
+  assert.deepEqual(reviewPlans(data,['17']).paired,[]);
+  assert.deepEqual(reviewPlans(data,['24']).paired,[]);
+  units.push({id:'30',position:30,element:'wind',elementOptions:['wind']});
+  dps[30]=10;
+  assert.deepEqual(reviewPlans(data).paired,paired);
+  dps[26]=999;
+  assert.deepEqual(reviewPlans(data).paired,[]);
+});

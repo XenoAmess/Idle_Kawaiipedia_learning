@@ -12,7 +12,7 @@ const can=(u,element)=>[u.element,...u.elementOptions].find(c=>c===element || c=
 
 // Close gaps in one mixed line by trading with intact rows that can absorb
 // the displaced units. Retain the original color of every working row.
-export function repairs(units,frozen=new Set(),target,donorRow) {
+export function repairs(units,frozen=new Set(),target,donorRow,limit) {
   const positions=new Map(units.map(u=>[u.id,u.position]));
   const original=elementRows(units,positions);
   const plans=[];
@@ -23,7 +23,7 @@ export function repairs(units,frozen=new Set(),target,donorRow) {
     for (const color of ['fire','water','wind','dark']) {
       if (group.some(u=>frozen.has(u.id) && ![color,'light'].includes(u.element))) continue;
       const gaps=group.filter(u=>!can(u,color));
-      const maxGaps=donorRow!=null ? 4 : target==null ? 2 : 3;
+      const maxGaps=limit ?? (donorRow!=null ? 4 : target==null ? 2 : 3);
       if (!gaps.length || gaps.length>maxGaps) continue;
       const options=gaps.map(u=>units.filter(v=>row(v)!==i && (donorRow==null || row(v)===donorRow) && !frozen.has(v.id) &&
         can(v,color) && (!original.has(row(v)) || can(u,original.get(row(v))))));
@@ -50,6 +50,35 @@ export function repairs(units,frozen=new Set(),target,donorRow) {
         plans.push({row:i,color,swaps,positions:moved,elements,rows:updated.size});
       };
       finish([]);
+    }
+  }
+  return plans;
+}
+
+// First finish one of two full mixed rows using only the other. Then
+// lend one unit from an intact row to close the remaining gap. Express
+// both steps as a single layout, with no repeated swaps or live writes.
+export function pairedRepairs(units,frozen,left,right) {
+  const rows=elementRows(units,new Map(units.map(u=>[u.id,u.position])));
+  if (left===right || [left,right].some(i=>rows.has(i) || units.filter(u=>row(u)===i).length!==5)) return [];
+  const seen=new Set(),plans=[];
+  for (const [a,b] of [[left,right],[right,left]]) {
+    for (const first of repairs(units,frozen,a,b,2)) {
+      if (first.rows!==rows.size+1) continue;
+      const partial=units.map(u=>({...u,position:first.positions[u.id]??u.position,
+        element:first.elements[u.id]??u.element}));
+      for (const last of repairs(partial,frozen,b,undefined,1)) {
+        if (last.swaps[0].some(id=>Object.hasOwn(first.positions,id))) continue;
+        const donor=partial.find(u=>u.id===last.swaps[0][1]);
+        if (!rows.has(row(donor)) || last.rows!==rows.size+2) continue;
+        const positions={...first.positions,...last.positions};
+        const elements={...first.elements,...last.elements};
+        const key=JSON.stringify([Object.entries(positions).sort(),Object.entries(elements).sort()]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        plans.push({row:a,color:first.color,secondRow:b,secondColor:last.color,rows:last.rows,
+          swaps:[...first.swaps,...last.swaps],positions,elements});
+      }
     }
   }
   return plans;
