@@ -66,7 +66,40 @@ export function rivalFor(plan,finalists) {
   return rival;
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0) {
+function sameOpening(a,b) {
+  return ['epoch','formation','equipped','endTick','progress','roster'].every(k=>a[k]===b[k]) &&
+    !b.paused && !b.focused && !b.skillActive && b.view==='home' && b.mode==='normal' &&
+    !b.fever.running && !b.fever.ready && !b.invites?.length;
+}
+
+// Predict the shortlist during the last battle. Transfer only identifiers
+// across level-ups. Every score used to spend is measured at settlement.
+export async function screenPower(api,s,item,stopped) {
+  if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<24 ||
+      s.phase!=='battle' || !sameOpening(s,s)) return;
+  const tick=performance.now();
+  const base=await api.simulate([],8);
+  if (base?.epoch!==s.epoch) return;
+  const plans=choices(base.units,{[item]:3},item);
+  if (plans.length<=3) return;
+  const pool=plans.map(p=>p.id);
+  for (const p of plans) {
+    if (stopped() || performance.now()-tick>1550) return;
+    const sim=await api.simulate([],8,p);
+    if (!sim || sim.epoch!==s.epoch) return;
+    p.gain=sim.damage-base.damage;
+  }
+  const end=await api.read();
+  if (stopped() || !sameOpening(s,end) || end.phase!=='battle' || end.levels!==s.levels ||
+      end.items[item]!==s.items[item]) return;
+  plans.sort((a,b)=>b.gain-a.gain);
+  if (plans[0].id!==pool[0] || !(plans[1].gain>0 && plans[0].gain>=4*plans[1].gain)) return;
+  const {epoch,formation,equipped,endTick,progress,roster}=s;
+  return {item,epoch,formation,equipped,endTick,progress,roster,stock:s.items[item],
+    pool,ids:plans.slice(0,3).map(p=>p.id),elapsed:Math.round(performance.now()-tick)};
+}
+
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
@@ -82,7 +115,17 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const stock = first.items[item];
   const rate = item === 'crit_rate_up';
   const units = rate ? measuredCritical(start.units,rounds) : start.units;
-  const plans = previewPlans(units,Math.min(limit,stock),item,hints);
+  let plans = previewPlans(units,Math.min(limit,stock),item,hints);
+  let prescreen;
+  if (prepared?.item===item && limit===3 && prepared.stock===stock &&
+      first.phase==='result' && sameOpening(prepared,first) &&
+      plans.length===prepared.pool.length && plans.every((p,i)=>p.id===prepared.pool[i])) {
+    const shortlist=plans.filter(p=>prepared.ids.includes(p.id));
+    if (shortlist.length===3) {
+      prescreen={elapsed:prepared.elapsed,saved:plans.length-shortlist.length};
+      plans=shortlist;
+    }
+  }
   if (!plans.length) return {item,available:false};
   // Rate finalists are ranked by measured critical expectation, never
   // by the eight-sample screen. Avoid pricing rows we always discard.
@@ -133,7 +176,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const ready=rate ? amount>=48 && leader.expectedGain>=8*rivalGain :
       amount>=24 && leader.gain>=4*rivalGain;
     const live=ready && rivalGain>0 && await api.read();
+    leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=4.2) {
+      leader.batchReview.started=true;
       const screen=[],gain=[];
       for (const n of [amount/4,amount/2,amount]) {
         const plan={id:leader.id,item,amount:n};
@@ -215,7 +260,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const end = await api.read();
   if (busy(end) || end.items[item] !== first.items[item] || end.levels !== first.levels)
     throw new Error('Inventory, level or lineup changed. Discard comparison.');
-  return {item, stock, samples:40, baseline:base, roster:end.roster, levels:end.levels,
+  return {item, stock, samples:40, baseline:base, roster:end.roster, levels:end.levels, prescreen,
     finalists:finalists.sort((a,b)=>b.damage-a.damage)};
 }
 

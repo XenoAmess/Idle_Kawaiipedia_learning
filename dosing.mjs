@@ -1,4 +1,4 @@
-import { compareElixirs,rivalFor } from './elixirs.mjs';
+import { compareElixirs,rivalFor,screenPower } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
@@ -206,6 +206,21 @@ export class Dosing {
     const untilNext = Math.max(0,Math.min(10,s.resultLeft || 0)) * 1000 + 10000;
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
+  async prepare(api,s,now,stopped) {
+    if (s.phase!=='battle' || !(s.battleLeft>=7) || !api.canDose || this.rounds.length<2 ||
+        !backlog(s,this.saved,now) || s.endTick===this.screenTick ||
+        s.waiting?.some(([,seconds])=>seconds<=15) || stopped()) return;
+    const item=this.due({...s,phase:'result'},now,Math.ceil(s.battleLeft*1000)+500);
+    if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<24) return;
+    this.screenTick=s.endTick;
+    this.prepared=undefined;
+    try {
+      this.prepared=await screenPower(api,s,item,stopped);
+      return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,elapsed:this.prepared?.elapsed};
+    } catch (err) {
+      return {event:'elixir-screen',item,endTick:s.endTick,ready:false,reason:err.message.slice(0,120)};
+    }
+  }
   async attempt(api, s, now, stopped = () => false, speedHints = []) {
     let item = this.pick(s,now);
     if (!item || !api.canDose || stopped()) return;
@@ -229,7 +244,7 @@ export class Dosing {
     let comparison;
     const accelerated=backlog(s,this.saved,now);
     const early=!accelerated && now-this.saved.last<120000;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate); }
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared); }
     catch (err) {
       if (++this.failures >= 2) {
         this.next = now + 120000;
@@ -279,6 +294,7 @@ export class Dosing {
     this.persist(this.saved);
     const {progress, ...receipt} = result || {};
     return {event:result ? 'elixir' : 'elixir-deferred',...plan,baseline,endTick, ...receipt,
+      ...(comparison.prescreen?{prescreen:comparison.prescreen}:{}),
       ...(early?{early:true}:{}),
       ...(accelerated?{backlog:true}:{}),
       reason:result ? undefined : 'stale or interrupted'};
