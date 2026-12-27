@@ -10,7 +10,7 @@ import { replayRows, rowChoices } from './elements.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
-export async function loadEstimator({combat=false}={}) {
+export async function loadEstimator({combat=false,solo=false}={}) {
   if (!vm.SourceTextModule) throw new Error('Use node --experimental-vm-modules replay.mjs');
   const a=archive();
   const modules=new Map();
@@ -19,10 +19,14 @@ export async function loadEstimator({combat=false}={}) {
   const load=id=>{
     if (!/^src\/renderer\/[\w/-]+\.js$/.test(id)) throw new Error('Unsupported game dependency '+id);
     if (!modules.has(id)) {
-      const extra=combat && id==='src/renderer/systems/offline.js' ?
-        '\nexport {simulateCombatSecond,comparisonDice,seededRandom,nextAbilitySurgeAt,refreshEquipmentStats,'+
-        'collectionBonuses,achievementBonuses,starStatMultiplier,pinUnitBonuses,satelliteDamageMultiplier,'+
-        'getEquipmentModifiers,resetEquipmentSpecials};' : '';
+      let extra='';
+      if (id==='src/renderer/systems/offline.js') {
+        if (combat || solo) extra='\nexport {simulateCombatSecond,comparisonDice,seededRandom,nextAbilitySurgeAt,refreshEquipmentStats,'+
+          'collectionBonuses,achievementBonuses,starStatMultiplier,pinUnitBonuses,satelliteDamageMultiplier,'+
+          'getEquipmentModifiers,resetEquipmentSpecials};';
+        if (solo) extra+="\nexport {soloReach,soloFight} from './satellite-all.js';"+
+          "\nexport {satelliteDefinition,satelliteProgress} from './satellite.js';";
+      }
       modules.set(id,new vm.SourceTextModule(a.get(id)+extra,{context,identifier:id}));
     }
     return modules.get(id);
@@ -38,7 +42,7 @@ export async function loadEstimator({combat=false}={}) {
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     system('satellite').configureSatellites(data('satellite-angels'));
-    return combat ? root.namespace : root.namespace.estimateDpsByUnit;
+    return combat || solo ? root.namespace : root.namespace.estimateDpsByUnit;
   } finally { a.close(); }
 }
 
