@@ -4,6 +4,7 @@ import os from 'node:os';
 import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
+import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
 import {supportPlans} from './support.mjs';
 import {repairs,screenRepairs,priorPartners} from './row-repair.mjs';
@@ -82,9 +83,6 @@ export async function analyzeFormation(data) {
 const identity=s=>JSON.stringify([s.formation,s.positions]);
 const free=s=>s && !s.focused && !s.paused && s.view==='home' && s.mode==='normal' &&
   s.phase==='battle' && !s.fever.running && !s.fever.ready && !s.skillActive && !s.invites.length;
-// An invitation can invalidate a multi-round scan before it finishes.
-// Preserve completed evidence and don't reserve a scan slot while waiting.
-const nearRecruit=s=>s.waiting?.some(([,seconds])=>Number.isFinite(seconds) && seconds>0 && seconds<=40);
 const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
   execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
 const persist=(name,value)=>{

@@ -210,3 +210,19 @@ test('reject speed gains that reverse on a disjoint second window and verify bot
     await assert.rejects(scout(data,measure,(id,start)=>frames(id,id===broken?160:start)),/seeds/);
   }
 });
+
+test('a ready ticket resets its clock but still blocks a speed job before or during capture',async()=>{
+  const s={view:'home',phase:'battle',mode:'normal',battleLeft:8,fever:{},items:{speed_up:1},
+    epoch:1,endTick:20,formation:'f',progress:'p',equipped:'e',roster:216};
+  for (const ticket of [{invites:[4],waiting:[[4,615]]},{invites:[],waiting:[[4,40]]}]) {
+    let captures=0;
+    const worker=new SpeedScout();
+    const api={capture:async()=>{captures++;return {};},simulate:async()=>({epoch:1}),
+      read:async()=>({...s,...ticket})};
+    await worker.start(api,{...s,...ticket},1000);
+    assert.equal(captures,0);
+    await worker.start(api,s,1000);
+    assert.equal(captures,2);
+    assert.equal(worker.child,undefined);
+  }
+});

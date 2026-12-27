@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { sameForecast } from './replay.mjs';
 import { withSpeedWorkers,speedHoldout } from './replay-worker.mjs';
-import { pairedDamage } from './rounds.mjs';
+import { nearRecruit,pairedDamage } from './rounds.mjs';
 
 // Prefix and full estimates have different baselines. Subtract absolute damage sums.
 function laterPositive(d) {
@@ -135,7 +135,7 @@ export class SpeedScout {
   async start(api,s,now,log) {
     if (this.child || now<this.next || !s.items.speed_up || s.view!=='home' ||
         s.mode!=='normal' || s.phase!=='battle' || s.paused || s.focused || s.fever.running ||
-        s.skillActive || s.battleLeft<4) return;
+        s.skillActive || nearRecruit(s) || s.battleLeft<4) return;
     this.next=now+30000;
     const data=await api.capture();
     if (!data) return;
@@ -152,7 +152,8 @@ export class SpeedScout {
     }
     const end=await api.read();
     if (end.paused || end.focused || end.view!=='home' || end.phase!=='battle' ||
-        end.mode!=='normal' || end.fever.running || end.skillActive || s.endTick!==end.endTick || !sameTeam(s,end)) return;
+        end.mode!=='normal' || end.fever.running || end.skillActive || nearRecruit(end) ||
+        s.endTick!==end.endTick || !sameTeam(s,end)) return;
     const team=Object.fromEntries(teamKeys.map(k=>[k,s[k]]));
     data.reference={damage:baseline.damage,dps:Object.fromEntries(baseline.units.map(u=>[u.id,u.dps]))};
     data.referenceSamples=8;

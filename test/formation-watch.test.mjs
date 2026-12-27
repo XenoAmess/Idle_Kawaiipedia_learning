@@ -208,6 +208,9 @@ test('an imminent invitation preserves completed evidence but blocks a new speed
   assert.equal(f.saved.length,2);
   assert.equal(f.watch.deferSpeed(f.s,65000),true);
   f.s.waiting=[[4,700]];
+  f.s.invites=[4];
+  assert.equal(f.watch.deferSpeed(f.s,70000),true);
+  f.s.invites=[];
   assert.equal(f.watch.deferSpeed(f.s,71000),false);
 });
 

@@ -22,6 +22,14 @@ export function pairedDamage(before,after) {
       mean(gains.slice(half))/mean(before.slice(half))]};
 }
 
+// Once an invitation is ready its countdown resets to the NEXT ticket.
+// During a battle the ready ticket waits for settlement and still takes
+// precedence over new multi-round replay jobs.
+export function nearRecruit(s) {
+  return s.invites?.length>0 || !!s.waiting?.some(([,seconds])=>
+    Number.isFinite(seconds) && seconds>0 && seconds<=40);
+}
+
 // Account for time spent simulating or applying an action before sleeping.
 // Observe the new phase shortly after the displayed timer runs out.
 export function pollDelay(s,workMs,hasJob=false) {
