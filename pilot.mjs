@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { attach, local, ended } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { Policy } from './policy.mjs';
-import { Journal } from './journal.mjs';
+import { Journal, publicStatus } from './journal.mjs';
 import { Evidence } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
 import { Dosing } from './dosing.mjs';
@@ -77,12 +77,14 @@ async function run() {
           const s = await api.read();
           failures = 0;
           const now = Date.now();
-          const state = s.paused ? 'paused' : s.mode;
-          if (state !== lastState || now - lastLog > 60000) {
-            logEvent({ event: state, view: s.view, roster: s.roster, levels: s.levels, gear: s.gear,
+          const publicState = publicStatus(s,policy.job);
+          const state = publicState.paused ? 'paused' : s.mode;
+          const marker = state + '/' + publicState.reason;
+          if (marker !== lastState || now - lastLog > 60000) {
+            logEvent({ event: state, reason:publicState.reason, view: s.view, roster: s.roster, levels: s.levels, gear: s.gear,
               lastDamage: s.lastDamage, charge: s.fever.charge, unlock: s.unlock, nextSeal: s.nextSeal });
             lastLog = now;
-            lastState = state;
+            lastState = marker;
           }
           const outcomes = evidence.update(s, now);
           if (s.fever.running) {
@@ -132,7 +134,6 @@ async function run() {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
           }
-          const { equipped, formation, contributions, repeat, critReturns, ranks, progress, favoriteTimes, ...publicState } = s;
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
           const reserve = api.canDose && dosing.reserve(s,now);
@@ -205,7 +206,7 @@ else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
-    const { equipped, formation, contributions, repeat, critReturns, ranks, progress, favoriteTimes, ...state } = await api.read();
+    const state = publicStatus(await api.read());
     console.log(JSON.stringify({ running: running(), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
 } else throw new Error('Use status, run or stop');

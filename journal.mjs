@@ -6,6 +6,18 @@ const docs = name => path.join(import.meta.dirname, 'docs', name, 'live.md');
 const tier = ['—', 'C', 'UC', 'R', 'SR', 'LR'];
 const n = x => Number(x).toLocaleString('en-US');
 const pct = x => x === null ? '已解锁全部档位' : (100*x).toFixed(5) + '%';
+const holds = {player:'玩家接管',mini:'迷你模式',grace:'等待焦点切换后的保护期结束',
+  'result-paused':'结算已手动暂停','not-ready':'游戏未就绪',settings:'设置面板仍打开',
+  dialog:'存在其他面板',unowned:'保留玩家打开的面板'};
+
+export function publicStatus(s,job) {
+  const {equipped,formation,contributions,repeat,critReturns,ranks,progress,favoriteTimes,...state}=s;
+  const menus = {gear:'gear',bulk:'gear',invite:'invite',seals:'challenge'};
+  const owner = menus[s.view];
+  if (!state.reason && job !== undefined && owner && (job?.epoch !== s.epoch || job?.type !== owner))
+    state.reason = 'unowned';
+  return {...state,paused:!!(s.paused || state.reason),pauseReason:holds[state.reason] || null};
+}
 const label = { invite:'打开邀请', letter:'拆信', recruit:'选择角色', gear:'打开装备',
   recommend:'计算推荐', equip:'确认更换', cancel:'取消空方案', back:'返回', leave:'离开邀请',
   fever:'启动 FEVER', challenge:'打开挑战', select:'选关', start:'开始挑战', close:'关闭选关',
@@ -51,7 +63,8 @@ export class Journal {
       this.actions.push('- ' + time + ' ' + label[req.action] + ' ' + id + (ok ? ' · 已点击' : ' · 已跳过'));
       this.actions = this.actions.slice(-20);
     }
-    const key = [s.view, s.mode, s.paused, s.roster, s.nextSeal, s.invites.join(),Object.values(s.items).join()].join('/');
+    const status = publicStatus(s,policy.job);
+    const key = [s.view, s.mode, status.reason, status.paused, s.roster, s.nextSeal, s.invites.join(),Object.values(s.items).join()].join('/');
     if (!req && !outcomes.length && key === this.key && now - this.last < 15000) return;
     this.last = now;
     this.key = key;
@@ -78,7 +91,7 @@ export class Journal {
     ];
     const mid = median(policy.damage);
     const history = [
-      '# 本次运行交接', '', common + (s.paused ? '暂停操作，等待玩家离开或游戏就绪。' :
+      '# 本次运行交接', '', common + (status.paused ? '暂停操作，' + (status.pauseReason || '等待游戏就绪') + '。' :
         '当前流程为 ' + (policy.job?.type ?? s.mode) + '。'),
       '', '- 角色数 ' + this.start.roster + ' → ' + s.roster + '，等级合计 ' + this.start.levels + ' → ' + s.levels + '。',
       '- 稀有度进度 ' + pct(this.start.unlock) + ' → ' + pct(s.unlock) + '。',

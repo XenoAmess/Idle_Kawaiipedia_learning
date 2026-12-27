@@ -26,6 +26,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     state.isResultPaused || state.endingOpen || !!state.endingState.pendingVictory;
 
   function screen() {
+    if (shown(element('#se-settings-overlay.is-open'))) return 'other';
     const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')]
       .filter(shown);
     if (shown(element('#equipment-inventory.is-open'))) {
@@ -123,8 +124,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           speed: u.baseSpeed, crit: u.baseCritRate, mult: u.baseCritMult, trait: u.trait?.type });
       }
     }
+    const focused = document.hasFocus() || lock.focused;
+    const reason = focused ? 'player' : lock.mini ? 'mini' : state.isResultPaused ? 'result-paused' :
+      performance.now() < lock.idleAt ? 'grace' : blocked() ? 'not-ready' :
+      shown(element('#se-settings-overlay.is-open')) ? 'settings' : view === 'other' ? 'dialog' : null;
     return {
-      view, epoch: lock.epoch, paused: !!blocked(), focused: document.hasFocus() || lock.focused,
+      view, epoch: lock.epoch, paused: !!blocked(), focused, reason,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
       endTick: Math.round((state.damageClockSeconds + state.battleTimer) * 10),
       battleLeft: state.battleTimer, skillActive: !!state.skillRun,
