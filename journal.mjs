@@ -54,7 +54,9 @@ export class Journal {
       const result = {observed:'状态变化已确认',interrupted:'用户接管，停止归因',unconfirmed:'未能确认'}[entry.result];
       this.actions.push('- ' + time + ' ' + label[entry.action] + ' · ' + result +
         (entry.action === 'pin' ? '，' + entry.name + ' ' + entry.kind + ' → ' + entry.board +
-          '，全队模拟增幅 ' + entry.gainPercent + '%' : '') +
+          ' 第 ' + entry.slot + ' 格' + (entry.projection ?
+            '，未入队，按 ' + entry.projection.level + ' 级入队推演，30 秒全队伤害增加 ' + n(entry.projection.gain) :
+            '，全队模拟增幅 ' + entry.gainPercent + '%') : '') +
         (entry.action === 'elixir' ? '，' + entry.name + ' ' + entry.item + ' ×' + entry.amount +
           '，库存 ' + entry.before.stock + ' → ' + entry.after.stock + '，模拟全队增幅 ' + entry.gainPercent + '%' +
           (entry.expectedPercent == null ? '' : '，暴击期望估计 ' + entry.expectedPercent + '%') :

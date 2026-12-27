@@ -134,7 +134,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           fresh:!!(kind==='pin'?p.fresh:p.freshStickers)?.[id]});
     }
     for (const b of boards) b.placed=p.placed.filter(n=>n.board===b.board)
-      .map(({id,x,y,r,kind,unitId})=>({id,x,y,r,kind:kind || 'pin',name:state.units[unitId]?.name}));
+      .map(({id,x,y,r,kind,unitId})=>({id,x,y,r,kind:kind || 'pin',name:state.units[unitId]?.name,
+        recruited:state.units[unitId]?.constellation>0}));
     return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
@@ -497,8 +498,16 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { verified, field, before, after,
       progress:progress(Object.values(state.units).filter(u=>u.constellation>0)) };
   }
+  let projectedPin;
   function pin(plan) {
     const { id,kind,board,epoch,endTick,progress,formation,equipped,levels,nextId,revision } = plan;
+    const proof=projectedPin;
+    projectedPin=undefined;
+    const future=plan.projected===true;
+    if (future && (!proof || plan.overlap!==0 || plan.allowOverlap ||
+        ['id','kind','board','epoch','endTick','progress','formation','equipped','levels','nextId','revision']
+          .some(k=>proof[k]!==plan[k]) || !isInvitable(state.units[id]) ||
+        joinLevel(state.units[id])!==proof.level)) return null;
     if (!placePin || !boardChanged || !saveBoard || !pinBonuses || !plan.owned ||
         !['pin','sticker'].includes(kind) || !['attack','critRate','critMult','speed','ability','all'].includes(board) ||
         blocked() || lock.epoch!==epoch || screen()!=='home') return null;
@@ -506,7 +515,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (s.mode!=='normal' || s.phase!=='result' || s.resultLeft<1 || s.endTick!==endTick || s.skillActive ||
         s.fever.running || s.fever.ready || s.invites.length || s.levels!==levels || s.progress!==progress ||
         s.equipped!==equipped || s.formation!==formation || s.collection?.revision!==revision ||
-        s.collection?.nextId!==nextId || !s.collection.free.some(p=>p.id===id && p.kind===kind && p.recruited && p.count>0) ||
+        s.collection?.nextId!==nextId || !s.collection.free.some(p=>p.id===id && p.kind===kind &&
+          p.recruited===!future && p.count>0) ||
         !s.collection.boards.some(b=>b.board===board && b[kind]>0)) return null;
     const p=state.pinboard;
     const neighbors=p.placed.filter(x=>x.board===board);
@@ -553,6 +563,46 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     saveRoom();
     return {verified:matches(room),rate,seconds:state.units[id].favoriteSeconds,play:s.play};
   }
+  function joining(id) {
+    // The game swaps two positions on recruitment. Use a private waiting list.
+    const copies=Object.values(state.units).map(u=>({...u}));
+    const unit=copies.find(u=>u.id===id);
+    unit.constellation=joinLevel(unit);
+    placeNewRecruit(copies,unit,isRecruitReady);
+    return {id,name:unit.name,level:unit.constellation,position:unit.position,
+      world:{...state,units:{...state.units,[id]:unit}}};
+  }
+  async function projectPin({id,kind}) {
+    projectedPin=undefined;
+    if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady ||
+        !isInvitable || !['pin','sticker'].includes(kind) || !Object.hasOwn(state.units,id) ||
+        !isInvitable(state.units[id])) return null;
+    const safe=s=>!s.paused && !s.focused && !s.skillActive && !s.invites.length &&
+      !s.fever.running && !s.fever.ready && s.mode==='normal' && s.phase==='result' &&
+      s.view==='home' && s.collection?.free.some(p=>p.id===id && p.kind===kind && !p.recruited && p.count>0);
+    const start=snapshot();
+    if (!safe(start) || !(start.resultLeft>=6)) return null;
+    const candidate=joining(id);
+    const {level,position,world}=candidate;
+    const p=world.pinboard;
+    const boards=start.collection.boards.filter(b=>b[kind]>0);
+    if (!boards.length || !(level>0)) return null;
+    const cases=[candidate,...boards.map(({board})=>({id:board,world:{...world,
+      pinboard:{...p,revision:p.revision+1,placed:[...p.placed,{unitId:id,kind,board}]}}}))];
+    const report=await sampleLineups(start,cases,true,[8,40]);
+    const end=snapshot();
+    if (!report || !safe(end) || !(end.resultLeft>=1.5) || joinLevel(state.units[id])!==level ||
+        ['epoch','endTick','levels','equipped','formation','progress'].some(k=>start[k]!==end[k]) ||
+        JSON.stringify(start.collection)!==JSON.stringify(end.collection)) return null;
+    const {baseline,predictions}=report;
+    const [best,...others]=predictions.sort((a,b)=>b.estimates[1]-a.estimates[1]);
+    if (!baseline.every((base,i)=>best.estimates[i]>base &&
+        others.every(r=>r.estimates[i]<best.estimates[i]))) return null;
+    const {epoch,endTick,progress,formation,equipped,levels}=end;
+    const {nextId,revision}=end.collection;
+    projectedPin={id,kind,board:best.id,epoch,endTick,progress,formation,equipped,levels,nextId,revision,level};
+    return {board:best.id,level,position,checkGain:best.estimates[0]-baseline[0],gain:best.estimates[1]-baseline[1]};
+  }
   async function recruits(ids,reuse=true) {
     if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady || !isInvitable ||
         !Array.isArray(ids) || ids.length < 1 || ids.length>3 || new Set(ids).size!==ids.length) return null;
@@ -561,22 +611,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       s.view===start.view && (s.view==='home' || (s.view==='invite' && s.stage==='cards' &&
       ids.length===s.offers.length && ids.every(id=>s.offers.some(o=>o.id===id))));
     if (!allowed(start) || ids.some(id=>!Object.hasOwn(state.units,id) || !isInvitable(state.units[id]))) return null;
+    const candidates=ids.map(joining);
+    const result=await sampleLineups(start,[{world:state},...candidates],reuse,[8,24,64]);
+    const end=snapshot();
+    if (!allowed(end) || ['epoch','levels','equipped','formation','progress'].some(k=>end[k]!==start[k]) ||
+        candidates.some(p=>joinLevel(state.units[p.id])!==p.level)) return null;
+    return result;
+  }
+  async function sampleLineups(start,cases,reuse,counts) {
     const deadline=performance.now()+5500;
     const cancel=()=>performance.now()>=deadline || blocked() || start.epoch!==lock.epoch || state.battleMode!=='normal' ||
       !!state.battleFever || !!state.fever.battles;
-    const all=Object.values(state.units);
-    const candidates=ids.map(id=>{
-      // The game swaps two positions on recruitment. Give it private copies of the entire waiting list.
-      const copies=all.map(u=>({...u}));
-      const unit=copies.find(u=>u.id===id);
-      unit.constellation=joinLevel(unit);
-      placeNewRecruit(copies,unit,isRecruitReady);
-      return {id,name:unit.name,level:unit.constellation,position:unit.position,
-        world:{...state,units:{...state.units,[id]:unit}}};
-    });
     const samples=[];
     const predictions=[];
-    const cases=[{world:state},...candidates];
     const yieldControl=globalThis.scheduler?.yield ? ()=>globalThis.scheduler.yield() :
       ()=>new Promise(resolve=>setTimeout(resolve,0));
     // The native estimator starts each comparison from seed zero. Keep the
@@ -604,11 +651,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       if (reuse && formationEstimator) {
         entry.count=0;
         entry.dealt=new Map();
-        entry.steps=formationEstimator(world,30,helpers)(positions,64,entry.dealt).steps;
+        entry.steps=formationEstimator(world,30,helpers)(positions,counts.at(-1),entry.dealt).steps;
       }
       predictions.push({id,name,level,position,estimates:[]});
     }
-    for (const n of [8,24,64]) {
+    for (const n of counts) {
       if (n===64) {
         const ranked=predictions.slice(1).sort((a,b)=>b.estimates[1]-a.estimates[1]);
         if (ranked.length<2 || ranked[0].estimates[1]-ranked[1].estimates[1]>=predictions[0].estimates[1]*0.001 ||
@@ -624,9 +671,6 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         predictions[i].estimates.push(total);
       }
     }
-    const end=snapshot();
-    if (!allowed(end) || ['epoch','levels','equipped','formation','progress'].some(k=>end[k]!==start[k]) ||
-        candidates.some(p=>joinLevel(state.units[p.id])!==p.level)) return null;
     const {estimates:baseline}=predictions.shift();
     return {samples,baseline,predictions};
   }
@@ -656,7 +700,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, plate, recruits, wear };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
 }
 
 export async function bind(cdp) {
@@ -775,6 +819,7 @@ export async function bind(cdp) {
     canStart: !!startId,
     wear: (change,guard)=>call(function (value) {return this.wear(value);},{change,guard}),
     pin: plan=>call(function (input) {return this.pin(input);},plan),
+    projectPin: (id,kind)=>call(function (input) {return this.projectPin(input);},{id,kind}),
     plate: request=>call(function (input) {return this.plate(input);},request),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),

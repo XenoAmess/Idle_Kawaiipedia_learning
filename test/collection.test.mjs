@@ -153,7 +153,55 @@ test('place only earned pieces on a free board after checking the exact result a
   assert.notEqual(state.pinboard.placed[1].x,existing.x);
 });
 
-test('automatic placement skips hypothetical items, missing copies and unrecruited owners',async()=>{
+test('pre-mount only on a consistent winner for a simulated recruit, without touching the roster',async t=>{
+  let focused=false,flip=false,saves=0;
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.document={hasFocus:()=>focused,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const units={a:{id:'a',constellation:5,position:0},b:{id:'b',constellation:0,position:9}};
+  const state={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+    damageClockSeconds:10,battleTimer:0,resultTimer:8,fever:{},equipment:{byUnit:{}},
+    challengeProgress:{stages:{}},units,
+    pinboard:{nextId:2,revision:1,boards:['attack','critRate'],pins:{b:1},placed:[]}};
+  const original=structuredClone(state);
+  const api=observe(state,()=>[],()=>19,()=>false,()=>null,()=>1,
+    async (w,h,{samples})=>{
+      assert.equal(w.units.b.constellation,19);
+      assert.equal(w.units.b.position,1);
+      const board=w.pinboard.placed[0]?.board;
+      return new Map([['a',100],['b',board==='attack'?3:board==='critRate'?(flip && samples===8?4:2):1]]);
+    },()=>({}),()=>({}),...Array(7).fill(null),
+    (p,board,unitId,x,y,r,kind)=>{
+      const item={board,unitId,x,y,r,kind,id:p.nextId++};p.placed.push(item);p.revision++;return item;
+    },()=>{},()=>saves++,p=>({attack:p.placed.length*0.2}),
+    (_,u)=>{u.position=1;},()=>false,u=>!u.constellation);
+  window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  const query={id:'b',kind:'pin'};
+  const plan={...api.snapshot(),...query,projected:true,owned:true,board:'attack',revision:1,nextId:2,
+    spot:nextSlot(layoutBoard([]),[],'pin'),overlap:0};
+  assert.equal(api.pin(plan),null);
+  assert.equal(await api.projectPin({...query,kind:'sticker'}),null);
+  flip=true;
+  assert.equal(await api.projectPin(query),null);
+  flip=false;
+  for (const diff of [{epoch:2},{board:'critRate'},{endTick:500},{allowOverlap:true},{overlap:0.1}]) {
+    assert.equal((await api.projectPin(query)).gain,60);
+    assert.equal(api.pin({...plan,...diff}),null);
+    assert.equal(api.pin(plan),null);
+  }
+  await api.projectPin(query);
+  focused=true;
+  assert.equal(api.pin(plan),null);
+  focused=false;
+  assert.deepEqual(state,original);
+  assert.deepEqual(await api.projectPin(query),{board:'attack',level:19,position:1,gain:60,checkGain:60});
+  assert.ok(api.pin(plan).verified);
+  assert.equal(api.pin(plan),null);
+  assert.equal(saves,1);
+  assert.deepEqual(state.units,original.units);
+});
+
+test('automatic placement skips hypothetical items, missing copies and unverified future owners',async()=>{
   for (const free of [[],[{count:0,fresh:true,recruited:true}],[{count:1,fresh:true,recruited:false}]]) {
     const s={view:'home',mode:'normal',phase:'result',resultLeft:8,epoch:1,fever:{},invites:[],collection:{free}};
     const p=new PinController();
@@ -172,6 +220,28 @@ function scenario() {
   }),pin:async p=>{placed.push(p);return {verified:true};}};
   return {s,api,placed,piece};
 }
+
+test('reserve pre-recruit placements for unblocked slots and label future gains separately',async()=>{
+  for (const clear of [true,false]) {
+    const {s,api,placed,piece}=scenario();
+    piece.recruited=false;
+    const spot={slot:1,kind:'pin',x:0,y:0};
+    const p=new PinController({layouts:{attack:[spot]}});
+    if (!clear) s.collection.boards[0].placed=[{kind:'pin',x:0.4/2.84,y:0}];
+    api.projectPin=async()=>({board:'attack',level:11,gain:40,checkGain:8});
+    const event=await p.attempt(api,s,0,()=>false);
+    assert.equal(placed.length,Number(clear));
+    if (clear) {
+      assert.equal(event.projection.gain,40);
+      assert.equal(event.gain,undefined);
+      assert.equal(placed[0].overlap,0);
+    } else {
+      assert.equal(event.event,'pin-deferred');
+      s.endTick++;
+      assert.equal(await p.attempt(api,s,20000,()=>false),undefined);
+    }
+  }
+});
 
 test('try available clear boards first, even when a partial overlap has a much higher gain',async()=>{
   for (const clearGain of [1,0]) {

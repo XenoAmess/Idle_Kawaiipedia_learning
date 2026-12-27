@@ -36,7 +36,7 @@ function cell(p) {
   const {kind,at,slot}=p;
   const x=(180+2840*p.x).toFixed(2),y=(180+1640*p.y).toFixed(2);
   const key=slot?String(slot).padStart(2,'0'):'手动';
-  const description=at?escape(at.name || '已挂')+' #'+Number(at.id):'预留';
+  const description=at?escape(at.name || '已挂')+' #'+Number(at.id)+(at.recruited===false?'（未入队）':''):'预留';
   const shape=kind==='pin'?'<circle r="210"/>':'<rect x="-270" y="-270" width="540" height="540" rx="66"/>';
   const position=`class="${kind} ${at?'taken':'free'}" transform="translate(${x} ${y})"`;
   return {face:`<g ${position} tabindex="0">
