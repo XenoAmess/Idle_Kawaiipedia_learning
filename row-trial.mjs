@@ -60,7 +60,8 @@ async function trial(api,action,record,file) {
       const guard={epoch,formation,levels,equipped,progress,roster,endTick};
       record.pending={action,gains,endTick,time:new Date().toISOString()};
       save(file,record);
-      const result=await api.applyRows({before,after,guard,undo});
+      const support=record.from===record.to && record.eligible;
+      const result=await api.applyRows({before,after,guard,undo,support});
       if (!result?.verified) throw new Error('Inspect the live layout before continuing');
       record[action]={...record.pending,...result};
       delete record.pending;

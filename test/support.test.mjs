@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reaches, supportPairs, compareSupports, extensions, jointOptions, compareJoint } from '../support.mjs';
+import { reaches, supportPairs, supportPlans, compareSupports, extensions, jointOptions, compareJoint } from '../support.mjs';
 
 test('respect diagonal, horizontal and row targets, including grid edges',()=>{
   assert.ok(reaches('row up_left up up_right',32,28));
@@ -21,6 +21,24 @@ test('new support can reach a stationary carry without sacrificing its dark row'
   assert.deepEqual(supportPairs(units,dps),[['0','6']]);
   assert.deepEqual(supportPairs([...units].reverse(),dps),[['6','0']]);
   assert.deepEqual(units,before);
+});
+
+test('both members may need to change elements to move a supporter and preserve both bonuses',()=>{
+  const units=Array.from({length:10},(_,position)=>{
+    const element=position<5?'fire':'water';
+    return {id:String(position),name:'U'+position,position,element,
+      elementOptions:position%5===0?['fire','water']:[element],
+      trait:{target:position===5?'right':'self'}};
+  });
+  const dps=Object.fromEntries(units.map(u=>[u.id,[1,2].includes(u.position)?500:10]));
+  const original=structuredClone(units);
+  assert.deepEqual(supportPairs(units,dps),[]);
+  assert.deepEqual(supportPlans(units,dps),[{names:['U0','U5'],swaps:[['0','5']],
+    elements:{0:'water',5:'fire'},positions:{0:5,5:0},rows:2}]);
+  assert.deepEqual(supportPlans(units,dps,['5']),[]);
+  assert.deepEqual(units,original);
+  units[0].elementOptions=['fire'];
+  assert.deepEqual(supportPlans(units,dps),[]);
 });
 
 test('require a verified snapshot before screening support combinations',async()=>{

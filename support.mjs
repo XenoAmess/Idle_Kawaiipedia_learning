@@ -6,6 +6,7 @@ import { local } from './game.mjs';
 import { elementRows } from './elements.mjs';
 import { replay, sameForecast } from './replay.mjs';
 import { withReplayWorkers } from './replay-worker.mjs';
+import { screenRepairs } from './row-repair.mjs';
 
 export function reaches(target,source,destination) {
   const y=Math.floor(destination/5)-Math.floor(source/5), x=destination%5-source%5;
@@ -17,8 +18,8 @@ export function reaches(target,source,destination) {
   return directions.includes(direction);
 }
 
-// Screen both directions. Exploratory mode may trade a secondary row bonus for stronger support.
-export function supportPairs(units,dps,{explore=false,protectedIds=[]}={}) {
+// Screen both directions before deciding whether elements can change.
+function* placements(units,dps,{explore=false,protectedIds=[]}={}) {
   const leads=[...units].sort((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
   const pos=new Map(units.map(u=>[u.id,u.position]));
   const rows=elementRows(units,pos);
@@ -32,7 +33,6 @@ export function supportPairs(units,dps,{explore=false,protectedIds=[]}={}) {
       && !(potency && u.trait?.type==='trait_potency_add')
       && !reaches(donor.trait?.target,donor.position,u.position));
   };
-  const options=[];
   for (const [i,a] of units.entries()) {
     if (fixed.has(a.id)) continue;
     for (const b of units.slice(i+1)) {
@@ -40,11 +40,38 @@ export function supportPairs(units,dps,{explore=false,protectedIds=[]}={}) {
       const proposal=new Map(pos);
       proposal.set(a.id,b.position);
       proposal.set(b.id,a.position);
-      const changed=elementRows(units,proposal);
-      if (protectedRows.every(([i,element])=>changed.get(i)===element)) options.push([a.id,b.id]);
+      yield {a,b,proposal,protectedRows,rows};
     }
   }
-  return options;
+}
+
+// Exploratory mode may trade a secondary row bonus for stronger support.
+export function supportPairs(units,dps,options) {
+  const result=[];
+  for (const {a,b,proposal,protectedRows} of placements(units,dps,options)) {
+    const changed=elementRows(units,proposal);
+    if (protectedRows.every(([i,element])=>changed.get(i)===element)) result.push([a.id,b.id]);
+  }
+  return result;
+}
+
+// Consider the actual choices of both travelers, including a change on
+// the way out of the lead row. Always keep every existing row bonus.
+export function supportPlans(units,dps,protectedIds=[]) {
+  const plans=[];
+  for (const {a,b,proposal,rows} of placements(units,dps,{explore:true,protectedIds})) {
+    for (const x of a.elementOptions) for (const y of b.elementOptions) {
+      const elements={};
+      if (a.element!==x) elements[a.id]=x;
+      if (b.element!==y) elements[b.id]=y;
+      const proposed=units.map(u=>elements[u.id]?{...u,element:elements[u.id]}:u);
+      const changed=elementRows(proposed,proposal);
+      if ([...rows].some(([i,c])=>changed.get(i)!==c)) continue;
+      plans.push({names:[a.name,b.name],swaps:[[a.id,b.id]],elements,rows:changed.size,
+        positions:{[a.id]:b.position,[b.id]:a.position}});
+    }
+  }
+  return plans;
 }
 
 // Two swaps can each preserve a row while jointly removing its last non-light member.
@@ -155,6 +182,13 @@ export async function compareJoint(snapshot,options,measure) {
 
 export async function compareSupports(estimate,snapshot,options={}) {
   if (!snapshot.reference) throw new Error('A matching native reference is required. Use replay.mjs --verify first.');
+  if (options.elements) {
+    if (options.joint || options.explore || estimate) throw new Error('Use --elements independently');
+    const plans=supportPlans(Object.values(snapshot.world.units),snapshot.reference.dps,options.protectedIds);
+    const results=await withReplayWorkers(snapshot,send=>screenRepairs(snapshot,plans,send));
+    return {time:snapshot.time,screened:plans.length,
+      recolored:plans.filter(p=>Object.keys(p.elements).length).length,results};
+  }
   if (!estimate) return withReplayWorkers(snapshot,send=>screenSupports(snapshot,options,
     (swaps,samples,seconds)=>send({swaps,samples,seconds})));
   // An injected estimator has just one VM. Queue its calls in order.
@@ -197,5 +231,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const index=process.argv.indexOf('--extend');
   const extend=index<0 ? undefined : process.argv.slice(index+1);
   const joint=!!extend || process.argv.includes('--joint');
-  console.log(JSON.stringify(await compareSupports(null,snapshot,{explore,protectedIds,joint,extend}),null,2));
+  const elements=process.argv.includes('--elements');
+  console.log(JSON.stringify(await compareSupports(null,snapshot,{explore,protectedIds,joint,extend,elements}),null,2));
 }

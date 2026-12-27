@@ -36,6 +36,29 @@ test('a single native formation application covers both color and position and p
   assert.deepEqual(f.run({before:after,after:before,undo:true}),{verified:true,from:1,to:0});
   assert.deepEqual(f.state,original);
 });
+test('an audited support exchange must preserve the native bonus of every active row',()=>{
+  const f=fixture();
+  const pair=before.map(u=>({...u,element:'fire'}));
+  for (const u of pair) f.state.units[u.id].element='fire';
+  const exchange={before:pair,after:pair.map((u,i)=>({...u,position:pair[1-i].position}))};
+  assert.equal(f.run(exchange),null);
+  assert.equal(f.run({...exchange,support:true,after:pair}),null);
+  assert.equal(f.run({...exchange,support:true,after:[exchange.after[0],{...exchange.after[1],element:'dark'}]}),null);
+  assert.equal(f.calls(),0);
+  assert.deepEqual(f.run({...exchange,support:true}),{verified:true,from:1,to:1});
+  assert.equal(f.calls(),1);
+});
+
+test('switch a new support to the required element in the same exchange',()=>{
+  const f=fixture();
+  f.state.units['4'].element='fire';
+  const start=[{...before[0],element:'fire'},before[1]];
+  const next=after.map(u=>({...u,element:'fire'}));
+  assert.equal(f.run({before:start,after:next}),null);
+  assert.deepEqual(f.run({before:start,after:next,support:true}),{verified:true,from:1,to:1});
+  assert.equal(f.state.units['5'].element,'fire');
+});
+
 test('no mutation after a player edit, stale settlement, unknown color, collision or bench movement',()=>{
   for (const diff of [{focused:true},{paused:true},{epoch:5},{phase:'battle'},{formation:'edited'},
     {resultLeft:1},{invites:[4]},{fever:{running:true}},{levels:10},{progress:'new'}]) {
