@@ -766,25 +766,33 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
   const hunted=targets(),star=starUnit(state),cd=roomCd(state);
   const search=s.collection?.search;
   const units=Object.values(state.units);
-  function distribution(unlocked) {
+  function distribution(unlocked,chosen=star) {
     const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
-    const odds=probabilities(pool,weights(spawn,unlocked),hunted,star,cd);
+    const odds=probabilities(pool,weights(spawn,unlocked),hunted,chosen,cd);
     if (odds.length!==pool.length || !odds.every(v=>Number.isFinite(v) && v>=0 && v<=1) ||
         Math.abs(odds.reduce((a,b)=>a+b,0)-1)>1e-9) throw new Error('Invalid encounter probabilities');
     const rarity={};
     const selected=[];
     for (const [i,u] of pool.entries()) {
       rarity[u.rare]=(rarity[u.rare] || 0)+odds[i];
-      if (hunted.includes(u.id) || star===u.id || cd?.id===u.id || search?.id===u.id)
+      if (hunted.includes(u.id) || star===u.id || chosen===u.id || cd?.id===u.id || search?.id===u.id)
         selected.push({name:u.name,rare:u.rare,chance:odds[i],hunt:hunted.includes(u.id),
-          star:star===u.id,cd:cd?.id===u.id,search:search?.id===u.id});
+          star:chosen===u.id,cd:cd?.id===u.id,search:search?.id===u.id});
     }
     return {pool:pool.length,rarity,selected};
   }
   const unlocked=state.unlockedRares;
   const current=distribution(unlocked);
   const withLR=unlocked.includes(4) && !unlocked.includes(5) ? distribution([...unlocked,5]) : undefined;
-  return {search,current,withLR};
+  // Resolve eligibility against a private selection. Retain the previous
+  // target in both lists so the cost of changing focus stays visible.
+  let withSearchStar;
+  if (search?.id && search.id!==star && hunted.includes(search.id) &&
+      state.stars?.byUnit?.[search.id]?.count>0 && unlocked.includes(state.units[search.id]?.rare)) {
+    const candidate=starUnit({...state,stars:{...state.stars,selectedUnitId:search.id}});
+    if (candidate===search.id) withSearchStar=distribution(unlocked,candidate);
+  }
+  return {search,current,withLR,withSearchStar};
 }
 
 // Use only the inventory's own selector and save callbacks. Never add a

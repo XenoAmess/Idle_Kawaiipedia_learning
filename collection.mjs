@@ -165,7 +165,8 @@ export function searchHorizon(report) {
     const chance=distribution.selected.find(u=>u.search)?.chance;
     return {...distribution,expectedFightsToPity:chance>0 ? remaining/chance : null};
   };
-  return {...report,remaining,current:add(report.current),withLR:add(report.withLR)};
+  return {...report,remaining,current:add(report.current),withLR:add(report.withLR),
+    withSearchStar:add(report.withSearchStar)};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
