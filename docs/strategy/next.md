@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-27 14:42。实时状态请看两个目录的 live.md 和本机事件文件。
+最后核对时间为上海时间 2026-12-27 14:50。实时状态请看两个目录的 live.md 和本机事件文件。
 
 ## 正在验证
 
@@ -10,4 +10,4 @@
 
 ## 恢复动作
 
-运行 `node --test` 和 `node pilot.mjs status`。Mina 累计 6 瓶攻击灵药，已读档验证。第 4 封印重刷获胜，奖励核对成功。核对下一条 `elixir-study` 的阵容中断原因和实战样本。玩家打开的设置面板不主动关闭。保留 Melancia 定向收集及 Emer 星星。回到正常主界面后运行 `node --experimental-vm-modules replay.mjs --verify` 对照原生模拟。保持当前后台进程，回放不需要重启游戏。观察预留结算能否避免低收益单挑频繁清空样本。
+运行 `node --test` 和 `node pilot.mjs status`。第 4 封印重刷及 134 人的离线回放均已核实。核对 `elixir-study` 的阵容中断原因和实战样本。保留 Melancia 定向收集及 Emer 星星。运行 `node collection.mjs` 复核 Bisra 和 Ruka 的空闲物品。下一步只向空位添加收益经复测的已拥有物品，保留所有原有摆放。未入队的 Flare 暂缓。

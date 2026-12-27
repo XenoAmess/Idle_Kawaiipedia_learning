@@ -83,7 +83,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         if (b) b[kind]--;
       }
       for (const [id,count] of Object.entries(left))
-        if (count > 0) free.push({id,name:state.units[id]?.name,kind,count});
+        if (count > 0) free.push({id,name:state.units[id]?.name,kind,count,recruited:state.units[id]?.constellation>0});
     }
     return {search,free,boards,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,

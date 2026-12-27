@@ -17,6 +17,16 @@ test('preview free pieces first, respect capacity and keep a hunt separate from 
   assert.deepEqual(pinChoices({...collection,search:{id:'a',kind:'star'}}),[]);
 });
 
+test('an unrecruited pin does not block other items or an explicitly requested future drop',()=>{
+  const c={...collection,search:{id:'a',kind:'pin',name:'A'},free:[
+    {id:'b',name:'B',kind:'pin',recruited:false},{id:'c',name:'C',kind:'sticker',recruited:true},
+    {id:'d',name:'D',kind:'pin',recruited:true}
+  ]};
+  assert.deepEqual(pinChoices(c).map(p=>p.id),['c','d','d']);
+  assert.equal(pinChoices(c,'A')[0].owned,false);
+  assert.deepEqual(pinChoices(c,'B'),[]);
+});
+
 test('discard a pin forecast if the player takes over or the collection changes',async()=>{
   const s={collection,mode:'normal',view:'home',fever:{},epoch:2};
   for (const change of [{focused:true},{progress:'p'},{epoch:3},{collection:{...collection,free:[{}]}}]){
