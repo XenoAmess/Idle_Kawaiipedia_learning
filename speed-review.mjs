@@ -57,6 +57,10 @@ export class SpeedReview {
     this.next=now+5000;
     log({event:'speed-audit-discarded',reason:stale?'build or control':'expired'});
   }
+  current(s,now,lastUse) {
+    const proof=this.proof;
+    if (proof && !(lastUse>=proof.captured) && matchesSpeedProof(proof,s,now)) return proof;
+  }
   eligible(s,now) {
     return !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
       s.battleLeft>=6 && s.fever.charge<1680 && !!s.collection;

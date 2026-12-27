@@ -50,6 +50,10 @@ test('two frame groups and independent fresh stock are mandatory above twenty',a
   child.emit('exit',0);
   assert.ok(events.at(-1).accepted);
   assert.equal(review.proof,proof);
+  assert.equal(review.current(s,Date.now()),proof);
+  assert.equal(review.current(s,Date.now(),proof.captured),undefined);
+  assert.equal(review.current({...s,epoch:9},Date.now()),undefined);
+  assert.equal(review.current(s,proof.captured+900000),undefined);
   await assert.rejects(evaluateSpeedBatch(data,name,201,seeds,pool),/inventory/);
   await assert.rejects(evaluateSpeedBatch(data,name,130,[300,459],pool),/disjoint/);
 });

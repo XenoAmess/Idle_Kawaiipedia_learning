@@ -17,6 +17,7 @@ test('maintenance waits for normal combat with no owned menu, takeover or dose i
     endTick:500,fever:{},invites:[]};
   const dosing={saved:{attackStreak:2}};
   assert.ok(maintenanceWindow(s,null,dosing));
+  assert.equal(maintenanceWindow(s,null,dosing,true),false);
   assert.equal(maintenanceWindow(s,{type:'gear'},dosing),false);
   for (const change of [{view:'gear'},{view:'bulk'},{view:'seals'},{phase:'result'},{battleLeft:8.99},
     {mode:'challenge'},{paused:true},{focused:true},{reason:'grace'},{invites:[4]},

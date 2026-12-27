@@ -19,7 +19,6 @@ import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
-import { matchesSpeedProof } from './speed-batch.mjs';
 import { FormationWatch } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 import { SealProjection } from './seal-projection.mjs';
@@ -129,7 +128,9 @@ async function run() {
             logEvent({event:'gear-release',reason:release});
           }
           const publicState = publicStatus(s,policy.job);
-          if (maintenanceWindow(s,policy.job,dosing) && acceptMaintenance(local)) {
+          speedReview.observe(s,now,logEvent);
+          const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
+          if (maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch)) && acceptMaintenance(local)) {
             logEvent({event:'maintenance',endTick:s.endTick,battleLeft:s.battleLeft});
             return;
           }
@@ -190,9 +191,6 @@ async function run() {
             if (policy.damage.length > 18) policy.damage.shift();
           }
           const supply=dosing.track(s,attachedPid,now);
-          speedReview.observe(s,now,logEvent);
-          const batchCurrent=p=>p && !(dosing.saved.usedAt?.speed_up>=p.captured) && matchesSpeedProof(p,s,now);
-          const batch=batchCurrent(speedReview.proof)?speedReview.proof:undefined;
           const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now());
           const advance=policy.advanceWindow(s,now);
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),

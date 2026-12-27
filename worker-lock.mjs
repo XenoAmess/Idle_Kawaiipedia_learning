@@ -21,8 +21,10 @@ export function running(directory) {
 
 // Maintenance is cooperative. The active loop acknowledges a request only at
 // a safe observation boundary, before deciding on any more actions.
-export function maintenanceWindow(s,job,dosing) {
-  return !job && !s.focused && !s.paused && !s.reason && s.view==='home' &&
+export function maintenanceWindow(s,job,dosing,speedPending=false) {
+  // A live speed audit and an unspent proposal are owned by this process.
+  // Explicit stop and game closure do not use the maintenance path.
+  return !job && !speedPending && !s.focused && !s.paused && !s.reason && s.view==='home' &&
     s.mode==='normal' && s.phase==='battle' && s.battleLeft>=9 && !s.skillActive &&
     !s.invites.length && !s.fever.ready && !s.fever.running &&
     !dosing.saved.pending && !dosing.saved.study &&
