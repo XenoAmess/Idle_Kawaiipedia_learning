@@ -8,7 +8,7 @@ export function confirmedRateBatch(plan) {
         stock!==amount || curve.step!==step || !Number.isSafeInteger(used) || used<72 ||
         !(share>=.9 && share<=1 && observedShare>=.9 && observedShare<=1) ||
         !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
-        expectedGain<8*(amount/3)*rivalGain || curve.midpoints!=null ||
+        expectedGain<8*(amount/3)*rivalGain || curve.midpoints!=null || curve.quarters!=null ||
         !Array.isArray(curve.intervals) || curve.intervals.length!==3 ||
         !curve.intervals.every(row=>Array.isArray(row) && row.length===3 &&
           row.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
@@ -29,8 +29,10 @@ export function confirmedRateBatch(plan) {
   }
   const measuredDozen=amount===12 && curve?.step===3;
   if (item==='crit_rate_up' && (amount>=24 || measuredDozen)) {
-    const middle=amount>=36 && amount%9===0;
-    const last=Math.log2(amount/(middle?4.5:3));
+    const scale=amount>=60 && Number.isInteger(Math.log2(amount/60)) ? 1.25 :
+      amount>=84 && Number.isInteger(Math.log2(amount/84)) ? 1.75 :
+      amount>=36 && amount%9===0 ? 1.5 : 1;
+    const last=Math.log2(amount/(3*scale));
     if (!Number.isSafeInteger(amount) || !Number.isInteger(last) || amount>5000) return false;
     // Compare all three large doses in both native panels. A discrete roll
     // can produce a jump, but no segment may be flat or depend on one roll
@@ -42,13 +44,17 @@ export function confirmedRateBatch(plan) {
         !curve.intervals.every(row=>Array.isArray(row) && row.length===last+1 &&
           row.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
             (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05)))) return false;
-    if (middle) {
-      if (curve.step!==amount/4 || !Array.isArray(curve.midpoints) || curve.midpoints.length!==3 ||
-          !curve.midpoints.every((row,j)=>Array.isArray(row) && row.length===last &&
+    if (scale!==1.5 && curve.midpoints!=null) return false;
+    if ((scale===1.5 || scale===1) && curve.quarters!=null) return false;
+    if (scale!==1) {
+      const offset=scale===1.5?1:2;
+      const extra=offset===1?curve.midpoints:curve.quarters;
+      if (curve.step!==amount/4 || !Array.isArray(extra) || extra.length!==3 ||
+          !extra.every((row,j)=>Array.isArray(row) && row.length===last+1-offset &&
             row.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
-              Math.abs(v-1.5*curve.intervals[j][i+1])<=.05*curve.intervals[j][i+1] &&
+              Math.abs(v-scale*curve.intervals[j][i+offset])<=.05*curve.intervals[j][i+offset] &&
               (!i || Math.abs(v-2*row[i-1])<=row[i-1]*.05)))) return false;
-    } else if (curve.midpoints!=null) return false;
+    }
     for (const panel of [curve.screen,curve.gain]) {
       if (!Array.isArray(panel) || panel.length!==3 ||
           !panel.every(n=>Number.isSafeInteger(n) && n>0)) return false;

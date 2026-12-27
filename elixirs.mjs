@@ -190,18 +190,22 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05)))) break;
       amount/=2;
     }
-    // A second measured series starts at nine. Never infer its values by
-    // scaling the primary series, even if all previous increments were linear.
-    let midpoints;
-    const middle=amount*1.5;
-    if (rate && amount>=24 && middle<=Math.min(stock,cap,Math.max(36,stock/2+6*supply))) {
-      const length=intervals[0].length-1;
-      const extra=recent.map(r=>r.rateMidpoints?.[leader.id]?.slice(0,length));
-      if (extra.every((row,j)=>row?.length===length && row.every((v,i)=>v>0 && v<1 &&
-          Math.abs(v-1.5*intervals[j][i+1])<=.05*intervals[j][i+1] &&
-          (!i || Math.abs(v-2*row[i-1])<=row[i-1]*.05)))) {
-        amount=middle;
-        midpoints=extra;
+    // Check the largest measured intermediate dose first. Compare each
+    // point with its primary counterpart, never infer it by interpolation.
+    let midpoints,quarters;
+    if (rate && amount>=24) {
+      const limit=Math.min(stock,cap,Math.max(36,stock/2+6*supply));
+      for (const [key,scale,offset] of [['upper',1.75,2],['midpoints',1.5,1],['lower',1.25,2]]) {
+        const length=intervals[0].length-offset;
+        if (length<3 || amount*scale>limit) continue;
+        const extra=recent.map(r=>r.rateSeries?.[leader.id]?.[key]?.slice(0,length));
+        if (!extra.every((row,j)=>row?.length===length && row.every((v,i)=>v>0 && v<1 &&
+            Math.abs(v-scale*intervals[j][i+offset])<=.05*intervals[j][i+offset] &&
+            (!i || Math.abs(v-2*row[i-1])<=row[i-1]*.05)))) continue;
+        amount*=scale;
+        if (offset===1) midpoints=extra;
+        else quarters=extra;
+        break;
       }
     }
     let tail=false;
@@ -240,11 +244,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         gainPercent:+(gain[2]/base*100).toFixed(3),rivalGain};
       if (rate) {
         const damage=recent.map(r=>r.byUnit[leader.id]);
-        const ratio=(midpoints??intervals).reduce((n,row,i)=>n+damage[i]*row.at(-1),0)/damage.reduce((a,b)=>a+b,0);
+        const ratio=(quarters??midpoints??intervals).reduce((n,row,i)=>n+damage[i]*row.at(-1),0)/damage.reduce((a,b)=>a+b,0);
         const expectedGain=Math.round(ratio*leader.share*base);
         leader.largeRate={...price,expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
           ...(tail || amount===12?{smallGain:gain[0],secondGain:gain[1]-gain[0]}:{}),
-          curve:{screen,gain,intervals,step,...(tail?{tail:true}:{}),...(midpoints?{midpoints}:{})}};
+          curve:{screen,gain,intervals,step,...(tail?{tail:true}:{}),...(midpoints?{midpoints}:{}),...(quarters?{quarters}:{})}};
       } else {
         leader.largePower={...price,smallGain:gain[0],secondGain:gain[1]-gain[0],
           curve:{screen,gain,step}};

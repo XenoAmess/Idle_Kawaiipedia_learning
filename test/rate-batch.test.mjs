@@ -186,11 +186,12 @@ test('an intermediate dose needs measured primary and additional points in every
     d.track({...s,items:{...s.items,crit_rate_up:0}},9,now-60000);
     d.track(s,9,now);
     const doses=n=>Array.from({length:10},(_,i)=>n*2**i).filter(v=>v<=horizon).map(v=>.0002*v);
-    const both={primary:doses(3),midpoints:doses(9)};
+    const both={primary:doses(3),midpoints:doses(9),lower:doses(15),upper:doses(21)};
     for(const tick of [100,200,300]) {
       s.endTick=tick;
       for(const i of [1,2,3,4]) {
-        const row=missing && tick===200 && i===3?both.primary:both;
+        const row=missing && tick===200 && i===3 ?
+          missing===true?both.primary:{...both,[missing]:undefined} : both;
         d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,row]}});
       }
       d.record({...s,rateCurves:{a:both}},{event:'round',damage:1000,endTick:tick});
@@ -219,6 +220,21 @@ test('an intermediate dose needs measured primary and additional points in every
       rows.map(r=>r.map(x=>x*.8)),rows.map(r=>[...r.slice(0,-1),NaN])])
       assert.equal(check({...e,curve:{...e.curve,midpoints}}),false);
   }
+  for(const n of [60,84,120,168,240,336,480,672,960,1344]) {
+    const e=await run(n);
+    assert.equal(e.amount,n);
+    assert.ok(check(e));
+    const rows=e.curve.quarters;
+    for(const quarters of [null,rows.slice(1),[...rows.slice(1),rows[0].slice(1)],
+      rows.map(r=>r.map(x=>x*.8)),rows.map(r=>[...r.slice(0,-1),NaN])])
+      assert.equal(check({...e,curve:{...e.curve,quarters}}),false);
+    assert.equal(check({...e,stock:n-1}),false);
+    assert.equal(check({...e,curve:{...e.curve,midpoints:rows}}),false);
+    assert.equal(check({...e,curve:{...e.curve,step:3}}),false);
+  }
+  assert.equal((await run(336,'upper')).amount,288);
+  assert.equal((await run(240,'lower')).amount,192);
+  assert.equal((await run(336,false,94)).amount,288);
   // A measured tier above inventory must never reach the proposal or transaction.
   assert.equal((await run(160,false,20,320)).amount,144);
   assert.equal((await run(288,true)).amount,192);

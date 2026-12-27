@@ -794,10 +794,14 @@ test('critical samples look one doubling ahead on the leader without exceeding t
   const series=api.snapshot().rateCurves.a;
   assert.equal(series.primary.length,8);
   assert.equal(series.midpoints.length,7);
-  assert.deepEqual(priced.filter(n=>n>=3),[3,6,12,24,48,96,192,384,9,18,36,72,144,288,576]);
+  assert.deepEqual(priced.filter(n=>n>=3),[3,6,12,24,48,96,192,384,9,18,36,72,144,288,576,
+    15,30,60,120,240,480,21,42,84,168,336]);
+  assert.equal(series.lower.length,6);
+  assert.equal(series.upper.length,5);
   assert.equal(state.itemInventory.crit_rate_up,288);
   state.lastBattleDamage.byUnit.a=89;
   assert.equal(api.snapshot().rateCurves.a.midpoints.length,6);
+  assert.equal(api.snapshot().rateCurves.a.lower,undefined);
   state.lastBattleDamage.byUnit.a=100;
   assert.equal(a.permanentItemUses.crit_rate_up,0);
   a.baseCritRate=96;

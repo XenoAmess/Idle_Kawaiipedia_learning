@@ -154,9 +154,16 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (damage>=total*0.8) for (let n=24;n<=limit;n*=2) sizes.push(n);
     const primary=sizes.map(n=>critMarginal(u,n));
     if (damage<total*.8 || limit<36) return tail?{primary,tail}:primary;
-    const midpoints=[];
-    for (let n=9;n<=limit;n*=2) midpoints.push(critMarginal(u,n));
-    return {primary,midpoints,...(tail?{tail}:{})};
+    const series=start=>{
+      const values=[];
+      for (let n=start;n<=limit;n*=2) values.push(critMarginal(u,n));
+      return values;
+    };
+    const result={primary,midpoints:series(9),...(tail?{tail}:{})};
+    // For a 48 -> 96 gap, measure 60 and 84 with their halves and quarters.
+    if (damage>=total*.9 && limit>=60) result.lower=series(15);
+    if (damage>=total*.9 && limit>=84) result.upper=series(21);
+    return result;
   }
   function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
