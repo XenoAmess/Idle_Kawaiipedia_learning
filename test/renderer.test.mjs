@@ -495,3 +495,27 @@ test('new achievement or sacrament invalidates samples, changing achievement cou
   state.sacraments.revision++;
   assert.notEqual(api.snapshot().progress,changed);
 });
+
+test('a level achievement requires a matching native settlement and a newly crossed level',t=>{
+  const {state}=setup(t);
+  const unit={id:'v',position:0,constellation:249};
+  const drops={defeated:true,totalDamage:123.2,constellationBefore:249,constellationAfter:250};
+  Object.assign(state,{units:{v:unit},currentEnemy:{id:'v'},achievements:{earned:{}},
+    equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{},battleMode:'normal',
+    battlePhase:'result',battleTimer:0,damageClockSeconds:501,lastBattleDamage:{total:123.2},lastBattleDrops:drops});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>8);
+  const previous=api.snapshot().progress;
+  assert.equal(api.snapshot().levelReward,undefined);
+  unit.constellation=250;
+  state.achievements.earned.ACH_UNIT_LEVEL_250={source:'game'};
+  assert.deepEqual(api.snapshot().levelReward,{id:'v',before:249,after:250,milestone:'ACH_UNIT_LEVEL_250'});
+  assert.equal(api.snapshot().beforeMilestone,previous);
+  for (const change of [{totalDamage:124},{constellationBefore:250},{constellationAfter:251},{defeated:false}]) {
+    state.lastBattleDrops={...drops,...change};
+    assert.equal(api.snapshot().levelReward,undefined);
+  }
+  state.lastBattleDrops=drops;
+  state.achievements.earned.ACH_UNIT_LEVEL_250.source='migrated';
+  assert.equal(api.snapshot().beforeMilestone,undefined);
+  assert.deepEqual(api.snapshot().levelReward,{id:'v',before:249,after:250});
+});

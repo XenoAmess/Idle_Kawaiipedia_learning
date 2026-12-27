@@ -159,3 +159,35 @@ test('three post-dose rounds cannot replace a missing same-level baseline',()=>{
   assert.equal(result.after.count,3);
   assert.equal(d.saved.study,undefined);
 });
+
+test('only credit the final pre-level fight with matching opening and settlement evidence',()=>{
+  for (const mode of ['normal','achievement','other-unit','partial','wrong-start','wrong-end','extra','gear','fever','takeover']) {
+    const d=new Dosing({study:make()});
+    const partial=mode==='partial',id=mode==='other-unit'?'b':'a';
+    const start={...s,phase:'battle',mode:'normal',endTick:partial?400:600,battleLeft:9,
+      fever:{round:mode==='fever'?1:0},ranks:{a:6,b:6}};
+    if (!partial) for (const endTick of [400,500]) d.record({...s,endTick},normal);
+    const tracker=new RoundTracker();
+    tracker.observe(start);
+    const levelReward={id,before:mode==='wrong-start'?5:6,after:mode==='wrong-end'?8:7};
+    const end={...start,phase:'result',lastDamage:140,ranks:{...start.ranks,[id]:7},levelReward};
+    if (['achievement','other-unit','extra'].includes(mode)) {
+      levelReward.milestone='level';
+      end.beforeMilestone=mode==='extra'?'other':'p';
+      end.progress='new';
+    }
+    if (mode==='gear') end.equipped='new';
+    if (mode==='takeover') end.epoch++;
+    const sample=tracker.observe(end);
+    const report=d.record(end,sample);
+    const complete=['normal','achievement','other-unit'].includes(mode);
+    assert.equal(report.reason==='complete',complete,mode);
+    assert.equal(report.after.count,partial?1:complete?3:2,mode);
+    assert.equal(d.followup,undefined);
+    assert.equal(d.saved.study,undefined);
+    if (mode==='achievement'||mode==='other-unit') {
+      assert.equal(sample.event,'excluded-round');
+      assert.equal(d.rounds.length,0);
+    }
+  }
+});

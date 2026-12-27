@@ -89,7 +89,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
     const earned=state.achievements?.earned || {};
     return [prior.relic??state.relics?.revision,prior.star??state.stars?.revision,state.pinboard?.revision,
-      prior.sacrament??state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id]).sort().join(','),...owned.map(u=>
+      prior.sacrament??state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id] && id!==prior.milestone).sort().join(','),...owned.map(u=>
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
   }
@@ -197,10 +197,27 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const owned = Object.values(state.units).filter(u => u.constellation > 0);
     // A battle drop is automatically worn only when that slot was empty.
     const drops=state.lastBattleDrops;
+    let levelReward,beforeMilestone;
     const filled=new Set();
     const prior={};
     if (state.battleMode==='normal' && state.battlePhase==='result' &&
         drops?.totalDamage>0 && drops.totalDamage===state.lastBattleDamage?.total) {
+      // The normal result freezes damage before awarding mana and
+      // checking level achievements. Require the same enemy and level.
+      const id=state.currentEnemy?.id;
+      const {constellationBefore:before,constellationAfter:after}=drops;
+      if (drops.defeated && Number.isSafeInteger(before) && before>0 && Number.isSafeInteger(after) &&
+          after>before && state.units[id]?.constellation===after) {
+        levelReward={id,before,after};
+        const targets=[50,100,250,500].filter(n=>before<n && after>=n);
+        if (targets.length===1 && owned.every(u=>u.id===id || u.constellation<targets[0])) {
+          const milestone='ACH_UNIT_LEVEL_'+String(targets[0]).padStart(3,'0');
+          if (state.achievements?.earned?.[milestone]?.source==='game') {
+            levelReward.milestone=milestone;
+            beforeMilestone=progress(owned,{milestone});
+          }
+        }
+      }
       for (const result of drops.results || []) {
         const {hit,type,equipmentItem:item}=result;
         if (hit && ['relic','sacrament','star'].includes(type)) {
@@ -253,7 +270,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
-      progress: progress(owned),
+      progress: progress(owned),levelReward,beforeMilestone,
       beforeCollection:Object.keys(prior).length ? progress(owned,prior) : undefined,
       collectionDrops:Object.keys(prior).length ? Object.keys(prior) : undefined,
       ranks: Object.fromEntries(owned.map(u=>[u.id,u.constellation])),

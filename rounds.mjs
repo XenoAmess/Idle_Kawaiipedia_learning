@@ -78,6 +78,11 @@ export class RoundTracker {
     // Preserve pre-drop evidence for the dose study only. All live decisions require the new build.
     const sameBattle=a && !a.reject && s.phase==='result' && !s.fever.round &&
       s.epoch===a.epoch && s.endTick===a.endTick && s.formation===a.formation;
+    const level=s.levelReward;
+    const leveled=sameBattle && level?.id && a.equipped===s.equipped &&
+      a.ranks?.[level.id]===level.before && level.after>level.before && s.ranks?.[level.id]===level.after;
+    const milestone=leveled && level.milestone && s.progress!==a.progress &&
+      typeof s.beforeMilestone==='string' && s.beforeMilestone===a.progress;
     const autoEquip=sameBattle && s.progress===a.progress && s.equipped!==a.equipped &&
       typeof s.beforeAutoEquip==='string' && s.beforeAutoEquip===a.equipped;
     const collectionDrop=sameBattle && s.equipped===a.equipped && s.progress!==a.progress &&
@@ -98,7 +103,8 @@ export class RoundTracker {
       result.firstLeft=Number(a.firstLeft.toFixed(3));
     if (autoEquip) result.autoEquip=true;
     if (collectionDrop) result.collectionDrops=s.collectionDrops;
-    if (!reject || autoEquip || collectionDrop) {
+    if (leveled && (!reject || milestone)) result.levelReward=level;
+    if (!reject || autoEquip || collectionDrop || milestone) {
       // Only carry the first observation in memory. Avoid copying the roster to every JSONL event.
       Object.defineProperty(result,'opening',{value:{ranks:a.ranks,favoriteTimes:a.favoriteTimes}});
     }
