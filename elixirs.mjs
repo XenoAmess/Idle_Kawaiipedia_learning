@@ -65,7 +65,7 @@ export function rivalFor(plan,finalists) {
   return rival;
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints) {
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
@@ -123,6 +123,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const screen=(await sample(8,extra)).damage-start.damage;
       const damage=(await sample(40,extra)).damage;
       best.expansion={amount:6,screen,damage,gain:damage-base,gainPercent:+((damage/base-1)*100).toFixed(3)};
+      if (allowPower && !rate && stock>=48 && best.used>=48 && best.share>=0.8 &&
+          best.share<=1 && best.amount===3 && finalists.length>=2 &&
+          best.expansion.gain-best.gain>=best.gain*0.9) {
+        const full={...extra,amount:12};
+        const screen12=(await sample(8,full)).damage-start.damage;
+        const damage12=(await sample(40,full)).damage;
+        best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:damage12-base,
+          gainPercent:+((damage12/base-1)*100).toFixed(3)};
+      }
       if (rate) {
         best.expansion.stock=stock;
         best.expansion.expectedGain=best.expectedGain*2;

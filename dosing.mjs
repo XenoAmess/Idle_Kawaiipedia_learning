@@ -1,5 +1,6 @@
 import { compareElixirs,rivalFor } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
+import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedBatchReady } from './speed-batch.mjs';
 import { CriticalWindow } from './crit-window.mjs';
@@ -67,6 +68,12 @@ export function selectRecipient(finalists, rounds) {
       nextGain<Math.max(small.gain*0.85,rival*1.5)) return small;
   const six={...small,...expansion,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,
     score:rate ? small.score : small.score*expansion.gain/(2*small.gain)};
+  if (!rate && dozen?.amount===12) {
+    const full={...six,...dozen,score:small.score*dozen.gain/(4*small.gain),
+      curve:{screen:[small.screen,expansion.screen,dozen.screen],
+        gain:[small.gain,expansion.gain,dozen.gain]}};
+    if (confirmedPowerBatch(full)) return full;
+  }
   if (!rate || !dozen || dozen.expectedGain!==4*small.expectedGain) return six;
   const curve={screen:[small.screen,expansion.screen,dozen.screen],gain:[small.gain,expansion.gain,dozen.gain]};
   const full={...six,...dozen,curve};
@@ -178,7 +185,8 @@ export class Dosing {
     }
     this.next = now + 12000;
     let comparison;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints); }
+    const early=now-this.saved.last<120000;
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early); }
     catch (err) {
       if (++this.failures >= 2) {
         this.next = now + 120000;
@@ -189,7 +197,6 @@ export class Dosing {
     this.failures = 0;
     if (stopped()) return;
     const plan = selectRecipient(comparison.finalists || [],this.rounds);
-    const early=now-this.saved.last<120000;
     if (early && (!plan || plan.id!==this.followup?.id || plan.item!=='attack_up' ||
         plan.amount!==6 || plan.used!==this.saved.recent.after.used || plan.observedShare<0.2 ||
         !(plan.gainPercent>=1))) {
@@ -208,6 +215,7 @@ export class Dosing {
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
+      ...(plan.amount===12?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,
         gainPercent:plan.gainPercent,horizons:plan.horizons}:{}),
       smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});
