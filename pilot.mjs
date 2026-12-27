@@ -11,6 +11,7 @@ import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards } from './rewards.mjs';
+import { soloOdds,worthSolo } from './solo-chance.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
@@ -272,6 +273,27 @@ async function run() {
             policy.candidates = sim?.candidates ?? [];
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length});
             forecastAt = now + (sim ? 300000 : 15000);
+            if (sim?.watch?.length && now-policy.lastSolo>=240000 && !s.invites.length &&
+                sim.watch.some(u=>now-(policy.soloAt[u.id] ?? -Infinity)>=3600000)) {
+              const snapshot=await api.capture();
+              if (snapshot) {
+                const {damage,dps,samples,watch}=sim;
+                const target=policy.candidates;
+                snapshot.reference={damage,dps};
+                // Publish to this forecast only. A replacement or invalidation
+                // detaches the array even if the worker finishes afterwards.
+                soloOdds({snapshot,samples,watch}).then(results=>{
+                  if (policy.candidates!==target || policy.forecast!==damage) return;
+                  for (const p of results) {
+                    const accepted=worthSolo(p);
+                    logEvent({event:'solo-odds',name:p.name,best:p.best,gain:p.gain,
+                      hits:p.chance.halves,samples:p.chance.samples,accepted});
+                    if (accepted) target.push({...p,at:now,epoch:s.epoch,rank:s.ranks[p.id]});
+                  }
+                  target.sort((a,b)=>b.gain-a.gain);
+                }).catch(e=>logEvent({event:'solo-odds-discarded',reason:e.message.slice(0,100)}));
+              }
+            }
           } else if (!policy.job && !advance?.collect && now >= policy.next) {
             const doseStarted=performance.now();
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),currentHints(scout.report,s,now));

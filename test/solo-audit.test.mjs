@@ -54,3 +54,11 @@ test('manual choice, completed progression and empty hit samples cannot justify 
   assert.equal(a.gain,0);
   assert.equal(a.paybackSeconds,null);
 });
+
+test('offset the live candidate audit away from exploratory seeds',()=>{
+  const keys=[];
+  const capture={...engine,seededRandom:key=>{keys.push(key);return 2;}};
+  soloTrials(capture,snapshot({best:1,equipped:1}),unit,{samples:4,seedStart:512});
+  assert.deepEqual(keys,['audit:solo:512','audit:solo:513','audit:solo:514','audit:solo:515']);
+  assert.throws(()=>soloTrials(engine,snapshot(),unit,{seedStart:-2}));
+});

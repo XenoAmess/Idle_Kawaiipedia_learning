@@ -1,4 +1,4 @@
-import { median } from './rounds.mjs';
+import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets } from './rewards.mjs';
 
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
@@ -232,8 +232,14 @@ export class Policy {
     if (!holdBuild && !refill && this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
         s.phase === 'result' && s.resultLeft >= 1.5 && now - this.lastSolo >= 240000) {
       const pick = this.candidates.find(c => c.gain >= 0.002 && c.tier > c.best &&
+        (!c.chance || (!nearRecruit(s) && s.resultLeft>=5 && c.epoch===s.epoch &&
+          s.ranks?.[c.id]===c.rank && now>=c.at && now-c.at<300000)) &&
         now - (this.soloAt[c.id] ?? -Infinity) >= 3600000);
-      if (pick) return { ...act('solo',pick.id,2500), prediction:pick };
+      if (pick) {
+        const {formation,equipped,progress,endTick}=s;
+        return { ...act('solo',pick.id,2500),prediction:pick,
+          ...(pick.chance?{guard:{formation,equipped,progress,endTick}}:{}) };
+      }
     }
     // Normal rounds grow the rarity meter. Sample challenges only with enough normal damage.
     if (!s.canChallenge || s.fever.running || s.fever.charge > 1750 || s.skillActive ||

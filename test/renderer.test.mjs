@@ -519,3 +519,28 @@ test('a level achievement requires a matching native settlement and a newly cros
   assert.equal(api.snapshot().beforeMilestone,undefined);
   assert.deepEqual(api.snapshot().levelReward,{id:'v',before:249,after:250});
 });
+
+test('require independent solo gains and a matching live guard for a below-median attempt',t=>{
+  const f=setup(t);
+  Object.assign(f.state,{units:{a:{id:'a',position:1,constellation:5,element:'fire'}},equipment:{byUnit:{}},
+    satellite:{byUnit:{a:{best:8,equipped:8}}},challengeProgress:{stages:{}},fever:{charge:1},
+    battlePhase:'result',resultTimer:8,battleTimer:0,damageClockSeconds:200});
+  let starts=0,reach=90;
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,null,()=>({}),null,null,
+    ()=>reach,()=>({defeated:8}),tier=>({total:100,damage:tier===8?1:1.1}),()=>{starts++;return true;});
+  const {formation,equipped,progress,endTick,epoch,ranks}=api.snapshot();
+  const req={action:'solo',view:'home',value:'a',epoch,guard:{formation,equipped,progress,endTick}};
+  const chance={samples:1024,seedStart:512,halves:[160,180],share:0.6,need:100,step:(1.1-1)/2};
+  const prediction={id:'a',best:8,tier:9,predicted:90,gain:160/512*.6*chance.step,chance,epoch,rank:ranks.a};
+  assert.equal(api.click(req),false);
+  for (const change of [{halves:[220,90]},{samples:512},{seedStart:0},{step:0.02},{need:102}])
+    assert.equal(api.click({...req,prediction:{...prediction,chance:{...chance,...change}}}),false);
+  assert.equal(api.click({...req,prediction,guard:{...req.guard,endTick:1}}),false);
+  reach++;
+  assert.equal(api.click({...req,prediction}),false);
+  reach--;
+  assert.equal(api.click({...req,prediction}),true);
+  f.focus();
+  assert.equal(api.click({...req,prediction}),false);
+  assert.equal(starts,1);
+});

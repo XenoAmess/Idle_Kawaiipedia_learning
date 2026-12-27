@@ -96,3 +96,17 @@ test('reserve battle time for combat and defer opening long dialogs near the end
   }
   assert.equal(new Policy().decide(normal({phase:'battle',fever:{ready:true}}),0).action,'fever');
 });
+
+test('expire solo probability evidence on a level, control, ticket or time change',()=>{
+  const p=new Policy();
+  const s=normal({resultLeft:9,fever:{charge:100},ranks:{m:9}});
+  p.gearId=s.gear;
+  p.forecast=900e6;
+  p.candidates=[{id:'m',gain:0.008,tier:9,best:8,chance:{},epoch:s.epoch,at:500,rank:9}];
+  for (const change of [{epoch:4},{waiting:[[4,30]]},{ranks:{m:10}},{resultLeft:3}])
+    assert.equal(p.decide({...s,...change},10000),undefined);
+  assert.equal(p.decide(s,300500),undefined);
+  assert.equal(p.decide(s,2000).action,'solo');
+  p.soloAt.m=1000;
+  assert.equal(p.decide(s,3000),undefined);
+});

@@ -1,5 +1,6 @@
 import { slotImpact } from './board-layout.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
+import { worthSolo } from './solo-chance.mjs';
 
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
 // Keep a single focus observer per page, including across controller restarts.
@@ -8,7 +9,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
-  formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch) {
+  formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -343,8 +344,21 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       if (!u?.constellation || !Object.hasOwn(state.units,value)) return false;
       const current = state.satellite.byUnit[value];
       if ((current?.best || 0) !== (current?.equipped || 0)) return false;
-      const predicted = satelliteProgress(soloReach(state,u,getBaseStats(u))).defeated;
-      if (predicted <= (current?.best || 0) || epoch !== lock.epoch || blocked()) return false;
+      const reach=soloReach(state,u,getBaseStats(u));
+      const predicted=satelliteProgress(reach).defeated;
+      const p=request.prediction;
+      if (p?.chance) {
+        const now=snapshot();
+        if (!chanceCheck(p) || !request.guard || !satelliteAngel || p.id!==value ||
+            p.best!==current?.best || Math.round(reach)!==p.predicted || p.epoch!==epoch ||
+            p.rank!==now.ranks?.[value] || !Number.isInteger(p.rank) ||
+            p.chance.step!==(satelliteAngel(p.tier)?.damage-satelliteAngel(p.best)?.damage)/
+              (1+satelliteAngel(p.best)?.damage) ||
+            p.chance.need!==satelliteAngel(p.tier)?.total || now.resultLeft<4 ||
+            now.waiting?.some(([,sec])=>sec<=40) ||
+            ['formation','equipped','progress','endTick'].some(k=>request.guard[k]!==now[k])) return false;
+      } else if (predicted <= (current?.best || 0)) return false;
+      if (epoch !== lock.epoch || blocked()) return false;
       // Native start handler performs the game's eligibility checks and runs a real timed solo.
       return startSoloBattle(value,false) === true;
     }
@@ -735,7 +749,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const samples=24;
     const sim = await simulation([],samples);
     if (!sim) return null;
-    const candidates = [];
+    const candidates = [],watch=[];
     if (soloReach && satelliteProgress && satelliteAngel && startSoloBattle) {
       const top = sim.units.sort((a,b) => b.dps-a.dps).slice(0,24);
       for (const {id,name,dps} of top) {
@@ -751,11 +765,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           const improvement = (satelliteAngel(tier).damage - oldBonus) / (1 + oldBonus);
           const gain = dps * improvement / (sim.damage / 30);
           candidates.push({id,name,best,tier,gain,predicted});
+        } else if (best>0 && dps*30>=sim.damage*0.1 && predicted>=0.75*satelliteAngel(best+1)?.total) {
+          watch.push({id,best,predicted});
         }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
-    return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain) };
+    return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
+      ...(watch.length?{watch,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))}:{}) };
   }
   return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
 }
@@ -984,7 +1001,7 @@ export async function bind(cdp) {
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()});}`
+    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {
