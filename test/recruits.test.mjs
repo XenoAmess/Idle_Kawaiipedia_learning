@@ -81,5 +81,38 @@ test('native placement is applied to copies and cannot swap real waiting charact
     assert.deepEqual(await fast.recruits(ids),await fast.recruits(ids,false));
     assert.deepEqual(seeds,Array(3).fill(Array.from({length:count},(_,i)=>i)));
   }
+  // A single outlier in the third group gives y the higher cumulative
+  // mean, while z has a clear lead in each of the other seven groups.
+  const disputed=(world,seconds)=>(positions,max,dealt)=>({
+    *steps(i) {
+      const benefit=world.units.z.constellation?300:world.units.y.constellation?(i===16?20000:100):0;
+      dealt.set('x',(dealt.get('x')||0)+(100000+benefit)*seconds);
+      yield;
+    }
+  });
+  const live=observe(state,()=>[],()=>8,()=>false,()=>null,()=>1,()=>null,()=>({}),()=>({}),
+    ...Array(11).fill(null),(all,u)=>{[u.position,all[1].position]=[all[1].position,u.position];},
+    ()=>false,u=>!u.constellation,...Array(8).fill(null),disputed);
+  const result=await live.recruits(['y','z']);
+  assert.deepEqual(result.samples,[8,24,64]);
+  assert.deepEqual(result.groups,Array(8).fill(3000000));
+  assert.equal(result.predictions[0].groups[2],3000000+30*(20000+7*100)/8);
+  assert.ok(result.predictions[0].estimates[2]>result.predictions[1].estimates[2]);
+  const choices=['y','z'].map(id=>({id,level:8}));
+  const winner=rankRecruits(choices,result);
+  assert.equal(winner.id,'z');
+  assert.equal(winner.groupWins,7);
+  assert.equal(winner.gain,0.003);
+  for (const change of [r=>r.groups.pop(),r=>r.samples.reverse(),r=>r.predictions[0].level++,
+    r=>r.predictions[0].groups[3]+=100,r=>r.predictions[1].estimates[0]+=10,
+    r=>r.predictions[1].groups[1]=NaN]) {
+    const broken=structuredClone(result);
+    change(broken);
+    assert.equal(rankRecruits(choices,broken),undefined);
+  }
+  const close=structuredClone(result);
+  close.predictions[0].groups[3]+=6000;
+  close.predictions[0].estimates[2]+=750;
+  assert.equal(rankRecruits(choices,close),undefined);
   assert.deepEqual(state,before);
 });

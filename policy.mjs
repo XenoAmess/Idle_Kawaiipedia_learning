@@ -16,12 +16,32 @@ export function score(o) {
   return o.attack * o.speed * (1 + (o.level - 1) * 100 / 998) * (1 + crit * (o.mult - 1)) * support;
 }
 
+// A single extreme seed can reverse the 8- and 24-sample leaders. Require
+// seven decisive wins across disjoint groups, including both early and
+// late groups, and verify their totals against all three native prefixes.
+function disputedRecruit({samples,groups,baseline,predictions}) {
+  if (!Array.isArray(samples) || samples.join()!=='8,24,64' || baseline.length!==3) return;
+  const matches=(parts,totals)=>Array.isArray(parts) && parts.length===8 &&
+    parts.every(x=>Number.isSafeInteger(x) && x>0) &&
+    [1,3,8].every((n,i)=>Math.abs(parts.slice(0,n).reduce((a,b)=>a+b,0)/n-totals[i])<=1);
+  if (!matches(groups,baseline) || predictions.some(p=>!matches(p.groups,p.estimates))) return;
+  const second=predictions.toSorted((a,b)=>b.estimates[1]-a.estimates[1])[0];
+  if (!predictions.some(p=>p.estimates[0]>second.estimates[0])) return;
+  for (const p of predictions) {
+    if (p.estimates.some((total,i)=>total<=baseline[i])) continue;
+    const groupWins=p.groups.filter((value,i)=>value>groups[i] &&
+      predictions.every(q=>q===p || value-q.groups[i]>=groups[i]*0.0001)).length;
+    if (groupWins>=7) return {...p,groupWins,gain:(p.estimates[2]-baseline[2])/baseline[2]};
+  }
+}
+
 export function rankRecruits(offers, report) {
   const {predictions,baseline}=report || {};
   if (!predictions || offers.length<2 || predictions.length!==offers.length ||
       !offers.every(o=>predictions.some(p=>p.id===o.id && p.level===o.level))) return;
   if (!Array.isArray(baseline) || baseline.length<2 || !baseline.every(n=>Number.isFinite(n) && n>0) ||
       predictions.some(p=>p.estimates?.length!==baseline.length || !p.estimates.every(Number.isFinite))) return;
+  if (report.groups) return disputedRecruit(report);
   const last=baseline.length-1;
   const ranked=[...predictions].sort((a,b)=>b.estimates[last]-a.estimates[last]);
   const best=ranked[0];

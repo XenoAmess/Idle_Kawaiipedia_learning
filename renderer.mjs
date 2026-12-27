@@ -646,6 +646,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       !!state.battleFever || !!state.fever.battles;
     const samples=[];
     const predictions=[];
+    let reversal=false;
     const yieldControl=globalThis.scheduler?.yield ? ()=>globalThis.scheduler.yield() :
       ()=>new Promise(resolve=>setTimeout(resolve,0));
     // The native estimator starts each comparison from seed zero. Keep the
@@ -662,6 +663,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           if (cancel() || screen()!==start.view) return null;
           since=performance.now();
         }
+        // Track disjoint groups from cumulative damage without replaying
+        // any seed. Only a disputed invitation needs these in the report.
+        if ((entry.count+1)%8===0) {
+          const sum=[...entry.dealt.values()].reduce((a,b)=>a+b,0);
+          entry.groups.push(Math.round((sum-entry.previous)/8));
+          entry.previous=sum;
+        }
       }
       return new Map([...entry.dealt].map(([id,value])=>[id,value/n/30]));
     }
@@ -672,6 +680,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       entry.positions=positions;
       if (reuse && formationEstimator) {
         entry.count=0;
+        entry.groups=[];
+        entry.previous=0;
         entry.dealt=new Map();
         entry.steps=formationEstimator(world,30,helpers)(positions,counts.at(-1),entry.dealt).steps;
       }
@@ -680,8 +690,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     for (const n of counts) {
       if (n===64) {
         const ranked=predictions.slice(1).sort((a,b)=>b.estimates[1]-a.estimates[1]);
-        if (ranked.length<2 || ranked[0].estimates[1]-ranked[1].estimates[1]>=predictions[0].estimates[1]*0.001 ||
-            ranked.slice(1).some(p=>p.estimates[0]>=ranked[0].estimates[0])) break;
+        if (ranked.length<2) break;
+        reversal=ranked.slice(1).some(p=>p.estimates[0]>ranked[0].estimates[0]);
+        if (reversal ? !cases.every(e=>e.steps) :
+            ranked[0].estimates[1]-ranked[1].estimates[1]>=predictions[0].estimates[1]*0.001) break;
       }
       samples.push(n);
       for (const [i,entry] of cases.entries()) {
@@ -694,7 +706,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       }
     }
     const {estimates:baseline}=predictions.shift();
-    return {samples,baseline,predictions};
+    const report={samples,baseline,predictions};
+    if (reversal && samples.at(-1)===64) {
+      report.groups=cases[0].groups;
+      for (const [i,p] of predictions.entries()) p.groups=cases[i+1].groups;
+    }
+    return report;
   }
   async function forecast() {
     const samples=24;
