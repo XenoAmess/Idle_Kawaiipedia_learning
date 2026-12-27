@@ -262,6 +262,7 @@ async function run() {
             const doseStarted=performance.now();
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),currentHints(scout.report,s,now));
             if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
+            if (event?.event==='elixir-deferred' && event.item==='speed_up') scout.refreshIfStale(s,now);
             if (!event && !reserve && !dosing.saved.study) {
               const pin = await pins.attempt(api,s,now,()=>fs.existsSync(stop));
               if (pin) logEvent(pin);

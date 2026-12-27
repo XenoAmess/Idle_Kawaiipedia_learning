@@ -95,9 +95,14 @@ export async function analyze(data) {
   });
 }
 
+// Equipment, support links and element changes anywhere on the team can
+// invalidate the independent frame check, even if the recipient is untouched.
+const teamKeys=['formation','equipped','progress','epoch'];
+const sameTeam=(a,b)=>teamKeys.every(k=>a?.[k]!=null && a[k]===b[k]);
+
 export function currentHints(report,state,now) {
   const age=now-Date.parse(report?.time);
-  if (!(age>=0 && age<900000) || !report?.picks?.length) return [];
+  if (!(age>=0 && age<900000) || !report?.picks?.length || !sameTeam(report.team,state)) return [];
   return report.picks.filter(p=>passesFrames(p.holdout) && p.position===state.positions[p.id] &&
     ['weapon','jewel'].every(slot=>p.worn[slot]===state.worn[p.id]?.[slot]));
 }
@@ -106,6 +111,12 @@ export class SpeedScout {
   next=0;
   child;
   report;
+  refreshIfStale(s,now) {
+    if (!this.child && this.report && !sameTeam(this.report.team,s)) {
+      this.report=undefined;
+      this.next=Math.min(this.next,now);
+    }
+  }
   async start(api,s,now,log) {
     if (this.child || now<this.next || !s.items.speed_up || s.view!=='home' ||
         s.mode!=='normal' || s.phase!=='battle' || s.paused || s.focused || s.fever.running ||
@@ -115,6 +126,10 @@ export class SpeedScout {
     if (!data) return;
     const baseline=await api.simulate([],8);
     if (!baseline || baseline.epoch!==s.epoch) return;
+    const end=await api.read();
+    if (end.paused || end.focused || end.view!=='home' || end.phase!=='battle' ||
+        end.mode!=='normal' || end.fever.running || s.endTick!==end.endTick || !sameTeam(s,end)) return;
+    const team=Object.fromEntries(teamKeys.map(k=>[k,s[k]]));
     data.reference={damage:baseline.damage,dps:Object.fromEntries(baseline.units.map(u=>[u.id,u.dps]))};
     data.referenceSamples=8;
     data.time=new Date(now).toISOString();
@@ -125,7 +140,7 @@ export class SpeedScout {
     child.on('error',error=>fail(error.message));
     child.on('message',msg=>{
       if (msg.error) return fail(msg.error);
-      this.report=msg;
+      this.report={...msg,team};
       this.next=Date.now()+300000;
       log({event:'speed-preview',roster:msg.roster,checked:msg.checked,screened:msg.screened,
         workers:msg.workers,elapsed:msg.elapsed,picks:msg.picks.map(p=>p.name),

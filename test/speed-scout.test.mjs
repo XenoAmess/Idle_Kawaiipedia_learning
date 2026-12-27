@@ -117,11 +117,14 @@ test('a frame veto triggers the next shortlist and all finalists share one fresh
 
 test('fresh off-list hints only nominate one bottle and expire on slot, position, speed or dose change',()=>{
   const hint={id:'x',position:4,speed:210,used:0,worn:{weapon:'w'},holdout};
-  const report={time:new Date(1000).toISOString(),picks:[hint]};
-  const s={positions:{x:4},worn:{x:{weapon:'w'}}};
+  const team={formation:'positions+colors',equipped:'all',progress:'items',epoch:7};
+  const report={time:new Date(1000).toISOString(),picks:[hint],team};
+  const s={...team,positions:{x:4},worn:{x:{weapon:'w'}}};
   assert.deepEqual(currentHints(report,s,2000),[hint]);
-  for (const change of [{positions:{x:5}},{worn:{x:{weapon:'new'}}}])
+  for (const change of [{positions:{x:5}},{worn:{x:{weapon:'new'}}},{epoch:8},{progress:'new'},
+    {formation:'new color'},{equipped:'different teammate'}])
     assert.deepEqual(currentHints(report,{...s,...change},2000),[]);
+  assert.deepEqual(currentHints({...report,team:undefined},s,2000),[]);
   assert.deepEqual(currentHints(report,s,901000),[]);
   assert.deepEqual(currentHints({...report,picks:[{...hint,holdout:undefined}]},s,2000),[]);
   const units=Array.from('abcdex',(id,i)=>({id,name:id,pos:id==='x'?4:0,dps:100-i,
@@ -132,6 +135,23 @@ test('fresh off-list hints only nominate one bottle and expire on slot, position
     assert.deepEqual(picks([{...hint,...change}]),picks([]));
   assert.deepEqual(picks([]),[]);
   assert.equal(picks(undefined).length,5);
+});
+
+test('only expedite a stale speed report when no other scout is running',()=>{
+  const s={epoch:1,formation:'water',progress:'a',equipped:'sword'};
+  const scout=new SpeedScout();
+  scout.next=6000;
+  scout.report={team:{...s}};
+  scout.refreshIfStale(s,3000);
+  assert.equal(scout.next,6000);
+  scout.child={};
+  s.equipped='axe';
+  scout.refreshIfStale(s,4000);
+  assert.equal(scout.next,6000);
+  scout.child=undefined;
+  scout.refreshIfStale(s,5000);
+  assert.equal(scout.next,5000);
+  assert.equal(scout.report,undefined);
 });
 
 test('never start a scout at a busy screen, near settlement, or while the player controls the game',async()=>{
