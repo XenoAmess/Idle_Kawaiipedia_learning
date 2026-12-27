@@ -54,6 +54,14 @@ export function selectRecipient(finalists, rounds) {
   }
   if (rate && (!(small.screen>0 && small.gain>0 && small.expectedGain>=rival*1.5) ||
       small.observedShare<0.2 || expansion.expectedGain!==2*small.expectedGain)) return small;
+  if (rate && small.amount===3 && expansion.amount===6 && dozen?.amount===12 &&
+      dozen.expectedGain===4*small.expectedGain) {
+    const curve={screen:[small.screen,expansion.screen,dozen.screen],
+      gain:[small.gain,expansion.gain,dozen.gain],
+      intervals:rounds.slice(-3).map(r=>r.rateCurves?.[small.id])};
+    const candidate={...small,...dozen,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,curve};
+    if (confirmedRateBatch(candidate)) return {...candidate,intervalRate:true};
+  }
   if (!['attack_up','crit_mult_up','crit_rate_up'].includes(small.item) || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
       expansion.amount!==6 || expansion.screen<small.screen*1.8 ||
       nextGain<Math.max(small.gain*0.85,rival*1.5)) return small;

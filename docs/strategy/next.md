@@ -1,6 +1,6 @@
 # 实验交接
 
-上海时间 2026-12-28 02:52。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 264288，243 人，47 行生效。第 11 至 14 次换阵都已验证，勿重复。第 10 封印首通，星星与装备目标 Melancia，第二位暂空。49 枚徽章、6 张贴纸全部已挂。若无关于第 11 关剧情的新选择，继续原有保护并推进其他模块。查看 `.local/revisit14.json`、第 14 次后前五场普通样本和两份星星复查 `.local/starRecheck243.json`、`.local/star14check.json`。队列与旧关补给已上线。维护用 `.\play.ps1 -Reload`，勿重复启动。
+上海时间 2026-12-28 02:59。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 259896，243 人，47 行有效。第 14 次换阵已验证，15 未应用。第 10 封印已首通，关于结局的选择若未收到回复仍保留第 11 关。装备与星星目标 Melancia，最新 22 个星星候选三档战斗时间和掉率情景全都选她，手改优先。49 枚徽章、6 张贴纸已挂。先查看 rateWindows.curve，检查最近三场曲线和 intervalRate 实际触发，再核对速度筛查与 FEVER 重叠情况。维护只用 `.\play.ps1 -Reload`。
 
 ## 下一步
 
