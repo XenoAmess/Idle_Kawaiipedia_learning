@@ -6,7 +6,7 @@ import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilo
 import { bind } from './renderer.mjs';
 import { Policy, rankRecruits, directChallenge } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
-import { Journal, publicStatus, publishStatus } from './journal.mjs';
+import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
@@ -193,15 +193,17 @@ async function run() {
           speedReview.observe(s,now,logEvent);
           const batchCurrent=p=>p && !(dosing.saved.usedAt?.speed_up>=p.captured) && matchesSpeedProof(p,s,now);
           const batch=batchCurrent(speedReview.proof)?speedReview.proof:undefined;
+          const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now());
           const advance=policy.advanceWindow(s,now);
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
-            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply });
+            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
+            elixirStatus:queue().reasons });
           if (!published && !statusBlocked) logEvent({event:'status-deferred'});
           statusBlocked=!published;
           const reserve = api.canDose && dosing.reserve(s,now);
           recheck=policy.challengePoll(s,now,dosing.saved,reserve && api.canStart,sample,recheck);
           if (recheck) {
-            journal.record(s,policy,null,false,now,outcomes);
+            journal.record(s,policy,null,false,now,outcomes,queue());
             await sleep(recheck.delay);
             continue;
           }
@@ -227,7 +229,7 @@ async function run() {
                 ...(studyInvite?{studyInvite}:{}),
                 ...(policy.deferForStock(s,values[0])?{stockDeferred:s.items.attack_up}:{}),
                 ...(values.length && policy.deferForLR(s,values[0])?{lrDeferred:s.lrRemaining}:{})});
-              journal.record(s,policy,null,false,now,outcomes);
+              journal.record(s,policy,null,false,now,outcomes,queue());
               continue; // Read back the focus guard and remaining result time before opening a menu.
             }
           }
@@ -397,7 +399,7 @@ async function run() {
           await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child && !speedReview.child && !speedSlot.reserved);
           if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);
-          journal.record(s, policy, req, success, now, outcomes);
+          journal.record(s, policy, req, success, now, outcomes,queue());
           await sleep(pollDelay(publicState,performance.now()-started,!!policy.job,nextDose));
         }
       } catch (err) {

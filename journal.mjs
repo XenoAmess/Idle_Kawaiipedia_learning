@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { median } from './rounds.mjs';
+import { kinds,supplyRates } from './elixir-flow.mjs';
 
 const docs = name => path.join(import.meta.dirname, 'docs', name, 'live.md');
 const tier = ['—', 'C', 'UC', 'R', 'SR', 'LR'];
@@ -40,6 +41,46 @@ const label = { invite:'打开邀请', letter:'拆信', recruit:'选择角色', 
   fever:'启动 FEVER', challenge:'打开挑战', select:'选关', start:'开始挑战', close:'关闭选关',
   collect:'继续冒险', solo:'天使单挑', elixir:'分配灵药',pin:'摆放收藏品' };
 
+const potionNames={attack_up:'攻击',crit_rate_up:'暴击率',crit_mult_up:'暴伤',speed_up:'速度'};
+
+export function elixirReport(s,dosing,review,proposal,now) {
+  const {flow,pending,study}=dosing.saved;
+  const held=!!(s.focused || pending);
+  const supply=held ? undefined : supplyRates(flow,now);
+  const items=supply ? flow.stock : s.items;
+  const rows=kinds.map(k=>({item:k,stock:items[k],...supply?.items[k]}));
+  const reasons=[];
+  if (pending) reasons.push('上次扣账尚未核实，暂停全部用药');
+  else if (s.focused || s.paused) reasons.push('接管或保护期间暂停操作');
+  else if (s.mode!=='normal' || s.fever.running || s.fever.ready || s.skillActive)
+    reasons.push('等待普通战斗恢复');
+  else if (s.invites.length) reasons.push('先处理邀请');
+  else if (study) reasons.push('用药后已观察 '+study.after.length+' / 3 场');
+  else if (dosing.rounds.length<3) reasons.push('已收集 '+dosing.rounds.length+' / 3 场普通结算');
+  if (review.child) reasons.push('速度药 '+review.amount+' 瓶逐帧验证中，已用 '+Math.max(0,Math.floor((now-review.started)/1000))+' 秒');
+  else if (proposal && !(dosing.saved.usedAt?.speed_up>=proposal.captured))
+    reasons.push('速度药 '+proposal.amount+' 瓶已通过离线验证，等待结算复核');
+  else if (items.speed_up>=2 && !held) reasons.push('暂无可用的批量速度药提名');
+  return {rows,minutes:supply?.minutes,reasons};
+}
+
+export function inventoryTable(report) {
+  if (!report) return [];
+  const {rows,minutes,reasons}=report;
+  const sum=key=>rows.reduce((n,r)=>n+r[key],0);
+  const signed=n=>n>0?'+'+n:String(n);
+  const total=sum('stock');
+  const result=['','## 灵药调度',''];
+  if (minutes!=null) {
+    result.push('最近 '+minutes.toFixed(1)+' 分钟，入库速率取近 5 和 15 分钟较快的一段。','',
+      '| 类型 | 库存 | 入库 | 确认使用 | 净变化 | 入库每分钟 |','|---|---:|---:|---:|---:|---:|');
+    for (const r of rows) result.push('| '+[potionNames[r.item],r.stock,r.incoming,r.spent,signed(r.net),r.rate.toFixed(2)].join(' | ')+' |');
+    result.push('| 合计 | '+[total,sum('incoming'),sum('spent'),signed(sum('net')),'—'].join(' | ')+' |','');
+  } else result.push('当前库存 '+total+' 瓶，暂无连续的收支记录。','');
+  for (const reason of reasons) result.push('- '+reason+'。');
+  return result;
+}
+
 export class Journal {
   start;
   actions = [];
@@ -65,7 +106,7 @@ export class Journal {
       fs.appendFileSync(docs(name), '\n自动进程已停止，以上为最后一次采样。\n');
   }
 
-  record(s, policy, req, ok, now, outcomes) {
+  record(s, policy, req, ok, now, outcomes, elixirs) {
     this.start ??= s;
     const time = new Date(now).toISOString();
     for (const entry of outcomes) {
@@ -125,9 +166,10 @@ export class Journal {
       '- 稀有度进度 ' + pct(this.start.unlock) + ' → ' + pct(s.unlock) + '。',
       '- 近期普通结算样本 ' + policy.damage.length + ' 场，中位伤害 ' + (mid ? n(mid) : '待采样') + '。',
       ...(advance ? ['- 第 ' + s.nextSeal + ' 封印还差 ' + advance.missing + ' 场，冷却剩余 ' +
-        Math.ceil(advance.remaining/1000) + ' 秒。' + (advance.collect ? '暂缓换装、用药和其他挑战。' : '暂缓重刷。')] : []),
+        Math.ceil(advance.remaining/1000) + ' 秒。' + (advance.collect ? '暂缓换装及其他挑战，用药按库存和预测判断。' : '暂缓重刷。')] : []),
       '- 30 秒原生模拟 ' + (policy.forecast ? n(policy.forecast) : '待采样') +
         '，综合预测 ' + (policy.estimate() ? n(policy.estimate()) : '待采样') + '。',
+      ...inventoryTable(elixirs),
       '', '## 最近操作', '', '点击只表示按钮触发。用角色数、胜场和库存核对实际收益。手动操作也会改变数据。', '',
       ...this.actions, ''
     ];
