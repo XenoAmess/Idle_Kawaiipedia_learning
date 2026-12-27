@@ -162,6 +162,34 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
+  if (expand && rate && limit===3 && stock>=144 && rounds.length>=3) {
+    const leader=finalists.find(p=>p.share>=0.9 && p.share<=1 && p.used>=72 && p.amount===3 &&
+      p.expectedGain>0 && p.screen>=0 && p.gain>=0 &&
+      baseline.units.find(u=>u.id===p.id).base.critRate<=99.04);
+    const intervals=leader && rounds.slice(-3).map(r=>r.rateCurves?.[leader.id]);
+    const rival=leader && rivalFor(leader,finalists).gain;
+    if (rival>0 && leader.expectedGain>=8*rival && intervals.every(row=>row?.length===5 &&
+        row.every((v,i)=>v>0 && v<1 && (!i || Math.abs(v-2*row[i-1])<=row[i-1]*0.05)))) {
+      const amounts=leader.dozen?[24,48]:[12,24,48];
+      const live=await api.read();
+      if (!busy(live) && live.endTick===first.endTick && live.phase==='result' &&
+          live.resultLeft>=1.8+amounts.length*1.1) {
+        const screen=leader.dozen?[leader.dozen.screen]:[];
+        const gain=leader.dozen?[leader.dozen.gain]:[];
+        for (const amount of amounts) {
+          const plan={id:leader.id,item,amount};
+          screen.push((await sample(8,plan)).damage-start.damage);
+          gain.push((await sample(40,plan)).damage-base);
+        }
+        const recent=rounds.slice(-3).map(r=>r.byUnit[leader.id] || 0);
+        const ratio=intervals.reduce((n,row,i)=>n+recent[i]*row[4],0)/recent.reduce((a,b)=>a+b,0);
+        const expectedGain=Math.round(ratio*leader.share*base);
+        leader.largeRate={stock,amount:48,screen:screen[2],gain:gain[2],damage:base+gain[2],
+          gainPercent:+(gain[2]/base*100).toFixed(3),expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
+          rivalGain:rival,curve:{screen,gain,intervals}};
+      }
+    }
+  }
   const end = await api.read();
   if (busy(end) || end.items[item] !== first.items[item] || end.levels !== first.levels)
     throw new Error('Inventory, level or lineup changed. Discard comparison.');

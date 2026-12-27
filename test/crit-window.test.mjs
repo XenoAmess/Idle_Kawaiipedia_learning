@@ -79,3 +79,15 @@ test('weight each critical dose size by interval damage and exclude incomplete c
   }
   assert.equal('rateCurves' in publicStatus({...done,rateCurves:{a:[.1,.2,.3]}}),false);
 });
+
+test('retain large intervals only with matching coverage, preserving the original smaller doses',()=>{
+  const series=[.001,.002,.004,.008,.016];
+  for (const length of [3,5]) {
+    const w=new CriticalWindow();
+    for (const [battleLeft,damage] of [[8,10],[6,30],[4,60],[2,80]])
+      w.observe({...battle,battleLeft,rateWindow:{a:[damage,.001,battleLeft===6?series.slice(0,length):series]}});
+    const r=w.observe({...done,rateCurves:{a:series}},sample);
+    assert.equal(r.a.curve.length,length);
+    r.a.curve.forEach((x,i)=>assert.ok(Math.abs(x-series[i])<1e-12));
+  }
+});

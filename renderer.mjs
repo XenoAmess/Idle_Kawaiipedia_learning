@@ -138,7 +138,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function rateCurve(u,damage,total) {
     if (!(total>0 && damage>=total*0.005 && state.itemInventory?.crit_rate_up>=36) ||
         !getBaseStats || !(getBaseStats(u).critRate<=99.76)) return;
-    return [3,6,12].map(n=>critMarginal(u,n));
+    const large=state.itemInventory.crit_rate_up>=144 && damage>=total*0.8 && getBaseStats(u).critRate<=99.04;
+    return (large?[3,6,12,24,48]:[3,6,12]).map(n=>critMarginal(u,n));
   }
   function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.

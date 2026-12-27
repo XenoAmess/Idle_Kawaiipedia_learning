@@ -47,7 +47,14 @@ export function selectRecipient(finalists, rounds) {
     const gain = rate ? plan.expectedGain : plan.gain;
     contenders.push({...plan, observedShare, actual, score:gain * weight / plan.amount});
   }
-  const best=contenders.sort((a,b)=>b.score-a.score)[0];
+  let best=contenders.sort((a,b)=>b.score-a.score)[0];
+  if (best?.largeRate) {
+    const {largeRate, ...original}=best;
+    const candidate={...original,...largeRate};
+    if (confirmedRateBatch(candidate)) return candidate;
+    original.rateReview={...original.rateReview,declinedLarge:largeRate.curve};
+    best=original;
+  }
   if (!best?.expansion) return best;
   const {expansion, dozen, ...small}=best;
   const nextGain=expansion.gain-small.gain;
@@ -67,7 +74,7 @@ export function selectRecipient(finalists, rounds) {
       dozen.expectedGain===4*small.expectedGain) {
     const curve={screen:[small.screen,expansion.screen,dozen.screen],
       gain:[small.gain,expansion.gain,dozen.gain],
-      intervals:rounds.slice(-3).map(r=>r.rateCurves?.[small.id])};
+      intervals:rounds.slice(-3).map(r=>r.rateCurves?.[small.id]?.slice(0,3))};
     const candidate={...small,...dozen,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,curve};
     if (confirmedRateBatch(candidate)) return {...candidate,intervalRate:true};
   }
@@ -230,7 +237,7 @@ export class Dosing {
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
-      ...(plan.amount===12?{screen:plan.screen,gain:plan.gain}:{}),
+      ...([12,48].includes(plan.amount)?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,
         gainPercent:plan.gainPercent,horizons:plan.horizons}:{}),
       smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});

@@ -31,3 +31,47 @@ test('allow a discrete jump only with three measured curves and two consistent m
     assert.equal(selectRecipient([small,rival],inputs).amount,3);
   }
 });
+
+import {Dosing} from '../dosing.mjs';
+
+test('larger rate panels compare discrete rolls with real interval returns before spending',async()=>{
+  const d=new Dosing();
+  const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
+    endTick:100,levels:10,items:{crit_rate_up:258},contributions:{a:99,b:1}};
+  const intervals=[.00054,.00108,.00216,.00432,.00864];
+  d.rounds=Array.from({length:3},()=>({byUnit:s.contributions,damage:100,
+    critReturns:{a:.00018,b:.00006},rateCurves:{a:intervals}}));
+  const unit={base:{critRate:17.18,critMult:5.77},uses:{crit_rate_up:109}};
+  const calls=[];
+  const api={canDose:true,read:async()=>s,simulate:async(_,n,p)=>{
+    const large={8:[18789,37240,75964],40:[18158,63355,101721]};
+    const i=[12,24,48].indexOf(p?.amount);
+    const delta=!p?0:p.id==='b'?10:i>=0?large[n][i]:p.amount*1200;
+    if(i>=0) calls.push([n,p.amount]);
+    return {epoch:8,damage:11634735+delta,units:[{...unit,id:'a',dps:384000},{...unit,id:'b',dps:3800}]};
+  },dose:async p=>{
+    assert.equal(d.saved.pending.amount,48);
+    assert.equal(confirmedRateBatch(p),true);
+    return {verified:true};
+  }};
+  const e=await d.attempt(api,s,Date.now());
+  assert.equal(e.amount,48);
+  assert.equal(e.verified,true);
+  assert.deepEqual(calls,[[8,12],[40,12],[8,24],[40,24],[8,48],[40,48]]);
+  const check=Function('return ('+confirmedRateBatch.toString()+')')();
+  assert.equal(check(e),true);
+  for (const diff of [{item:'attack_up'},{stock:143},{amount:49},{used:71},{share:.89},{observedShare:.89},
+    {rivalGain:0},{rivalGain:e.expectedGain/4},{expectedGain:1},{screen:e.screen+1},{gain:e.gain-1},
+    {curve:{...e.curve,gain:[69,1,e.gain]}},{curve:{...e.curve,screen:[1,2,e.screen]}},
+    {curve:{...e.curve,intervals:[intervals,intervals]}},
+    {curve:{...e.curve,intervals:[intervals,intervals,[...intervals.slice(0,4),.005]]}}])
+    assert.equal(check({...e,...diff}),false);
+});
+
+test('an inconclusive large trial still admits its separately validated small dose',()=>{
+  const p={...small,largeRate:{amount:48,stock:250,gain:0}};
+  const rows=rounds.map(r=>({...r,rateCurves:{m:[...r.rateCurves.m,0.01,0.011]}}));
+  const selected=selectRecipient([p,rival],rows);
+  assert.equal(selected.amount,12);
+  assert.equal(selected.largeRate,undefined);
+});
