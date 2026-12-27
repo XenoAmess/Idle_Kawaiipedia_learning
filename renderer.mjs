@@ -294,8 +294,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function dose(plan) {
     const { id, item, amount, stock, used, epoch, endTick, formation, equipped, levels } = plan;
     const fields = { attack_up:'attack', crit_rate_up:'critRate', crit_mult_up:'critMult', speed_up:'speed' };
+    const expanded=item==='attack_up' && amount===6 && used>=9 && stock>=12 &&
+      plan.smallGain>0 && plan.secondGain>=Math.max(plan.smallGain*0.85,plan.rivalGain*1.5);
     if (!useElixir || !getBaseStats || !Object.hasOwn(fields,item) ||
-        !Number.isSafeInteger(amount) || amount < 1 || amount > (item === 'speed_up' ? 1 : 3) ||
+        !Number.isSafeInteger(amount) || amount < 1 || (!expanded && amount > (item === 'speed_up' ? 1 : 3)) ||
         !Number.isSafeInteger(stock) || stock < amount || state.itemInventory[item] !== stock ||
         !Object.hasOwn(state.units,id) || !Number.isSafeInteger(used)) return null;
     const u = state.units[id];

@@ -107,6 +107,21 @@ test('defer gear one result ahead without shortening the actual two-minute consu
   assert.equal(d.reserve(s,130000),false);
 });
 
+test('only expand a proven attack recipient while both marginal and observed contributions hold',()=>{
+  const rounds=ready().rounds;
+  const a={id:'a',amount:3,item:'attack_up',used:9,screen:900,gain:1000,share:0.7,
+    expansion:{amount:6,screen:1800,gain:1950}};
+  const b={id:'b',amount:3,item:'attack_up',used:0,screen:400,gain:600,share:0.3};
+  const pick=(one,two=b)=>selectRecipient([one,two],rounds);
+  assert.equal(pick(a).amount,6);
+  assert.equal(pick(a).secondGain,950);
+  assert.equal(pick(a,{...b,gain:700}).amount,3);
+  for (const change of [{used:6},{item:'crit_mult_up'},{expansion:{...a.expansion,screen:1250}},
+    {expansion:{...a.expansion,gain:1800}}]) assert.equal(pick({...a,...change}).amount,3);
+  const tiny=rounds.map(r=>({...r,byUnit:{a:2}}));
+  assert.equal(selectRecipient([a],tiny).amount,3);
+});
+
 test('native handler checks focus, inventory, stage, cap and gear, rejects replay after one batch',t=>{
   let focus=false;
   globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};

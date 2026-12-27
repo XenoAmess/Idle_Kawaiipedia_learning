@@ -44,7 +44,7 @@ export function measuredCritical(units, rounds) {
   });
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = []) {
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
@@ -81,6 +81,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = []) {
         plan.expectedGain = Math.round(unit.dps * 30 * marginal * plan.amount);
         plan.expectedPercent = +(plan.expectedGain/base*100).toFixed(4);
       }
+    }
+  }
+  if (expand && item==='attack_up' && stock>=12 && limit===3) {
+    const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
+    if (best.used>=9 && best.gain>0 && best.screen>0) {
+      const extra = {...best,amount:6};
+      const screen=(await sample(8,extra)).damage-start.damage;
+      const damage=(await sample(40,extra)).damage;
+      best.expansion={amount:6,screen,damage,gain:damage-base,gainPercent:+((damage/base-1)*100).toFixed(3)};
     }
   }
   if (item === 'speed_up') {

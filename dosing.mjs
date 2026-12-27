@@ -35,7 +35,16 @@ export function selectRecipient(finalists, rounds) {
     const gain = rate ? plan.expectedGain : plan.gain;
     contenders.push({...plan, observedShare, actual, score:gain * weight / plan.amount});
   }
-  return contenders.sort((a,b)=>b.score-a.score)[0];
+  const best=contenders.sort((a,b)=>b.score-a.score)[0];
+  if (!best?.expansion) return best;
+  const {expansion, ...small}=best;
+  const nextGain=expansion.gain-small.gain;
+  const rival=Math.max(0,...finalists.filter(p=>p.id!==small.id).map(p=>p.gain));
+  if (small.item!=='attack_up' || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
+      expansion.amount!==6 || expansion.screen<small.screen*1.8 ||
+      nextGain<Math.max(small.gain*0.85,rival*1.5)) return small;
+  return {...small,...expansion,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,
+    score:small.score*expansion.gain/(2*small.gain)};
 }
 
 export class Dosing {
@@ -95,7 +104,7 @@ export class Dosing {
     if (!item || !api.canDose || stopped()) return;
     this.next = now + 12000;
     let comparison;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds); }
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true); }
     catch (err) {
       if (++this.failures >= 2) {
         this.next = now + 120000;
@@ -116,7 +125,8 @@ export class Dosing {
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
     this.persist(this.saved);
-    const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress});
+    const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
+      smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});
     if (!result || result.verified) delete this.saved.pending;
     if (!result) this.hold[item] = now + 60000;
     if (result?.verified) {
