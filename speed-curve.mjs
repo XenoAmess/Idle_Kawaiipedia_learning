@@ -56,7 +56,7 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
   }
   const stable=active.filter(r=>stableSpeed(r.deltas));
   if (stable.length) {
-    const options=strict ? {frames:true,seedStart,samples:160} : {frames:true};
+    const options=strict ? {frames:true,seedStart,samples:160,directGauge:true} : {frames:true};
     const control=send(options);
     await Promise.all(stable.map(async row=>{
       const [a,b]=await Promise.all([control,send({...options,speedId:row.speedId,amount:row.amount})]);
@@ -65,6 +65,7 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
       row.holdout={seedStart:a.seedStart,firstTen:pairedDamage(a.firstTen,b.firstTen),
         full:pairedDamage(a.results,b.results)};
       if (strict) {
+        row.directGauge=!!(a.directGauge && b.directGauge);
         row.failedAt=speedAuditFailure(row.holdout);
         row.passesFrames=!row.failedAt;
       } else row.passesFrames=passesFrames(row.holdout);

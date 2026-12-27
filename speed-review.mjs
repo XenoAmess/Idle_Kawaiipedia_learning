@@ -149,7 +149,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && 
     try {
       const {proof,reports}=await evaluateSpeedBatch(data,name,amount,seeds);
       const blocks=reports.map(({rows:[r]})=>({failed:r.failedAt,firstTen:r.holdout?.firstTen.gain,
-        full:r.holdout?.full.gain,seed:r.holdout?.seedStart}));
+        full:r.holdout?.full.gain,seed:r.holdout?.seedStart,directGauge:r.directGauge}));
       process.send({proof,blocks});
     } catch(error) { process.send({error:error.message}); }
     finally { process.disconnect(); }

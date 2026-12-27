@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { withSpeedWorkers,withReplayWorkers } from '../replay-worker.mjs';
+import { checkedFrameEngine,projectFrames,withSpeedWorkers,withReplayWorkers } from '../replay-worker.mjs';
+import {frameSource} from '../replay.mjs';
+import {projectCombat} from '../carry.mjs';
 
 test('dispatch a compact gear change and its controls without posting a roster on each job',async()=>{
   const jobs=[];
@@ -64,4 +66,49 @@ test('a failed replay worker cancels the queue and closes every worker',async()=
     await assert.rejects(withSpeedWorkers({},jobs,{count:2,spawn}),/worker|startup|send/);
     assert.equal(created,closed);
   }
+});
+
+test('the private frame engine changes one known gauge advance and refuses unknown shapes',()=>{
+  const input='function simulateCombatSecond(actor){actor.atkGauge += actor.currentSpeed / 1000; return actor.currentSpeed}';
+  const scaled=frameSource(input);
+  const actor={currentSpeed:750,atkGauge:.25};
+  const step=Function('return '+scaled)();
+  assert.equal(step(actor),750);
+  assert.equal(actor.atkGauge,.25+.75/60);
+  for(const bad of [input+input,input.replace('actor.currentSpeed','other.currentSpeed'),
+    input+';other.atkGauge+=10;',input.replace('{actor.','{} function other(actor){actor.'),
+    input.replace('1000','1200'),input.replace('simulateCombatSecond','unknown')])
+    assert.throws(()=>frameSource(bad),/Unsupported/);
+  assert.throws(()=>projectCombat({frameHz:60},{},{hz:1}),/tick rate/);
+});
+
+test('only matching personal, opening and total damage admits the direct 160-seed replay',()=>{
+  const normal={},fast={frameHz:60},trial={stats:{}};
+  const opts={hz:60,split:true,samples:160,seedStart:400};
+  const check=(diff={},settings=opts,eng=fast)=>checkedFrameEngine(normal,eng,trial,settings,
+    (engine,{snapshot},probe)=>{
+      assert.equal(snapshot,trial);
+      assert.deepEqual(probe,{...opts,byUnit:true,samples:4});
+      if(engine===fast && diff===null) throw Error('unavailable');
+      return {firstTen:[10],results:[50],damageByUnit:{a:50},...(engine===fast?diff:{})};
+    });
+  assert.equal(check(),fast);
+  for(const diff of [{firstTen:[9]},{results:[51]},{damageByUnit:{a:49}},null])
+    assert.equal(check(diff),normal);
+  assert.equal(check({},opts,null),normal);
+  assert.equal(check({},{...opts,samples:48}),normal);
+});
+
+test('late frame failure reruns the whole block with the standard gauge and never masks its failures',()=>{
+  const normal={},fast={frameHz:60},trial={},seen=[];
+  const opts={hz:60,split:true,samples:160,seedStart:800};
+  const result=projectFrames(normal,fast,trial,opts,(engine,{snapshot},p)=>{
+    assert.equal(snapshot,trial);
+    seen.push([engine===fast,p.samples,p.seedStart]);
+    if(engine===fast && p.samples>4) throw Error('late failure');
+    return {results:[p.samples]};
+  });
+  assert.deepEqual(seen,[[false,4,800],[true,4,800],[true,160,800],[false,160,800]]);
+  assert.deepEqual(result,{results:[160],seedStart:800,directGauge:false});
+  assert.throws(()=>projectFrames(normal,null,trial,opts,()=>{throw Error('invalid control')}),/invalid control/);
 });

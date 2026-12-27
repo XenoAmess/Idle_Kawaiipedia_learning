@@ -136,7 +136,8 @@ export function forecastFromTotals(dealt,samples,seconds) {
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
 export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false,
                                           split=false,seedStart=0}={}) {
-  if (![1,60].includes(hz)) throw new Error('Invalid replay tick rate');
+  if (![1,60].includes(hz) || (engine?.frameHz!=null && engine.frameHz!==hz))
+    throw new Error('Invalid replay tick rate');
   const minute=carry && split && seconds===60;
   if (split && seconds!==30 && !minute) throw new Error('Invalid combat split');
   if (!Number.isSafeInteger(seedStart) || seedStart<0 || !Number.isSafeInteger(seedStart+samples))
@@ -167,7 +168,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
     const units=control || template.map(u=>({...u,...structuredClone(dynamic[u.id])}));
     if (control) for (const u of units) Object.assign(engine.resetEquipmentSpecials(u),
       {activeBuffs:[],atkGauge:0,traitReadyAtMs:0,abilityUntilMs:0,traitPotencyBonus:0});
-    if (hz!==1 && (!control || sample===0)) for (const u of units) frameGauge(u,hz);
+    if (hz!==1 && !engine.frameHz && (!control || sample===0)) for (const u of units) frameGauge(u,hz);
     const positions=new Map(units.map(u=>[u.position,u]));
     const index=seedStart+sample;
     const random=engine.seededRandom('formation:'+index);

@@ -11,7 +11,21 @@ import { writeFormationMap } from './formation-map.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
-export async function loadEstimator({combat=false,solo=false,recruit=false}={}) {
+// Only in the private frame replay VM. Unknown game versions fall back
+// to the accessor implementation. Do not scale currentSpeed itself:
+// other abilities read that value without a time step.
+export function frameSource(source) {
+  const step=/(\b(\w+)\.atkGauge\s*\+=\s*)(\2\.currentSpeed\s*\/\s*(?:1e3|1000));/g;
+  const sites=[...source.matchAll(step)];
+  const owner=[...source.slice(0,sites[0]?.index).matchAll(/\bfunction\s*([\w$]*)\s*\(/g)].at(-1);
+  if (sites.length!==1 || owner?.[1]!=='simulateCombatSecond' ||
+      source.match(/\.atkGauge\s*\+=/g)?.length!==1)
+    throw new Error('Unsupported offline gauge step');
+  return source.replace(step,'$1($3)/60;');
+}
+
+export async function loadEstimator({combat=false,solo=false,recruit=false,frames=false}={}) {
+  if (frames && (!combat || solo || recruit)) throw new Error('Frame engine is combat only');
   if (!vm.SourceTextModule) throw new Error('Use node --experimental-vm-modules replay.mjs');
   const a=archive();
   const modules=new Map();
@@ -30,7 +44,9 @@ export async function loadEstimator({combat=false,solo=false,recruit=false}={}) 
         if (solo) extra+="\nexport {soloReach,soloFight} from './satellite-all.js';"+
           "\nexport {satelliteDefinition,satelliteProgress} from './satellite.js';";
       }
-      modules.set(id,new vm.SourceTextModule(a.get(id)+extra,{context,identifier:id}));
+      const source=a.get(id);
+      const body=frames && id==='src/renderer/systems/offline.js'?frameSource(source):source;
+      modules.set(id,new vm.SourceTextModule(body+extra,{context,identifier:id}));
     }
     return modules.get(id);
   };
@@ -45,6 +61,10 @@ export async function loadEstimator({combat=false,solo=false,recruit=false}={}) 
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     system('satellite').configureSatellites(data('satellite-angels'));
+    if (frames) {
+      const {estimateDpsByUnit,...engine}=root.namespace;
+      return {...engine,frameHz:60};
+    }
     return combat || solo || recruit ? root.namespace : root.namespace.estimateDpsByUnit;
   } finally { a.close(); }
 }
