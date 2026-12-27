@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
-import {rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
+import {auditRows,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
 import {invitationDue,liveComparison} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
@@ -108,4 +108,31 @@ test('live comparison checks current membership and stops on a changed settlemen
   assert.equal((await liveComparison(api,live,before,after)).length,3);
   await assert.rejects(liveComparison(api,live,after,before),/original/i);
   await assert.rejects(liveComparison(api,{...live,endTick:42},before,after),/interrupted/i);
+});
+
+test('one worker per layout sees the full holdout and both must supply complete paired frames',async()=>{
+  const {state}=fixture();
+  const source={world:state,rows:[],reference:{damage:100,dps:{}}};
+  const plan={positions:{4:5,5:4},elements:{},rows:0};
+  const settings={seedStart:2400,samples:96};
+  const started=[];
+  const run=trim=>(snapshot,task,{count})=>{
+    assert.equal(count,1);
+    const original=snapshot===source;
+    started.push(original);
+    return task(async request=>{
+      if (!request.frames) return {damage:original?100:102,dps:{}};
+      assert.deepEqual(request,{frames:true,...settings});
+      assert.deepEqual(started,[true,false]);
+      const hits=Array(96).fill(original?100:102);
+      return {firstTen:hits,results:!original && trim ? hits.slice(1) : hits};
+    });
+  };
+  const result=await auditRows(source,plan,settings,run(false));
+  assert.ok(result.eligible);
+  assert.equal(result.native.length,4);
+  assert.equal(result.frames[0].wins,96);
+  assert.equal(result.frames[1].worst.seed,2400);
+  started.length=0;
+  await assert.rejects(auditRows(source,plan,settings,run(true)),/Incomplete/);
 });

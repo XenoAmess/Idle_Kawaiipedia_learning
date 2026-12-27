@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {replayRows} from './elements.mjs';
-import {loadEstimator,replay,sameForecast} from './replay.mjs';
-import {projectCombat,verifyWarmControl} from './carry.mjs';
+import {sameForecast} from './replay.mjs';
+import {withReplayWorkers} from './replay-worker.mjs';
 import {pairedDamage} from './rounds.mjs';
 
 export function rowVariant(source,plan) {
@@ -46,19 +46,29 @@ export function pairedFrames(before,after,seedStart) {
   return {...summary,worst:ranked[0],best:ranked.at(-1)};
 }
 
-export async function auditRows(engine,source,plan,options={}) {
+// Keep one private estimator per side. Neither the seed stream nor
+// the warm-up is split across threads, including long paired holdouts.
+export async function auditRows(source,plan,options={},workers=withReplayWorkers) {
   const holdout=frameEvidence(options.seedStart,options.samples);
   const {before,after,next}=rowVariant(source,plan);
-  if (!source.reference || !sameForecast(source.reference,await replay(engine.estimateDpsByUnit,source)))
-    throw new Error('Native reference mismatch');
-  const native=[];
-  for (const [seconds,samples] of [[30,40],[10,160],[30,160],[60,160]]) {
-    const [a,b]=await Promise.all([source,next].map(s=>replay(engine.estimateDpsByUnit,s,{seconds,samples})));
-    native.push({seconds,samples,gain:b.damage/a.damage-1});
-  }
-  for (const t of [source,next]) await verifyWarmControl(engine,t);
-  const [a,b]=[source,next].map(snapshot=>projectCombat(engine,{snapshot},
-    {seconds:30,hz:60,...holdout,carry:false,split:true}));
+  if (!source.reference) throw new Error('Missing native reference');
+  const horizons=[[30,40],[10,160],[30,160],[60,160]];
+  const measure=snapshot=>workers(snapshot,async send=>{
+    const damage=[];
+    for (const [seconds,samples] of horizons) {
+      const result=await send({seconds,samples});
+      if (snapshot===source && !damage.length && !sameForecast(source.reference,result))
+        throw new Error('Native reference mismatch');
+      damage.push(result.damage);
+    }
+    // Frame tasks in replay-worker also verify the native warm control.
+    const frames=await send({frames:true,...holdout});
+    if ([frames.firstTen,frames.results].some(h=>h?.length!==holdout.samples))
+      throw new Error('Incomplete paired holdout');
+    return {damage,...frames};
+  },{count:1});
+  const [a,b]=await Promise.all([measure(source),measure(next)]);
+  const native=horizons.map(([seconds,samples],i)=>({seconds,samples,gain:b.damage[i]/a.damage[i]-1}));
   const frames=['firstTen','results'].map(k=>pairedFrames(a[k],b[k],holdout.seedStart));
   const eligible=native.every(x=>x.gain>0) && frames.every(x=>x.halves.every(v=>v>0) &&
     x.wins>holdout.samples/2 && x.gain>2*x.standardError);
@@ -69,5 +79,5 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const [source,plan]=process.argv.slice(2,4).map(file=>JSON.parse(fs.readFileSync(file,'utf8')));
   const [seedStart,samples]=process.argv.slice(4).map(Number);
-  console.log(JSON.stringify(await auditRows(await loadEstimator({combat:true}),source,plan,{seedStart,samples}),null,2));
+  console.log(JSON.stringify(await auditRows(source,plan,{seedStart,samples}),null,2));
 }
