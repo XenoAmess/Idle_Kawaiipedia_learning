@@ -44,6 +44,17 @@ test('guard dosing with measured contribution, simulation agreement, player stat
   assert.equal(d.pick(s,0),undefined);
 });
 
+test('without a confirmed speed nominee defer speed alone and let the next elixir proceed',async()=>{
+  const d=ready();
+  const state={...s,items:{speed_up:1,crit_rate_up:3}};
+  const guard={canDose:true,read:()=>assert.fail('no unconfirmed speed simulation')};
+  assert.equal(d.pick(state,0),'speed_up');
+  const refusal=await d.attempt(guard,state,0);
+  assert.equal(refusal.event,'elixir-deferred');
+  assert.equal(d.pick(state,1),'crit_rate_up');
+  assert.equal(d.pick(state,60000),'speed_up');
+});
+
 test('persist before sending, block any subsequent dose on ambiguous connection loss',async()=>{
   const d = ready();
   let disk;

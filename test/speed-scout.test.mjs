@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SpeedScout,currentHints,scout,stableSpeed } from '../speed-scout.mjs';
+import { SpeedScout,currentHints,scout,stableSpeed,passesFrames } from '../speed-scout.mjs';
+import { speedVariant } from '../speed-worker.mjs';
 import { previewPlans } from '../elixirs.mjs';
 
 const good={preview:0.001,check:0.00031,short:0.00103,long:0.00017,
@@ -77,21 +78,60 @@ test('different seed baselines must not reverse the sign of the later damage gai
   assert.equal(result.picks.length,1);
 });
 
+const holdout={seedStart:160,firstTen:{samples:48,gain:0},full:{samples:48,gain:0.00001}};
+
+test('independent frame checks must confirm a nonnegative short and positive full result',()=>{
+  assert.ok(passesFrames(holdout));
+  for (const change of [{seedStart:0},{firstTen:{samples:48,gain:-0.000001}},
+    {full:{samples:48,gain:0}},{full:{samples:24,gain:1}},{firstTen:null},{full:{samples:48,gain:Infinity}}])
+    assert.ok(!passesFrames({...holdout,...change}));
+  const s={world:{itemInventory:{speed_up:1}},stats:{x:{speed:200,attack:10}}};
+  assert.equal(speedVariant(s,null),s);
+  assert.deepEqual(speedVariant(s,'x').stats.x,{speed:201,attack:10});
+  assert.equal(s.stats.x.speed,200);
+  assert.throws(()=>speedVariant(s,'y'));
+  s.world.itemInventory.speed_up=0;
+  assert.throws(()=>speedVariant(s,'x'));
+});
+
+test('a frame veto triggers the next shortlist and all finalists share one fresh control',async()=>{
+  const roster=Array.from({length:15},(_,i)=>({id:String(i+1),position:i,permanentItemUses:{}}));
+  const units=Object.fromEntries(roster.map(u=>[u.id,u]));
+  const stats=Object.fromEntries(roster.map(u=>[u.id,{speed:200}]));
+  const reference={damage:10000,dps:{}};
+  const data={world:{units,equipment:{byUnit:{}}},stats,reference};
+  const frames=[];
+  const report=await scout(data,async(id,sec,n)=>{
+    if (!id) return reference;
+    if (sec===30 && n<=40) return {damage:10100-Number(id)};
+    return {damage:['1','2','8'].includes(id)?10100:9999};
+  },async id=>{
+    frames.push(id);
+    return {firstTen:Array(48).fill(id==='1'?99:100),
+      results:Array(48).fill(id==='2'?299:id?301:300)};
+  });
+  assert.deepEqual(frames,[null,'1','2','8']);
+  assert.deepEqual(report.picks.map(p=>p.id),['8']);
+  assert.equal(report.checked,15);
+});
+
 test('fresh off-list hints only nominate one bottle and expire on slot, position, speed or dose change',()=>{
-  const hint={id:'x',position:4,speed:210,used:0,worn:{weapon:'w'}};
+  const hint={id:'x',position:4,speed:210,used:0,worn:{weapon:'w'},holdout};
   const report={time:new Date(1000).toISOString(),picks:[hint]};
   const s={positions:{x:4},worn:{x:{weapon:'w'}}};
   assert.deepEqual(currentHints(report,s,2000),[hint]);
   for (const change of [{positions:{x:5}},{worn:{x:{weapon:'new'}}}])
     assert.deepEqual(currentHints(report,{...s,...change},2000),[]);
   assert.deepEqual(currentHints(report,s,901000),[]);
+  assert.deepEqual(currentHints({...report,picks:[{...hint,holdout:undefined}]},s,2000),[]);
   const units=Array.from('abcdex',(id,i)=>({id,name:id,pos:id==='x'?4:0,dps:100-i,
     uses:{speed_up:0},base:{speed:210}}));
   const picks=hints=>previewPlans(units,1,'speed_up',hints).map(p=>[p.id,p.amount]);
   assert.deepEqual(picks([hint]),[['x',1]]);
   for (const change of [{used:1},{position:5},{speed:211},{id:'unknown'}])
     assert.deepEqual(picks([{...hint,...change}]),picks([]));
-  assert.equal(picks([]).length,5);
+  assert.deepEqual(picks([]),[]);
+  assert.equal(picks(undefined).length,5);
 });
 
 test('never start a scout at a busy screen, near settlement, or while the player controls the game',async()=>{

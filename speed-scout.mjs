@@ -5,7 +5,8 @@ import { fork } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { sameForecast } from './replay.mjs';
-import { withSpeedWorkers } from './speed-worker.mjs';
+import { withSpeedWorkers,speedHoldout } from './speed-worker.mjs';
+import { pairedDamage } from './rounds.mjs';
 
 // Prefix and full estimates have different baselines. Subtract absolute damage sums.
 function laterPositive(d) {
@@ -18,7 +19,14 @@ export function stableSpeed(d) {
     d.fast*160>=d.short*24 && d.extended*160>d.long*24;
 }
 
-export async function scout(snapshot,measure) {
+export function passesFrames(test) {
+  return Number.isFinite(test?.firstTen?.gain) && Number.isFinite(test?.full?.gain) &&
+    test.firstTen.gain>=0 && test.full.gain>0 &&
+    test.seedStart===speedHoldout.seedStart && test.full.samples===speedHoldout.samples &&
+    test.firstTen.samples===speedHoldout.samples;
+}
+
+export async function scout(snapshot,measure,frames) {
   const {reference,world,referenceSamples=40}=snapshot;
   if (!reference || !sameForecast(reference,await measure(null,30,referenceSamples)))
     throw new Error('Speed replay mismatch');
@@ -41,7 +49,7 @@ export async function scout(snapshot,measure) {
   const checked=[];
   const waiting=[];
   const finalists=[];
-  let qualified=[],screened=0;
+  let qualified=[],screened=0,frameControl;
   // Keep the fast path. Only when the strongest 30s estimates all fail, try
   // both the runners-up and the next 14 nominees against the same controls.
   for (let i=0;i<2 && !qualified.length;i++) {
@@ -61,6 +69,15 @@ export async function scout(snapshot,measure) {
     await run(robust,'fast',10,160);
     await run(robust,'extended',60,160);
     qualified=robust.filter(e=>stableSpeed(e.deltas));
+    if (qualified.length && frames) {
+      frameControl??=frames(null);
+      await Promise.all(qualified.map(async entry=>{
+        const [base,test]=await Promise.all([frameControl,frames(entry.id)]);
+        entry.holdout={seedStart:speedHoldout.seedStart,
+          firstTen:pairedDamage(base.firstTen,test.firstTen),full:pairedDamage(base.results,test.results)};
+      }));
+      qualified=qualified.filter(e=>passesFrames(e.holdout));
+    }
   }
   const picks=qualified.sort((a,b)=>b.gains.full-a.gains.full).map(e=>{
     const unit=world.units[e.id];
@@ -73,7 +90,7 @@ export async function scout(snapshot,measure) {
 export async function analyze(data) {
   const start=performance.now();
   return withSpeedWorkers(data,async (measure,workers)=>{
-    const report=await scout(data,measure);
+    const report=await scout(data,measure,id=>measure(id,speedHoldout.seconds,speedHoldout.samples,true));
     return {...report,workers,elapsed:Math.round(performance.now()-start)};
   });
 }
@@ -81,7 +98,7 @@ export async function analyze(data) {
 export function currentHints(report,state,now) {
   const age=now-Date.parse(report?.time);
   if (!(age>=0 && age<900000) || !report?.picks?.length) return [];
-  return report.picks.filter(p=>p.position===state.positions[p.id] &&
+  return report.picks.filter(p=>passesFrames(p.holdout) && p.position===state.positions[p.id] &&
     ['weapon','jewel'].every(slot=>p.worn[slot]===state.worn[p.id]?.[slot]));
 }
 
@@ -111,7 +128,10 @@ export class SpeedScout {
       this.report=msg;
       this.next=Date.now()+300000;
       log({event:'speed-preview',roster:msg.roster,checked:msg.checked,screened:msg.screened,
-        workers:msg.workers,elapsed:msg.elapsed,picks:msg.picks.map(p=>p.name)});
+        workers:msg.workers,elapsed:msg.elapsed,picks:msg.picks.map(p=>p.name),
+        frames:msg.finalists.filter(p=>p.holdout).map(({name,holdout:h})=>({
+          name,firstTen:h.firstTen.gain,full:h.full.gain,wins:h.full.wins,accepted:passesFrames(h)
+        }))});
     });
     child.on('exit',()=>{this.child=null;});
     child.send(data);

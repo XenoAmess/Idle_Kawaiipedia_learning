@@ -126,6 +126,10 @@ export class Dosing {
   async attempt(api, s, now, stopped = () => false, speedHints = []) {
     const item = this.pick(s,now);
     if (!item || !api.canDose || stopped()) return;
+    if (item==='speed_up' && !speedHints.length) {
+      this.hold[item]=now+60000;
+      return {event:'elixir-deferred',item,reason:'no current frame-confirmed speed nominee'};
+    }
     this.next = now + 12000;
     let comparison;
     try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints); }

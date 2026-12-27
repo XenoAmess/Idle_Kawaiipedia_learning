@@ -1,13 +1,30 @@
 import os from 'node:os';
 import { Worker, parentPort, workerData, isMainThread } from 'node:worker_threads';
 import { loadEstimator,replay } from './replay.mjs';
+import { projectCombat,verifyWarmControl } from './carry.mjs';
+
+export const speedHoldout={seconds:30,samples:48,hz:60,seedStart:160,split:true,carry:false};
+
+export function speedVariant(data,id) {
+  if (id===null) return data;
+  const stats=data.stats[id];
+  if (!(data.world.itemInventory.speed_up>=1) || !Number.isFinite(stats?.speed))
+    throw new Error('Missing speed candidate or bottle');
+  return {...data,stats:{...data.stats,[id]:{...stats,speed:stats.speed+1}}};
+}
 
 // Each worker gets one private roster, an independent VM and no connection to the game.
 if (!isMainThread && workerData?.speedReplay) {
   const data=workerData.speedReplay;
-  const estimate=await loadEstimator();
+  const engine=await loadEstimator({combat:true});
   parentPort.on('message',async options=>{
-    const result=await replay(estimate,data,options);
+    if (options.frames) {
+      const snapshot=speedVariant(data,options.speedId);
+      await verifyWarmControl(engine,snapshot);
+      parentPort.postMessage(projectCombat(engine,{snapshot},speedHoldout));
+      return;
+    }
+    const result=await replay(engine.estimateDpsByUnit,data,options);
     parentPort.postMessage(options.speedId ? {damage:result.damage} : result);
   });
 }
@@ -48,9 +65,9 @@ export async function withSpeedWorkers(snapshot,run,{
         dispatch();
       });
     }
-    const measure=(speedId,seconds,samples)=>new Promise((resolve,reject)=>{
+    const measure=(speedId,seconds,samples,frames=false)=>new Promise((resolve,reject)=>{
       if (failure) return reject(failure);
-      waiting.push({options:{speedId,seconds,samples},resolve,reject});
+      waiting.push({options:{speedId,seconds,samples,frames},resolve,reject});
       dispatch();
     });
     return await run(measure,count);
