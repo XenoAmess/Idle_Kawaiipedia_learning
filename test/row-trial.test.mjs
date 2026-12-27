@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
 import {auditRows,auditRowGroup,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
-import {invitationDue,liveComparison} from '../row-trial.mjs';
+import {invitationDue,liveComparison,matchesReview} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
 const after=[{id:'4',position:5,element:'water'},{id:'5',position:4,element:'fire'}];
@@ -112,7 +112,8 @@ test('live comparison checks current membership and stops on a changed settlemen
 
 test('one worker per layout sees the full holdout and both must supply complete paired frames',async()=>{
   const {state}=fixture();
-  const source={world:state,rows:[],reference:{damage:100,dps:{}}};
+  const formation=Object.values(state.units).map(u=>u.position+':'+u.element).join('|');
+  const source={world:state,rows:[],reference:{damage:100,dps:{}},epoch:1,formation};
   const plan={positions:{4:5,5:4},elements:{},rows:0};
   const settings={seedStart:2400,samples:96};
   const started=[];
@@ -132,6 +133,13 @@ test('one worker per layout sees the full holdout and both must supply complete 
   };
   const result=await auditRows(source,plan,settings,run(false));
   assert.ok(result.eligible);
+  const live={formation,epoch:1,roster:7,positions:Object.fromEntries(Object.values(state.units).map(u=>[u.id,u.position]))};
+  assert.ok(matchesReview(live,result));
+  assert.equal(matchesReview(live,{}),false);
+  for (const change of [{epoch:3},{formation:'stale'},{roster:8},
+    {positions:{...live.positions,0:1,1:0}},{positions:{...live.positions,0:undefined,new:0}}])
+    assert.equal(matchesReview({...live,...change},result),false);
+  await assert.rejects(auditRows({...source,formation:'other'},plan,settings,run(false)),/formation mismatch/);
   assert.equal(result.native.length,4);
   assert.equal(result.frames[0].wins,96);
   assert.equal(result.frames[1].worst.seed,2400);

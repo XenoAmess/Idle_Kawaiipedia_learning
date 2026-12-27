@@ -57,6 +57,11 @@ export async function auditRows(source,plan,options={},workers=withReplayWorkers
 export async function auditRowGroup(source,plans,options={},workers=withReplayWorkers) {
   const holdout=frameEvidence(options.seedStart,options.samples);
   if (!Array.isArray(plans) || !plans.length || plans.length>3) throw new Error('Expected 1 to 3 plans');
+  const units=Object.values(source.world.units);
+  if (source.formation!==undefined && source.formation!==units.map(u=>u.position+':'+u.element).join('|'))
+    throw new Error('Source formation mismatch');
+  const guard={epoch:source.epoch,formation:source.formation,
+    positions:Object.fromEntries(units.map(u=>[u.id,u.position]))};
   const variants=plans.map(plan=>rowVariant(source,plan));
   const layouts=variants.map(v=>JSON.stringify(Object.values(v.next.world.units).map(u=>[u.position,u.element])));
   if (new Set(layouts).size!==plans.length) throw new Error('Duplicate layout');
@@ -84,7 +89,7 @@ export async function auditRowGroup(source,plans,options={},workers=withReplayWo
     const frames=['firstTen','results'].map(k=>pairedFrames(a[k],b[k],holdout.seedStart));
     const eligible=native.every(x=>x.gain>0) && frames.every(x=>x.halves.every(v=>v>0) &&
       x.wins>holdout.samples/2 && x.gain>2*x.standardError);
-    return {time:source.time,from:source.rows.length,to:next.rows.length,native,holdout,frames,eligible,before,after};
+    return {time:source.time,guard,from:source.rows.length,to:next.rows.length,native,holdout,frames,eligible,before,after};
   });
 }
 

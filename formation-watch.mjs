@@ -188,6 +188,8 @@ export class FormationWatch {
       const end=await api.read();
       if (!free(end) || nearRecruit(end) || end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
       data.time=new Date(now).toISOString();
+      data.epoch=s.epoch;
+      data.formation=s.formation;
       data.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
       this.map(data);
       this.layout=layout;

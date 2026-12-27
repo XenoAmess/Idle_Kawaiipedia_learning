@@ -27,6 +27,17 @@ function safe(s,epoch) {
     s.view==='home' && !s.fever.running && !s.fever.ready && s.fever.charge<1750 && !s.invites.length;
 }
 
+// A comparison stays valid only within the same uninterrupted control
+// period. Check even members outside the proposed swaps and their identities.
+export function matchesReview(s,record) {
+  const g=record.guard;
+  return Number.isSafeInteger(g?.epoch) && g.epoch===s.epoch &&
+    typeof g.formation==='string' && g.formation===s.formation &&
+    !!g.positions && !!s.positions && Object.keys(g.positions).length===s.roster &&
+    Object.keys(s.positions).length===s.roster &&
+    Object.entries(g.positions).every(([id,pos])=>s.positions[id]===pos);
+}
+
 // An invitation that becomes usable during native forecasts invalidates
 // the comparison. Leave the entire settlement available for recruiting.
 export function invitationDue(s) {
@@ -58,6 +69,7 @@ async function trial(api,action,record,file) {
   for (let i=0;i<56;i++) {
     const s=await api.read();
     if (!safe(s,epoch) || fs.existsSync(path.join(local,'stop'))) throw new Error('No safe trial window');
+    if (action==='apply' && !matchesReview(s,record)) throw new Error('Stale row audit');
     if (invitationDue(s)) throw new Error('Upcoming invitation');
     if (s.phase==='result' && s.resultLeft>=8) {
       const gains=await liveComparison(api,s,before,after);

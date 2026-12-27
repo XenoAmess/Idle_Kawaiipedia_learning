@@ -26,6 +26,8 @@ test('refresh once per formation and publish matching offline evidence only',asy
   const f=trial();
   await f.poll();
   assert.equal(f.maps.length,1);
+  assert.equal(f.sent[0].epoch,f.s.epoch);
+  assert.equal(f.sent[0].formation,f.s.formation);
   assert.deepEqual(f.sent[0].reference,{damage:30,dps:{a:1}});
   await f.poll(60000);
   assert.equal(f.sent.length,1);
