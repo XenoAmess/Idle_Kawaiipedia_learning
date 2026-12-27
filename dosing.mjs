@@ -15,6 +15,16 @@ function backlog(s,saved,now) {
     rotation.some(item=>s.items[item]>=36 || (s.items[item]>0 && rates?.[item].rate>=2));
 }
 
+async function settlementExpired(api,s,error) {
+  if (error.message==='Elixir settlement expired') return true;
+  if (!['Simulation interrupted','Paired simulation interrupted'].includes(error.message)) return false;
+  try {
+    const end=await api.read();
+    return end && !end.focused && !end.paused && end.epoch===s.epoch &&
+      (end.phase!=='result' || end.endTick!==s.endTick || end.resultLeft<1.2);
+  } catch { return false; }
+}
+
 // Restore the rotation for installations that already used elixirs before streak tracking.
 export function recoverRotation(saved, events) {
   if (saved.rotationVersion || !saved.last || saved.pending) return saved;
@@ -299,6 +309,10 @@ export class Dosing {
     const early=!accelerated && now-this.saved.last<120000;
     try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared); }
     catch (err) {
+      // An expired quote has no pending mutation. A longer global cooldown
+      // would waste safe openings for the other items.
+      if (await settlementExpired(api,s,err))
+        return {event:'elixir-deferred',item,reason:'Elixir settlement expired'};
       if (++this.failures >= 2) {
         this.next = now + 120000;
         this.failures = 0;

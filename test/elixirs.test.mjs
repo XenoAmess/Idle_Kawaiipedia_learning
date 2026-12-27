@@ -164,3 +164,19 @@ test('pass one opening time to small, paired and long dose panels across a minut
     assert.ok(readings.every(v=>v===59));
   }
 });
+
+test('stop a comparison before writing a pending receipt for a later or expiring settlement',async()=>{
+  const s={epoch:0,mode:'normal',view:'home',fever:{},items:{attack_up:3},phase:'result',resultLeft:9,endTick:510};
+  for(const change of [{phase:'battle'},{endTick:610},{resultLeft:1.19}]) {
+    let calls=0;
+    const api={read:async()=>calls++?{...s,...change}:s,
+      simulate:async(...args)=>{
+        assert.equal(args[7],510);
+        return {units:[unit],epoch:0,damage:10000};
+      },elixirPanels:async(p,times,tick)=>{
+        assert.equal(tick,510);
+        return {epoch:0,screen:10010,damage:10010};
+      }};
+    await assert.rejects(compareElixirs(api,'attack_up',3,[],true),/settlement expired/);
+  }
+});

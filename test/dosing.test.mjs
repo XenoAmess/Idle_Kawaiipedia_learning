@@ -430,3 +430,22 @@ test('a strong full-stack speed proof can take one busy slot without starving a 
     if(expected) assert.equal(d.saved.promotedAt,d.saved.last);
   }
 });
+
+test('an expired comparison never enters pending or prevents a quote at the next result',async()=>{
+  for (const variant of ['late','during','paired']) {
+    const d=ready();
+    const expired={...s,resultLeft:.9};
+    const api={...mock,dose:()=>assert.fail('stale dose')};
+    if(variant==='during') api.simulate=async()=>null;
+    if(variant==='paired') api.elixirPanels=async()=>null;
+    for(const now of [1000,21000]) {
+      let reads=0;
+      api.read=async()=>reads++?expired:s;
+      const e=await d.attempt(api,s,now);
+      assert.equal(e.reason,'Elixir settlement expired');
+      assert.equal(d.saved.pending,undefined);
+      assert.equal(d.failures,0);
+      assert.equal(d.pick(s,now+20000),'attack_up');
+    }
+  }
+});

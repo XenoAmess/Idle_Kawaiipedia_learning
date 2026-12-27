@@ -553,10 +553,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (typeof tasks?.yield==='function') return tasks.yield();
     return new Promise(resolve=>setTimeout(resolve,0));
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false, favoriteTimes) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false, favoriteTimes, resultTick) {
     const epoch = lock.epoch;
+    const expired=()=>resultTick!=null && (state.battlePhase!=='result' || !(state.resultTimer>=1.2) ||
+      Math.round((Math.round(state.damageClockSeconds*60)+Math.round(state.battleTimer*60))/6)!==resultTick);
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
-      !!state.battleFever || !!state.fever.battles;
+      !!state.battleFever || !!state.fever.battles || expired();
     if (!estimateDps || !getBaseStats || !getRowBonuses || cancel() || screen() !== 'home') return null;
     const units = Object.values(state.units).filter(u => u.constellation > 0);
     const positions = new Map(units.map(u => [u.id,u.position]));
@@ -1399,13 +1401,13 @@ export async function bind(cdp) {
     plate: request=>call(function (input) {return this.plate(input);},request),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
-    elixirPanels: factory?.objectId ? (plan,favoriteTimes)=>call(function (input) {
-      return this.simulation([],40,input.plan,null,30,null,null,true,input.favoriteTimes);
-    },{plan,favoriteTimes}) : undefined,
-    simulate: (swaps, samples, elixir, pin, seconds, gear, favoriteTimes) => call(function (input) {
+    elixirPanels: factory?.objectId ? (plan,favoriteTimes,resultTick)=>call(function (input) {
+      return this.simulation([],40,input.plan,null,30,null,null,true,input.favoriteTimes,input.resultTick);
+    },{plan,favoriteTimes,resultTick}) : undefined,
+    simulate: (swaps, samples, elixir, pin, seconds, gear, favoriteTimes, resultTick) => call(function (input) {
       return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds, input.gear,
-        null,false,input.favoriteTimes);
-    }, { swaps, samples, elixir, pin, seconds, gear, favoriteTimes }),
+        null,false,input.favoriteTimes,input.resultTick);
+    }, { swaps, samples, elixir, pin, seconds, gear, favoriteTimes, resultTick }),
     swap: (pair, epoch, guard) => call(function (input) { return this.swap(input); }, {pair, epoch, guard}),
     click: request => call(function (request) { return this.click(request); }, request)
   };

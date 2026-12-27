@@ -850,3 +850,32 @@ test('an elixir control and its panels keep opening favorite minutes even as the
   for (const bad of [{a:-1},{a:999999},{unknown:1},{b:NaN},[]])
     assert.equal(await project(plan,false,bad),null);
 });
+
+test('abort a quote after a native result expires even if the same game clock returns to settlement',async t=>{
+  const {state}=setup(t);
+  Object.assign(state,{units:{a:{id:'a',position:1,constellation:1,permanentItemUses:{}}},
+    itemInventory:{attack_up:5},fever:{},battlePhase:'result',resultTimer:5,battleTimer:0,damageClockSeconds:50});
+  let during=()=>{},calls=0;
+  const estimator=async(world,seconds,opts,helpers,task)=>{
+    calls++;
+    during();
+    if(task.cancelled()) return;
+    return new Map([['a',7]]);
+  };
+  const api=observe(state,()=>[],null,()=>false,null,null,estimator,()=>({}),()=>({}));
+  const plan={item:'attack_up',id:'a',amount:3};
+  const run=()=>api.simulation([],40,plan,null,30,null,null,false,{},500);
+  assert.equal((await run()).damage,210);
+  during=()=>{state.resultTimer=1.1;};
+  assert.equal(await run(),null);
+  assert.equal(await run(),null);
+  assert.equal(calls,2);
+  state.resultTimer=9;
+  state.battlePhase='battle';
+  assert.equal(await run(),null);
+  state.battlePhase='result';
+  state.damageClockSeconds=60;
+  assert.equal(await run(),null);
+  assert.equal(calls,2);
+  assert.equal((await api.simulation()).damage,210);
+});

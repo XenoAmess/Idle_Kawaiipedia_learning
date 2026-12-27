@@ -105,9 +105,12 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
     s.progress !== first.progress;
   if (busy(first)) throw new Error('Wait for uninterrupted normal play');
+  // Guard the actual result phase rather than assuming wall time and
+  // the game clock advance together under renderer load.
+  const resultTick=expand && first.phase==='result' ? first.endTick : undefined;
   async function sample(n, plan, seconds=30) {
     await sleep(6);
-    const result = await api.simulate([],n,plan,null,seconds,null,first.favoriteTimes);
+    const result = await api.simulate([],n,plan,null,seconds,null,first.favoriteTimes,resultTick);
     if (!result || result.epoch !== first.epoch) throw new Error('Simulation interrupted');
     return result;
   }
@@ -116,7 +119,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const screen=(await sample(8,plan)).damage;
       return {screen,damage:(await sample(40,plan)).damage};
     }
-    const result=await api.elixirPanels(plan,first.favoriteTimes);
+    const result=await api.elixirPanels(plan,first.favoriteTimes,resultTick);
     if (!result || result.epoch!==first.epoch || !Number.isSafeInteger(result.screen) ||
         result.screen<=0 || !Number.isSafeInteger(result.damage) || result.damage<=0)
       throw new Error('Paired simulation interrupted');
@@ -306,6 +309,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     }
   }
   const end = await api.read();
+  if (resultTick!=null && (end.phase!=='result' || end.endTick!==resultTick || !(end.resultLeft>=1.2)))
+    throw new Error('Elixir settlement expired');
   if (busy(end) || end.items[item] !== first.items[item] || end.levels !== first.levels)
     throw new Error('Inventory, level or lineup changed. Discard comparison.');
   return {item, stock, samples:40, baseline:base, roster:end.roster, levels:end.levels, prescreen,
