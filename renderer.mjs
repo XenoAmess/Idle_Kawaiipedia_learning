@@ -116,13 +116,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
   }
-  function combatSnapshot() {
-    if (state.battleMode !== 'normal' || state.fever.battles || state.battleFever ||
+  function combatSnapshot(includeGear=false) {
+    if (blocked() || screen()!=='home' || state.battleMode !== 'normal' || state.fever.battles || state.battleFever ||
         state.skillRun || !getBaseStats || !getRowBonuses) return null;
     const owned = Object.values(state.units).filter(u=>u.constellation>0);
     const rows = [...getRowBonuses(owned,new Map(owned.map(u=>[u.position,u])))]
       .map(([index,bonus])=>[index,{multipliers:bonus.multipliers}]);
     const units = {}, stats = {}, byUnit = {};
+    const pool=includeGear ? {} : undefined;
     for (const u of owned) {
       const keys = ['id','name','position','element','elementOptions','trait','rare','constellation','baseAttack','baseSpeed',
         'baseCritRate','baseCritMult','permanentItemUses','feverDamage','nearbyElements','signatureKin','favoriteSeconds'];
@@ -131,9 +132,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const owner = state.equipment.byUnit[u.id];
       if (owner) byUnit[u.id] = {equipped:owner.equipped,
         items:owner.items.filter(i=>i.instanceId===owner.equipped[i.slot])};
+      if (owner && pool) pool[u.id]=owner.items.filter(i=>eligibleGear({
+        unitId:u.id,slot:i.slot,from:owner.equipped[i.slot],to:i.instanceId
+      }));
     }
     const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory} = state;
-    return { rows,stats,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
+    return { rows,stats,pool,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
       achievements:{earned:achievements.earned},room:{lamps:state.room.lamps},itemInventory} };
   }
   function carrySnapshot() {
@@ -657,7 +661,9 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
-    capture: () => call(function () { return this.combatSnapshot(); }),
+    capture: (includeGear=false) => call(function (input) {
+      return this.combatSnapshot(input.gear);
+    },{gear:includeGear}),
     carry: async () => {
       const data=await call(function () { return this.carrySnapshot(); });
       if (!data) return null;

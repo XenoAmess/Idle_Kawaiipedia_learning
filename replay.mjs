@@ -100,15 +100,15 @@ export function sameForecast(expected,actual) {
   return [...ids].every(id=>(expected.dps[id] ?? 0)===(actual.dps[id] ?? 0));
 }
 
-async function capture(verify) {
+async function capture(verify,gear=false) {
   const {cdp}=await attach();
   try {
     const api=await bind(cdp);
-    const snapshot=await api.capture();
+    const snapshot=await api.capture(gear);
     if (!snapshot) throw new Error('Capture during normal combat without FEVER');
     if (verify) {
       const sim=await api.simulate([],40);
-      if (!sim || JSON.stringify(snapshot)!==JSON.stringify(await api.capture()))
+      if (!sim || JSON.stringify(snapshot)!==JSON.stringify(await api.capture(gear)))
         throw new Error('Wait for a stable, unattended normal round to verify');
       snapshot.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
     }
@@ -122,7 +122,8 @@ async function capture(verify) {
 async function main(args) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const verify=args.includes('--verify');
-  const snapshot=verify || args.includes('--capture') ? await capture(verify) : JSON.parse(fs.readFileSync(snapshotFile,'utf8'));
+  const snapshot=verify || args.includes('--capture') ? await capture(verify,args.includes('--gear')) :
+    JSON.parse(fs.readFileSync(snapshotFile,'utf8'));
   const estimate=await loadEstimator();
   const names=args.filter(x=>!x.startsWith('--'));
   const units=Object.values(snapshot.world.units);

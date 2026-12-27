@@ -1,0 +1,80 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { local } from './game.mjs';
+import { loadEstimator,replay,sameForecast } from './replay.mjs';
+
+export function gearOptions({pool,world}) {
+  if (!pool) throw new Error('Use replay.mjs --verify --gear first');
+  const options=[];
+  for (const [unitId,items] of Object.entries(pool)) {
+    const owner=world.equipment.byUnit[unitId];
+    const u=world.units[unitId];
+    if (!owner || !(u?.constellation>0)) continue;
+    for (const item of items) {
+      const {slot,instanceId:to,quality}=item;
+      const from=owner.equipped[slot];
+      if (!['weapon','jewel'].includes(slot) || !from || !to || from===to ||
+          !Number.isInteger(quality) || quality<1 || quality>5) continue;
+      const old=owner.items.find(i=>i.instanceId===from);
+      if ([old,item].every(i=>i && i.ownerUnitId===unitId && i.slot===slot &&
+          i.quality===quality && !i.locked && !i.legacy))
+        options.push({unitId,name:u.name,slot,quality,from,to});
+    }
+  }
+  return options;
+}
+
+function changeGear(snapshot,{unitId,from,to,slot}) {
+  const {world,pool}=snapshot;
+  const {equipment}=world;
+  const current=equipment.byUnit[unitId];
+  const replacement=pool[unitId].find(i=>i.instanceId===to);
+  const owner={...current,equipped:{...current.equipped,[slot]:to},
+    items:current.items.map(i=>i.instanceId===from?replacement:i)};
+  return {...snapshot,world:{...world,equipment:{...equipment,byUnit:{...equipment.byUnit,[unitId]:owner}}}};
+}
+
+export async function compareGear(snapshot,measure) {
+  const options=gearOptions(snapshot);
+  if (!snapshot.reference || !sameForecast(snapshot.reference,await measure(snapshot,30,40)))
+    throw new Error('Native gear control mismatch');
+  const controls={};
+  const score=(entry,n)=>Math.min(entry.gains['10s'+n]/0.05,entry.gains['30s'+n]/0.02);
+  let list=options.map(change=>({change,gains:{},delta:{}}));
+  for (const n of [8,40,80,160]) {
+    if (!list.length) break;
+    for (const h of n===160?[10,30,60]:[10,30]) {
+      const key=h+'s'+n;
+      const base=controls[key]=h===30 && n===40?snapshot.reference.damage:(await measure(snapshot,h,n)).damage;
+      for (const entry of list) {
+        const trial=changeGear(snapshot,entry.change);
+        const delta=(await measure(trial,h,n)).damage-base;
+        entry.delta[key]=delta;
+        entry.gains[key]=delta/base;
+      }
+    }
+    if (n===8) {
+      const best=h=>[...list].sort((a,b)=>b.gains[h+'s8']-a.gains[h+'s8']).slice(0,16);
+      list=[...new Set([...best(10),...best(30)])];
+    } else {
+      list.sort((a,b)=>score(b,n)-score(a,n));
+      if (n<160) list=list.slice(0,n===40?12:6);
+    }
+  }
+  for (const entry of list) {
+    const d=entry.delta;
+    entry.qualifies=score(entry,80)>=1 && score(entry,160)>=1 && d['60s160']>0 &&
+      [10,30].every(h=>2*d[h+'s160']>d[h+'s80']);
+  }
+  return {time:snapshot.time,screened:options.length,controls,results:list};
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
+  const estimate=await loadEstimator();
+  const results=await compareGear(snapshot,(s,seconds,samples)=>replay(estimate,s,{seconds,samples}));
+  console.log(JSON.stringify(results,null,2));
+}

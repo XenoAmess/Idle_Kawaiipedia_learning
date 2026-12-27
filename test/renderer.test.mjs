@@ -240,6 +240,23 @@ test('native gear actions reject protected items, focus changes and stale slot r
   assert.equal(f.count(),0);
 });
 
+test('inventory capture is opt-in and exposes only alternatives allowed by the native gear guard',t=>{
+  const f=setup(t);
+  const weapon={slot:'weapon',instanceId:'w',ownerUnitId:'a',quality:5};
+  const items=[weapon,...[{}, {quality:6},{locked:true},{legacy:true},{ownerUnitId:'b'}]
+    .map((override,i)=>({...weapon,...override,instanceId:'w'+i}))];
+  const owner={items,equipped:{weapon:'w'}};
+  Object.assign(f.state,{units:{a:{id:'a',constellation:1,position:0}},fever:{},room:{},
+    achievements:{},equipment:{byUnit:{a:owner}}});
+  const api=observe(f.state,()=>[],null,()=>false,null,null,null,()=>({}),()=>new Map());
+  assert.equal(api.combatSnapshot().pool,undefined);
+  const snapshot=api.combatSnapshot(true);
+  assert.deepEqual(snapshot.pool.a.map(i=>i.instanceId),['w0']);
+  assert.deepEqual(snapshot.world.equipment.byUnit.a.items,[weapon]);
+  f.focus();
+  assert.equal(api.combatSnapshot(true),null);
+});
+
 test('accept a copied timer only during the same uninterrupted settlement',t=>{
   const f=setup(t);
   Object.assign(f.state,{traitClockMs:200,battlePhase:'result',fever:{}});
