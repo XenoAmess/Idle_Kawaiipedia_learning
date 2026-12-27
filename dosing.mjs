@@ -1,5 +1,6 @@
 import { compareElixirs,rivalFor } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
+import { confirmedRateBatch } from './rate-batch.mjs';
 
 // Restore the rotation for installations that already used elixirs before streak tracking.
 export function recoverRotation(saved, events) {
@@ -37,7 +38,7 @@ export function selectRecipient(finalists, rounds) {
   }
   const best=contenders.sort((a,b)=>b.score-a.score)[0];
   if (!best?.expansion) return best;
-  const {expansion, ...small}=best;
+  const {expansion, dozen, ...small}=best;
   const nextGain=expansion.gain-small.gain;
   const rate=small.item==='crit_rate_up';
   const rival=rivalFor(small,finalists).gain;
@@ -48,8 +49,12 @@ export function selectRecipient(finalists, rounds) {
   if (!['attack_up','crit_mult_up','crit_rate_up'].includes(small.item) || small.amount!==3 || small.used<9 || small.observedShare<0.03 ||
       expansion.amount!==6 || expansion.screen<small.screen*1.8 ||
       nextGain<Math.max(small.gain*0.85,rival*1.5)) return small;
-  return {...small,...expansion,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,
+  const six={...small,...expansion,smallGain:small.gain,secondGain:nextGain,rivalGain:rival,
     score:rate ? small.score : small.score*expansion.gain/(2*small.gain)};
+  if (!rate || !dozen || dozen.expectedGain!==4*small.expectedGain) return six;
+  const curve={screen:[small.screen,expansion.screen,dozen.screen],gain:[small.gain,expansion.gain,dozen.gain]};
+  const full={...six,...dozen,curve};
+  return confirmedRateBatch(full) ? full : {...six,rateReview:{...six.rateReview,declined:curve}};
 }
 
 export class Dosing {
@@ -162,7 +167,7 @@ export class Dosing {
     this.saved.pending = pending;
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
-      expectedGain:plan.expectedGain,observedShare:plan.observedShare,
+      expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});
     if (!result || result.verified) delete this.saved.pending;
     if (!result) this.hold[item] = now + 60000;

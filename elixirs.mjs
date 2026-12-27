@@ -124,6 +124,17 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       if (rate) {
         best.expansion.expectedGain=best.expectedGain*2;
         best.expansion.expectedPercent=+(best.expansion.expectedGain/base*100).toFixed(4);
+        const rival=best.rateReview.rival.gain;
+        if (stock>=36 && best.used>=24 && best.share>=0.5 && best.expectedGain>=2*rival &&
+            best.gain>=2*rival && best.expansion.gain-best.gain>=2*rival &&
+            baseline.units.find(u=>u.id===best.id).base.critRate<=99.76) {
+          const full={...extra,amount:12};
+          const screen12=(await sample(8,full)).damage-start.damage;
+          const damage12=(await sample(40,full)).damage;
+          best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:damage12-base,
+            gainPercent:+((damage12/base-1)*100).toFixed(3),expectedGain:best.expectedGain*4,
+            expectedPercent:+(best.expectedGain*4/base*100).toFixed(4)};
+        }
       }
     }
   }

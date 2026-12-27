@@ -57,6 +57,28 @@ test('crit rate expansion requires cap room, a repeated recipient and both measu
     assert.equal(selectRecipient([a],rounds.map(r=>({...r,byUnit:{a:199}}))).amount,3);
   }
 });
+test('high stock only doubles a proven six-bottle rate batch with stable marginal gains',async()=>{
+  const rounds=Array(3).fill({byUnit:{a:700,b:100},damage:1000,critReturns:{a:0.001,b:0.001}});
+  const api={
+    read:async()=>({view:'home',epoch:1,mode:'normal',fever:{},levels:3,items:{crit_rate_up:36}}),
+    simulate:async(_,n,p)=>({epoch:1,units:[
+      {...unit,uses:{crit_rate_up:24}},{...unit,id:'b',dps:20}],
+      damage:10000+(p?.amount||0)*(p?.id==='a'?6:1)})
+  };
+  const {finalists}=await compareElixirs(api,'crit_rate_up',3,rounds,true);
+  const [a,b]=finalists;
+  const plan=selectRecipient(finalists,rounds);
+  assert.equal(plan.amount,12);
+  assert.equal(plan.expectedGain,72);
+  assert.equal(plan.score,6.2);
+  assert.deepEqual(plan.curve,{screen:[18,36,72],gain:[18,36,72]});
+  for (const diff of [{stock:35},{screen:69},{gain:75},{expectedGain:70}])
+    assert.equal(selectRecipient([{...a,dozen:{...a.dozen,...diff}},b],rounds).amount,6);
+  for (const diff of [{used:23},{share:0.49},{screen:17}])
+    assert.equal(selectRecipient([{...a,...diff},b],rounds).amount,6);
+  assert.equal(selectRecipient([a,{...b,gain:10}],rounds).amount,6);
+  assert.equal(selectRecipient(finalists,rounds.map(r=>({...r,byUnit:{a:499}}))).amount,6);
+});
 test('prior elixirs reduce marginal attack share, critical rate caps correctly',()=>{
   assert.ok(priority(unit,'attack_up')<priority({...unit,uses:{attack_up:0}},'attack_up'));
   assert.equal(choices([unit],{},'attack_up').length,0);

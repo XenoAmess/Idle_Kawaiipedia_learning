@@ -1,4 +1,5 @@
 import { slotImpact } from './board-layout.mjs';
+import { confirmedRateBatch } from './rate-batch.mjs';
 
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
 // Keep a single focus observer per page, including across controller restarts.
@@ -7,7 +8,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
-  formationEstimator, impact=slotImpact) {
+  formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -482,7 +483,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const expanded=(item==='attack_up' || (item==='crit_mult_up' && stock>=12) || rateBatch) && amount===6 && used>=9 &&
       plan.smallGain>0 && plan.secondGain>=Math.max(plan.smallGain*0.85,plan.rivalGain*1.5);
     if (!useElixir || !getBaseStats || !Object.hasOwn(fields,item) ||
-        !Number.isSafeInteger(amount) || amount < 1 || (!expanded && amount > (item === 'speed_up' ? 1 : 3)) ||
+        !Number.isSafeInteger(amount) || amount < 1 ||
+        (amount > (item === 'speed_up' ? 1 : 3) && !expanded && !rateCheck(plan)) ||
         !Number.isSafeInteger(stock) || stock < amount || state.itemInventory[item] !== stock ||
         !Object.hasOwn(state.units,id) || !Number.isSafeInteger(used)) return null;
     const u = state.units[id];
@@ -821,7 +823,7 @@ export async function bind(cdp) {
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()});}`
+    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {

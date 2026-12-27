@@ -269,4 +269,15 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(state.itemInventory.crit_rate_up,6);
   assert.equal(api.dose(rate),null);
   assert.equal(calls,4);
+  a.permanentItemUses.crit_rate_up=24;
+  state.itemInventory.crit_rate_up=36;
+  const dozen={...rate,...api.snapshot(),stock:36,amount:12,used:24,share:0.6,
+    rivalGain:3,expectedGain:72,curve:{screen:[16,32,64],gain:[18,36,72]}};
+  for (const diff of [{curve:undefined},{expectedGain:23},{share:0.4},{observedShare:0.4},
+    {item:'attack_up'},{item:'crit_mult_up'},{amount:13},{curve:{...dozen.curve,gain:[18,36,69]}}])
+    assert.equal(api.dose({...dozen,...diff}),null);
+  assert.equal(api.dose(dozen).verified,true);
+  assert.equal(state.itemInventory.crit_rate_up,24);
+  assert.equal(api.dose(dozen),null);
+  assert.equal(calls,5);
 });
