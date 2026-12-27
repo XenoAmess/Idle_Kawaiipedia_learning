@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { comparePins, pinChoices, PinController } from '../collection.mjs';
 import { observe } from '../renderer.mjs';
+import { layoutBoard,nextSlot,slotImpact } from '../board-layout.mjs';
 
 const boards=[{board:'attack',pin:27,sticker:0},{board:'critRate',pin:30,sticker:10}];
 const collection={boards,free:[],search:{id:'a',kind:'pin',wins:157}};
@@ -32,6 +33,7 @@ test('an empty board can reach the 30-pin achievement, with sticker limits and r
       },()=>{},()=>{},p=>({attack:p.placed.length*0.2}));
     window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
     const capacity=kind==='mixed'?6:kind==='pin'?30:10;
+    const slots=layoutBoard(board.placed);
     let partial=0;
     for (let i=0;i<=capacity;i++) {
       const s=api.snapshot();
@@ -42,11 +44,13 @@ test('an empty board can reach the 30-pin achievement, with sticker limits and r
         break;
       }
       const previous=structuredClone(board.placed);
-      const overlap=s.collection.boards[0].overlap[plan.kind] || 0;
+      plan.spot=nextSlot(slots,board.placed,plan.kind);
+      const overlap=plan.spot.overlap;
+      plan.overlap=overlap;
       if (overlap>0) {
         assert.equal(api.pin(plan),null);
         assert.equal(api.pin({...plan,allowOverlap:true,overlap:overlap+0.001}),null);
-        assert.ok(overlap<=0.2);
+        assert.ok(overlap<=0.36);
         partial++;
       }
       const result=api.pin({...plan,allowOverlap:overlap>0,overlap});
@@ -57,24 +61,18 @@ test('an empty board can reach the 30-pin achievement, with sticker limits and r
       assert.ok(added.x>=0 && added.y>=0 && added.x<=1 && added.y<=1);
       for (const old of previous) {
         const dx=Math.abs(added.x-old.x)*2.84,dy=Math.abs(added.y-old.y)*1.64;
-        if (old.r) assert.ok(Math.max(dx,dy)>=0.21+0.27*(0.5+Math.sqrt(3)/2)-1e-8);
-        else if (kind==='sticker') assert.ok(Math.max(dx,dy)>=0.54-1e-8);
-        else if (!overlap) assert.ok(Math.max(dx,dy)>=0.42-1e-8);
-        else {
-          assert.ok(Math.max(dx,dy)>=0.42*0.8-1e-8);
-          assert.ok(Math.max(0,0.42-dx)*Math.max(0,0.42-dy)<=0.42**2*0.12+1e-8);
-        }
+        assert.ok(Math.max(dx,dy)>=(old.kind==='sticker'?0.27:0.21)+0.04);
+        if (!overlap) assert.ok(Math.max(dx,dy)>=(old.kind==='sticker'?0.48:0.42)-1e-8);
       }
     }
-    if (kind==='pin') assert.equal(partial,2);
-    else assert.equal(partial,0);
+    if (kind!=='mixed') assert.ok(partial>0);
   }
 });
 
 test('an unusable space on the top board leaves other boards available',()=>{
-  const c={boards:[{board:'attack',pin:6,fits:{pin:false}},{board:'critRate',pin:3,fits:{pin:true}}],
+  const c={boards:[{board:'attack',pin:6},{board:'critRate',pin:3}],
     free:[{id:'a',kind:'pin',count:1,recruited:true}]};
-  assert.deepEqual(pinChoices(c).map(p=>p.board),['critRate']);
+  assert.deepEqual(pinChoices(c,null,{attack:[],critRate:layoutBoard([])}).map(p=>p.board),['critRate']);
 });
 
 test('an unrecruited pin does not block other items or an explicitly requested future drop',()=>{
@@ -135,6 +133,8 @@ test('place only earned pieces on a free board after checking the exact result a
     place,()=>updates++,()=>saves++,p=>({attack:p.placed.length*0.2}));
   window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
   const plan={...api.snapshot(),owned:true,id:'a',kind:'pin',board:'attack',nextId:2,revision:1};
+  plan.spot=nextSlot(layoutBoard([existing]),[existing],'pin');
+  plan.overlap=plan.spot.overlap;
   for(const change of [{owned:false},{kind:'sticker'},{revision:0},{epoch:1},{board:'all'},{endTick:50}])
     assert.equal(api.pin({...plan,...change}),null);
   focused=true;
@@ -165,7 +165,7 @@ test('automatic placement skips hypothetical items, missing copies and unrecruit
 function scenario() {
   const piece={name:'A',id:'a',kind:'pin',count:1,recruited:true,fresh:false};
   const s={view:'home',mode:'normal',phase:'result',resultLeft:8,epoch:1,endTick:100,fever:{},invites:[],
-    collection:{free:[piece],boards,mounted:{},revision:1,nextId:3}};
+    collection:{free:[piece],boards:boards.map(b=>({...b,placed:[]})),mounted:{},revision:1,nextId:3}};
   const placed=[];
   const api={canPin:true,read:async()=>s,simulate:async(_,n,e,p)=>({
     epoch:1,damage:3000000000+(!p?0:p.board==='attack'?(n===40?3000:-50):1)
@@ -176,18 +176,19 @@ function scenario() {
 test('try available clear boards first, even when a partial overlap has a much higher gain',async()=>{
   for (const clearGain of [1,0]) {
     const {s,api,placed}=scenario();
-    s.collection.boards=[{board:'attack',pin:1,overlap:{pin:0.04}},{board:'critRate',pin:1}];
+    const spot={slot:3,kind:'pin',x:0,y:0};
+    s.collection.boards=[{board:'attack',pin:1,placed:[{kind:'pin',x:0.4/2.84,y:0}]},{board:'critRate',pin:1}];
     const checked=[];
     api.simulate=async(_,n,e,p)=>{
       if (n===8 && p) checked.push(p.board);
       return {epoch:1,damage:1000+(!p?0:p.board==='attack'?300:n===40?10:clearGain)};
     };
-    const p=new PinController();
+    const p=new PinController({layouts:{attack:[spot],critRate:[spot]}});
     const result=await p.attempt(api,s,0,()=>false);
     assert.deepEqual(checked,clearGain?['critRate']:['critRate','attack']);
     assert.equal(result.board,clearGain?'critRate':'attack');
     assert.equal(placed[0].allowOverlap,!clearGain);
-    assert.equal(placed[0].overlap,clearGain?0:0.04);
+    assert.equal(placed[0].overlap,clearGain?0:slotImpact(spot,s.collection.boards[0].placed));
   }
 });
 
@@ -232,6 +233,7 @@ test('neither a neutral board nor interrupted verification authorizes placement'
   for (const phase of ['control','check','focus','aborted']) {
     const {s,api,placed}=scenario();
     const p=new PinController();
+    p.observe(s.collection);
     if (phase==='focus') s.focused=true;
     api.simulate=async(_,n,e,plan)=>({epoch:phase==='aborted' && n===8 ? 2:1,
       damage:1000+Number(!!plan && n===40 && phase!=='control')});

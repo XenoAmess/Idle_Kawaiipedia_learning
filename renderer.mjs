@@ -1,10 +1,12 @@
+import { slotImpact } from './board-layout.mjs';
+
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
 // Keep a single focus observer per page, including across controller restarts.
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
   estimateDps, getBaseStats, getRowBonuses, performSwap,
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
-  bulk, closeBulk, wearPlan, startChallenge) {
+  bulk, closeBulk, wearPlan, startChallenge, impact=slotImpact) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -89,69 +91,6 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
   }
-  function pinSpot(neighbors,kind) {
-    // Coordinates are normalized to the region in which centres can move.
-    // Measure face sizes in board units, including manually rotated pieces.
-    const w=2.84,h=1.64,half=k=>k==='sticker'?0.27:0.21;
-    const existing=neighbors.map(n=>{
-      const angle=(n.r || 0)*Math.PI/180;
-      const extent=half(n.kind)*(Math.abs(Math.cos(angle))+Math.abs(Math.sin(angle)));
-      return {x:n.x*w,y:n.y*h,gap:extent+half(kind),side:2*half(n.kind)};
-    });
-    const fits=(x,y)=>existing.every(n=>{
-      const dx=Math.abs(n.x-x*w),dy=Math.abs(n.y-y*h);
-      return dx>=n.gap-1e-8 || dy>=n.gap-1e-8;
-    });
-    const staggered=[];
-    if (kind==='pin') {
-      // Prefer the grid that leaves the most usable slots with the present layout.
-      for (const row of [0,2,4,1,3]) {
-        for (let col=0;col<6;col++) {
-          const x=(col*2+row%2)/11,y=row/4;
-          if (fits(x,y)) staggered.push({x,y});
-        }
-      }
-      let best=staggered;
-      const pitch=half(kind)*2;
-      if (staggered.length<=28) for (const left of [0.5,0,1]) for (const top of [0.5,0,1]) {
-        const aligned=[];
-        for (let row=0;row<4;row++) for (let col=0;col<7;col++) {
-          const x=((w-6*pitch)*left+pitch*col)/w,y=((h-3*pitch)*top+pitch*row)/h;
-          if (fits(x,y)) aligned.push({x,y});
-        }
-        if (aligned.length>=best.length) best=aligned;
-      }
-      if (best.length) return best[0];
-    }
-    // Search the edges of all occupied rectangles for space between manual placements.
-    const xs=[0],ys=[0];
-    for (const n of existing) {
-      xs.push((n.x+n.gap)/w);
-      ys.push((n.y+n.gap)/h);
-    }
-    xs.sort((a,b)=>a-b);
-    ys.sort((a,b)=>a-b);
-    for (const y of ys) for (const x of xs)
-      if (x<=1 && y<=1 && fits(x,y)) return {x,y};
-    // No clear rectangle remains on this board. Limit the covered area of
-    // every pair and the sum on the new face, leaving both centres clear.
-    const side=2*half(kind);
-    let best;
-    function consider(x,y) {
-      let total=0;
-      for (const n of existing) {
-        const dx=n.gap-Math.abs(n.x-x*w),dy=n.gap-Math.abs(n.y-y*h);
-        if (dx<=0 || dy<=0) continue;
-        const edge=Math.min(n.side,side);
-        if (!(Math.min(dx,dy)<=edge*0.20 && dx*dy<=edge*edge*0.12)) return;
-        total+=dx*dy/(side*side);
-        if (total>0.20 || total>=best?.overlap) return;
-      }
-      best={x,y,overlap:total};
-    }
-    for (let row=0;row<=32;row++) for (let col=0;col<=55;col++) consider(col/55,row/32);
-    return best;
-  }
   function collection() {
     const p = state.pinboard;
     if (!p?.boards || !p.placed) return null;
@@ -178,17 +117,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         if (count > 0) free.push({id,name:state.units[id]?.name,kind,count,recruited:state.units[id]?.constellation>0,
           fresh:!!(kind==='pin'?p.fresh:p.freshStickers)?.[id]});
     }
-    const kinds=new Set(free.filter(item=>item.recruited).map(item=>item.kind));
-    if (kinds.size) for (const b of boards) {
-      const neighbors=p.placed.filter(n=>n.board===b.board);
-      b.fits={};
-      b.overlap={};
-      for (const k of kinds) {
-        const spot=b[k]>0 && pinSpot(neighbors,k);
-        b.fits[k]=!!spot;
-        if (spot?.overlap) b.overlap[k]=spot.overlap;
-      }
-    }
+    for (const b of boards) b.placed=p.placed.filter(n=>n.board===b.board)
+      .map(({id,x,y,r,kind})=>({id,x,y,r,kind:kind || 'pin'}));
     return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
@@ -550,8 +480,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const p=state.pinboard;
     const neighbors=p.placed.filter(x=>x.board===board);
     // Re-evaluate the exact board immediately before the native call.
-    const spot=pinSpot(neighbors,kind);
-    if (!spot || (spot.overlap && (plan.allowOverlap!==true || spot.overlap!==plan.overlap))) return null;
+    const {spot}=plan;
+    const overlap=impact(spot,neighbors);
+    if (overlap===null || spot.kind!==kind || overlap!==plan.overlap ||
+        (overlap>0 && plan.allowOverlap!==true)) return null;
     const previous=JSON.stringify(p.placed);
     const count=p.placed.length;
     const before=pinBonuses(p,id);
@@ -562,9 +494,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     saveBoard();
     const after=pinBonuses(p,id);
     const verified=placed.id===nextId && placed.unitId===id && placed.board===board &&
-      (placed.kind || 'pin')===kind && p.placed.length===count+1 &&
+      (placed.kind || 'pin')===kind && p.placed.length===count+1 && placed.x===spot.x && placed.y===spot.y &&
       previous===JSON.stringify(p.placed.slice(0,count)) && Object.keys(after).some(k=>after[k]>before[k]);
-    return {verified,placement:placed.id,overlap:spot.overlap || 0,before,after};
+    return {verified,placement:placed.id,slot:spot.slot,overlap,before,after};
   }
   async function recruits(ids) {
     if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady || !isInvitable ||
@@ -722,7 +654,8 @@ export async function bind(cdp) {
   const startId=vars.find(p=>p.name==='startChallengeBattle' && p.value?.type==='function')?.value.objectId;
   args.push(startId?{objectId:startId}:{value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
-    objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
+    objectId: f.result.objectId, arguments: args,
+    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {

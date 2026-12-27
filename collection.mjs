@@ -1,24 +1,32 @@
 import { pathToFileURL } from 'node:url';
 import { attach } from './game.mjs';
 import { bind } from './renderer.mjs';
+import { layoutBoard,nextSlot } from './board-layout.mjs';
 
-export function pinChoices(c, name) {
+export function pinChoices(c, name, layouts) {
   if (!c) return [];
   const choices = c.free.filter(p=>p.recruited!==false && (!name || p.name===name));
   if (!choices.length && c.search && (!name || c.search.name===name)) choices.push(c.search);
-  return choices.slice(0,2).flatMap(item=>['pin','sticker'].includes(item.kind) ?
-    c.boards.filter(board=>board[item.kind]>0 && board.fits?.[item.kind]!==false).map(({board,overlap})=>({
-      overlap:overlap?.[item.kind] || 0,
-      id:item.id, name:item.name, kind:item.kind, board, owned:item!==c.search, fresh:item.fresh
-    })) : []);
+  const plans=[];
+  for (const item of choices.slice(0,2)) {
+    const {kind,id,name,fresh}=item;
+    if (!['pin','sticker'].includes(kind)) continue;
+    for (const b of c.boards) {
+      if (!(b[kind]>0)) continue;
+      const spot=layouts && nextSlot(layouts[b.board] || [],b.placed || [],kind);
+      if (layouts && !spot) continue;
+      plans.push({id,name,kind,fresh,board:b.board,owned:item!==c.search,spot,overlap:spot?.overlap || 0});
+    }
+  }
+  return plans;
 }
 
-export async function comparePins(api, name, piece) {
+export async function comparePins(api, name, piece, layouts) {
   const start = await api.read();
   if (piece && !start.collection) return null;
   const source=piece ? {...start.collection,search:null,
     free:start.collection.free.filter(p=>p.id===piece.id && p.kind===piece.kind)} : start.collection;
-  const plans = pinChoices(source,name);
+  const plans = pinChoices(source,name,layouts);
   if (!plans.length) return {collection:start.collection,plans};
   if (start.paused || start.focused || start.mode!=='normal' || start.view!=='home' ||
       start.skillActive || start.fever.running) return null;
@@ -51,7 +59,14 @@ export class PinController {
   // Opening the board clears all new-item flags. Only a decrease in the
   // number actually mounted is evidence that the player put a piece aside.
   observe(c) {
-    if (!c?.mounted || JSON.stringify(c.mounted)===JSON.stringify(this.saved.mounted)) return;
+    if (!c?.mounted) return;
+    const layouts={...this.saved.layouts};
+    let initialized=false;
+    for (const b of c.boards || []) if (!layouts[b.board] && Array.isArray(b.placed)) {
+      layouts[b.board]=layoutBoard(b.placed);
+      initialized=true;
+    }
+    if (!initialized && JSON.stringify(c.mounted)===JSON.stringify(this.saved.mounted)) return;
     const {mounted}=c;
     const reserved={};
     for (const p of c.free) {
@@ -60,7 +75,7 @@ export class PinController {
       const count=Math.min(p.count,(this.saved.reserved?.[k] || 0)+removed);
       if (count>0) reserved[k]=count;
     }
-    this.saved={mounted,reserved};
+    this.saved={mounted,reserved,layouts};
     this.persist(this.saved);
   }
   async attempt(api,s,now,stopped) {
@@ -75,7 +90,7 @@ export class PinController {
     this.next=now+15000;
     let best;
     try {
-      const report=await comparePins(api,first.name,first);
+      const report=await comparePins(api,first.name,first,this.saved.layouts || {});
       if (!report) return;
       // Every unobstructed board with a positive forecast gets first refusal,
       // even if the highest damage estimate comes from a crowded board.
@@ -115,7 +130,7 @@ export class PinController {
       // different copy of the same piece, even across a controller restart.
       const k=key(first),mounted={...s.collection.mounted};
       mounted[k]=(mounted[k] || 0)+1;
-      this.saved={mounted,reserved:this.saved.reserved || {}};
+      this.saved={...this.saved,mounted,reserved:this.saved.reserved || {}};
       this.persist(this.saved);
     }
     const {name,id,board,kind,gainPercent,gain,checkGain}=best;
