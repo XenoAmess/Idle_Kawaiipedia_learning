@@ -167,6 +167,13 @@ test('a single new light member can complete the preceding row with two flexible
     assert.deepEqual(p.swaps.map(([,id])=>id).sort(),['18','19','25']);
   }
   assert.deepEqual(reviewPlans(data,['18']).mixed,[]);
+  for (let i=26;i<30;i++) units.push({id:String(i),name:'u'+i,position:i,element:'wind',elementOptions:['wind']});
+  data.rows.push([5,{}]);
+  const completed=reviewPlans(data);
+  assert.equal(completed.fill.length,0);
+  assert.equal(completed.mixed.length,2);
+  assert.ok(completed.mixed.every(p=>p.rows===6 && p.positions[25]===24 && p.positions[24]===25));
+  assert.deepEqual(reviewPlans(data,['25']).mixed,[]);
   dps[24]=600;
   assert.deepEqual(reviewPlans(data).mixed,[]);
 });

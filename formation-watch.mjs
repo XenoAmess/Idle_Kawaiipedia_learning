@@ -41,7 +41,9 @@ export function reviewPlans(data,partners=[]) {
   // A new member may fill one gap, while active rows capable of
   // receiving the outgoing members supply the other missing colors.
   let mixed=[];
-  if (!full && last>0 && !data.rows.some(([i])=>i===last-1)) {
+  // A completed last row can also trade a light member for its
+  // current element while keeping its native multiplier intact.
+  if (last>0 && !data.rows.some(([i])=>i===last-1)) {
     const fixed=new Set([...frozen,...partners]);
     mixed=repairs(all,fixed,last-1).filter(p=>{
       const sources=p.swaps.map(([,id])=>line(data.world.units[id]));
@@ -56,11 +58,11 @@ export async function analyzeFormation(data) {
   const {support,choices,fill,donors,mixed}=reviewPlans(data,priorPartners(data,last-1));
   const plans=[...support,...choices,...fill];
   const results=await withReplayWorkers(data,async send=>{
-    const primary=await screenRepairs(data,plans,send);
-    const extra=donors.length ? donors : mixed;
-    if (!extra.length) return primary;
-    const earlier=await screenRepairs(data,extra,send);
-    return [...primary,...earlier].sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
+    const passed=[];
+    for (const group of [plans,donors,mixed]) {
+      if (group.length) passed.push(...await screenRepairs(data,group,send));
+    }
+    return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,choices:choices.length,fill:fill.length,donors:donors.length,mixed:mixed.length,results};
