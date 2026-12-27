@@ -88,6 +88,36 @@ export function frameGauge(unit,hz) {
   });
 }
 
+// A projection has fixed bases, equipment and row bonuses. A new sample
+// replaces activeBuffs even on reused units. Timed effects and incoming
+// buffs still need a native refresh on every tick. Existing buffs can be
+// rewritten in place, so neither identity nor array length is sufficient.
+export function cachedStats(refresh) {
+  const cache=new WeakMap();
+  return (unit,base,favorite,row,clock)=>{
+    const buffs=unit.activeBuffs;
+    const prior=cache.get(unit);
+    if (unit.equipmentCombat?.weaponSignature || unit.comingBuffs?.length) {
+      if (prior) cache.delete(unit);
+      return refresh(unit,base,favorite,row,clock);
+    }
+    if (prior && prior.buffs===buffs && buffs.length===prior.values.length) {
+      let i=0;
+      for (;i<buffs.length;i++) {
+        const b=buffs[i],v=prior.values[i];
+        if (b.moves || !(b.expiresAt>clock) || v.type!==b.type ||
+            v.value!==b.value || v.source!==b.sourceTraitType) break;
+      }
+      if (i===buffs.length) return prior.stats;
+    }
+    const stats=refresh(unit,base,favorite,row,clock);
+    cache.set(unit,{stats,buffs:unit.activeBuffs,values:unit.activeBuffs.map(b=>({
+      type:b.type,value:b.value,source:b.sourceTraitType
+    }))});
+    return stats;
+  };
+}
+
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
 export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false,
                                           split=false,seedStart=0}={}) {

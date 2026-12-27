@@ -1,7 +1,7 @@
 import os from 'node:os';
 import { Worker, parentPort, workerData, isMainThread } from 'node:worker_threads';
 import { changeGear,loadEstimator,replay } from './replay.mjs';
-import { projectCombat,verifyWarmControl } from './carry.mjs';
+import { cachedStats,projectCombat,verifyWarmControl } from './carry.mjs';
 
 export const speedHoldout={seconds:30,samples:48,hz:60,seedStart:160,split:true,carry:false};
 
@@ -30,10 +30,13 @@ if (!isMainThread && workerData?.snapshot) {
     const snapshot=speedId!=null ? speedVariant(data,speedId,amount) : data;
     const trial=gear ? changeGear(snapshot,gear) : snapshot;
     if (options.frames) {
-      await verifyWarmControl(engine,trial);
+      // Check the optimized path against native totals and individual DPS
+      // before using it on the same fixed build at 60 Hz.
+      const warm={...engine,refreshEquipmentStats:cachedStats(engine.refreshEquipmentStats)};
+      await verifyWarmControl(warm,trial);
       const settings=options.seedStart==null ? speedHoldout :
         {...speedHoldout,seedStart:options.seedStart,samples:options.samples};
-      parentPort.postMessage({...projectCombat(engine,{snapshot:trial},settings),seedStart:settings.seedStart});
+      parentPort.postMessage({...projectCombat(warm,{snapshot:trial},settings),seedStart:settings.seedStart});
       return;
     }
     const result=await replay(engine.estimateDpsByUnit,trial,{...options,speedId:undefined});

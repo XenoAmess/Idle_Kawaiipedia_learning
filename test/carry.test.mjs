@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { frameGauge,initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
+import { cachedStats,frameGauge,initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
 import { planFormation,compareFormationFrames } from '../formation-frames.mjs';
 
 test('a formation copy recomputes rows without modifying the reference',()=>{
@@ -195,4 +195,53 @@ test('a minute follows the same combat clock through the 10 and 30 second bounda
   assert.deepEqual(r.firstThirty,[3000,3000]);
   assert.deepEqual(r.results,[8400,8400]);
   assert.throws(()=>projectCombat(engine,data,{seconds:60,samples:2,split:true,carry:false}),/split/);
+});
+
+test('skip only unchanged stat inputs within the same sample and unit',()=>{
+  let calls=0;
+  const update=cachedStats((u,b,f,r,t)=>{
+    u.activeBuffs=u.activeBuffs.filter(x=>x.expiresAt>t);
+    return ++calls;
+  });
+  const u={activeBuffs:[]},tick=(t=100)=>update(u,null,null,null,t);
+  assert.equal(tick(),1);
+  assert.equal(tick(),1);
+  u.activeBuffs=[];
+  assert.equal(tick(),2);
+  const buff={type:'crit_add',value:5,sourceTraitType:'a',expiresAt:200};
+  u.activeBuffs.push(buff);
+  assert.equal(tick(),3);
+  assert.equal(tick(199),3);
+  buff.sourceTraitType='b';
+  assert.equal(tick(199),4);
+  buff.value=4;
+  assert.equal(tick(199),5);
+  buff.type='attack_add';
+  assert.equal(tick(199),6);
+  assert.equal(tick(200),7);
+  assert.deepEqual(u.activeBuffs,[]);
+  assert.equal(tick(201),7);
+  assert.equal(update({...u},null,null,null,201),8);
+});
+
+test('never suppress moving effects, scheduled landings or signature ticks',()=>{
+  for (const change of [{comingBuffs:[{}]},{equipmentCombat:{weaponSignature:{}}}]) {
+    let calls=0;
+    const update=cachedStats(()=>++calls),u={activeBuffs:[]};
+    assert.equal(update(u),1);
+    Object.assign(u,change);
+    assert.equal(update(u),2);
+    assert.equal(update(u),3);
+    for (const key in change) delete u[key];
+    assert.equal(update(u),4);
+    assert.equal(update(u),4);
+    const b={moves:false,expiresAt:300};
+    u.activeBuffs.push(b);
+    const tick=()=>update(u,null,null,null,50);
+    assert.equal(tick(),5);
+    assert.equal(tick(),5);
+    b.moves=true;
+    assert.equal(tick(),6);
+    assert.equal(tick(),7);
+  }
 });
