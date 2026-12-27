@@ -1,0 +1,46 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { auditSeals } from '../seal-audit.mjs';
+
+const at=sec=>new Date(sec*1000).toISOString();
+const model={baseline:114,base50:101,withCarry:100,carry50:112,withSurge:103,surge50:107,frame:98,frame50:102};
+function events(stage=7,base=0) {
+  return [
+    {time:at(base),event:'round',endTick:300,damage:40},
+    {time:at(base+1),event:'start',success:true,target:stage,receipt:{epoch:2,forecast:110}},
+    {time:at(base+10),event:'seal-projection',stage,endTick:300,remaining:21,model},
+    {time:at(base+31),event:'outcome',action:'start',result:'observed',target:stage,stage,forecast:110,damage:100}
+  ];
+}
+
+test('score observed launches once, keep stages separate and count actual forecast errors',()=>{
+  const first=events(),second=events(7,70);
+  second[3].damage=200;
+  const {rows,summary}=auditSeals([...first,...first,...second,...events(6,160)]);
+  assert.equal(rows.length,3);
+  assert.equal(rows[0].leadMs,21000);
+  assert.equal(rows[0].error.frame,-2);
+  assert.deepEqual(summary.find(s=>s.stage===7 && s.model==='decision'),
+    {stage:7,model:'decision',samples:2,mae:50,meanAbsPct:27.5,medianSignedPct:-17.5,over:1});
+  assert.equal(summary.find(s=>s.stage===6 && s.model==='frame').meanAbsPct,2);
+});
+
+test('exclude interrupted, late, incomplete, mismatched, or reconstructed forecasts',()=>{
+  const [r,s,p,o]=events();
+  for (const diff of [{endTick:301},{time:o.time},{time:r.time},{time:at(28)},{remaining:1},
+    {stage:6},{model:{...model,frame:NaN}},{event:'seal-projection-skipped'}])
+    assert.deepEqual(auditSeals([r,s,{...p,...diff},o]).rows,[]);
+  for (const diff of [{result:'interrupted'},{forecast:90},{stage:2},{target:4},{damage:0},{resumed:true}])
+    assert.deepEqual(auditSeals([r,s,p,{...o,...diff}]).rows,[]);
+  for (const event of ['round','roster-or-formation-change','control-change','gear-change','paused','attached','stopped'])
+    assert.deepEqual(auditSeals([r,s,p,{event,time:at(15)},o]).rows,[]);
+  for (const seq of [[s,p,o],[r,s,p],[r,p,s,o],[r,s,p,p,o],[r,s,p,s,o],[r,s,o,p],[r,{...s,success:false},p,o]])
+    assert.deepEqual(auditSeals(seq).rows,[]);
+});
+
+test('the result dialog does not suppress a verified loss on the same observation',()=>{
+  const [r,s,p,o]=events();
+  const dialog={time:o.time,event:'paused',reason:'dialog'};
+  assert.equal(auditSeals([r,s,p,dialog,{...o,won:false}]).rows.length,1);
+  assert.equal(auditSeals([r,s,p,{...dialog,time:at(18)},o]).rows.length,0);
+});
