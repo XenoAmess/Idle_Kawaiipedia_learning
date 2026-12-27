@@ -112,3 +112,31 @@ test('apply target and matched quality once, use per-enemy HP and count global g
   assert.equal(b.drops[1][1],0.08125);
   assert.deepEqual(f.count(),[0,0]);
 });
+
+test('a completed hold survives maintenance without masking manual choices',async()=>{
+  const f=trial();
+  const api={...f.api,simulate:async()=>({...sim,units:[{id:'a',dps:95},{id:'b',dps:5}]})};
+  const review=await f.worker.attempt(api,f.s,500,()=>false);
+  assert.equal(review.winner,'A');
+  assert.equal(f.disk.at(-1).reviewed,500);
+  const restarted=new StarFocus(f.disk.at(-1),d=>f.disk.push(d));
+  assert.equal(await restarted.attempt(f.api,f.s,900499,()=>false),undefined);
+  assert.equal((await restarted.attempt(api,f.s,900500,()=>false)).event,'star-review');
+  assert.equal(restarted.observe({...f.s.collection,starId:'b'}).event,'star-preserved');
+  assert.equal(f.disk.at(-1).manual,true);
+  assert.deepEqual(f.count(),[0,0]);
+});
+
+test('an interrupted or invalid hold cannot delay the next full star review',async()=>{
+  for (const change of [{paused:true},{focused:true},{epoch:3},{endTick:200},{levels:6},
+    {collection:{starId:'a',starRevision:8,search:null}},{invalid:true}]) {
+    const f=trial();
+    const api={...f.api,simulate:async()=>({...sim,units:[{id:'a',dps:95},{id:'b',dps:5}]}),
+      encounters:async()=>change.invalid?{...profile,cases:[]}:profile,
+      read:async()=>({...f.s,...change})};
+    assert.equal(await f.worker.attempt(api,f.s,500,()=>false),undefined);
+    assert.equal(f.disk.length,0);
+    assert.equal(f.worker.next,60500);
+    assert.deepEqual(f.count(),[0,0]);
+  }
+});

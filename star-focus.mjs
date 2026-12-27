@@ -61,7 +61,9 @@ export class StarFocus {
   next=0;
   constructor(saved,persist) {
     this.saved=saved;
-    if (Number.isFinite(saved?.changed)) this.next=saved.changed+900000;
+    for (const at of [saved?.changed,saved?.reviewed]) {
+      if (Number.isFinite(at)) this.next=Math.max(this.next,at+900000);
+    }
     this.persist=persist;
   }
   observe(c) {
@@ -88,13 +90,6 @@ export class StarFocus {
     const profile=await api.encounters(true,sims[1].damage);
     if (profile?.active!==state.expected || profile.revision!==s.collection.starRevision) return;
     const plan=starPlan(profile,sims);
-    this.next=now+900000;
-    if (!plan) {
-      const [winner,runner]=rankStars(profile,sims[1]);
-      return {event:'star-review',checked:profile.cases.length,selected:s.collection.star,
-        damageLevels:profile.damageLevels,winner:winner?.name,score:winner?.score,
-        runner:runner?.name,second:runner?.score};
-    }
     const end=await api.read();
     const guard={};
     for (const key of ['epoch','endTick','formation','progress','equipped','levels']) {
@@ -102,7 +97,19 @@ export class StarFocus {
       guard[key]=s[key];
     }
     if (!ready(end) || end.collection?.starId!==state.expected ||
-        end.collection.starRevision!==profile.revision || stopped()) return;
+        end.collection.starRevision!==profile.revision || stopped() ||
+        JSON.stringify(profile.search)!==JSON.stringify(s.collection.search) ||
+        JSON.stringify(profile.search)!==JSON.stringify(end.collection.search) ||
+        JSON.stringify(s.collection.hunt)!==JSON.stringify(end.collection.hunt)) return;
+    if (!plan) {
+      const [winner,runner]=rankStars(profile,sims[1]);
+      if (!winner) return;
+      this.persist(this.saved={...state,reviewed:now});
+      this.next=now+900000;
+      return {event:'star-review',checked:profile.cases.length,selected:s.collection.star,
+        damageLevels:profile.damageLevels,winner:winner.name,score:winner.score,
+        runner:runner?.name,second:runner?.score};
+    }
     const pending={from:state.expected,to:plan.to.id,now};
     this.persist(this.saved={...state,pending});
     const result=await api.selectStar({...pending,guard,revision:profile.revision,
@@ -113,7 +120,10 @@ export class StarFocus {
     }
     const last=await api.read();
     const verified=result?.verified===true && last.collection?.starId===pending.to;
-    if (verified) this.persist(this.saved={expected:pending.to,changed:now});
+    if (verified) {
+      this.next=now+900000;
+      this.persist(this.saved={expected:pending.to,changed:now});
+    }
     return {event:'star-focus',...plan,verified};
   }
 }
