@@ -10,7 +10,7 @@ import {supportPlans,extraSupports} from './support.mjs';
 import {loadEstimator} from './replay.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
-import {auditShortlist} from './row-audit.mjs';
+import {auditCandidates,auditShortlist} from './row-audit.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
@@ -128,6 +128,10 @@ const persist=(name,value)=>{
   fs.writeFileSync(file+'.tmp',JSON.stringify(value));
   fs.renameSync(file+'.tmp',file);
 };
+const readLocal=name=>{
+  const file=path.join(local,name+'.json');
+  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file,'utf8'));
+};
 
 // Observe stable, unattended rounds only. A shortlist has no write path
 // to the game. A fresh independent row audit and settlement are required.
@@ -135,6 +139,28 @@ export class FormationWatch {
   next=0;
   constructor({spawn=launch,save=persist,map=writeFormationMap}={}) {
     Object.assign(this,{spawn,save,map});
+  }
+  // A maintenance restart may interrupt the more expensive second stage.
+  // Reuse only the proposed layouts. poll() must price a fresh live control.
+  resume(pid,s,now,log,read=readLocal) {
+    this.pid=pid;
+    if (!Number.isSafeInteger(pid) || pid<1 || this.child || this.queue || s.focused || s.paused) return;
+    try {
+      const report=read('row-review');
+      const key=report?.resume;
+      if (key?.pid!==pid || key.epoch!==s.epoch || key.layout!==identity(s) ||
+          report.roster!==s.roster || !Array.isArray(report.results) || !report.results.length) return;
+      const age=now-Date.parse(report.time);
+      if (!(age>=0 && age<=900000) || read('row-audit')?.source===report.time ||
+          !auditCandidates(report.results).length) return;
+      this.queue=report;
+      this.layout=this.complete=key.layout;
+      this.epoch=s.epoch;
+      this.next=0;
+      log({event:'row-audit-resumed',roster:s.roster,source:report.time,candidates:report.results.length});
+    } catch (error) {
+      log({event:'row-resume-error',message:error.message.slice(0,120)});
+    }
   }
   // A speed scan takes longer than a normal combat cycle. Give the
   // changed formation one opportunity to capture the next battle start.
@@ -152,6 +178,7 @@ export class FormationWatch {
     this.partial=undefined;
     this.queue=undefined;
     this.audited=undefined;
+    this.complete=undefined;
     child?.kill();
   }
   async poll(api,s,now,log,allow=true) {
@@ -178,7 +205,7 @@ export class FormationWatch {
         const {snapshot,report}=this.pending;
         this.pending=undefined;
         this.save('row-review-snapshot',snapshot);
-        this.save('row-review',report);
+        this.save('row-review',this.pid ? {...report,resume:{pid:this.pid,epoch:s.epoch,layout}} : report);
         this.complete=layout;
         if (report.results.length) this.queue=report;
         this.next=0;

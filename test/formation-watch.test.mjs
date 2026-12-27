@@ -451,3 +451,64 @@ test('an equipped direction adds legal support options once and respects prior p
   data.world.equipment={};
   assert.deepEqual(reviewPlans(data,[],engine).equipped,[]);
 });
+
+async function interruptedReview() {
+  const first=trial();
+  first.watch.resume(321,first.s,40000,()=>{},()=>{});
+  await first.poll();
+  const plan={elements:{a:'wind'},positions:{},swaps:[],gains:{'10s@160':.02,'30s@160':.01,'60s@160':.03}};
+  first.child.emit('message',{time:first.sent[0].time,roster:1,results:[plan]});
+  first.child.emit('exit',0);
+  await first.poll(60000);
+  assert.equal(first.sent.length,2);
+  first.watch.close();
+  return Object.fromEntries(first.saved);
+}
+
+test('maintenance resumes an unfinished shortlist only with a new snapshot, native forecast and seed',async()=>{
+  const files=await interruptedReview();
+  const f=trial();
+  f.watch.resume(321,f.s,70000,e=>f.logs.push(e),k=>files[k]);
+  assert.equal(f.logs[0].event,'row-audit-resumed');
+  f.s.fever.ready=true;
+  await f.poll(80000);
+  f.s.fever.ready=false;
+  f.s.waiting=[[5,60]];
+  await f.poll(90000);
+  assert.equal(f.sent.length,0);
+  f.s.waiting=[];
+  f.sim.damage=99;
+  await f.poll(110000);
+  const [msg]=f.sent;
+  assert.equal(msg.source,files['row-review'].time);
+  assert.equal(msg.seedStart,110000);
+  assert.notEqual(msg.snapshot.time,msg.source);
+  assert.equal(msg.snapshot.reference.damage,99);
+  assert.equal(f.maps.length,0);
+  assert.deepEqual(msg.plans,files['row-review'].results);
+  assert.deepEqual(f.saved,[]);
+  f.s.epoch++;
+  await f.poll(120000);
+  assert.equal(f.child.killed,true);
+  f.sim.epoch=f.s.epoch;
+  await f.poll(121000);
+  assert.equal(f.maps.length,1);
+  assert.equal(f.sent[1].plans,undefined);
+});
+
+test('never revive a reviewed, stale, corrupt or mismatched formation queue',async()=>{
+  const files=await interruptedReview();
+  for(const change of [x=>x.pid++,x=>x.s.epoch++,x=>x.s.focused=true,x=>x.s.paused=true,
+    x=>x.s.positions={b:0},x=>x.s.formation='0:fire',x=>x.s.roster++,
+    x=>x.now=950001,x=>x.now=49999,x=>x.audit={source:x.report.time},
+    x=>delete x.report.resume,x=>x.report.results=[],x=>x.report.results=[{}],
+    x=>x.read=()=>{throw Error('truncated file');}]){
+    const f=trial();
+    const x={pid:321,s:f.s,now:110000,report:structuredClone(files['row-review'])};
+    change(x);
+    f.watch.resume(x.pid,x.s,x.now,e=>f.logs.push(e),x.read??(k=>k==='row-review'?x.report:x.audit));
+    assert.equal(f.watch.queue,undefined);
+    assert.equal(f.watch.complete,undefined);
+    assert.equal(f.sent.length,0);
+  }
+});

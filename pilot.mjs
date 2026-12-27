@@ -93,6 +93,7 @@ async function run() {
         let lastProgress, lastEpoch, recheck;
         const history=recentEvents();
         const initial=await api.read();
+        formations.resume(attachedPid,initial,Date.now(),logEvent);
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
         let plateTick;
         evidence.resume(history,attachedPid,initial,Date.now());
