@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
-import { loadEstimator,replay,sameForecast } from './replay.mjs';
+import { changeGear,loadEstimator,replay,sameForecast } from './replay.mjs';
+import { withReplayWorkers } from './replay-worker.mjs';
 import { projectCombat,verifyWarmControl } from './carry.mjs';
 import { pairedDamage } from './rounds.mjs';
 
@@ -28,16 +29,6 @@ export function gearOptions({pool,world}) {
   return options;
 }
 
-function changeGear(snapshot,{unitId,from,to,slot}) {
-  const {world,pool}=snapshot;
-  const {equipment}=world;
-  const current=equipment.byUnit[unitId];
-  const replacement=pool[unitId].find(i=>i.instanceId===to);
-  const owner={...current,equipped:{...current.equipped,[slot]:to},
-    items:current.items.map(i=>i.instanceId===from?replacement:i)};
-  return {...snapshot,world:{...world,equipment:{...equipment,byUnit:{...equipment.byUnit,[unitId]:owner}}}};
-}
-
 export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=false) {
   const options=gearOptions(snapshot).filter(o=>o.name===name && o.slot===slot && o.to===to);
   if (options.length!==1) throw new Error('Expected one supported replacement from the current gear screen');
@@ -55,8 +46,13 @@ export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=fal
 }
 
 export async function compareGear(snapshot,measure) {
+  if (measure) return screenGear(snapshot,(change,h,n)=>measure(change?changeGear(snapshot,change):snapshot,h,n));
+  return withReplayWorkers(snapshot,send=>screenGear(snapshot,(gear,seconds,samples)=>send({gear,seconds,samples})));
+}
+
+async function screenGear(snapshot,measure) {
   const options=gearOptions(snapshot);
-  if (!snapshot.reference || !sameForecast(snapshot.reference,await measure(snapshot,30,40)))
+  if (!snapshot.reference || !sameForecast(snapshot.reference,await measure(null,30,40)))
     throw new Error('Native gear control mismatch');
   const controls={};
   const score=(entry,n)=>Math.min(entry.gains['10s'+n]/0.05,entry.gains['30s'+n]/0.02);
@@ -65,13 +61,12 @@ export async function compareGear(snapshot,measure) {
     if (!list.length) break;
     for (const h of n===160?[10,30,60]:[10,30]) {
       const key=h+'s'+n;
-      const base=controls[key]=h===30 && n===40?snapshot.reference.damage:(await measure(snapshot,h,n)).damage;
-      for (const entry of list) {
-        const trial=changeGear(snapshot,entry.change);
-        const delta=(await measure(trial,h,n)).damage-base;
+      const base=controls[key]=h===30 && n===40?snapshot.reference.damage:(await measure(null,h,n)).damage;
+      await Promise.all(list.map(async entry=>{
+        const delta=(await measure(entry.change,h,n)).damage-base;
         entry.delta[key]=delta;
         entry.gains[key]=delta/base;
-      }
+      }));
     }
     if (n===8) {
       const best=h=>[...list].sort((a,b)=>b.gains[h+'s8']-a.gains[h+'s8']).slice(0,16);
@@ -93,11 +88,10 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
   const frames=process.argv[2]==='--frames';
-  const estimate=await loadEstimator({combat:frames});
   const [name,slot,to,flag]=process.argv.slice(3);
   if (frames && (process.argv.length>7 || (flag && flag!=='--holdout')))
     throw new Error('Use --frames NAME SLOT INSTANCE [--holdout]');
-  const results=frames ? await compareGearFrames(estimate,snapshot,name,slot,to,flag==='--holdout') :
-    await compareGear(snapshot,(s,seconds,samples)=>replay(estimate,s,{seconds,samples}));
+  const results=frames ? await compareGearFrames(await loadEstimator({combat:true}),snapshot,name,slot,to,flag==='--holdout') :
+    await compareGear(snapshot);
   console.log(JSON.stringify(results,null,2));
 }

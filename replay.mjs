@@ -42,6 +42,16 @@ export async function loadEstimator({combat=false}={}) {
   } finally { a.close(); }
 }
 
+export function changeGear(snapshot,{unitId,from,to,slot}) {
+  const {world,pool}=snapshot;
+  const {equipment}=world;
+  const current=equipment.byUnit[unitId];
+  const replacement=pool[unitId].find(i=>i.instanceId===to);
+  const owner={...current,equipped:{...current.equipped,[slot]:to},
+    items:current.items.map(i=>i.instanceId===from?replacement:i)};
+  return {...snapshot,world:{...world,equipment:{...equipment,byUnit:{...equipment.byUnit,[unitId]:owner}}}};
+}
+
 export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId,swaps=[],elements={}}={}) {
   const {world,stats,rows}=snapshot;
   if (Object.values(world.units).some(u=>!Number.isFinite(u.favoriteSeconds)))

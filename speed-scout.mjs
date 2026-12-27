@@ -5,7 +5,7 @@ import { fork } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { sameForecast } from './replay.mjs';
-import { withSpeedWorkers,speedHoldout } from './speed-worker.mjs';
+import { withSpeedWorkers,speedHoldout } from './replay-worker.mjs';
 import { pairedDamage } from './rounds.mjs';
 
 // Prefix and full estimates have different baselines. Subtract absolute damage sums.

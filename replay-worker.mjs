@@ -1,6 +1,6 @@
 import os from 'node:os';
 import { Worker, parentPort, workerData, isMainThread } from 'node:worker_threads';
-import { loadEstimator,replay } from './replay.mjs';
+import { changeGear,loadEstimator,replay } from './replay.mjs';
 import { projectCombat,verifyWarmControl } from './carry.mjs';
 
 export const speedHoldout={seconds:30,samples:48,hz:60,seedStart:160,split:true,carry:false};
@@ -14,8 +14,8 @@ export function speedVariant(data,id) {
 }
 
 // Each worker gets one private roster, an independent VM and no connection to the game.
-if (!isMainThread && workerData?.speedReplay) {
-  const data=workerData.speedReplay;
+if (!isMainThread && workerData?.snapshot) {
+  const data=workerData.snapshot;
   const engine=await loadEstimator({combat:true});
   parentPort.on('message',async options=>{
     if (options.frames) {
@@ -24,17 +24,23 @@ if (!isMainThread && workerData?.speedReplay) {
       parentPort.postMessage(projectCombat(engine,{snapshot},speedHoldout));
       return;
     }
-    const result=await replay(engine.estimateDpsByUnit,data,options);
-    parentPort.postMessage(options.speedId ? {damage:result.damage} : result);
+    const trial=options.gear ? changeGear(data,options.gear) : data;
+    const result=await replay(engine.estimateDpsByUnit,trial,options);
+    parentPort.postMessage(options.speedId || options.gear ? {damage:result.damage} : result);
   });
 }
 
-export async function withSpeedWorkers(snapshot,run,{
+export function withSpeedWorkers(snapshot,run,settings) {
+  return withReplayWorkers(snapshot,(send,count)=>
+    run((speedId,seconds,samples,frames=false)=>send({speedId,seconds,samples,frames}),count),settings);
+}
+
+export async function withReplayWorkers(snapshot,run,{
   count=Math.max(1,Math.min(4,Math.floor(os.availableParallelism()/4))),
-  spawn=()=>new Worker(import.meta.filename,{workerData:{speedReplay:snapshot},
+  spawn=()=>new Worker(import.meta.filename,{workerData:{snapshot},
     execArgv:['--experimental-vm-modules']})
 }={}) {
-  if (!Number.isInteger(count) || count<1 || count>4) throw new Error('Invalid speed worker count');
+  if (!Number.isInteger(count) || count<1 || count>4) throw new Error('Invalid replay worker count');
   const workers=[],waiting=[];
   let failure;
   function fail(error) {
@@ -58,16 +64,16 @@ export async function withSpeedWorkers(snapshot,run,{
       const lane={thread};
       workers.push(lane);
       thread.on('error',fail);
-      thread.on('exit',()=>fail(new Error('Speed worker exited')));
+      thread.on('exit',()=>fail(new Error('Replay worker exited')));
       thread.on('message',result=>{
         lane.current.resolve(result);
         lane.current=null;
         dispatch();
       });
     }
-    const measure=(speedId,seconds,samples,frames=false)=>new Promise((resolve,reject)=>{
+    const measure=options=>new Promise((resolve,reject)=>{
       if (failure) return reject(failure);
-      waiting.push({options:{speedId,seconds,samples,frames},resolve,reject});
+      waiting.push({options,resolve,reject});
       dispatch();
     });
     return await run(measure,count);

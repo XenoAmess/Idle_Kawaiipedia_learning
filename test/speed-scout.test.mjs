@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SpeedScout,currentHints,scout,stableSpeed,passesFrames } from '../speed-scout.mjs';
-import { speedVariant } from '../speed-worker.mjs';
+import { speedVariant } from '../replay-worker.mjs';
 import { previewPlans } from '../elixirs.mjs';
 
 const good={preview:0.001,check:0.00031,short:0.00103,long:0.00017,
