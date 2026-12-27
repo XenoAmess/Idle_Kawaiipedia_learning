@@ -79,3 +79,15 @@ test('size the first comparison to real stock and check all three power incremen
     assert.deepEqual(sizes,[...new Set([3,amount/4,amount/2,amount])]);
   }
 });
+
+test('a failed final power step can use six measured bottles only on the same control',()=>{
+  const rounds=Array(3).fill({damage:100,byUnit:{a:99}});
+  const p={item:'attack_up',id:'a',used:75,amount:3,screen:100,gain:100,damage:10100,share:.99};
+  const price={amount:12,stock:12,curve:{step:3,screen:[100,200,235],gain:[100,202,240]},
+    screen:235,gain:240,damage:10240,smallGain:100,secondGain:102,rivalGain:4};
+  const pick=extra=>selectRecipient([{...p,largePower:{...price,...extra}},{id:'b',gain:4}],rounds);
+  assert.equal(pick().amount,6);
+  assert.equal(pick().gain,202);
+  assert.equal(pick({damage:10239}).amount,3);
+  assert.equal(pick({curve:{...price.curve,screen:[100,160,235]}}).amount,3);
+});

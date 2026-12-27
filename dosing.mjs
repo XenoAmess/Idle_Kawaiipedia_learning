@@ -32,6 +32,31 @@ export function recoverRotation(saved, events) {
   return {...saved,rotationVersion:1,usedAt,attackStreak};
 }
 
+// A rejected full dose can still contain complete smaller trials. Reuse
+// only the measured points from the same control, never interpolations.
+function reuseSmaller(original,large) {
+  const rate=original.item==='crit_rate_up';
+  const amount=rate?24:12;
+  if (original.amount!==3 || large.amount!==amount ||
+      !Number.isSafeInteger(large.stock) || large.stock<amount || original.expansion) return;
+  const baseline=original.damage-original.gain;
+  if (!Number.isSafeInteger(baseline) || baseline<=0 || large.damage-large.gain!==baseline) return;
+  const point=n=>{
+    const i=[amount/4,amount/2,amount].indexOf(n);
+    const screen=large.curve?.screen?.[i],gain=large.curve?.gain?.[i];
+    if (![screen,gain].every(x=>Number.isSafeInteger(x) && x>0)) return;
+    const price={stock:large.stock,amount:n,screen,gain,damage:baseline+gain,
+      gainPercent:+(gain/baseline*100).toFixed(3)};
+    if (rate) {
+      price.expectedGain=original.expectedGain*(n/3);
+      price.expectedPercent=+(price.expectedGain/baseline*100).toFixed(4);
+    }
+    return price;
+  };
+  original.expansion=point(6);
+  if (rate && original.expansion) original.dozen=point(12);
+}
+
 // A short run of normal battles can be very noisy. Limit its influence over the 40-sample estimate.
 export function selectRecipient(finalists, rounds) {
   if (rounds.length < 3) return;
@@ -54,6 +79,7 @@ export function selectRecipient(finalists, rounds) {
     const {largePower,...original}=best;
     const candidate={...original,...largePower};
     if (confirmedPowerBatch(candidate)) return candidate;
+    reuseSmaller(original,largePower);
     best=original;
   }
   if (best?.largeRate) {
@@ -61,6 +87,7 @@ export function selectRecipient(finalists, rounds) {
     const candidate={...original,...largeRate};
     if (confirmedRateBatch(candidate)) return candidate;
     original.rateReview={...original.rateReview,declinedLarge:largeRate.curve};
+    reuseSmaller(original,largeRate);
     best=original;
   }
   if (!best?.expansion) return best;

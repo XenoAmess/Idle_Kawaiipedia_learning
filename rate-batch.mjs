@@ -40,7 +40,9 @@ export function confirmedRateBatch(plan) {
       Math.min(first,total-first)>=rivalGain &&
       curve.screen.every((n,i)=>Math.abs(n-curve.gain[i])<=curve.gain[i]*0.15);
   }
-  if (item!=='crit_rate_up' || amount!==12 || !(stock>=36 && used>=24) ||
+  const dominant=stock>=12 && used>=72 && share>=0.9 && observedShare>=0.9 && rivalGain>0;
+  if (item!=='crit_rate_up' || amount!==12 || !Number.isSafeInteger(stock) ||
+      !((stock>=36 && used>=24) || dominant) ||
       !(share>=0.5 && share<=1 && observedShare>=0.5 && observedShare<=1) ||
       !Number.isSafeInteger(rivalGain) || rivalGain<0 || !Number.isSafeInteger(expectedGain) ||
       !(expectedGain>0 && expectedGain>=8*rivalGain)) return false;

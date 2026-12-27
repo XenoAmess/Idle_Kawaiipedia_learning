@@ -96,3 +96,27 @@ test('recheck 192 bottles on both panels only when all three battles covered tha
     assert.equal((await d.attempt(api,s,Date.now())).amount,3*2**(limit-1));
   }
 });
+
+test('a disputed 24 uses a directly measured six or twelve, never a fraction of the final price',()=>{
+  const baseline=46546735721621;
+  const s={...small,screen:19580834103,gain:48587499449,damage:baseline+48587499449,
+    expectedGain:22846885603,used:364,share:.99867,expansion:undefined,dozen:undefined};
+  const curve={screen:[39161668205,78323336411,156646672822],gain:[94022335523,135308028825,312601268562],
+    intervals:[.00043404,.00039878,.00062430].map(n=>[n,n*2,n*4,n*8])};
+  const a={amount:24,stock:34,expectedGain:8*s.expectedGain,rivalGain:13577906,curve,
+    gain:curve.gain[2],screen:curve.screen[2],damage:baseline+curve.gain[2]};
+  const r=curve.intervals.map(v=>({damage:1000,byUnit:{m:999},rateCurves:{m:v}}));
+  const pick=(p,unit=s)=>selectRecipient([{...unit,largeRate:p},{id:'b',gain:a.rivalGain}],r);
+  const six=pick(a);
+  assert.equal(six.amount,6);
+  assert.equal(six.gain,94022335523);
+  assert.equal(six.damage,baseline+six.gain);
+  assert.equal(six.expectedGain,2*s.expectedGain);
+  for(const diff of [{stock:23},{damage:a.damage+1},{amount:48},{curve:{}},
+    {curve:{...curve,gain:[s.gain,1,a.gain]}}]) assert.equal(pick({...a,...diff}).amount,3);
+  const linear={screen:[2*s.screen,4*s.screen,a.screen],gain:[2*s.gain,4*s.gain,a.gain]};
+  const dozen=pick({...a,curve:linear});
+  assert.equal(dozen.amount,12);
+  assert.ok(confirmedRateBatch(dozen));
+  assert.equal(confirmedRateBatch({...dozen,observedShare:.89}),false);
+});
