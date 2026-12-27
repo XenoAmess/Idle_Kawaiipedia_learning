@@ -669,3 +669,41 @@ test('direct post-ending launches cannot repeat the story or a completed reward 
   }
   assert.equal(calls,2);
 });
+
+test('recheck the selected owners and focus on the 1.1.3 best gear screen',t=>{
+  const f=setup(t);
+  Object.assign(f.state,{units:{x:{id:'x',constellation:1},y:{id:'y',constellation:1}},
+    equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{charge:10},battlePhase:'result',
+    resultTimer:7,battleTimer:0,damageClockSeconds:1});
+  const checked={x:'true',y:'false'};
+  const panel={checkVisibility:()=>true,closest:key=>key==='#equipment-inventory',
+    querySelectorAll:()=>Object.keys(checked).map(unit=>({dataset:{unit},getAttribute:()=>checked[unit]}))};
+  const old=document.querySelector;
+  f.button('#equipment-inventory.is-open');
+  f.button('#equipment-inventory .bgs [data-focus="best-go"]');
+  f.button('#equipment-inventory .bgs [data-focus="best-back"]');
+  document.querySelector=k=>k==='#equipment-inventory .bgs[role="dialog"]'?panel:old(k);
+  document.querySelectorAll=k=>k.startsWith('dialog[')?[panel]:[];
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1);
+  const s=api.snapshot();
+  assert.equal(s.view,'bulk');
+  assert.equal(s.bulkReady,true);
+  assert.deepEqual(s.bestUnits,['x']);
+  const p=new Policy();
+  p.job={type:'gear',opened:true,since:0,epoch:0};
+  const req=p.decide(s,1000);
+  assert.equal(req.action,'equip');
+  assert.equal(api.click({...req,bestUnits:undefined}),false);
+  assert.equal(api.click({...req,omit:{unitId:'x'}}),false);
+  checked.y='true';
+  assert.equal(api.click(req),false);
+  checked.x='false';
+  assert.equal(api.click(req),false);
+  checked.y='false';
+  assert.equal(p.decide(api.snapshot(),1500).action,'cancel');
+  checked.x='true';
+  assert.equal(api.click(req),true);
+  f.focus();
+  assert.equal(api.click(req),false);
+  assert.equal(f.count(),1);
+});

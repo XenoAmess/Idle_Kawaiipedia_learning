@@ -212,7 +212,10 @@ export class Policy {
       if (job.type === 'gear') {
         if (s.view === 'gear') return act(job.opened || age > 15000 ? 'back' : 'recommend');
         if (s.view === 'bulk' && job.opened) {
-          if (s.bulkReady) return act('equip');
+          if (s.bulkReady) {
+            if (s.bestUnits===undefined) return act('equip');
+            return s.bestUnits.length ? {...act('equip'),bestUnits:s.bestUnits} : act('cancel');
+          }
           if (age > 9000 || (s.changes && !s.changes.includes('…'))) return act('cancel');
         }
       }

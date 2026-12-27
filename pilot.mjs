@@ -204,7 +204,7 @@ async function run() {
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
             if (adjusted!==req) logEvent({event:'gear-retained',slot:trial.change.slot,
-              id:trial.change.unitId,remaining:s.recommendations.length-1});
+              id:trial.change.unitId,remaining:adjusted.action==='cancel'?0:s.recommendations.length-1});
             req=adjusted;
           }
           if (!req && (!reserve || refill) && !fs.existsSync(stop)) {

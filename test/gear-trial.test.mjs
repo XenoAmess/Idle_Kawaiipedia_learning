@@ -154,3 +154,10 @@ test('a pending 160-sample check cannot lose its weapon to an automatic reversal
     assert.equal(monitorTrial({...trial,review:{...review,...diff}},s,now),'expired');
   assert.equal(filterTrial(eq,{...trial,status:'expired'},s),eq);
 });
+
+test('protect a retained owner when the new dialog does not identify affected slots',()=>{
+  const req={...eq,bestUnits:['x']};
+  assert.equal(filterTrial(req,record,{bestUnits:['x']}).action,'cancel');
+  assert.equal(filterTrial(eq,record,{bestUnits:['y']}),eq);
+  assert.equal(filterTrial(req,{...record,status:'expired'},{bestUnits:['x']}),req);
+});

@@ -32,6 +32,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   const element = selector => document.querySelector(selector);
   const shown = el => !!el?.checkVisibility() && !el.closest('[inert],[aria-hidden="true"]');
   const available = el => shown(el) && !el.disabled && el.ariaDisabled !== 'true';
+  const bestPanel = () => element('#equipment-inventory .bgs[role="dialog"]');
+  function bestSelection() {
+    const panel=bestPanel();
+    if (!shown(panel)) return;
+    const ids=[];
+    for (const row of panel.querySelectorAll('button.bgs-row')) {
+      const checked=row.getAttribute('aria-checked'), id=row.dataset.unit;
+      if (!['true','false'].includes(checked) || !Object.hasOwn(state.units,id) ||
+          !(state.units[id].constellation>0)) return [];
+      if (checked==='true') ids.push(id);
+    }
+    return ids;
+  }
   function markSelector() {
     const dialog=element('#challenge-dialog[open]');
     if (!dialog?.open || !state.challengeSelecting || typeof MutationObserver!=='function') return;
@@ -64,6 +77,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       .filter(shown);
     if (shown(element('#equipment-inventory.is-open'))) {
       if (dialogs.some(d => !d.closest('#equipment-inventory'))) return 'other';
+      const panel=bestPanel();
+      if (shown(panel)) return dialogs.includes(panel) &&
+        dialogs.every(d=>d===panel || d.classList.contains('eq-screen')) ? 'bulk' : 'other';
       if (shown(element('#eq-bulk-title')) && shown(element('#equipment-inventory .eq-total'))) return 'bulk';
       return dialogs.length === 1 && dialogs[0].classList.contains('eq-screen') ? 'gear' : 'other';
     }
@@ -336,7 +352,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       repeat: Array.from({length:10},(_,i)=>challenge(i+1)).filter(stage=>stage?.rewards?.length===1)
         .map(({id,hp,rewards})=>({id,hp,item:rewards[0].itemId,count:rewards[0].count})),
       seals: Object.values(state.challengeProgress.stages).map(s => [s.clearCount, Math.floor(s.bestDamage)]),
-      bulkReady: available(element('#equipment-inventory [data-focus="bulk-go"]')),
+      bestUnits:view==='bulk'?bestSelection():undefined,
+      bulkReady: shown(bestPanel()) ? available(element('#equipment-inventory .bgs [data-focus="best-go"]')) :
+        available(element('#equipment-inventory [data-focus="bulk-go"]')),
       changes: element('#equipment-inventory .eq-total')?.innerText?.slice(0,90)
     };
   }
@@ -406,7 +424,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       seals: { select: '#challenge-dialog .cg-node[data-stage="' + Number(value) + '"]',
         start: '#challenge-dialog .cg-go', close: '#challenge-dialog .screen-back' }
     };
-    const selector = selectors[view]?.[action];
+    const best=view==='bulk' && shown(bestPanel());
+    const selector = best ? {equip:'#equipment-inventory .bgs [data-focus="best-go"]',
+      cancel:'#equipment-inventory .bgs [data-focus="best-back"]'}[action] : selectors[view]?.[action];
     if (!selector || view !== screen() || state.battleMode !== 'normal') return false;
     if (['gear','invite'].includes(action) &&
         (state.battlePhase !== 'result' || state.resultTimer < 4 || state.skillRun)) return false;
@@ -427,7 +447,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       if (action==='start' && value!==live.selected) return false;
       if (value>10 && (!request.advance || value!==live.nextSeal || !advanceSeal(live,allowedSeal))) return false;
     }
-    if (action === 'equip' && !shown(element('#equipment-inventory .eq-total'))) return false;
+    if (action==='equip') {
+      if (best) {
+        const ids=bestSelection();
+        if (!ids?.length || request.omit || !Array.isArray(request.bestUnits) ||
+            ids.length!==request.bestUnits.length || ids.some((id,i)=>id!==request.bestUnits[i])) return false;
+      } else if (request.bestUnits || !shown(element('#equipment-inventory .eq-total'))) return false;
+    }
     const button = element(selector);
     if (!available(button) || epoch !== lock.epoch || blocked()) return false;
     if (action==='equip' && request.omit) {

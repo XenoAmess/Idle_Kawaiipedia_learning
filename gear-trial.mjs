@@ -41,7 +41,10 @@ export function monitorTrial(trial,s,now) {
 
 // Only omit the exact reversal. A newly recommended item in this slot remains eligible.
 export function filterTrial(req,trial,s) {
-  if (trial?.status!=='active' || req.action!=='equip' || !Array.isArray(s.recommendations)) return req;
+  if (trial?.status!=='active' || req.action!=='equip') return req;
+  // The 1.1.3 dialog exposes selected owners but no trustworthy slot IDs.
+  if (s.bestUnits?.includes(trial.change.unitId)) return {...req,action:'cancel'};
+  if (!Array.isArray(s.recommendations)) return req;
   const omit=reverse(trial.change);
   if (!s.recommendations.some(p=>Object.keys(omit).every(k=>p[k]===omit[k]))) return req;
   return s.recommendations.length===1 ? {...req,action:'cancel'} : {...req,omit};
