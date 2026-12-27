@@ -27,13 +27,13 @@ export function reviewPlans(data,partners=[]) {
   const last=Math.max(...all.map(line));
   // Look beyond the most recent row after a partial row starts. Older
   // pair records remain unchanged, these are read-only comparisons.
-  const support=supportPlans(all,dps,core).filter(p=>p.swaps[0].some(id=>line(data.world.units[id])>=last-1));
+  const protectedIds=new Set(partners);
+  const support=supportPlans(all,dps,[...core,...protectedIds]).filter(p=>p.swaps[0].some(id=>line(data.world.units[id])>=last-1));
   const choices=rowChoices(all).filter(p=>!p.before).map(p=>({...p,swaps:[],positions:{},rows:data.rows.length+1}));
   const frozen=new Set([...core,...all.filter(u=>front.some(a=>Math.abs(line(a)-line(u))<=1)).map(u=>u.id)]);
   // An incomplete last row cannot itself activate a bonus. Its members
   // can still finish earlier rows without borrowing from any active row.
   const full=all.filter(u=>line(u)===last).length===5;
-  const protectedIds=new Set(partners);
   // A past trial can only release members of the row being repaired.
   // Apply this before ranking, so invalid donors cannot displace finalists.
   const forTarget=target=>new Set([...frozen,...all.filter(u=>

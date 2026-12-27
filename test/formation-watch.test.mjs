@@ -93,6 +93,11 @@ test('look for supports in the last two rows and element switches on mixed rows'
   assert.equal(plans.choices.length,1);
   assert.deepEqual(plans.choices[0].elements,{3:'fire'});
   assert.ok(plans.support.some(p=>p.names.join(',')==='u3,u8'));
+  for (const id of ['3','8']) {
+    const guarded=reviewPlans({world:{units},reference:{dps},rows:[[1,{}]]},new Set([id]));
+    assert.ok(!guarded.support.some(p=>p.swaps.flat().includes(id)));
+    assert.deepEqual(guarded.choices,plans.choices);
+  }
   assert.equal(plans.fill.length,0);
 });
 

@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 01:32。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 223100，239 人，46 行生效，第 5 行保留支援。第 9 封印首通，Mina 单挑第 9 阶。41 枚徽章和 5 张贴纸已挂，旧物未动。Mina 速度 220，余 5 瓶，复核见 experiments.md。星星与装备目标均为 Melancia，留意 star-review.actual，圣物后复核遗物，玩家取消或改选优先。Carne 武器保护续到 01:58:10。第 240 人约 01:36 入队，查 row-review、row-review-snapshot 和 row225-budget，复核第 48 行候选。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
+最后核对时间为上海时间 2026-12-28 01:38。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 189200，240 人含 Claridia，46 行生效，第 5 行保留支援。第 9 封印已首通，Mina 单挑第 9 阶。41 枚徽章和 5 张贴纸已挂，旧物未动。Mina 速度 220，余 5 瓶。星星与装备目标均为 Melancia，圣物后复核遗物，玩家取消或改选优先。Carne 武器保护到 01:58:10。先看 `.local/r48-wind-0.json` 至 `-2.json` 的 eligible、实际候选和 row-first 时间，种子 23000 起 96 对。完整 8424 套三对换位还在后台筛查，保留运行，不提前打断。换位须核验历史配对、原生三档及旧行，参考 row-trial，接管立即弃用。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
 
 ## 下一步
 
