@@ -28,6 +28,18 @@ test('resume on a logged result without a second exclusion or a fabricated openi
   }
 });
 
+test('a suspended result survives an extended disconnect only with matching clock, process and damage',()=>{
+  const events=[{event:'attached',pid:22},
+    {event:'round',time:new Date(1000).toISOString(),endTick:100,damage:123},
+    {event:'paused',reason:'unowned',view:'seals'}];
+  const initial={...result,view:'seals'};
+  const tracker=new RoundTracker(events,22,525000,initial);
+  assert.equal(tracker.observe(result),undefined);
+  for (const delta of [{mode:'challenge'},{phase:'battle'},{lastDamage:900},{endTick:101}])
+    assert.equal(new RoundTracker(events,22,525000,{...initial,...delta}).lastEnd,undefined);
+  assert.equal(new RoundTracker(events,23,525000,initial).lastEnd,undefined);
+});
+
 test('each observed round counts once including two identical results', () => {
   const tracker = new RoundTracker();
   for (const endTick of [100,200]) {

@@ -72,8 +72,9 @@ async function run() {
         let lastEquipment;
         let lastProgress, lastEpoch;
         const history=recentEvents();
-        const rounds = new RoundTracker(history,attachedPid);
-        evidence.resume(history,attachedPid,await api.read(),Date.now());
+        const initial=await api.read();
+        const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
+        evidence.resume(history,attachedPid,initial,Date.now());
         dosing.rounds = [];
         policy.damage = [];
         policy.forecast = null;
@@ -129,7 +130,7 @@ async function run() {
           lastEquipment = s.equipped;
           lastProgress = s.progress;
           lastEpoch = s.epoch;
-          const sample = rounds.observe(s);
+          const sample = rounds.observe(publicState.paused ? {...s,paused:true} : s);
           const study = dosing.record(s,sample);
           if (study) {
             logEvent(study);

@@ -10,7 +10,7 @@ export function median(values) {
 export class RoundTracker {
   active;
   lastEnd;
-  constructor(events=[],pid,now=Date.now()) {
+  constructor(events=[],pid,now=Date.now(),initial) {
     if (!Number.isInteger(pid) || pid<1) return;
     // A reconnect can land on a settlement already logged by the previous worker.
     // Restore only its identity, never evidence for a new decision.
@@ -18,7 +18,10 @@ export class RoundTracker {
     if (sample<0) return;
     const previous=events[sample];
     const elapsed=now-Date.parse(previous.time);
-    if (!(elapsed>=0 && elapsed<=12000 && Number.isFinite(previous.endTick))) return;
+    // An open selector can suspend the result timer for much longer than a normal settlement.
+    const sameResult=initial?.mode==='normal' && initial.phase==='result' &&
+      initial.endTick===previous.endTick && previous.damage>0 && initial.lastDamage===previous.damage;
+    if (!(elapsed>=0 && Number.isFinite(previous.endTick)) || (elapsed>12000 && !sameResult)) return;
     for (let i=events.length-1;i>=0;i--) {
       const e=events[i];
       if (e.event==='game-closed') return;
