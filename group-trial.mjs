@@ -72,23 +72,44 @@ export async function applyGroup(api,first,record,undo,persist,stopped=()=>false
   check(await api.read(),first,positions);
 }
 
+export function groupHistory(directory,action,positions) {
+  const index=name=>Number(/^formation-group(?:-(\d+))?\.json$/.exec(name)?.[1] || 1);
+  const files=fs.readdirSync(directory).filter(n=>/^formation-group(?:-\d+)?\.json$/.test(n))
+    .sort((a,b)=>index(a)-index(b));
+  const needExisting=action==='append' || action==='undo';
+  if (files.some((n,i)=>index(n)!==i+1) || needExisting!==(files.length>0))
+    throw new Error('Check active groups. Append a disjoint group or undo the newest first.');
+  if (action==='undo') return {backup:path.join(directory,files.at(-1)),protectedUnits:[]};
+  const protectedUnits=[];
+  for (const file of files) {
+    const record=JSON.parse(fs.readFileSync(path.join(directory,file)));
+    if (record.pending || record.applied!==record.pairs.length || record.pairs.some(pair=>
+        pair.some((u,j)=>positions[u.id]!==pair[1-j].pos)))
+      throw new Error('Earlier group is incomplete or has changed. Preserve the live layout.');
+    protectedUnits.push(...record.pairs.flat());
+  }
+  const suffix=files.length?'-'+(files.length+1):'';
+  return {backup:path.join(directory,'formation-group'+suffix+'.json'),protectedUnits};
+}
+
 async function trial(api,args) {
-  const backup=path.join(local,'formation-group.json');
   const single=path.join(local,'formation-trial.json');
   const undo=args.length===1 && args[0]==='undo';
-  if (fs.existsSync(backup)!==undo) throw new Error('Check the active group trial first');
+  const append=args[0]==='--append';
+  const {epoch,positions}=await api.read();
+  const {backup,protectedUnits}=groupHistory(local,undo?'undo':append?'append':'new',positions);
   const prior=fs.existsSync(single)?JSON.parse(fs.readFileSync(single)).pair:[];
+  prior.push(...protectedUnits);
   const stopped=()=>fs.existsSync(path.join(local,'stop'));
   const persist=record=>{
     fs.writeFileSync(backup+'.tmp',JSON.stringify(record,null,2));
     fs.renameSync(backup+'.tmp',backup);
   };
-  const {epoch}=await api.read();
   for (let i=0;i<58;i++) {
     const s=await api.read();
     if (stopped() || !safe(s,epoch)) throw new Error('Game busy or control changed');
     if (s.phase==='result' && s.resultLeft>=8) {
-      const record=undo?JSON.parse(fs.readFileSync(backup)):await preview(api,s,args,prior);
+      const record=undo?JSON.parse(fs.readFileSync(backup)):await preview(api,s,append?args.slice(1):args,prior);
       await applyGroup(api,s,record,undo,persist,stopped);
       if (undo) fs.renameSync(backup,backup+'.restored-'+Date.now());
       console.log(JSON.stringify(record));

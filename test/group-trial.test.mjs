@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyGroup,preview } from '../group-trial.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { applyGroup,preview,groupHistory } from '../group-trial.mjs';
 
 const names=['a','b','c','d'];
 const units=names.map((id,pos)=>({id,name:id,pos}));
@@ -58,4 +61,26 @@ test('no retry following a lost reply, and no operation after an upgrade or a we
   await assert.rejects(applyGroup(api,first,writes.at(-1),true,save),/Unknown previous/);
   api.simulate=async(swaps,n)=>({epoch:1,units,damage:swaps.length && n===80?120:100});
   await assert.rejects(preview(api,first,names),/forecast/);
+});
+
+test('append a disjoint trial without overwriting the first, undo the newest before the first',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'trials-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {api,state,save}=fixture();
+  const record=await preview(api,first,names);
+  const original=groupHistory(dir,'new',first.positions).backup;
+  assert.throws(()=>groupHistory(dir,'append',first.positions),/active groups/);
+  fs.writeFileSync(original,JSON.stringify(record));
+  assert.throws(()=>groupHistory(dir,'append',first.positions),/incomplete/);
+  await applyGroup(api,first,record,false,save);
+  fs.writeFileSync(original,JSON.stringify(record));
+  assert.throws(()=>groupHistory(dir,'append',first.positions),/changed/);
+  const next=groupHistory(dir,'append',state.positions);
+  assert.deepEqual(next.protectedUnits.map(u=>u.name),names);
+  assert.notEqual(next.backup,original);
+  fs.writeFileSync(next.backup,'{}');
+  assert.equal(groupHistory(dir,'undo').backup,next.backup);
+  fs.renameSync(next.backup,next.backup+'.restored-1');
+  assert.equal(groupHistory(dir,'undo').backup,original);
+  assert.deepEqual(JSON.parse(fs.readFileSync(original)),record);
 });
