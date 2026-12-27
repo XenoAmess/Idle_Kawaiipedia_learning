@@ -93,12 +93,15 @@ export class Journal {
       '', '| 封印 | 胜场 | 最高伤害 |', '|---|---:|---:|', ...rows, ''
     ];
     const mid = median(policy.damage);
+    const advance=policy.advanceWindow(s,now);
     const history = [
       '# 本次运行交接', '', common + (status.paused ? '暂停操作，' + (status.pauseReason || '等待游戏就绪') + '。' :
         '当前流程为 ' + (policy.job?.type ?? s.mode) + '。'),
       '', '- 角色数 ' + this.start.roster + ' → ' + s.roster + '，等级合计 ' + this.start.levels + ' → ' + s.levels + '。',
       '- 稀有度进度 ' + pct(this.start.unlock) + ' → ' + pct(s.unlock) + '。',
       '- 近期普通结算样本 ' + policy.damage.length + ' 场，中位伤害 ' + (mid ? n(mid) : '待采样') + '。',
+      ...(advance ? ['- 第 ' + s.nextSeal + ' 封印还差 ' + advance.missing + ' 场，冷却剩余 ' +
+        Math.ceil(advance.remaining/1000) + ' 秒。' + (advance.collect ? '暂缓换装、用药和其他挑战。' : '暂缓重刷。')] : []),
       '- 30 秒原生模拟 ' + (policy.forecast ? n(policy.forecast) : '待采样') +
         '，综合预测 ' + (policy.estimate() ? n(policy.estimate()) : '待采样') + '。',
       '', '## 最近操作', '', '点击只表示按钮触发。用角色数、胜场和库存核对实际收益。手动操作也会改变数据。', '',

@@ -83,16 +83,33 @@ test('match awarded items against inventory, even for multiple reward kinds',()=
   }
 });
 
-test('three clean rounds with a forecast enable repeats but not new stages',()=>{
+test('near a first clear keep three good samples until five are collected',()=>{
   const p=Object.assign(new Policy(),{damage:Array(3).fill(250e6),gearId:1,lastSeal:0});
   assert.deepEqual(p.pricing(s,900000),[]);
   p.forecast=750e6;
-  assert.equal(p.pricing(s,900000).length,2);
+  assert.equal(p.pricing(s,900000).length,0);
   assert.equal(p.decide(s,900000),undefined);
   p.review={epoch:1,endTick:500,levels:4500,values:[{id:4,item:'attack_up',gain:0.04}]};
-  assert.equal(p.decide(s,900000).value,4);
+  assert.equal(p.decide(s,900000),undefined);
   p.damage.push(250e6,250e6);
   assert.equal(p.decide(s,900000).value,7);
+});
+
+test('protect the next five-round window without blocking unrelated play or stale estimates',()=>{
+  const p=Object.assign(new Policy(),{damage:[175049056,186198882],forecast:652679383,gearId:2,
+    lastAdvance:0,lastSeal:0});
+  assert.equal(p.advanceWindow(s,719999),undefined);
+  assert.deepEqual(p.advanceWindow(s,720000),{remaining:180000,missing:3,collect:false});
+  assert.equal(p.decide(s,720000).action,'gear');
+  assert.deepEqual(p.advanceWindow(s,840000),{remaining:60000,missing:3,collect:true});
+  assert.equal(p.decide(s,840000),undefined);
+  assert.equal(p.decide({...s,invites:[2]},840000).action,'invite');
+  assert.equal(p.decide({...s,fever:{ready:true}},840000).action,'fever');
+  for (const change of [{paused:true},{focused:true},{phase:'battle'},{nextSeal:11},{nextHp:900e6}])
+    assert.equal(p.advanceWindow({...s,...change},840000),undefined);
+  p.damage=Array(5).fill(10e6);
+  assert.equal(p.advanceWindow(s,900000),undefined);
+  assert.equal(p.decide(s,900000).action,'gear');
 });
 
 test('replenish a scarce high-return drop after one exceptional round only on proven repeat stages',()=>{
@@ -104,7 +121,7 @@ test('replenish a scarce high-return drop after one exceptional round only on pr
   assert.deepEqual(p.pricing(state,180000).map(t=>t.id),[4]);
   assert.equal(strategy().decide(state,180000).value,4);
   assert.equal(strategy().decide(state,179999),undefined);
-  assert.equal(strategy().decide({...state,nextSeal:7,nextHp:1},900000).value,4);
+  assert.equal(strategy().decide({...state,nextSeal:7,nextHp:1},900000),undefined);
   for (const change of [{forecast:0},{forecast:120e6},{damage:[]},{damage:[95e6,40e6]}]) {
     const weak=Object.assign(strategy(),change);
     assert.equal(weak.decide(state,900000),undefined);

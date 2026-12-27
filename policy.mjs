@@ -49,6 +49,19 @@ export class Policy {
       s.nextSeal>0 && s.nextSeal<11 && s.nextHp>0 && !s.seals[s.nextSeal-1]?.[0] &&
       this.estimate()>=s.nextHp*0.95;
   }
+  advanceWindow(s,now) {
+    if (this.job || s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
+        s.phase!=='result' || !s.canChallenge || s.fever.running || s.fever.ready ||
+        s.fever.charge>1750 || s.invites.length || s.skillActive || !this.damage.length ||
+        !(s.nextSeal>0 && s.nextSeal<11 && s.nextHp>0 && this.forecast>=s.nextHp*0.95) ||
+        s.seals[s.nextSeal-1]?.[0]) return;
+    const remaining=Math.max(0,this.lastAdvance+900000-now,this.lastSeal+180000-now);
+    const missing=Math.max(0,5-this.damage.length);
+    if (!missing && this.estimate()<s.nextHp*0.95) return;
+    // A repeat would lock out any new challenge for the next three minutes.
+    if (remaining>180000) return;
+    return {missing,remaining,collect:remaining<=Math.max(1,missing)*20000};
+  }
   repeats(s) {
     if (!this.damage.length) return [];
     const targets=repeatTargets(s,this.estimate(),this.ratios);
@@ -62,7 +75,7 @@ export class Policy {
         s.mode !== 'normal' || s.phase !== 'result' || s.resultLeft < 5 || s.skillActive ||
         !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
         s.invites.length || now-this.lastSeal < 180000 ||
-        this.review?.endTick === s.endTick || s.nextSeal > 11) return [];
+        this.review?.endTick === s.endTick || s.nextSeal > 11 || this.advanceWindow(s,now)) return [];
     if (now-this.lastSeal < 900000 && (this.review?.at ?? -Infinity) > now-120000) return [];
     const targets = this.repeats(s);
     if (now-this.lastSeal < 900000 && !targets.some(t=>s.items[t.item] <= 6)) return [];
@@ -122,7 +135,7 @@ export class Policy {
     if (s.invites.length) return act('invite', Math.max(...s.invites));
     // A farming run must not reset the first-clear retry clock or discard a qualifying window.
     if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true };
-    if (reserveDose) return;
+    if (reserveDose || this.advanceWindow(s,now)?.collect) return;
     if (now - this.lastGear > 300000 && this.gearId !== s.gear) return act('gear');
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
     if (this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
@@ -134,7 +147,7 @@ export class Policy {
     // Normal rounds grow the rarity meter. Sample challenges only with enough normal damage.
     if (!s.canChallenge || s.fever.running || s.fever.charge > 1750 || s.skillActive ||
         s.resultLeft < 2 || !this.damage.length ||
-        now - this.lastSeal < 180000) return;
+        now - this.lastSeal < 180000 || this.advanceWindow(s,now)) return;
     const review = this.review;
     if (!review || review.epoch !== s.epoch || review.endTick !== s.endTick ||
         review.levels !== s.levels || s.nextSeal > 11) return;

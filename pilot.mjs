@@ -131,8 +131,9 @@ async function run() {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
           }
+          const advance=policy.advanceWindow(s,now);
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
-            ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
+            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
           const reserve = api.canDose && dosing.reserve(s,now);
           const req = policy.decide(s, now, reserve);
           if (!req && !reserve && !fs.existsSync(stop)) {
@@ -173,7 +174,7 @@ async function run() {
             policy.candidates = sim?.candidates ?? [];
             if (sim) logEvent({ event: 'forecast', damage: sim.damage, solo:sim.candidates.length });
             forecastAt = now + (sim ? 300000 : 15000);
-          } else if (!policy.job && now >= policy.next) {
+          } else if (!policy.job && !advance?.collect && now >= policy.next) {
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop));
             if (event) logEvent(event);
             if (!event && !reserve && !dosing.saved.study) {
