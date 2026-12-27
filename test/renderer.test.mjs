@@ -88,3 +88,20 @@ test('both variants of offline results can be dismissed', t => {
   assert.equal(f.click(req),true);
   assert.equal(f.count(),2);
 });
+
+test('a group swap rechecks the settlement and build inside the renderer', t=>{
+  const f=setup(t);
+  const a={id:'a',position:0,constellation:1},b={id:'b',position:1,constellation:1};
+  Object.assign(f.state,{units:{a,b},battlePhase:'result',battleTimer:0,resultTimer:9,
+    damageClockSeconds:30,fever:{},equipment:{byUnit:{}},challengeProgress:{stages:{}}});
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,null,null,null,
+    ()=>{[a.position,b.position]=[b.position,a.position];});
+  const request={pair:[{id:'a',pos:0},{id:'b',pos:1}],epoch:0,guard:api.snapshot()};
+  f.state.resultTimer=0.5;
+  assert.equal(api.swap(request),false);
+  f.state.resultTimer=9;
+  a.constellation=2;
+  assert.equal(api.swap(request),false);
+  a.constellation=1;
+  assert.equal(api.swap(request),true);
+});

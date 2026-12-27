@@ -282,12 +282,18 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       uses:{...u.permanentItemUses}
     })) };
   }
-  function swap({ pair, epoch }) {
+  function swap({ pair, epoch, guard }) {
     if (!performSwap || !Array.isArray(pair) || pair.length !== 2 || pair[0].id === pair[1].id) return false;
     const [a,b] = pair.map(p => state.units[p.id]);
     if (![a,b].every((u,i) => u?.constellation > 0 && u.position === pair[i].pos)) return false;
     if (screen() !== 'home' || state.battleMode !== 'normal' || state.battlePhase !== 'result' ||
         state.battleFever || state.fever.battles || blocked() || epoch !== lock.epoch) return false;
+    if (guard) {
+      const s=snapshot();
+      if (s.skillActive || s.invites.length || s.fever.ready || s.resultLeft<1 ||
+          ['levels','formation','progress','equipped','endTick'].some(k=>s[k]!==guard[k]) ||
+          epoch!==lock.epoch || blocked()) return false;
+    }
     // Same handler used for a normal roster drop, including the in-game undo preview.
     performSwap(a.id,b.id);
     return a.position === pair[1].pos && b.position === pair[0].pos;
@@ -528,7 +534,7 @@ export async function bind(cdp) {
     simulate: (swaps, samples, elixir, pin, seconds) => call(function (input) {
       return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds);
     }, { swaps, samples, elixir, pin, seconds }),
-    swap: (pair, epoch) => call(function (input) { return this.swap(input); }, {pair, epoch}),
+    swap: (pair, epoch, guard) => call(function (input) { return this.swap(input); }, {pair, epoch, guard}),
     click: request => call(function (request) { return this.click(request); }, request)
   };
 }
