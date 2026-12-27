@@ -161,3 +161,10 @@ test('a two-bottle rejection is not a delayed nomination',async t=>{
   assert.deepEqual(r.declined,[{tick:199,reason:'speed live gain below 1%',amount:2,gainPercent:.8}]);
   assert.equal(r.stock.speed_up,2);
 });
+
+for(const [rate,limit] of [[48,311],[68,418]]) test('one-minute reviews with '+rate+' drops per item per minute',async t=>{
+  const r=await run(t,rate,60000,true);
+  assert.ok(r.mean.speed_up<=limit);
+  assert.deepEqual(r.declined,[]);
+  for(const k of kinds) assert.equal(r.stock[k],0);
+});

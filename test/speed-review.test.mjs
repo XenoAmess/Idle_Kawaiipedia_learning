@@ -84,6 +84,11 @@ test('time repeated speed snapshots to avoid pricing an empty queue or losing an
   const plan=(time=now,elapsed=140000,state=s,proof)=>speedWindowPlan(state,saved,supply,time,elapsed,proof);
   assert.deepEqual(plan(),{wait:true,reserved:true});
   assert.equal(plan(now+60000).wait,false);
+  assert.equal(plan(now+60000,100000).wait,true);
+  assert.equal(plan(now+60000,100001).wait,false);
+  assert.equal(plan(now+80000,50000).wait,false);
+  assert.equal(plan(now+60000,50000,{...s,fever:{charge:1660}}).wait,false);
+  assert.equal(plan(now+60000,50000,{...s,waiting:[[5,220]]}).wait,false);
   assert.equal(plan(now,270000).wait,false);
   assert.equal(plan(now,140000,{...s,waiting:[[5,160]]}).wait,false);
   saved.flow.changes.pop();

@@ -25,7 +25,10 @@ export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch,placing=
   const last=saved.usedAt?.speed_up;
   const busy=rates?.speed_up.rate>=2 && ['attack_up','crit_mult_up','crit_rate_up']
     .every(k=>rates[k]?.rate>=2);
-  const delay=busy ? Math.min(100000,Math.max(0,300000-elapsed)) : 0;
+  // With a short measured review, collect one more normal round of drops
+  // before freezing the dose. Do not lose the last opening before FEVER.
+  const limit=elapsed>0 && elapsed<=100000 && s.fever?.charge<1660 ? 120000 : 100000;
+  const delay=busy ? Math.min(limit,Math.max(0,300000-elapsed)) : 0;
   const wait=!!(delay && last && now-last<delay && !nearRecruit(s,220) &&
     saved.flow?.changes.filter(e=>e.item==='speed_up' && e.count>0 && now-e.at<300000).length>=2);
   // Do not start a long layout job in the short hand-off between a
