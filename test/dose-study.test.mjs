@@ -33,6 +33,30 @@ test('only the existing dose study may use damage settled just before an empty s
   }
 });
 
+test('an exact collection drop may close the old study but never feeds new decisions',()=>{
+  for (const mode of ['first','third','mid-round','other-progress','gear','fever','late','takeover']) {
+    const d=new Dosing({study:make()});
+    const partial=mode==='first';
+    if (!partial) for (const endTick of [400,500]) d.record({...s,endTick},normal);
+    const tracker=new RoundTracker();
+    const battle={...s,phase:'battle',mode:'normal',endTick:partial?400:600,
+      battleLeft:mode==='late'?2:9,fever:{round:mode==='fever'?2:0}};
+    tracker.observe(battle);
+    if (mode==='mid-round') tracker.observe({...battle,progress:'changed'});
+    const end={...battle,phase:'result',lastDamage:125,progress:'new',collectionDrops:['relic'],
+      beforeCollection:mode==='other-progress'?'different':'p',equipped:mode==='gear'?'other':'e',
+      epoch:mode==='takeover'?2:battle.epoch};
+    const sample=tracker.observe(end);
+    assert.equal(sample.event,'excluded-round');
+    const report=d.record(end,sample);
+    assert.equal(report.after.count,partial ? 1 : mode==='third'?3:2);
+    assert.equal(report.reason==='complete',mode==='third');
+    assert.equal(d.rounds.length,0);
+    assert.equal(d.followup,undefined);
+    assert.equal(d.saved.study,undefined);
+  }
+});
+
 test('a mid-battle or earlier gear change cannot be attributed to a new reward',()=>{
   const battle={...s,phase:'battle',mode:'normal',endTick:600,battleLeft:9,fever:{round:0}};
   const tracker=new RoundTracker();

@@ -38,19 +38,22 @@ export function observeStudy(study, s, sample) {
   const {id,name,item,amount,rank,endTick,before} = study;
   const autoEquip=sample?.event==='excluded-round' && sample.reason==='build' && sample.autoEquip &&
     sample.endTick===s.endTick && s.beforeAutoEquip===study.equipped;
+  const collectionDrop=sample?.event==='excluded-round' && sample.reason==='build' &&
+    sample.collectionDrops?.length && sample.endTick===s.endTick && s.beforeCollection===study.progress;
   let reason;
   if (s.epoch !== study.epoch || s.paused || s.focused) reason='interrupted';
   else if (s.play < study.play || s.play-study.play > 600) reason='expired';
   else if (s.formation !== study.formation) reason='formation';
   else if (s.equipped !== study.equipped && !autoEquip) reason='gear';
-  else if (s.progress !== study.progress) reason='progress';
+  else if (s.progress !== study.progress && !collectionDrop) reason='progress';
   else if (s.ranks?.[id] !== rank || (sample?.opening?.ranks && sample.opening.ranks[id] !== rank)) reason='level';
-  else if ((sample?.event === 'round' || autoEquip) && s.endTick > study.lastTick && s.contributions) {
+  else if ((sample?.event === 'round' || autoEquip || collectionDrop) && s.endTick > study.lastTick && s.contributions) {
     study.lastTick = s.endTick;
     const times=sample.opening?.favoriteTimes ?? s.favoriteTimes;
     study.after.push({ own:s.contributions[id] || 0, team:sample.damage, favoriteSeconds:times?.[id] ?? 0 });
     if (study.after.length >= 3) reason=before.count>=3 ? 'complete' : 'short-baseline';
   }
   if (autoEquip) reason ??= 'gear';
+  if (collectionDrop) reason ??= 'progress';
   if (reason) return {event:'elixir-study',reason,id,name,item,amount,rank,endTick,before,after:summary(study.after)};
 }

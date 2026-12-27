@@ -260,6 +260,31 @@ test('only matching battle drops can explain a newly equipped slot at settlement
   assert.equal(api.snapshot().beforeAutoEquip,undefined);
 });
 
+test('only matched native star, sacrament and relic drops explain exact collection revisions',t=>{
+  const {state}=setup(t);
+  Object.assign(state,{units:{v:{id:'v',position:1,constellation:1}},currentEnemy:{id:'v'},
+    equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{},battleMode:'normal',
+    battlePhase:'result',battleTimer:0,damageClockSeconds:501,lastBattleDamage:{total:123.2}});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>8);
+  for (const type of ['relic','star','sacrament']) {
+    const book=state[type+'s']={revision:2,byUnit:{v:{count:3}}};
+    const drop={kind:type,unitId:'v',amount:1,count:3};
+    const result={hit:true,type,[type]:drop};
+    state.lastBattleDrops={totalDamage:123.2,results:[result]};
+    const prior=api.snapshot().progress;
+    book.revision++;
+    assert.equal(api.snapshot().beforeCollection,prior);
+    assert.deepEqual(api.snapshot().collectionDrops,[type]);
+    for (const delta of [{amount:2},{kind:'other'},{count:2},{unitId:'b'}]) {
+      result[type]={...drop,...delta};
+      assert.equal(api.snapshot().beforeCollection,undefined);
+    }
+    result[type]=drop;
+    state.lastBattleDrops.totalDamage++;
+    assert.equal(api.snapshot().beforeCollection,undefined);
+  }
+});
+
 test('native gear actions reject protected items, focus changes and stale slot recommendations',t=>{
   const f=setup(t);
   const owner={equipped:{weapon:'a'},items:['a','b'].map(instanceId=>({

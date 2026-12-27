@@ -4,13 +4,13 @@ import { publicStatus } from '../journal.mjs';
 
 test('a settings panel blocks actions without classifying an unfocused game as active player input',()=>{
   const s={view:'other',epoch:4,focused:false,paused:false,reason:'settings',
-    formation:'f',equipped:'q',ranks:{a:1},favoriteTimes:{a:120},progress:'p',contributions:{a:4}};
+    formation:'f',equipped:'q',ranks:{a:1},favoriteTimes:{a:120},progress:'p',beforeCollection:'old',contributions:{a:4}};
   const report=publicStatus(s,null);
   assert.equal(report.paused,true);
   assert.equal(report.focused,false);
   assert.equal(report.pauseReason,'设置面板仍打开');
   assert.equal(s.paused,false);
-  for (const key of ['ranks','contributions','favoriteTimes','progress','formation','equipped'])
+  for (const key of ['ranks','contributions','favoriteTimes','progress','beforeCollection','formation','equipped'])
     assert.equal(key in report,false);
 });
 

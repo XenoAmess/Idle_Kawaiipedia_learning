@@ -76,10 +76,12 @@ export class RoundTracker {
     }
     const a = this.active;
     // Preserve pre-drop evidence for the dose study only. All live decisions require the new build.
-    const autoEquip=a && !a.reject && s.phase==='result' && !s.fever.round &&
-      s.epoch===a.epoch && s.endTick===a.endTick && s.formation===a.formation &&
-      s.progress===a.progress && s.equipped!==a.equipped &&
+    const sameBattle=a && !a.reject && s.phase==='result' && !s.fever.round &&
+      s.epoch===a.epoch && s.endTick===a.endTick && s.formation===a.formation;
+    const autoEquip=sameBattle && s.progress===a.progress && s.equipped!==a.equipped &&
       typeof s.beforeAutoEquip==='string' && s.beforeAutoEquip===a.equipped;
+    const collectionDrop=sameBattle && s.equipped===a.equipped && s.progress!==a.progress &&
+      typeof s.beforeCollection==='string' && s.beforeCollection===a.progress && s.collectionDrops?.length;
     if (a) {
       if (s.epoch !== a.epoch) a.reject ??= 'focus';
       if (s.formation !== a.formation || s.equipped !== a.equipped || s.progress !== a.progress)
@@ -95,7 +97,8 @@ export class RoundTracker {
     if (a?.endTick===s.endTick && Number.isFinite(a.firstLeft))
       result.firstLeft=Number(a.firstLeft.toFixed(3));
     if (autoEquip) result.autoEquip=true;
-    if (!reject || autoEquip) {
+    if (collectionDrop) result.collectionDrops=s.collectionDrops;
+    if (!reject || autoEquip || collectionDrop) {
       // Only carry the first observation in memory. Avoid copying the roster to every JSONL event.
       Object.defineProperty(result,'opening',{value:{ranks:a.ranks,favoriteTimes:a.favoriteTimes}});
     }

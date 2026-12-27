@@ -84,11 +84,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const delta = expectation(changed)/expectation(base) - 1;
     if (Number.isFinite(delta)) return Math.max(0,delta);
   }
-  function progress(owned) {
+  function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
     const earned=state.achievements?.earned || {};
-    return [state.relics?.revision,state.stars?.revision,state.pinboard?.revision,
-      state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id]).sort().join(','),...owned.map(u=>
+    return [prior.relic??state.relics?.revision,prior.star??state.stars?.revision,state.pinboard?.revision,
+      prior.sacrament??state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id]).sort().join(','),...owned.map(u=>
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
   }
@@ -196,9 +196,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     // A battle drop is automatically worn only when that slot was empty.
     const drops=state.lastBattleDrops;
     const filled=new Set();
+    const prior={};
     if (state.battleMode==='normal' && state.battlePhase==='result' &&
         drops?.totalDamage>0 && drops.totalDamage===state.lastBattleDamage?.total) {
-      for (const {hit,type,equipmentItem:item} of drops.results || []) {
+      for (const result of drops.results || []) {
+        const {hit,type,equipmentItem:item}=result;
+        if (hit && ['relic','sacrament','star'].includes(type)) {
+          const reward=result[type],book=state[type+'s'];
+          if (reward?.kind===type && reward.unitId===state.currentEnemy?.id && reward.amount===1 &&
+              reward.count>0 && reward.count===book?.byUnit?.[reward.unitId]?.count &&
+              Number.isInteger(book.revision) && book.revision>0) prior[type]=book.revision-1;
+        }
         if (!hit || !item?.instanceId || !['weapon','jewel'].includes(type) || item.slot!==type ||
             item.ownerUnitId!==state.currentEnemy?.id) continue;
         if (state.equipment.byUnit[item.ownerUnitId]?.equipped?.[type]===item.instanceId)
@@ -244,6 +252,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
       progress: progress(owned),
+      beforeCollection:Object.keys(prior).length ? progress(owned,prior) : undefined,
+      collectionDrops:Object.keys(prior).length ? Object.keys(prior) : undefined,
       ranks: Object.fromEntries(owned.map(u=>[u.id,u.constellation])),
       positions: Object.fromEntries(owned.map(u=>[u.id,u.position])),
       favoriteTimes: Object.fromEntries(owned.filter(u=>u.favoriteSeconds>0).map(u=>[u.id,u.favoriteSeconds])),
