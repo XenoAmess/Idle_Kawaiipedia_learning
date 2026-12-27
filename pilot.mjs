@@ -392,10 +392,12 @@ async function run() {
           }
           const placing=pins.placementDue(api,s,now);
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,placing);
-          const wantsSpeed=idle && !batch && !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
+          const speedRate=supply?.items.speed_up.rate;
+          const wantsSpeed=idle && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
+            !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
             !dosing.saved.pending && !placing && speedReview.reserve(s,now);
           if (wantsSpeed && !reviewed && performance.now()-started<350) {
-            await speedReview.start(api,s,now,logEvent,supply?.items.speed_up.rate,()=>fs.existsSync(stop));
+            await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
           }
           // A slow forecast or missed capture is not a free slot for a
           // longer job. Re-read the clocks before starting any other scan.

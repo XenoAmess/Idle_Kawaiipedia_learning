@@ -124,3 +124,32 @@ test('a stale nomination reserves a short retry window without skipping the next
   review.next=now+120000;
   assert.equal(review.reserve(s,now),false);
 });
+
+test('one larger quote after a windfall keeps the original age and falls back only on failure',async()=>{
+  for (const outcome of ['declined','replaced','invalidated']) {
+    const {review,api,events,child}=fixture();
+    const prior=review.proof={amount:10,captured:Date.now()-60000};
+    assert.equal(review.canExpand(s,prior,5),true);
+    assert.equal(review.canExpand({...s,items:{speed_up:29}},prior,5),false);
+    assert.equal(review.canExpand(s,{...prior},5),false);
+    assert.equal(await review.start(api,s,Date.now(),e=>events.push(e),5,()=>false,prior),true);
+    assert.equal(events.at(-1).replaces,10);
+    assert.equal(review.proof,undefined);
+    if (outcome==='invalidated') review.observe({...s,epoch:9},Date.now(),()=>{});
+    else if (outcome==='replaced') {
+      const {data,name,amount,seeds}=child.message;
+      const {proof}=await evaluateSpeedBatch(data,name,amount,seeds,async (_,run)=>run(o=>{
+        if (!o.frames) return o.speedId?{damage:33000}:data.reference;
+        const hits=Array(160).fill(o.speedId?110:100);
+        return {seedStart:o.seedStart,firstTen:hits,results:hits};
+      }));
+      child.emit('message',{proof});
+    } else child.emit('message',{blocks:[]});
+    child.emit('exit',0);
+    if (outcome==='declined') {
+      assert.equal(review.proof,prior);
+      assert.equal(review.canExpand(s,prior,5),false);
+      assert.equal(events.at(-1).event,'speed-audit-fallback');
+    } else assert.equal(review.proof?.amount,outcome==='replaced'?130:undefined);
+  }
+});

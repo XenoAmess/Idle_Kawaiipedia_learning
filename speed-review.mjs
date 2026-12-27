@@ -66,9 +66,16 @@ export class SpeedReview {
   reserve(s,now) {
     return this.eligible(s,now+15000);
   }
-  async start(api,s,now,log,rate,stopped) {
+  canExpand(s,prior,rate) {
+    // Do not chase every incoming bottle. Reprice a small nomination once
+    // when new stock can fund at least another complete speed lot.
+    return !!prior && prior===this.proof && this.expanded!==prior.captured && prior.amount<20 &&
+      speedTarget(s.items.speed_up,rate)-prior.amount>=20;
+  }
+  async start(api,s,now,log,rate,stopped,prior) {
     const amount=speedTarget(s.items.speed_up,rate);
-    if (!amount || !this.eligible(s,now) || stopped()) return;
+    if (!amount || !this.eligible(s,now) || stopped() ||
+        (prior && !this.canExpand(s,prior,rate))) return;
     this.next=now+15000;
     const data=await api.capture();
     if (!data || stopped()) return;
@@ -89,6 +96,10 @@ export class SpeedReview {
     data.referenceSamples=8;
     data.reference={damage:base.damage,dps:Object.fromEntries(base.units.map(u=>[u.id,u.dps]))};
     const child=this.child=this.spawn();
+    if (prior) {
+      this.expanded=prior.captured;
+      this.proof=undefined;
+    }
     this.started=now;
     this.starting=s;
     this.id=carry.id;
@@ -114,10 +125,16 @@ export class SpeedReview {
     child.on('exit',code=>{
       if (this.child!==child) return;
       this.child=undefined;
+      if (prior && !this.proof) {
+        // The caller rechecks expiry, use history, inventory and build.
+        this.proof=prior;
+        log({event:'speed-audit-fallback',amount:prior.amount,captured:prior.captured});
+      }
       if (code) fail('Exit '+code);
     });
     child.send({data,name:carry.name,amount,seeds:[now,now+160]});
-    log({event:'speed-audit-start',amount,stock:s.items.speed_up,name:carry.name,rate});
+    log({event:'speed-audit-start',amount,stock:s.items.speed_up,name:carry.name,rate,
+      ...(prior?{replaces:prior.amount}:{})});
     return true;
   }
 }
