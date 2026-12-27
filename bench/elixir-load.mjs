@@ -92,10 +92,11 @@ async function run(t,rate,delay,interruptions=false) {
         captured:now,boardRevision:2,starRevision:2,formation:s.formation,worn:{},
         native:{10:.06,30:.06,60:.06},blocks:[now,now+160].map(seedStart=>({seedStart,firstTen:stats,full:stats}))};
     }
-    const series=start=>Array.from({length:11},(_,i)=>start*2**i)
-      .filter(n=>n<=Math.min(stock.crit_rate_up,4500-used.crit_rate_up)).map(n=>.0002*n);
-    const curve={primary:series(3),midpoints:series(9)};
     const stack=stock.crit_rate_up,step=Math.floor(stack/4);
+    const horizon=stack>=48?stack*2:stack;
+    const series=start=>Array.from({length:11},(_,i)=>start*2**i)
+      .filter(n=>n<=Math.min(horizon,4500-used.crit_rate_up)).map(n=>.0002*n);
+    const curve={primary:series(3),midpoints:series(9)};
     if (stack>=4 && stack%12!==0 && stack<48 && stack<=4500-used.crit_rate_up)
       curve.tail={amount:stack,values:[step,2*step,stack].map(n=>.0002*n)};
     for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{a:[i*200,.0002,curve]}});
@@ -141,7 +142,7 @@ for (const [rate,delay] of [[8,140000],['step',140000],[48,240000]])
     // Compare exposure to the measured interrupted baseline. A four-minute
     // speed proof alone accumulates 192 arrivals at the highest rate.
     // Individual growing queues at minute 60 remain visible in the report.
-    const baseline={attack_up:167,crit_mult_up:161,crit_rate_up:230,speed_up:425};
+    const baseline={attack_up:167,crit_mult_up:161,crit_rate_up:180,speed_up:425};
     assert.ok(r.peak.speed_up<=728,'startup speed stack left a second review in the queue');
     assert.ok(Object.values(r.atHour).reduce((a,b)=>a+b)<256*kinds.length);
     for(const k of kinds) {

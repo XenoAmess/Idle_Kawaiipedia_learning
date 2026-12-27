@@ -177,7 +177,7 @@ test('a dominant carry can spend the measured dozen below 24 without estimating 
 });
 
 test('an intermediate dose needs measured primary and additional points in every damage window',async()=>{
-  async function run(stock,missing=false,cap=20) {
+  async function run(stock,missing=false,cap=20,horizon=stock) {
     const d=new Dosing();
     const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
       endTick:100,levels:10,items:{crit_rate_up:stock,attack_up:0,speed_up:0,crit_mult_up:0},
@@ -185,7 +185,7 @@ test('an intermediate dose needs measured primary and additional points in every
     const now=Date.now();
     d.track({...s,items:{...s.items,crit_rate_up:0}},9,now-60000);
     d.track(s,9,now);
-    const doses=n=>Array.from({length:10},(_,i)=>n*2**i).filter(v=>v<=stock).map(v=>.0002*v);
+    const doses=n=>Array.from({length:10},(_,i)=>n*2**i).filter(v=>v<=horizon).map(v=>.0002*v);
     const both={primary:doses(3),midpoints:doses(9)};
     for(const tick of [100,200,300]) {
       s.endTick=tick;
@@ -219,6 +219,8 @@ test('an intermediate dose needs measured primary and additional points in every
       rows.map(r=>r.map(x=>x*.8)),rows.map(r=>[...r.slice(0,-1),NaN])])
       assert.equal(check({...e,curve:{...e.curve,midpoints}}),false);
   }
+  // A measured tier above inventory must never reach the proposal or transaction.
+  assert.equal((await run(160,false,20,320)).amount,144);
   assert.equal((await run(288,true)).amount,192);
   assert.equal((await run(288,false,96)).amount,192);
 });

@@ -775,7 +775,7 @@ test('skip both protected gear rows and confirm only a complete remaining select
   assert.equal(f.count(),2);
 });
 
-test('critical midpoint samples use exact integer doses within the inventory and cap',t=>{
+test('critical samples look one doubling ahead on the leader without exceeding the stat cap',t=>{
   const {state,lock}=setup(t);
   const a={id:'a',constellation:1,position:1,element:'water',baseCritRate:20,
     permanentItemUses:{crit_rate_up:0}};
@@ -792,9 +792,13 @@ test('critical midpoint samples use exact integer doses within the inventory and
     null,null,null,null,null,null,null,s=>s);
   lock.idleAt=0;
   const series=api.snapshot().rateCurves.a;
-  assert.equal(series.primary.length,7);
-  assert.equal(series.midpoints.length,6);
-  assert.deepEqual(priced.filter(n=>n>=3),[3,6,12,24,48,96,192,9,18,36,72,144,288]);
+  assert.equal(series.primary.length,8);
+  assert.equal(series.midpoints.length,7);
+  assert.deepEqual(priced.filter(n=>n>=3),[3,6,12,24,48,96,192,384,9,18,36,72,144,288,576]);
+  assert.equal(state.itemInventory.crit_rate_up,288);
+  state.lastBattleDamage.byUnit.a=89;
+  assert.equal(api.snapshot().rateCurves.a.midpoints.length,6);
+  state.lastBattleDamage.byUnit.a=100;
   assert.equal(a.permanentItemUses.crit_rate_up,0);
   a.baseCritRate=96;
   assert.equal(api.snapshot().rateCurves.a.midpoints.length,5);
