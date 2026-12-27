@@ -8,17 +8,36 @@ import { sameForecast } from './replay.mjs';
 import { withReplayWorkers,speedHoldout } from './replay-worker.mjs';
 import { stableSpeed,speedStage,passesFrames } from './speed-scout.mjs';
 
+// A single low-frequency attack can reverse a small average. For large
+// doses require evidence on a separate 160-pair block at both horizons.
+export function speedAuditFailure(holdout) {
+  for (const key of ['firstTen','full']) {
+    const h=holdout?.[key];
+    if (h?.samples!==160 || !Number.isFinite(h.gain) || !Number.isFinite(h.standardError) ||
+        h.standardError<0 || !Number.isSafeInteger(h.wins) || h.wins<0 || h.wins>160 ||
+        !Array.isArray(h.halves) || h.halves.length!==2 || !h.halves.every(Number.isFinite)) return key+'-incomplete';
+    if (!h.halves.every(n=>n>0)) return key+'-split';
+    if (h.wins<=80) return key+'-wins';
+    if (!(h.gain>2*h.standardError)) return key+'-uncertain';
+  }
+}
+
 // Explore the whole range for specific units without feeding multi-bottle
 // plans to the live single-bottle controller.
-export async function speedCurve(snapshot,names,limit,send,{screen=false}={}) {
+export async function speedCurve(snapshot,names,limit,send,{screen=false,seedStart}={}) {
   const {reference,world,referenceSamples=40}=snapshot;
-  if (!Number.isSafeInteger(limit) || limit<1 || !(limit<=world.itemInventory.speed_up))
+  const strict=seedStart!==undefined;
+  if (strict && (!Number.isSafeInteger(seedStart) || seedStart<256 || !Number.isSafeInteger(seedStart+160)))
+    throw new Error('Expected a fresh speed audit seed');
+  const valid=n=>Number.isSafeInteger(n) && n>0 && n<=world.itemInventory.speed_up;
+  if (Array.isArray(limit) ? (!limit.length || new Set(limit).size!==limit.length || !limit.every(valid)) : !valid(limit))
     throw new Error('Choose a positive dose within the captured speed inventory');
+  const amounts=Array.isArray(limit)?limit:Array.from({length:limit},(_,i)=>i+1);
   if (!names.length || new Set(names).size!==names.length) throw new Error('Expected distinct unit names');
   const rows=names.flatMap(name=>{
     const matches=Object.values(world.units).filter(u=>u.name===name);
     if (matches.length!==1) throw new Error('Missing or ambiguous unit '+name);
-    return Array.from({length:limit},(_,i)=>({name,speedId:matches[0].id,amount:i+1,deltas:{},gains:{}}));
+    return amounts.map(amount=>({name,speedId:matches[0].id,amount,deltas:{},gains:{}}));
   });
   if (!reference || !sameForecast(reference,await send({seconds:30,samples:referenceSamples})))
     throw new Error('Speed replay mismatch');
@@ -39,14 +58,18 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false}={}) {
   }
   const stable=active.filter(r=>stableSpeed(r.deltas));
   if (stable.length) {
-    const control=send({frames:true});
+    const options=strict ? {frames:true,seedStart,samples:160} : {frames:true};
+    const control=send(options);
     await Promise.all(stable.map(async row=>{
-      const [a,b]=await Promise.all([control,send({frames:true,speedId:row.speedId,amount:row.amount})]);
-      if (a.seedStart!==speedHoldout.seedStart || b.seedStart!==a.seedStart)
+      const [a,b]=await Promise.all([control,send({...options,speedId:row.speedId,amount:row.amount})]);
+      if (a.seedStart!==(seedStart??speedHoldout.seedStart) || b.seedStart!==a.seedStart)
         throw new Error('Mismatched speed seeds');
       row.holdout={seedStart:a.seedStart,firstTen:pairedDamage(a.firstTen,b.firstTen),
         full:pairedDamage(a.results,b.results)};
-      row.passesFrames=passesFrames(row.holdout);
+      if (strict) {
+        row.failedAt=speedAuditFailure(row.holdout);
+        row.passesFrames=!row.failedAt;
+      } else row.passesFrames=passesFrames(row.holdout);
     }));
   }
   return {time:snapshot.time,rows};
@@ -54,9 +77,12 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false}={}) {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
-  const screen=process.argv[2]==='--screen';
-  const [limit,...names]=process.argv.slice(screen?3:2);
-  const report=await withReplayWorkers(snapshot,send=>speedCurve(snapshot,names,Number(limit),send,{screen}));
+  const audit=process.argv[2]==='--audit';
+  const screen=audit || process.argv[2]==='--screen';
+  const snapshot=JSON.parse(fs.readFileSync(audit?process.argv[3]:path.join(local,'combat.json'),'utf8'));
+  const seedStart=audit?Number(process.argv[4]):undefined;
+  const [limit,...names]=process.argv.slice(audit?5:screen?3:2);
+  const doses=audit?limit.split(',').map(Number):Number(limit);
+  const report=await withReplayWorkers(snapshot,send=>speedCurve(snapshot,names,doses,send,{screen,seedStart}));
   console.log(JSON.stringify(report,null,2));
 }

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {speedCurve} from '../speed-curve.mjs';
+import {speedCurve,speedAuditFailure} from '../speed-curve.mjs';
 import {speedVariant} from '../replay-worker.mjs';
 
 const snapshot={reference:{damage:1000,dps:{a:33}},world:{
@@ -68,4 +68,35 @@ test('reject a frame comparison from the wrong seed group',async()=>{
     await assert.rejects(speedCurve(snapshot,['A'],1,async ({speedId,frames})=>frames
       ? {seedStart:!!speedId===wrong?159:160} : speedId ? {damage:1100} : snapshot.reference),/seeds/);
   }
+});
+
+test('audit only the selected speed doses with a verified second sample range',async()=>{
+  const seen=[];
+  const send=async({frames,samples,seedStart,speedId,amount})=>{
+    if (!frames) return speedId?{damage:1010}:snapshot.reference;
+    assert.equal(seedStart,17200);
+    assert.equal(samples,160);
+    seen.push(amount);
+    const hits=Array(samples).fill(amount===4?105:100);
+    return {seedStart,firstTen:hits,results:hits};
+  };
+  const settings={seedStart:17200,screen:true};
+  const {rows}=await speedCurve(snapshot,['A'],[2,4],send,settings);
+  assert.deepEqual(seen,[undefined,2,4]);
+  assert.equal(rows[0].failedAt,'firstTen-split');
+  assert.equal(rows[1].passesFrames,true);
+  for (const doses of [[],[2,2],[1,5],[1.5]])
+    await assert.rejects(speedCurve(snapshot,['A'],doses,send,settings),/dose/);
+  for (const seedStart of [155,255,256.5,Number.MAX_SAFE_INTEGER])
+    await assert.rejects(speedCurve(snapshot,['A'],[2],send,{seedStart}),/seed/);
+});
+
+test('screen both horizons for stability, paired wins and uncertainty',()=>{
+  const good={samples:160,wins:101,gain:0.02293,standardError:0.00608,halves:[0.0098,0.03607]};
+  for (const key of ['firstTen','full']) {
+    for (const [patch,why] of [[{samples:96},'incomplete'],[{halves:[0,0.01]},'split'],
+      [{wins:80},'wins'],[{gain:0.01330,standardError:0.00683},'uncertain']])
+      assert.equal(speedAuditFailure({firstTen:good,full:good,[key]:{...good,...patch}}),key+'-'+why);
+  }
+  assert.equal(speedAuditFailure({firstTen:good,full:good}),undefined);
 });
