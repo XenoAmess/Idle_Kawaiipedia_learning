@@ -1,0 +1,72 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {local} from './game.mjs';
+import {kinds} from './elixir-flow.mjs';
+import {median} from './rounds.mjs';
+
+function receipt(e) {
+  const {item,amount,before,after}=e;
+  return e.verified===true && kinds.includes(item) && e.id && Number.isSafeInteger(e.endTick) &&
+    Number.isSafeInteger(amount) && amount>0 &&
+    [before?.stock,before?.used,after?.stock,after?.used].every(x=>Number.isSafeInteger(x) && x>=0) &&
+    before.stock-after.stock===amount && after.used-before.used===amount &&
+    Number.isFinite(before.stat) && Number.isFinite(after.stat) && after.stat>before.stat;
+}
+
+// Only receipts are summed across worker restarts and changes of control.
+// Gross intake requires continuous inventory observations from the pilot.
+export function auditElixirs(events,snapshot,since) {
+  const end=Date.parse(snapshot.time);
+  if (!Number.isFinite(since) || !(end>since)) throw new Error('Select a time before the snapshot');
+  const rows=Object.fromEntries(kinds.map(k=>[k,{stock:snapshot.items[k],spent:0,batches:0,
+    largest:0,skipped:0,screenHits:0}]));
+  const seen=new Set(),cost=[],audits=[],skips={};
+  let first=Infinity,duplicates=0,invalid=0,confirmed=0;
+  for(const e of events) {
+    const at=Date.parse(e.time);
+    if (!Number.isFinite(at) || at>end) continue;
+    first=Math.min(first,at);
+    if (at<since) continue;
+    if (e.event==='speed-audit' && Number.isFinite(e.elapsed)) {
+      audits.push(e.elapsed);
+      if (e.accepted) confirmed++;
+    }
+    if (e.event==='elixir-deferred' && kinds.includes(e.item)) {
+      rows[e.item].skipped++;
+      const reason=e.reason || 'unknown';
+      skips[reason]=(skips[reason]||0)+1;
+    }
+    if (e.event!=='elixir') continue;
+    if (!receipt(e)) { invalid++;continue; }
+    const key=[e.id,e.endTick,e.item,e.after.used].join('/');
+    if (seen.has(key)) { duplicates++;continue; }
+    seen.add(key);
+    const item=rows[e.item];
+    item.spent+=e.amount;
+    item.batches++;
+    item.largest=Math.max(item.largest,e.amount);
+    if (e.prescreen?.saved>0) item.screenHits++;
+    item.last=e.time;
+    if (Number.isFinite(e.elapsed)) cost.push(e.elapsed);
+  }
+  const sum=field=>Object.values(rows).reduce((n,r)=>n+r[field],0);
+  const minutes=(end-since)/60000;
+  return {from:new Date(since).toISOString(),until:snapshot.time,startsLate:first>since,rows,
+    stock:sum('stock'),spent:sum('spent'),batches:sum('batches'),invalid,duplicates,
+    perMinute:+(sum('spent')/minutes).toFixed(2),medianMs:median(cost),skips,
+    speed:{audits:audits.length,confirmed,medianMs:median(audits)},recent:snapshot.supply};
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const read=name=>fs.readFileSync(path.join(local,name),'utf8');
+  const snapshot=JSON.parse(read('status.json'));
+  const input=process.argv[2] || '60';
+  const since=/^\d+$/.test(input) ? Date.parse(snapshot.time)-Number(input)*60000 : Date.parse(input);
+  const records=['events.jsonl.old','events.jsonl'].flatMap(name=>{
+    if(!fs.existsSync(path.join(local,name))) return [];
+    const lines=read(name).split(/\r?\n/);
+    return lines.slice(0,-1).filter(Boolean).map(line=>JSON.parse(line));
+  });
+  console.log(JSON.stringify(auditElixirs(records,snapshot,since),null,2));
+}
