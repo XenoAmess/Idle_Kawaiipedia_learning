@@ -454,7 +454,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (!estimateDps || !getBaseStats || !getRowBonuses || cancel() || screen() !== 'home') return null;
     const units = Object.values(state.units).filter(u => u.constellation > 0);
     const positions = new Map(units.map(u => [u.id,u.position]));
-    if (!Number.isInteger(samples) || samples < 1 || samples > 80 || ![10,30,60].includes(seconds)) return null;
+    const extended=samples===160 && !swaps.length && !elixir && !pin && !layout &&
+      (seconds===10 || seconds===30);
+    if (!Number.isInteger(samples) || samples < 1 || (samples>80 && !extended) || ![10,30,60].includes(seconds)) return null;
     for (const [a,b] of swaps) {
       if (!positions.has(a) || !positions.has(b) || a === b) return null;
       const pos = positions.get(a);

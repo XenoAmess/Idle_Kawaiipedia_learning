@@ -322,6 +322,28 @@ test('only matched native star, sacrament and relic drops explain exact collecti
   }
 });
 
+test('the renderer accepts 160-sample gear controls and variants only on supported horizons',async t=>{
+  const f=setup(t);
+  const owner={equipped:{weapon:'a'},items:['a','b'].map(instanceId=>({
+    instanceId,slot:'weapon',ownerUnitId:'x',quality:5
+  }))};
+  Object.assign(f.state,{units:{x:{id:'x',constellation:1}},equipment:{byUnit:{x:owner}},fever:{}});
+  const seen=[];
+  const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,async(world,seconds,{samples})=>{
+    seen.push([world.equipment.byUnit.x.equipped.weapon,seconds,samples]);
+    return new Map([['x',100]]);
+  },()=>({}),()=>new Map());
+  const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
+  for (const seconds of [10,30]) for (const gear of [null,change])
+    assert.equal((await api.simulation([],160,null,null,seconds,gear)).damage,seconds*100);
+  for (const [n,seconds] of [[81,10],[160,60],[161,30]])
+    assert.equal(await api.simulation([],n,null,null,seconds,change),null);
+  owner.items[1].locked=true;
+  assert.equal(await api.simulation([],160,null,null,10,change),null);
+  assert.deepEqual(seen,[['a',10,160],['b',10,160],['a',30,160],['b',30,160]]);
+  assert.equal(owner.equipped.weapon,'a');
+});
+
 test('native gear actions reject protected items, focus changes and stale slot recommendations',t=>{
   const f=setup(t);
   const owner={equipped:{weapon:'a'},items:['a','b'].map(instanceId=>({
