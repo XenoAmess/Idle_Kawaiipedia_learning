@@ -43,7 +43,8 @@ export async function auditGearFrames(snapshot,name,slot,to,workers=withReplayWo
       throw new Error('Native gear control mismatch');
     const pairs=await Promise.all([seedStart,seedStart+samples].map(start=>
       Promise.all([null,change].map(gear=>send({frames:true,seedStart:start,samples,gear})))));
-    const matched=key=>pairedDamage(...[0,1].map(side=>pairs.flatMap(pair=>{
+    const matched=key=>pairedDamage(...[0,1].map(side=>pairs.flatMap((pair,index)=>{
+      if (pair[side]?.seedStart!==seedStart+index*samples) throw new Error('Mismatched gear replay seeds');
       const values=pair[side][key];
       if (!Array.isArray(values) || values.length!==samples) throw new Error('Incomplete gear replay');
       return values;

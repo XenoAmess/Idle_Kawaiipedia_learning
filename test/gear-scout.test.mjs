@@ -31,7 +31,8 @@ test('an extended gear audit matches two fresh blocks by seed and rejects partia
     const firstTen=Array(samples).fill(gear ? (seedStart===320?12:8) : 10);
     const results=Array(samples).fill(gear?33:30);
     if (gear && mode==='partial') firstTen.pop();
-    return {firstTen,results};
+    const wrong=mode===(gear?'candidate':'control') || mode==='repeat' && seedStart===416;
+    return {firstTen,results,seedStart:wrong?seedStart-96:seedStart};
   }));
   await assert.rejects(run('stale'),/control mismatch/);
   const result=await run('complete');
@@ -40,6 +41,7 @@ test('an extended gear audit matches two fresh blocks by seed and rejects partia
   assert.equal(result.firstTen.samples,192);
   assert.equal(result.full.gain,0.1);
   await assert.rejects(run('partial'),/Incomplete/);
+  for (const mode of ['control','candidate','repeat']) await assert.rejects(run(mode),/seeds/);
 });
 
 test('paired estimates preserve ties, disjoint halves and variability in damage differences',()=>{

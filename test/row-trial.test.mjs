@@ -125,7 +125,9 @@ test('one worker per layout sees the full holdout and both must supply complete 
       assert.deepEqual(request,{frames:true,...settings});
       assert.deepEqual(started,[true,false]);
       const hits=Array(96).fill(original?100:102);
-      return {firstTen:hits,results:!original && trim ? hits.slice(1) : hits};
+      const wrong=trim===(original?'control':'candidate');
+      return {seedStart:settings.seedStart+Number(wrong),firstTen:hits,
+        results:!original && trim===true ? hits.slice(1) : hits};
     });
   };
   const result=await auditRows(source,plan,settings,run(false));
@@ -135,4 +137,8 @@ test('one worker per layout sees the full holdout and both must supply complete 
   assert.equal(result.frames[1].worst.seed,2400);
   started.length=0;
   await assert.rejects(auditRows(source,plan,settings,run(true)),/Incomplete/);
+  for (const side of ['control','candidate']) {
+    started.length=0;
+    await assert.rejects(auditRows(source,plan,settings,run(side)),/seeds/);
+  }
 });

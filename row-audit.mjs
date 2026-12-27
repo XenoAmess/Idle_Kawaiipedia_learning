@@ -63,7 +63,8 @@ export async function auditRows(source,plan,options={},workers=withReplayWorkers
     }
     // Frame tasks in replay-worker also verify the native warm control.
     const frames=await send({frames:true,...holdout});
-    if ([frames.firstTen,frames.results].some(h=>h?.length!==holdout.samples))
+    if (frames?.seedStart!==holdout.seedStart) throw new Error('Mismatched row replay seeds');
+    if ([frames.firstTen,frames.results].some(h=>!Array.isArray(h) || h.length!==holdout.samples))
       throw new Error('Incomplete paired holdout');
     return {damage,...frames};
   },{count:1});
