@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextBattle,projectCombat } from '../carry.mjs';
+import { initialSurge,nextBattle,projectCombat } from '../carry.mjs';
+
+test('a measured surge can already be ready, and later draws stay aligned',()=>{
+  const engine={nextAbilitySurgeAt:(t,r)=>t+6000+r()*8000};
+  const d={clock:10000,surgeReadyAt:9000};
+  let draws=0;
+  const random=()=>{draws++;return 0.5;};
+  assert.equal(initialSurge(engine,d,random,true,true),9000);
+  assert.equal(draws,1);
+  assert.equal(initialSurge(engine,d,random,true,false),20000);
+  assert.equal(draws,2);
+  for (const invalid of [undefined,null,NaN,24001])
+    assert.throws(()=>initialSurge(engine,{...d,surgeReadyAt:invalid},random,true,true),/timer/);
+  assert.throws(()=>initialSurge(engine,d,random,false,true),/timer/);
+});
 
 const data={endTick:36001,last:150,time:1500};
 const source={time:new Date(1200).toISOString(),event:'round',endTick:36001,damage:150};

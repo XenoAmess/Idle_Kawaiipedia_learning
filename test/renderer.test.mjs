@@ -68,6 +68,21 @@ test('native gear actions reject protected items, focus changes and stale slot r
   assert.equal(f.count(),0);
 });
 
+test('accept a copied timer only during the same uninterrupted settlement',t=>{
+  const f=setup(t);
+  Object.assign(f.state,{traitClockMs:200,battlePhase:'result',fever:{}});
+  const api=observe(f.state,()=>[],null,()=>false);
+  const stamp={clock:200,epoch:0};
+  assert.ok(api.sameClock(stamp));
+  assert.ok(!api.sameClock({...stamp,clock:100}));
+  f.state.fever.battles=1;
+  assert.ok(!api.sameClock(stamp));
+  f.state.fever.battles=0;
+  f.listeners.blur();
+  f.lock.idleAt=0;
+  assert.ok(!api.sameClock(stamp));
+});
+
 test('the projected end stays stable across a floating-point half-decisecond boundary',t=>{
   const {state}=setup(t);
   Object.assign(state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{},

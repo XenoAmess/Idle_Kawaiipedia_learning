@@ -128,8 +128,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       dynamic[id].activeBuffs=(u.activeBuffs || []).map(({sourceFileUrl,...buff})=>buff);
     }
     return {snapshot,dynamic,clock:state.traitClockMs,time:Date.now(),
+      epoch:lock.epoch,
       endTick:Math.round(Math.round(state.damageClockSeconds*60)/6),
       last:Math.round(state.lastBattleDamage?.total || 0)};
+  }
+  function sameClock({clock,epoch}) {
+    return !blocked() && screen()==='home' && state.battlePhase==='result' && state.battleMode==='normal' &&
+      !state.battleFever && !state.fever.battles && state.traitClockMs===clock && epoch===lock.epoch;
   }
   function snapshot() {
     const view = screen();
@@ -500,7 +505,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, pin, recruits, wear };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, recruits, wear };
 }
 
 export async function bind(cdp) {
@@ -589,7 +594,16 @@ export async function bind(cdp) {
   return {
     read: () => call(function () { return this.snapshot(); }),
     capture: () => call(function () { return this.combatSnapshot(); }),
-    carry: () => call(function () { return this.carrySnapshot(); }),
+    carry: async () => {
+      const data=await call(function () { return this.carrySnapshot(); });
+      if (!data) return null;
+      // A module number is a copy at the time of inspection. Never use the value cached at bind().
+      const ready=(await moduleVars(f.result)).find(p=>p.name==='abilitySurgeReadyAtMs')?.value?.value;
+      const {clock,epoch}=data;
+      if (!await call(function (v) { return this.sameClock(v); },{clock,epoch})) return null;
+      if (Number.isFinite(ready) && ready<=clock+14000) data.surgeReadyAt=ready;
+      return data;
+    },
     recruits: ids=>call(function (value) {return this.recruits(value);},ids),
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),

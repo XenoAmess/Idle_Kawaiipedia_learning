@@ -34,8 +34,18 @@ export function nextBattle(data,events) {
   }
 }
 
+export function initialSurge(engine,data,random,carry,measured) {
+  const start=carry?data.clock:0;
+  const fallback=engine.nextAbilitySurgeAt(start,random);
+  if (!measured) return fallback;
+  if (!carry || !Number.isFinite(data.surgeReadyAt) || data.surgeReadyAt>start+14000)
+    throw new Error('No valid live surge timer');
+  // Consume the same initial draw in both variants to align later random intervals.
+  return data.surgeReadyAt;
+}
+
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
-export function projectCombat(engine,data,{seconds=10,samples=24,carry=true}={}) {
+export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false}={}) {
   const {snapshot:{world,stats,rows},dynamic,clock}=data;
   if (![10,30].includes(seconds) || !Number.isInteger(samples) || samples<1 || samples>160)
     throw new Error('Invalid combat horizon');
@@ -63,7 +73,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true}={})
     const positions=new Map(units.map(u=>[u.position,u]));
     const random=engine.seededRandom('formation:'+sample);
     const start=carry?clock:0;
-    const surge={readyAt:engine.nextAbilitySurgeAt(start,random)};
+    const surge={readyAt:initialSurge(engine,data,random,carry,measured)};
     const dice=engine.comparisonDice(units,sample);
     let damage=0;
     for (let i=1;i<=warmup+seconds;i++) {
@@ -104,7 +114,9 @@ export async function compareCarry(engine,data,seconds,samples=24) {
   const control=projectCombat(engine,data,{seconds,samples,carry:false});
   if (control.mean!==reference.damage) throw new Error('Control does not match native forecast');
   const live=projectCombat(engine,data,{seconds,samples});
-  return {baseline:control.mean,withCarry:live.mean};
+  const withSurge=Number.isFinite(data.surgeReadyAt) ?
+    projectCombat(engine,data,{seconds,samples,measured:true}).mean : undefined;
+  return {baseline:control.mean,withCarry:live.mean,withSurge};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
@@ -115,6 +127,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const seen=new Set();
   for (const file of fs.readdirSync(local).filter(f=>/^warm-\d+\.json$/.test(f)).sort()) {
     const data=JSON.parse(fs.readFileSync(path.join(local,file)));
+    if (process.argv.includes('--timers') && !Number.isFinite(data.surgeReadyAt)) continue;
     const outcome=nextBattle(data,events);
     const key=data.endTick+'/'+data.last;
     if (!outcome || seen.has(key)) continue;
