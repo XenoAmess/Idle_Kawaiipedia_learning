@@ -111,6 +111,17 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     if (!result || result.epoch !== first.epoch) throw new Error('Simulation interrupted');
     return result;
   }
+  async function panels(plan) {
+    if (!api.elixirPanels) {
+      const screen=(await sample(8,plan)).damage;
+      return {screen,damage:(await sample(40,plan)).damage};
+    }
+    const result=await api.elixirPanels(plan);
+    if (!result || result.epoch!==first.epoch || !Number.isSafeInteger(result.screen) ||
+        result.screen<=0 || !Number.isSafeInteger(result.damage) || result.damage<=0)
+      throw new Error('Paired simulation interrupted');
+    return result;
+  }
   const start = await sample(8);
   const stock = first.items[item];
   const rate = item === 'crit_rate_up';
@@ -129,16 +140,19 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   if (!plans.length) return {item,available:false};
   // Rate finalists are ranked by measured critical expectation, never
   // by the eight-sample screen. Avoid pricing rows we always discard.
-  for (const p of (rate ? plans.slice(0,3) : plans)) p.screen = (await sample(8,p)).damage - start.damage;
+  const paired=api.elixirPanels && (rate || plans.length<=3);
+  if (!paired) for (const p of (rate ? plans.slice(0,3) : plans))
+    p.screen = (await sample(8,p)).damage - start.damage;
   // For tiny critical-rate increments retain the highest expected values even with zero changed rolls.
-  const finalists = (rate ? plans : plans.sort((a,b)=>b.screen-a.screen)).slice(0,3);
+  const finalists = (rate || paired ? plans : plans.sort((a,b)=>b.screen-a.screen)).slice(0,3);
   const baseline = await sample(40);
   const base = baseline.damage;
   for (const plan of finalists) {
     const unit = baseline.units.find(u=>u.id === plan.id);
     plan.used = unit.uses[item] || 0;
     plan.share = unit.dps*30/base;
-    const sim = await sample(40,plan);
+    const sim = paired ? await panels(plan) : await sample(40,plan);
+    if (paired) plan.screen=sim.screen-start.damage;
     plan.damage = sim.damage;
     plan.gain = sim.damage - base;
     plan.gainPercent = +(plan.gain/base*100).toFixed(3);
@@ -182,8 +196,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const screen=[],gain=[];
       for (const n of [amount/4,amount/2,amount]) {
         const plan={id:leader.id,item,amount:n};
-        screen.push((await sample(8,plan)).damage-start.damage);
-        gain.push((await sample(40,plan)).damage-base);
+        const result=await panels(plan);
+        screen.push(result.screen-start.damage);
+        gain.push(result.damage-base);
       }
       const price={stock,amount,supply,screen:screen[2],gain:gain[2],damage:base+gain[2],
         gainPercent:+(gain[2]/base*100).toFixed(3),rivalGain};
@@ -215,15 +230,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     }
     if (best.used>=9 && best.gain>0 && best.screen>0 && (!rate || ['tested','stable trial'].includes(best.rateReview.reason))) {
       const extra = {...best,amount:6};
-      const screen=(await sample(8,extra)).damage-start.damage;
-      const damage=(await sample(40,extra)).damage;
+      const {screen:raw,damage}=await panels(extra);
+      const screen=raw-start.damage;
       best.expansion={amount:6,screen,damage,gain:damage-base,gainPercent:+((damage/base-1)*100).toFixed(3)};
       if (allowPower && !rate && stock>=48 && best.used>=48 && best.share>=0.8 &&
           best.share<=1 && best.amount===3 && finalists.length>=2 &&
           best.expansion.gain-best.gain>=best.gain*0.9) {
         const full={...extra,amount:12};
-        const screen12=(await sample(8,full)).damage-start.damage;
-        const damage12=(await sample(40,full)).damage;
+        const {screen:raw12,damage:damage12}=await panels(full);
+        const screen12=raw12-start.damage;
         best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:damage12-base,
           gainPercent:+((damage12/base-1)*100).toFixed(3)};
       }
@@ -236,8 +251,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
             best.gain>=2*rival && best.expansion.gain-best.gain>=2*rival &&
             baseline.units.find(u=>u.id===best.id).base.critRate<=99.76) {
           const full={...extra,amount:12};
-          const screen12=(await sample(8,full)).damage-start.damage;
-          const damage12=(await sample(40,full)).damage;
+          const {screen:raw12,damage:damage12}=await panels(full);
+          const screen12=raw12-start.damage;
           best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:damage12-base,
             gainPercent:+((damage12/base-1)*100).toFixed(3),expectedGain:best.expectedGain*4,
             expectedPercent:+(best.expectedGain*4/base*100).toFixed(4)};

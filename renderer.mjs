@@ -544,7 +544,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (typeof tasks?.yield==='function') return tasks.yield();
     return new Promise(resolve=>setTimeout(resolve,0));
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
       !!state.battleFever || !!state.fever.battles;
@@ -605,6 +605,32 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       // A separate board and placement list keep the game's cached bonuses untouched.
       const placed = [...state.pinboard.placed, {board,unitId:id,kind}];
       world = {...state,pinboard:{...state.pinboard,placed}};
+    }
+    if (panels) {
+      if (!formationEstimator || !elixir || samples!==40 || seconds!==30 ||
+          swaps.length || pin || gear || layout) return null;
+      // Both native panels begin with seed zero. Preserve this estimator's
+      // warm state and take the first reading without disturbing its totals.
+      const dealt=new Map();
+      const run=formationEstimator(world,seconds,{getBaseStats:base,getRowBonuses})(positions,40,dealt);
+      let since=performance.now(),prefix,damage;
+      for (let i=0;i<40;i++) {
+        for (const _ of run.steps(i)) {
+          if (performance.now()-since<4) continue;
+          await yieldSimulation();
+          if (cancel()) return null;
+          since=performance.now();
+        }
+        if (i===7 || i===39) {
+          const dps=[...dealt.values()].reduce((sum,v)=>sum+v/(i+1)/seconds,0);
+          const total=Math.round(dps*seconds);
+          if (!Number.isSafeInteger(total) || total<=0) return null;
+          if (i===7) prefix=total;
+          else damage=total;
+        }
+      }
+      if (cancel() || screen()!=='home') return null;
+      return {epoch,screen:prefix,damage};
     }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
     const result = await estimateDps(world, seconds, { positions, samples }, { getBaseStats:base, getRowBonuses },
@@ -1346,6 +1372,9 @@ export async function bind(cdp) {
     plate: request=>call(function (input) {return this.plate(input);},request),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
+    elixirPanels: factory?.objectId ? plan=>call(function (input) {
+      return this.simulation([],40,input,null,30,null,null,true);
+    },plan) : undefined,
     simulate: (swaps, samples, elixir, pin, seconds, gear) => call(function (input) {
       return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds, input.gear);
     }, { swaps, samples, elixir, pin, seconds, gear }),
