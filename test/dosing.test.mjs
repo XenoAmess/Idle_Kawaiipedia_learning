@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Dosing, recoverRotation, selectRecipient } from '../dosing.mjs';
+import { beginStudy } from '../dose-study.mjs';
 import { observe } from '../renderer.mjs';
 
 const s = {view:'home',mode:'normal',phase:'result',resultLeft:8,invites:[],fever:{},epoch:0,
@@ -66,6 +67,66 @@ test('verified dose resets samples and imposes a persistent cooldown',async()=>{
   restarted.saved=d.saved;
   assert.equal(restarted.pick(s,d.saved.last+119999),undefined);
   assert.equal(restarted.pick(s,d.saved.last+120000),'attack_up');
+});
+
+function repeatBatch() {
+  const state={...s,progress:'p',ranks:{a:5},play:10,fever:{charge:500}};
+  const plan={id:'a',item:'attack_up',amount:6};
+  const recent={...plan,endTick:100,after:{used:15}};
+  const study=beginStudy(state,plan,'p',Array(3).fill({ranks:state.ranks,byUnit:{a:70},damage:100}));
+  const d=new Dosing({last:10000,attackStreak:1,recent,study});
+  const record=(endTick,diff={})=>{
+    const current={...state,endTick,...diff};
+    d.record(current,{event:'round',damage:100,endTick});
+    return current;
+  };
+  record(200);
+  record(300);
+  const third=record(400);
+  return {d,record,third};
+}
+
+test('reserve only after a completed attack study, retry on the fourth clean result',async()=>{
+  const {d,record,third}=repeatBatch();
+  assert.equal(d.reserve(third,61999),false);
+  assert.equal(d.reserve(third,62000),true);
+  assert.equal(d.pick(third,80000),undefined);
+  const fourth=record(500);
+  assert.equal(d.pick(fourth,79999),undefined);
+  assert.equal(d.pick(fourth,80000),'attack_up');
+  for (const diff of [{items:{attack_up:5}},{fever:{charge:1751}},{invites:[1]},{focused:true}])
+    assert.equal(d.pick({...fourth,...diff},85000),undefined);
+  const api={...mock,read:async()=>fourth,simulate:async(_,n,plan)=>({
+    units:[{...unit,uses:{attack_up:15}}],damage:100+(plan?.amount||0),epoch:0}),
+    dose:async plan=>{assert.equal(plan.amount,6);return {verified:true};}};
+  const event=await d.attempt(api,fourth,85000);
+  assert.equal(event.early,true);
+  assert.equal(event.verified,true);
+  assert.equal(d.followup,undefined);
+});
+
+test('early attack cannot survive a break, replace a recipient, or skip rotation',async()=>{
+  for (const diff of [{epoch:1},{ranks:{a:6}},{equipped:'new'},{formation:'new'},{progress:'q'},
+    {fever:{running:true}},{paused:true}]) {
+    const {d,record}=repeatBatch();
+    const state=record(500,diff);
+    assert.equal(d.followup,undefined);
+    assert.equal(d.pick(state,85000),undefined);
+  }
+  const {d,record}=repeatBatch();
+  const fourth=record(500);
+  d.saved.attackStreak=3;
+  assert.equal(d.pick(fourth,85000),undefined);
+  d.saved.attackStreak=2;
+  const event=await d.attempt({...mock,read:async()=>fourth,simulate:async(_,n,plan)=>({
+    units:[{...unit,id:'b',uses:{attack_up:15}}],damage:100+(plan?.amount||0),epoch:0}),
+    dose:async()=>assert.fail('unexpected dose')},fourth,85000);
+  assert.equal(event.reason,'early repeat not confirmed');
+  assert.equal(d.pick(fourth,105000),undefined);
+  assert.equal(d.pick(fourth,130000),'attack_up');
+  const next=repeatBatch();
+  next.record(500);
+  assert.equal(next.d.pick(next.record(600),105000),undefined);
 });
 
 test('compare the final six attack bottles before expanding, retaining the multiplier reserve',async()=>{

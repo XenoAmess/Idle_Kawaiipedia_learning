@@ -60,6 +60,7 @@ export class Dosing {
     if (this.formation !== s.formation || this.equipped !== s.equipped ||
         this.epoch !== s.epoch || this.progress !== s.progress) {
       this.rounds = [];
+      this.followup = undefined;
       this.formation = s.formation;
       this.equipped = s.equipped;
       this.epoch = s.epoch;
@@ -73,6 +74,17 @@ export class Dosing {
       if (report) delete this.saved.study;
       if (report || study.lastTick !== last) this.persist(this.saved);
     }
+    // Only the fourth uninterrupted settlement after a verified six-bottle batch
+    // can qualify. Never restore an expedited comparison from disk.
+    if (report?.reason==='complete' && report.item==='attack_up' && report.amount===6 &&
+        report.after.share>=0.2 && this.rounds.length===2 && sample?.event==='round' &&
+        s.endTick===report.endTick+300 && this.saved.recent?.endTick===report.endTick &&
+        this.saved.recent.id===report.id && this.saved.recent.after?.used>=15) {
+      this.followup={id:report.id,rank:report.rank,tick:report.endTick+400};
+    }
+    if (this.followup && (s.paused || s.focused || s.mode!=='normal' || s.fever.running ||
+        s.ranks?.[this.followup.id]!==this.followup.rank || s.endTick>this.followup.tick ||
+        (sample && sample.event!=='round'))) this.followup=undefined;
     if (sample?.event !== 'round' || !s.contributions) return report;
     this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns:s.critReturns,
       ranks:sample.opening?.ranks ?? s.ranks, favoriteTimes:sample.opening?.favoriteTimes ?? s.favoriteTimes });
@@ -80,11 +92,19 @@ export class Dosing {
     return report;
   }
   due(s, now, lookahead = 0) {
-    if (this.saved.pending || now < this.next ||
-        now + lookahead - (this.saved.last ?? -Infinity) < 120000 || s.paused || s.focused ||
+    const elapsed=now-(this.saved.last ?? -Infinity);
+    if (this.saved.pending || now < this.next || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>s.items[item] > 0 && !(now < this.hold[item]);
+    if (elapsed+lookahead<120000) {
+      const f=this.followup;
+      if (f && elapsed+lookahead>=70000 && s.fever.charge<=1750 && eligible('attack_up') &&
+          s.items.attack_up>=6 && this.saved.attackStreak<3 &&
+          ((s.endTick===f.tick && this.rounds.length===4) ||
+           (lookahead>0 && s.endTick===f.tick-100 && this.rounds.length===3))) return 'attack_up';
+      return;
+    }
     const other = ['speed_up','crit_mult_up','crit_rate_up'].filter(eligible)
       .sort((a,b)=>(this.saved.usedAt?.[a] || 0) - (this.saved.usedAt?.[b] || 0));
     if (eligible('attack_up') && (!other.length || (this.saved.attackStreak || 0) < 3)) return 'attack_up';
@@ -115,6 +135,13 @@ export class Dosing {
     this.failures = 0;
     if (stopped()) return;
     const plan = selectRecipient(comparison.finalists || [],this.rounds);
+    const early=now-this.saved.last<120000;
+    if (early && (!plan || plan.id!==this.followup?.id || plan.item!=='attack_up' ||
+        plan.amount!==6 || plan.used!==this.saved.recent.after.used || plan.observedShare<0.2 ||
+        !(plan.gainPercent>=1))) {
+      this.followup=undefined;
+      return {event:'elixir-deferred',item,reason:'early repeat not confirmed'};
+    }
     if (!plan) {
       this.hold[item] = now + 300000;
       return {event:'elixir-deferred',item,reason:'insufficient evidence'};
@@ -130,6 +157,7 @@ export class Dosing {
     if (!result || result.verified) delete this.saved.pending;
     if (!result) this.hold[item] = now + 60000;
     if (result?.verified) {
+      this.followup=undefined;
       this.saved.last = Date.now();
       this.saved.rotationVersion = 1;
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
@@ -141,6 +169,7 @@ export class Dosing {
     this.persist(this.saved);
     const {progress, ...receipt} = result || {};
     return {event:result ? 'elixir' : 'elixir-deferred',...plan,baseline,endTick, ...receipt,
+      ...(early?{early:true}:{}),
       reason:result ? undefined : 'stale or interrupted'};
   }
 }
