@@ -4,6 +4,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { loadEstimator,replay,sameForecast } from './replay.mjs';
+import { projectCombat,verifyWarmControl } from './carry.mjs';
+import { median } from './rounds.mjs';
 
 export function gearOptions({pool,world}) {
   if (!pool) throw new Error('Use replay.mjs --verify --gear first');
@@ -34,6 +36,40 @@ function changeGear(snapshot,{unitId,from,to,slot}) {
   const owner={...current,equipped:{...current.equipped,[slot]:to},
     items:current.items.map(i=>i.instanceId===from?replacement:i)};
   return {...snapshot,world:{...world,equipment:{...equipment,byUnit:{...equipment.byUnit,[unitId]:owner}}}};
+}
+
+// Report paired changes rather than comparing a short run to a longer sample
+// that includes the same seeds. These are diagnostics, never an equip request.
+export function pairedDamage(before,after) {
+  const n=before.length;
+  if (n!==after.length || n<4 || n%2 || ![...before,...after].every(d=>Number.isFinite(d) && d>0))
+    throw new Error('Expected matched positive damage samples in equal halves');
+  const mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
+  const gains=before.map((value,i)=>after[i]-value);
+  const base=mean(before),delta=mean(gains);
+  const se=Math.sqrt(gains.reduce((sum,d)=>sum+(d-delta)**2,0)/(n-1)/n);
+  const half=n/2;
+  return {samples:n,mean:[base,mean(after)].map(Math.round),
+    median:[median(before),median(after)].map(Math.round),gain:delta/base,standardError:se/base,
+    wins:gains.filter(d=>d>0).length,
+    halves:[mean(gains.slice(0,half))/mean(before.slice(0,half)),
+      mean(gains.slice(half))/mean(before.slice(half))]};
+}
+
+export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=false) {
+  const options=gearOptions(snapshot).filter(o=>o.name===name && o.slot===slot && o.to===to);
+  if (options.length!==1) throw new Error('Expected one supported replacement from the current gear screen');
+  const change=options[0];
+  const estimate=engine.estimateDpsByUnit;
+  if (!snapshot.reference || !sameForecast(snapshot.reference,await replay(estimate,snapshot)))
+    throw new Error('Native gear control mismatch');
+  const plans=[snapshot,changeGear(snapshot,change)];
+  for (const plan of plans) await verifyWarmControl(engine,plan);
+  const seedStart=holdout?160:0;
+  const [a,b]=plans.map(plan=>projectCombat(engine,{snapshot:plan},
+    {seconds:30,samples:48,carry:false,hz:60,split:true,seedStart}));
+  return {time:snapshot.time,change,seedStart,firstTen:pairedDamage(a.firstTen,b.firstTen),
+    full:pairedDamage(a.results,b.results)};
 }
 
 export async function compareGear(snapshot,measure) {
@@ -74,7 +110,12 @@ export async function compareGear(snapshot,measure) {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
-  const estimate=await loadEstimator();
-  const results=await compareGear(snapshot,(s,seconds,samples)=>replay(estimate,s,{seconds,samples}));
+  const frames=process.argv[2]==='--frames';
+  const estimate=await loadEstimator({combat:frames});
+  const [name,slot,to,flag]=process.argv.slice(3);
+  if (frames && (process.argv.length>7 || (flag && flag!=='--holdout')))
+    throw new Error('Use --frames NAME SLOT INSTANCE [--holdout]');
+  const results=frames ? await compareGearFrames(estimate,snapshot,name,slot,to,flag==='--holdout') :
+    await compareGear(snapshot,(s,seconds,samples)=>replay(estimate,s,{seconds,samples}));
   console.log(JSON.stringify(results,null,2));
 }

@@ -37,6 +37,7 @@ node pilot.mjs stop
 - `node group-trial.mjs A B C D E F` 会实际交换 A 与 B、C 与 D、E 与 F。使用已验证的两至四对角色名，不能与单次实验中的角色重叠。先停止常驻进程，避免两者竞争同一结算窗口。命令在同一普通结算内复核 30 秒和 10 秒模拟增幅分别至少为 15% 和 10%。每一步记录在本机 `.local/formation-group.json`，若中途接管会保留已完成的调整。用 `node group-trial.mjs undo` 逆序复位。遇到待核对记录或新位置不符时拒绝回退。完成后可用 `.\play.ps1` 恢复常驻程序。
 - 上一批成功并核对过位置后，可用 `node group-trial.mjs --append G H I J` 添加互不重叠的新批次。第二批独立记录为 `.local/formation-group-2.json`。每次 `undo` 只处理最新一批。之前的批次保留，直到再次明确回退。
 - 用 `node --experimental-vm-modules replay.mjs --verify --gear` 额外采集符合条件的同品质备选装备。再用 `node --experimental-vm-modules gear-scout.mjs` 离线筛查。输出中的 `gains` 是相对增量，0.02 表示 2%。这两条命令都不会穿戴装备。
+- 按帧复查可用 `node --experimental-vm-modules gear-scout.mjs --frames Carne weapon eq-870`，用筛查报告中的角色名、槽位和目标实例替换示例。默认 48 组种子，加 `--holdout` 改用 160 至 207。每组双方预热 15 秒，比较同场前 10 秒和全程 30 秒。输出两半样本的相对增幅、胜出组数及配对差值标准误与基准均值的比值。此命令只读本机快照，不能触发换装。
 
 ## 永久消耗与复盘
 

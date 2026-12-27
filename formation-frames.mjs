@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { replayRows } from './elements.mjs';
 import { replay,loadEstimator,sameForecast } from './replay.mjs';
-import { projectCombat } from './carry.mjs';
+import { projectCombat,verifyWarmControl } from './carry.mjs';
 
 export function planFormation(snapshot,names) {
   if (!names.length || names.length%2 || new Set(names).size!==names.length)
@@ -34,13 +34,8 @@ export async function compareFormationFrames(engine,snapshot,names) {
   const estimate=engine.estimateDpsByUnit;
   if (!snapshot.reference || !sameForecast(snapshot.reference,await replay(estimate,snapshot)))
     throw new Error('A matching native reference is required');
-  for (const plan of [snapshot,next]) {
-    const options={seconds:30,samples:24,carry:false,byUnit:true};
-    const reference=await replay(estimate,snapshot,{...options,swaps:plan===next?swaps:[]});
-    const test=projectCombat(engine,{snapshot:plan},options);
-    const dps=Object.fromEntries(Object.entries(test.damageByUnit).map(([id,n])=>[id,Math.round(n/30)]));
-    if (!sameForecast(reference,{damage:test.mean,dps})) throw new Error('Formation control mismatch');
-  }
+  await verifyWarmControl(engine,snapshot);
+  await verifyWarmControl(engine,next,snapshot,swaps);
   const evaluate=plan=>projectCombat(engine,{snapshot:plan},{seconds:30,samples:32,carry:false,hz:60,byUnit:true});
   const before=evaluate(snapshot),after=evaluate(next);
   const units=Object.values(snapshot.world.units).map(({id,name})=>{

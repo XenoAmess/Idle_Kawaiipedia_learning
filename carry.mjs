@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { median } from './rounds.mjs';
-import { loadEstimator, replay } from './replay.mjs';
+import { loadEstimator, replay, sameForecast } from './replay.mjs';
 import { attach, local } from './game.mjs';
 import { bind } from './renderer.mjs';
 
@@ -89,8 +89,12 @@ export function frameGauge(unit,hz) {
 }
 
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
-export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false}={}) {
+export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false,
+                                          split=false,seedStart=0}={}) {
   if (![1,60].includes(hz)) throw new Error('Invalid replay tick rate');
+  if (split && seconds!==30) throw new Error('A 10s split requires a 30s replay');
+  if (!Number.isSafeInteger(seedStart) || seedStart<0 || !Number.isSafeInteger(seedStart+samples))
+    throw new Error('Invalid replay seed offset');
   const {snapshot:{world,stats,rows},dynamic,clock}=data;
   if (![10,30].includes(seconds) || !Number.isInteger(samples) || samples<1 || samples>160)
     throw new Error('Invalid combat horizon');
@@ -109,6 +113,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const update=(u,t)=>engine.refreshEquipmentStats(u,stats[u.id],{},
     bonuses.get(Math.floor(u.position/5))?.multipliers || {},t);
   const results=[];
+  const firstTen=[];
   const dealt=byUnit?new Map():undefined;
   const warmup=carry?0:15;
   const control=carry ? null : template.map(u=>({...u}));
@@ -118,22 +123,34 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
       {activeBuffs:[],atkGauge:0,traitReadyAtMs:0,abilityUntilMs:0,traitPotencyBonus:0});
     if (hz!==1 && (!control || sample===0)) for (const u of units) frameGauge(u,hz);
     const positions=new Map(units.map(u=>[u.position,u]));
-    const random=engine.seededRandom('formation:'+sample);
+    const index=seedStart+sample;
+    const random=engine.seededRandom('formation:'+index);
     const start=carry?clock:0;
     const surge={readyAt:initialSurge(engine,data,random,carry,measured)};
-    const dice=engine.comparisonDice(units,sample);
+    const dice=engine.comparisonDice(units,index);
     let damage=0;
     for (let i=1;i<=(warmup+seconds)*hz;i++) {
       const total=engine.simulateCombatSecond(units,positions,update,random,start+i*1000/hz,surge,dice,
         i>warmup*hz?dealt:undefined);
       if (i>warmup*hz) damage+=total;
+      if (split && i===(warmup+10)*hz) firstTen.push(damage);
     }
     if (!(damage>0 && Number.isFinite(damage))) throw new Error('Invalid combat simulation');
     results.push(damage);
   }
   return {mean:Math.round(results.reduce((a,b)=>a+b,0)/samples),
     median:Math.round(median(results)),samples,seconds,carry,results,
+    ...(split?{firstTen}:{}),
     ...(byUnit?{damageByUnit:Object.fromEntries([...dealt].map(([id,total])=>[id,total/samples]))}:{})};
+}
+
+export async function verifyWarmControl(engine,plan,source=plan,swaps=[]) {
+  const options={seconds:30,samples:24};
+  const reference=await replay(engine.estimateDpsByUnit,source,{...options,swaps});
+  const control=projectCombat(engine,{snapshot:plan},{...options,carry:false,byUnit:true});
+  const dps=Object.fromEntries(Object.entries(control.damageByUnit)
+    .map(([id,d])=>[id,Math.round(d/options.seconds)]));
+  if (!sameForecast(reference,{damage:control.mean,dps})) throw new Error('Warm control mismatch');
 }
 
 async function capture(seconds) {

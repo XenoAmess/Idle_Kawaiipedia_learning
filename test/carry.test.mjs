@@ -42,6 +42,15 @@ test('frame warmup resets attack progress per sample and only counts measured da
   assert.deepEqual(result.results,[1200,1200,1200]);
   assert.deepEqual(result.damageByUnit,{a:1200});
   assert.equal(projectCombat(engine,{snapshot},params).damageByUnit,undefined);
+  const seeds=[],indices=[];
+  const later=projectCombat({...engine,seededRandom:s=>seeds.push(s),comparisonDice:(_,i)=>indices.push(i)},
+    {snapshot},{...params,split:true,seconds:30,seedStart:160});
+  assert.deepEqual(later.firstTen,[1200,1200,1200]);
+  assert.deepEqual(later.results,[3600,3600,3600]);
+  assert.deepEqual(seeds,['formation:160','formation:161','formation:162']);
+  assert.deepEqual(indices,[160,161,162]);
+  assert.throws(()=>projectCombat(engine,{snapshot},{...params,split:true}),/split/);
+  assert.throws(()=>projectCombat(engine,{snapshot},{...params,seedStart:-1}),/seed/);
 });
 
 test('divide attack progress across frames without scaling shared speed or spent attacks',()=>{

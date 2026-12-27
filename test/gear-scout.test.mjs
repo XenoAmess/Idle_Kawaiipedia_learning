@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareGear,gearOptions } from '../gear-scout.mjs';
+import { compareGear,gearOptions,pairedDamage,compareGearFrames } from '../gear-scout.mjs';
 
 function data() {
   const item={ownerUnitId:'a',slot:'jewel',quality:5,instanceId:'old'};
@@ -9,6 +9,30 @@ function data() {
   const pool={a:[{...item,instanceId:'new'}]};
   return {world,pool,reference:{damage:1000,dps:{a:50}}};
 }
+
+test('frame check rejects mismatched, locked or ambiguous item references before replay',async()=>{
+  const s=data();
+  const run=()=>compareGearFrames(null,s,'Test','jewel','new');
+  await assert.rejects(compareGearFrames(null,s,'Test','weapon','new'),/replacement/);
+  s.pool.a[0].locked=true;
+  await assert.rejects(run(),/replacement/);
+  s.pool.a[0].locked=false;
+  s.pool.a.push({...s.pool.a[0]});
+  await assert.rejects(run(),/replacement/);
+});
+
+test('paired estimates preserve ties, disjoint halves and variability in damage differences',()=>{
+  const a=[10,10,30,30];
+  const report=pairedDamage(a,[12,12,28,30]);
+  assert.deepEqual(report.halves,[0.2,-1/30]);
+  assert.deepEqual(report.mean,[20,21]);
+  assert.equal(report.gain,0.025);
+  assert.equal(report.wins,2);
+  assert.ok(Math.abs(report.standardError-Math.sqrt(11/12)/20)<1e-12);
+  assert.equal(pairedDamage(a,[11,11,31,31]).standardError,0);
+  for (const b of [[1,2],[],[1,2,3,NaN],[1,2,3,0]])
+    assert.throws(()=>pairedDamage(a,b),/matched/);
+});
 
 test('only same-owner and same-slot ordinary gear, excluding locked and legacy equipment',()=>{
   const s=data();
