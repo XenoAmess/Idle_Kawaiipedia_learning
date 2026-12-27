@@ -345,3 +345,51 @@ test('speed proof requires two fresh distinct blocks and a live comparison befor
     assert.equal(event.event,gain===30?'elixir':'elixir-deferred');
   }
 });
+
+test('rotate large inventories by last verified use without waiting for three attack batches',()=>{
+  const d=ready();
+  d.saved={last:100000,attackStreak:1,usedAt:{attack_up:100000,speed_up:20000,
+    crit_mult_up:70000,crit_rate_up:10000}};
+  const rich={...s,items:{attack_up:38,crit_mult_up:115,crit_rate_up:260,speed_up:89}};
+  assert.equal(d.reserve(rich,131999),false);
+  assert.equal(d.reserve(rich,132000),true);
+  assert.equal(d.pick(rich,149999),undefined);
+  assert.equal(d.pick(rich,150000),'crit_rate_up');
+  d.hold.crit_rate_up=200000;
+  assert.equal(d.pick(rich,150000),'speed_up');
+  d.hold.speed_up=200000;
+  assert.equal(d.pick(rich,150000),'crit_mult_up');
+  d.saved.quickDoses=2;
+  assert.equal(d.pick(rich,189999),undefined);
+  assert.equal(d.reserve(rich,160000),false);
+  assert.equal(d.pick(rich,190000),'crit_mult_up');
+  for (const change of [{focused:true},{invites:[5]},{paused:true},{phase:'battle'},{fever:{ready:true}}])
+    assert.equal(d.pick({...rich,...change},190000),undefined);
+  d.saved.study={};
+  assert.equal(d.pick(rich,190000),undefined);
+  delete d.saved.study;
+  d.saved.pending={};
+  assert.equal(d.pick(rich,190000),undefined);
+  delete d.saved.pending;
+  d.rounds.pop();
+  assert.equal(d.pick(rich,190000),undefined);
+});
+
+test('a backlog comparison uses regular dose checks and persists the next slower interval',async()=>{
+  const d=ready();
+  const now=Date.now();
+  d.saved={last:now-55000,quickDoses:1};
+  const rich={...s,items:{crit_mult_up:115,attack_up:38}};
+  assert.equal(d.pick(rich,now),'crit_mult_up');
+  const api={...mock,read:async()=>rich,simulate:async(_,n,plan)=>({
+    units:[{...unit,uses:{crit_mult_up:15},base:{critRate:30,critMult:4}}],damage:100+(plan?.amount||0),epoch:0}),
+    dose:async plan=>{assert.equal(plan.item,'crit_mult_up');assert.equal(plan.amount,6);return {verified:true};}};
+  const event=await d.attempt(api,rich,now);
+  assert.ok(event.backlog && event.verified && !event.early);
+  assert.equal(d.saved.quickDoses,2);
+  assert.equal(d.rounds.length,0);
+  const restarted=ready();
+  restarted.saved=structuredClone(d.saved);
+  assert.equal(restarted.pick(rich,d.saved.last+89999),undefined);
+  assert.equal(restarted.pick(rich,d.saved.last+90000),'attack_up');
+});

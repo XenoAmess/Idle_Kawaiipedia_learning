@@ -5,6 +5,14 @@ import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedBatchReady } from './speed-batch.mjs';
 import { CriticalWindow } from './crit-window.mjs';
 
+const rotation=['crit_rate_up','crit_mult_up','attack_up','speed_up'];
+// One successful dose invalidates all earlier samples. Three fresh normal
+// results still take about a minute. Leave a regular opening for gear,
+// farming and collection work after two accelerated intervals.
+function backlog(s) {
+  return rotation.some(item=>s.items[item]>=72);
+}
+
 // Restore the rotation for installations that already used elixirs before streak tracking.
 export function recoverRotation(saved, events) {
   if (saved.rotationVersion || !saved.last || saved.pending) return saved;
@@ -142,6 +150,12 @@ export class Dosing {
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>s.items[item] > 0 && !(now < this.hold[item]);
+    if (backlog(s)) {
+      const interval=this.saved.quickDoses>=2?90000:50000;
+      if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
+      return rotation.filter(eligible).sort((a,b)=>
+        (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a])[0];
+    }
     if (elapsed+lookahead<120000) {
       const f=this.followup;
       if (f && elapsed+lookahead>=70000 && s.fever.charge<=1750 && eligible('attack_up') &&
@@ -185,7 +199,8 @@ export class Dosing {
     }
     this.next = now + 12000;
     let comparison;
-    const early=now-this.saved.last<120000;
+    const accelerated=backlog(s);
+    const early=!accelerated && now-this.saved.last<120000;
     try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early); }
     catch (err) {
       if (++this.failures >= 2) {
@@ -223,6 +238,7 @@ export class Dosing {
     if (!result) this.hold[item] = now + 60000;
     if (result?.verified) {
       this.followup=undefined;
+      this.saved.quickDoses=accelerated && now-this.saved.last<90000 ? (this.saved.quickDoses||0)+1 : 0;
       this.saved.last = Date.now();
       this.saved.rotationVersion = 1;
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
@@ -235,6 +251,7 @@ export class Dosing {
     const {progress, ...receipt} = result || {};
     return {event:result ? 'elixir' : 'elixir-deferred',...plan,baseline,endTick, ...receipt,
       ...(early?{early:true}:{}),
+      ...(accelerated?{backlog:true}:{}),
       reason:result ? undefined : 'stale or interrupted'};
   }
 }
