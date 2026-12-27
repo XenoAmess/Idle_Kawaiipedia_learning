@@ -17,7 +17,7 @@ import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
-import { SpeedScout, currentHints } from './speed-scout.mjs';
+import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { FormationWatch } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 import { SealProjection } from './seal-projection.mjs';
@@ -359,7 +359,8 @@ async function run() {
             }
           }
           await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child);
-          if (idle && !reviewed && !formations.deferSpeed(s,now)) await scout.start(api,s,now,logEvent);
+          if (idle && !reviewed && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now))
+            await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(pollDelay(publicState,performance.now()-started,!!policy.job));
         }

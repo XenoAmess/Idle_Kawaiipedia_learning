@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 01:15。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 197064，239 人，46 行生效，第 5 行保留支援。第 9 封印已首通，第 7 封印继续补给。Mina 单挑已升至第 9 阶。238 人的 Mina 20 瓶和 Melancia 14、19 瓶复核均未通过，01:13:58 新快照的 Mina 19 瓶在做两组独立复核（20300、20500），查本机 roster239-decision.log 和 speed-batch.json。维护用 `.\play.ps1 -Reload`，核对出药回执及三战。Carne 武器保护至 01:30:32，01:27:32 起观察续期。星星与装备目标均为 Melancia，查 star-review.actual，圣物完成后复核遗物，玩家取消或改选优先。36 枚徽章和 5 张贴纸已挂，核实 FEVER 新掉落。观察第 48 行补齐。普通 stop 留作明确停止，不重复启动。
+最后核对时间为上海时间 2026-12-28 01:20。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 186532，239 人，46 行生效，第 5 行保留支援。第 9 封印首通，Mina 单挑第 9 阶。FEVER 后 41 枚徽章和 5 张贴纸均已挂，旧物未动。01:19:31 新板版本 90 的 Mina 速度 19 瓶复查（20800、21000），查本机 postPins239-decision.log 与 speed-batch.json，追踪用药回读。星星与装备目标均为 Melancia，下一轮看 star-review.actual，圣物后复核遗物，玩家取消或改选优先。Carne 武器保护至 01:30:32，01:27:32 起观察续期。观察第 48 行补齐。维护用 `.\play.ps1 -Reload`，普通 stop 留作明确停止，不重复启动。
 
 ## 下一步
 

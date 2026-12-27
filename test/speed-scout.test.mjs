@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SpeedScout,currentHints,scout,stableSpeed,passesFrames,confirmedSpeed } from '../speed-scout.mjs';
+import { speedWindow,SpeedScout,currentHints,scout,stableSpeed,passesFrames,confirmedSpeed } from '../speed-scout.mjs';
 import { speedVariant } from '../replay-worker.mjs';
 import { previewPlans } from '../elixirs.mjs';
 
@@ -280,4 +280,45 @@ test('skip only disqualified long runs and reuse the verified 8-sample control',
   assert.equal(calls.filter(([id,h,n])=>!id && h===30 && n===8).length,1);
   assert.deepEqual(calls.filter(([id,h,n])=>id && h===60 && n===24).map(x=>x[0]).sort(),['b','c','d']);
   assert.deepEqual(calls.filter(([id,h,n])=>id && h===60 && n===160).map(x=>x[0]).sort(),['c','d']);
+});
+
+test('open the speed window only when the next attack will not invalidate the report first',()=>{
+  const s={fever:{charge:1679},items:{attack_up:3}};
+  const dosing={saved:{attackStreak:2},hold:{}};
+  assert.equal(speedWindow(s,dosing,100),false);
+  assert.equal(speedWindow({...s,items:{}},dosing,100),true);
+  dosing.hold.attack_up=200;
+  assert.equal(speedWindow(s,dosing,100),true);
+  assert.equal(speedWindow(s,dosing,200),false);
+  dosing.saved.attackStreak=3;
+  assert.equal(speedWindow(s,dosing,200),true);
+  assert.equal(speedWindow({...s,fever:{charge:1680}},dosing,200),false);
+  assert.equal(speedWindow({...s,fever:{ready:true}},dosing,200),false);
+  dosing.saved.pending={};
+  assert.equal(speedWindow(s,dosing,200),false);
+});
+
+test('discard stale build work once without relaunching or accepting late evidence',async()=>{
+  const {EventEmitter}=await import('node:events');
+  for (const reason of ['progress','equipped','epoch']) {
+    const child=new EventEmitter(),events=[];
+    let killed=0;
+    child.send=()=>{};
+    child.kill=()=>{killed++;};
+    const worker=new SpeedScout(()=>child);
+    const s={view:'home',phase:'battle',mode:'normal',battleLeft:8,fever:{},items:{speed_up:1},
+      epoch:1,endTick:20,formation:'f',progress:'p',equipped:'e',roster:239};
+    const api={capture:async()=>({}),simulate:async()=>({epoch:1,units:[]}),read:async()=>s};
+    const log=e=>events.push(e);
+    await worker.start(api,s,1000,log);
+    worker.observeFormation({...s,levels:55},2000,log);
+    assert.equal(killed,0);
+    for(const now of [3000,4000]) worker.observeFormation({...s,[reason]:2},now,log);
+    assert.equal(killed,1);
+    child.emit('message',{roster:239,picks:[],finalists:[]});
+    child.emit('exit',1);
+    assert.equal(worker.report,undefined);
+    assert.equal(worker.next,121000);
+    assert.deepEqual(events,[{event:'speed-preview-discarded',reason,roster:239}]);
+  }
 });

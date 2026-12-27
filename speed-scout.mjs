@@ -143,20 +143,32 @@ export function currentHints(report,state,now) {
     ['weapon','jewel'].every(slot=>p.worn[slot]===state.worn[p.id]?.[slot]));
 }
 
+// Any successful attack dose changes progress and invalidates a speed
+// report. Prefer the interval AFTER the last attack in the rotation.
+export function speedWindow(s,dosing,now) {
+  const saved=dosing.saved;
+  return !(saved.pending || s.fever.ready || s.fever.charge>=1680 ||
+    (s.items.attack_up>0 && !(now<dosing.hold.attack_up) && (saved.attackStreak||0)<3));
+}
+
 // Large rosters take roughly 96 seconds to scan. Reserve two minutes
-// before the next invitation and cancel only an actually obsolete layout.
+// before the next invitation and discard work that cannot be consumed.
 const launch=()=>fork(import.meta.filename,[],{
   windowsHide:true,execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']
 });
 export class SpeedScout {
   constructor(spawn=launch) { this.spawn=spawn; }
   observeFormation(s,now,log) {
-    if (!this.child || this.scanning==null || s.formation==null || this.scanning===s.formation) return;
+    if (!this.child || !this.scanning || s.formation==null) return;
+    const reason=teamKeys.find(k=>s[k]!=null && this.scanning[k]!==s[k]);
+    if (!reason || (reason==='epoch' && (s.paused || s.focused))) return;
     this.scanning=undefined;
-    this.next=now;
+    // Formation changes already have a separate 40-second recruitment
+    // guard. For equipment churn keep the original two-minute backoff.
+    if (reason==='formation') this.next=now;
     this.report=undefined;
     this.child.kill();
-    log({event:'speed-preview-discarded',reason:'formation',roster:s.roster});
+    log({event:'speed-preview-discarded',reason,roster:s.roster});
   }
   next=0;
   child;
@@ -194,11 +206,11 @@ export class SpeedScout {
     data.referenceSamples=8;
     data.time=new Date(now).toISOString();
     const child=this.child=this.spawn();
-    this.scanning=s.formation;
+    this.scanning=team;
     const fail=message=>log({event:'speed-preview-error',message:String(message).slice(0,120)});
     child.on('error',error=>fail(error.message));
     child.on('message',msg=>{
-      if (this.child!==child || this.scanning!==team.formation) return;
+      if (this.child!==child || this.scanning!==team) return;
       if (msg.error) return fail(msg.error);
       this.report={...msg,team};
       this.next=Date.now()+300000;
