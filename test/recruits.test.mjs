@@ -6,13 +6,27 @@ import { observe } from '../renderer.mjs';
 
 const offers=[{id:'a',level:23},{id:'b',level:35},{id:'c',level:37}];
 const preview={baseline:[207555447,204361748],predictions:offers.map((o,i)=>({...o,position:136,
-  estimates:[[207638984,204462042],[207731284,204529323],[207779577,204587627]][i]}))};
+  estimates:[[207638984,204462042],[207731284,204529323],[207779577,204887627]][i]}))};
 test('use a predicted roster gain only when the two rankings agree on the current offers',()=>{
   assert.equal(rankRecruits(offers,preview).id,'c');
   for (const estimates of [[207300000,205000000],[207779577,204529324],[207779577,204000000]])
     assert.equal(rankRecruits(offers,{...preview,predictions:[...preview.predictions.slice(0,2),
       {...preview.predictions[2],estimates}]}),undefined);
   assert.equal(rankRecruits([...offers.slice(0,2),{id:'c',level:38}],preview),undefined);
+});
+
+test('the 64-sample reversal in a close race disqualifies the short winner',()=>{
+  const report={baseline:[247458927,244370412,248540780],predictions:offers.map((o,i)=>({...o,
+    estimates:[[247571091,244516499,248690856],[247570075,244507832,248668861],
+      [247694328,244617725,248590610]][i]}))};
+  assert.equal(rankRecruits(offers,report),undefined);
+  report.predictions[2].estimates[2]=248691000;
+  assert.equal(rankRecruits(offers,report),undefined);
+  report.predictions[2].estimates[2]=248800000;
+  assert.equal(rankRecruits(offers,report).id,'c');
+  report.baseline.pop();
+  for (const p of report.predictions) p.estimates.pop();
+  assert.equal(rankRecruits(offers,report),undefined);
 });
 
 test('verify the actual joining character and check the forecast level and seat',()=>{
@@ -32,14 +46,18 @@ test('native placement is applied to copies and cannot swap real waiting charact
   const state={starterSelectionDone:true,endingState:{},battleMode:'normal',fever:{},
     equipment:{byUnit:{}},challengeProgress:{stages:{}},units};
   const before=structuredClone(state);
+  let base=100;
   const api=observe(state,()=>[],()=>8,()=>false,()=>null,()=>1,
-    async world=>new Map([['x',100],['z',world.units.z.constellation]]),()=>({}),()=>({}),
+    async world=>new Map([['x',base],['z',world.units.z.constellation]]),()=>({}),()=>({}),
     ...Array(11).fill(null),(all,u)=>{[u.position,all[1].position]=[all[1].position,u.position];},
     ()=>false,u=>!u.constellation);
   window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
   const report=await api.recruits(['z']);
   assert.equal(report.predictions[0].position,1);
   assert.equal(report.predictions[0].level,8);
+  assert.deepEqual((await api.recruits(['y','z'])).samples,[8,24]);
+  base=10000;
+  assert.deepEqual((await api.recruits(['y','z'])).samples,[8,24,64]);
   assert.equal(await api.recruits(['x']),null);
   assert.deepEqual(state,before);
 });

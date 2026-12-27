@@ -12,11 +12,16 @@ export function rankRecruits(offers, report) {
   const {predictions,baseline}=report || {};
   if (!predictions || offers.length<2 || predictions.length!==offers.length ||
       !offers.every(o=>predictions.some(p=>p.id===o.id && p.level===o.level))) return;
-  const [short,long]=[0,1].map(i=>[...predictions].sort((a,b)=>b.estimates[i]-a.estimates[i]));
-  const best=long[0];
-  if (best.id!==short[0].id || best.estimates[0]<=baseline[0] || best.estimates[1]<=baseline[1] ||
-      best.estimates[1]-long[1].estimates[1]<baseline[1]*0.0001) return;
-  return {...best,gain:(best.estimates[1]-baseline[1])/baseline[1]};
+  if (!Array.isArray(baseline) || baseline.length<2 || !baseline.every(n=>Number.isFinite(n) && n>0) ||
+      predictions.some(p=>p.estimates?.length!==baseline.length || !p.estimates.every(Number.isFinite))) return;
+  const last=baseline.length-1;
+  const ranked=[...predictions].sort((a,b)=>b.estimates[last]-a.estimates[last]);
+  const best=ranked[0];
+  if (baseline.some((base,i)=>!(best.estimates[i]>base) ||
+      ranked.slice(1).some(p=>!(p.estimates[i]<best.estimates[i])))) return;
+  if (last===1 && best.estimates[last]-ranked[1].estimates[last]<baseline[last]*0.001) return;
+  if (best.estimates[last]-ranked[1].estimates[last]<baseline[last]*0.0001) return;
+  return {...best,gain:(best.estimates[last]-baseline[last])/baseline[last]};
 }
 
 export class Policy {

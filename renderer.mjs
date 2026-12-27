@@ -365,7 +365,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       s.view===start.view && (s.view==='home' || (s.view==='invite' && s.stage==='cards' &&
       ids.length===s.offers.length && ids.every(id=>s.offers.some(o=>o.id===id))));
     if (!allowed(start) || ids.some(id=>!Object.hasOwn(state.units,id) || !isInvitable(state.units[id]))) return null;
-    const cancel=()=>blocked() || start.epoch!==lock.epoch || state.battleMode!=='normal' ||
+    const deadline=performance.now()+5500;
+    const cancel=()=>performance.now()>=deadline || blocked() || start.epoch!==lock.epoch || state.battleMode!=='normal' ||
       !!state.battleFever || !!state.fever.battles;
     const all=Object.values(state.units);
     const candidates=ids.map(id=>{
@@ -377,22 +378,32 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       return {id,name:unit.name,level:unit.constellation,position:unit.position,
         world:{...state,units:{...state.units,[id]:unit}}};
     });
-    const samples=[8,24];
+    const samples=[];
     const predictions=[];
-    for (const {id,name,level,position,world} of [{world:state},...candidates]) {
+    const cases=[{world:state},...candidates];
+    for (const entry of cases) {
+      const {id,name,level,position,world}=entry;
       const positions=new Map(Object.values(world.units).filter(u=>u.constellation>0).map(u=>[u.id,u.position]));
       if (new Set(positions.values()).size!==positions.size) return null;
-      const estimates=[];
-      for (const n of samples) {
+      entry.positions=positions;
+      predictions.push({id,name,level,position,estimates:[]});
+    }
+    for (const n of [8,24,64]) {
+      if (n===64) {
+        const ranked=predictions.slice(1).sort((a,b)=>b.estimates[1]-a.estimates[1]);
+        if (ranked.length<2 || ranked[0].estimates[1]-ranked[1].estimates[1]>=predictions[0].estimates[1]*0.001 ||
+            ranked.slice(1).some(p=>p.estimates[0]>=ranked[0].estimates[0])) break;
+      }
+      samples.push(n);
+      for (const [i,{world,positions}] of cases.entries()) {
         if (cancel() || screen()!==start.view) return null;
         const result=await estimateDps(world,30,{positions,samples:n},{getBaseStats,getRowBonuses},
           {sliceMs:4,cancelled:cancel});
         if (!result || cancel()) return null;
         const total=Math.round([...result.values()].reduce((a,b)=>a+b,0)*30);
         if (!(total>0 && Number.isFinite(total))) return null;
-        estimates.push(total);
+        predictions[i].estimates.push(total);
       }
-      predictions.push({id,name,level,position,estimates});
     }
     const end=snapshot();
     if (!allowed(end) || ['epoch','levels','equipped','formation','progress'].some(k=>end[k]!==start[k]) ||
