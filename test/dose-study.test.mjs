@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { beginStudy } from '../dose-study.mjs';
+import { Dosing } from '../dosing.mjs';
+
+const s = {epoch:1,endTick:300,play:600,formation:'f',equipped:'e',progress:'p',ranks:{a:6},contributions:{a:35}};
+const plan = {id:'a',item:'attack_up',amount:3};
+const first = {damage:100,byUnit:{a:10},ranks:{a:6}};
+const baseline = [first,{...first,ranks:{a:5}},first,first];
+const normal = {event:'round',damage:110};
+const make = () => beginStudy(s,plan,'p',baseline);
+
+test('track identical builds across controller restarts and exclude the dosing result and FEVER',()=>{
+  let disk;
+  const d=new Dosing({study:make()},x=>{disk=structuredClone(x);});
+  assert.equal(d.record(s,normal),undefined);
+  d.record({...s,endTick:400},{event:'fever-round'});
+  d.record({...s,endTick:500},normal);
+  assert.equal(disk.study.after.length,1);
+  const restarted=new Dosing(disk);
+  restarted.record({...s,endTick:500},normal);
+  restarted.record({...s,endTick:600},normal);
+  const report=restarted.record({...s,endTick:700},normal);
+  assert.equal(report.reason,'complete');
+  assert.equal(report.before.count,3);
+  assert.equal(report.before.share,0.1);
+  assert.equal(report.after.share,35/110);
+  assert.equal(report.after.personalMedian,35);
+  assert.equal(restarted.saved.study,undefined);
+});
+
+test('terminate before crediting a change of control, recipient level, roster, gear or progression',()=>{
+  for (const [change,reason] of [[{epoch:3},'interrupted'],[{focused:true},'interrupted'],
+    [{ranks:{a:7}},'level'],[{equipped:'new'},'gear'],[{progress:'solo'},'progress'],
+    [{formation:'more'},'formation'],[{play:5},'expired']]) {
+    const d = new Dosing({study:make()});
+    d.record({...s,endTick:400},normal);
+    const report = d.record({...s,endTick:500,...change},normal);
+    assert.equal(report.reason,reason);
+    assert.equal(report.after.count,1);
+    assert.equal(d.saved.study,undefined);
+  }
+});

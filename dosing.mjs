@@ -1,4 +1,5 @@
 import { compareElixirs } from './elixirs.mjs';
+import { beginStudy, observeStudy } from './dose-study.mjs';
 
 // A short run of normal battles can be very noisy. Limit its influence over the 40-sample estimate.
 export function selectRecipient(finalists, rounds) {
@@ -28,15 +29,26 @@ export class Dosing {
     this.persist = persist;
   }
   record(s, sample) {
-    if (this.formation !== s.formation || this.equipped !== s.equipped || this.epoch !== s.epoch) {
+    if (this.formation !== s.formation || this.equipped !== s.equipped ||
+        this.epoch !== s.epoch || this.progress !== s.progress) {
       this.rounds = [];
       this.formation = s.formation;
       this.equipped = s.equipped;
       this.epoch = s.epoch;
+      this.progress = s.progress;
     }
-    if (sample?.event !== 'round' || !s.contributions) return;
-    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns:s.critReturns });
+    let report;
+    const study = this.saved.study;
+    if (study) {
+      const last = study.lastTick;
+      report = observeStudy(study,s,sample);
+      if (report) delete this.saved.study;
+      if (report || study.lastTick !== last) this.persist(this.saved);
+    }
+    if (sample?.event !== 'round' || !s.contributions) return report;
+    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns:s.critReturns, ranks:s.ranks });
     if (this.rounds.length > 6) this.rounds.shift();
+    return report;
   }
   pick(s, now) {
     if (this.saved.pending || this.rounds.length < 3 || now < this.next ||
@@ -65,15 +77,17 @@ export class Dosing {
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
     this.persist(this.saved);
-    const result = await api.dose({...pending,epoch,formation,equipped,levels});
+    const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress});
     if (!result || result.verified) delete this.saved.pending;
     if (result?.verified) {
       this.saved.last = Date.now();
       this.saved.recent = {...pending,name:plan.name,beforeShare:plan.observedShare,after:result.after};
+      this.saved.study = beginStudy(s,plan,result.progress,this.rounds);
       this.rounds = [];
     }
     this.persist(this.saved);
-    return {event:result ? 'elixir' : 'elixir-deferred',...plan,baseline,endTick, ...result,
+    const {progress, ...receipt} = result || {};
+    return {event:result ? 'elixir' : 'elixir-deferred',...plan,baseline,endTick, ...receipt,
       reason:result ? undefined : 'stale or interrupted'};
   }
 }

@@ -22,7 +22,7 @@ test('each observed round counts once including two identical results', () => {
 });
 test('mixed, late, and interrupted rounds are excluded', () => {
   for (const [interruption,reason] of [[{equipped:'c'},'build'],[{formation:'a'},'build'],
-    [{epoch:2},'focus'],[{paused:true},'interrupted'],[{mode:'challenge'},'interrupted'],
+    [{progress:'satellite'},'build'],[{epoch:2},'focus'],[{paused:true},'interrupted'],[{mode:'challenge'},'interrupted'],
     [{skillActive:true},'interrupted'],[{focused:true},'interrupted']]) {
     const tracker = new RoundTracker();
     tracker.observe(battle);

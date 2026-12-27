@@ -47,7 +47,8 @@ export function measuredCritical(units, rounds) {
 export async function compareElixirs(api, item, limit = Infinity, rounds = []) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
-    s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation;
+    s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
+    s.progress !== first.progress;
   if (busy(first)) throw new Error('Wait for uninterrupted normal play');
   async function sample(n, plan) {
     await sleep(60);

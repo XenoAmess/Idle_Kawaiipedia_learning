@@ -71,7 +71,7 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
   const plan={...api.snapshot(),id:'a',item:'attack_up',amount:3,stock:7,used:0};
   for (const change of [{amount:0},{amount:4},{stock:8},{used:1},{epoch:1},{endTick:200},
-    {equipped:'x'},{item:'crit_rate_up'},{item:'unknown'}]) assert.equal(api.dose({...plan,...change}),null);
+    {equipped:'x'},{progress:'new'},{item:'crit_rate_up'},{item:'unknown'}]) assert.equal(api.dose({...plan,...change}),null);
   focus=true;
   assert.equal(api.dose(plan),null);
   focus=false;

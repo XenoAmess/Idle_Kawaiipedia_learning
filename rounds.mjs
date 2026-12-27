@@ -19,12 +19,13 @@ export class RoundTracker {
     }
     if (s.phase === 'battle' && s.endTick !== this.active?.endTick) {
       this.active = { endTick:s.endTick, epoch:s.epoch, formation:s.formation,
-        equipped:s.equipped, reject:s.battleLeft < 6.5 ? 'late' : null };
+        equipped:s.equipped, progress:s.progress, reject:s.battleLeft < 6.5 ? 'late' : null };
     }
     const a = this.active;
     if (a) {
       if (s.epoch !== a.epoch) a.reject ??= 'focus';
-      if (s.formation !== a.formation || s.equipped !== a.equipped) a.reject ??= 'build';
+      if (s.formation !== a.formation || s.equipped !== a.equipped || s.progress !== a.progress)
+        a.reject ??= 'build';
     }
     if (s.phase !== 'result' || s.endTick === this.lastEnd || !s.lastDamage) return;
     this.lastEnd = s.endTick;

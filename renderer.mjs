@@ -56,6 +56,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const delta = expectation(changed)/expectation(base) - 1;
     if (Number.isFinite(delta)) return Math.max(0,delta);
   }
+  function progress(owned) {
+    // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
+    return [state.relics?.revision,state.stars?.revision,state.pinboard?.revision,...owned.map(u=>
+      [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
+        ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
+  }
   function snapshot() {
     const view = screen();
     const rows = invitations();
@@ -89,6 +95,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
+      progress: progress(owned),
+      ranks: Object.fromEntries(owned.map(u=>[u.id,u.constellation])),
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
       equipped: owned.map(u => {
         const gear = state.equipment.byUnit[u.id]?.equipped;
@@ -227,7 +235,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const s = snapshot();
     if (s.paused || s.view !== 'home' || s.mode !== 'normal' || s.phase !== 'result' ||
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
-        s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels) return null;
+        s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels ||
+        s.progress !== plan.progress) return null;
     const field = fields[item];
     const current = () => ({ stock:state.itemInventory[item], used:state.units[id].permanentItemUses[item],
       stat:getBaseStats(state.units[id])[field] });
@@ -238,7 +247,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const after = current();
     const verified = accepted === true && after.used === used + amount &&
       after.stock === stock - amount && after.stat > before.stat;
-    return { verified, field, before, after };
+    return { verified, field, before, after,
+      progress:progress(Object.values(state.units).filter(u=>u.constellation>0)) };
   }
   async function forecast() {
     const sim = await simulation();

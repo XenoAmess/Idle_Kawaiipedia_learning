@@ -66,6 +66,7 @@ async function run() {
         let forecastAt = 0;
         let lastFormation;
         let lastEquipment;
+        let lastProgress, lastEpoch;
         const rounds = new RoundTracker();
         dosing.rounds = [];
         policy.damage = [];
@@ -99,28 +100,39 @@ async function run() {
               policy.forecast = null;
             }
           }
-          if (lastFormation && (s.formation !== lastFormation || s.equipped !== lastEquipment)) {
+          if (lastFormation && (s.formation !== lastFormation || s.equipped !== lastEquipment ||
+              s.progress !== lastProgress || s.epoch !== lastEpoch)) {
             policy.damage = [];
             policy.forecast = null;
+            policy.review = null;
+            policy.candidates = [];
             forecastAt = now + 10000;
-            logEvent({ event: s.formation !== lastFormation ? 'roster-or-formation-change' : 'gear-change',
+            logEvent({ event: s.formation !== lastFormation ? 'roster-or-formation-change' :
+              s.equipped !== lastEquipment ? 'gear-change' : s.progress !== lastProgress ? 'progress-change' : 'control-change',
               roster: s.roster });
           }
           lastFormation = s.formation;
           lastEquipment = s.equipped;
+          lastProgress = s.progress;
+          lastEpoch = s.epoch;
           const sample = rounds.observe(s);
-          dosing.record(s,sample);
+          const study = dosing.record(s,sample);
+          if (study) {
+            logEvent(study);
+            journal.study(study,now);
+          }
           if (sample) {
             const recent = dosing.saved.recent;
             if (recent && sample.event === 'round' && s.contributions)
-              sample.recipient = { id:recent.id, damage:s.contributions[recent.id] || 0 };
+              sample.recipient = { id:recent.id, damage:s.contributions[recent.id] || 0,
+                rank:s.ranks[recent.id], batch:recent.now };
             logEvent(sample);
           }
           if (sample?.event === 'round') {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
           }
-          const { equipped, formation, contributions, repeat, critReturns, ...publicState } = s;
+          const { equipped, formation, contributions, repeat, critReturns, ranks, progress, ...publicState } = s;
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
           const req = policy.decide(s, now);
@@ -192,7 +204,7 @@ else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
-    const { equipped, formation, contributions, repeat, critReturns, ...state } = await api.read();
+    const { equipped, formation, contributions, repeat, critReturns, ranks, progress, ...state } = await api.read();
     console.log(JSON.stringify({ running: running(), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
 } else throw new Error('Use status, run or stop');

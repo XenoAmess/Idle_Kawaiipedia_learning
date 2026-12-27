@@ -17,6 +17,16 @@ export class Journal {
   last = 0;
   key = '';
 
+  study(report,now) {
+    const show = r=>r.count ? r.count + ' 场占比 ' + pct(r.share) : '无同条件场次';
+    const stop = {interrupted:'玩家接管或暂停',expired:'观测过期',formation:'阵容变化',gear:'换装',
+      progress:'永久属性或收集变化',level:'角色升级',complete:'收齐样本'};
+    this.actions.push('- ' + new Date(now).toISOString() + ' ' + report.name + ' 灵药跟踪，' +
+      show(report.before) + ' → ' + show(report.after) + '，' + stop[report.reason] + '。');
+    this.actions = this.actions.slice(-20);
+    this.key = '';
+  }
+
   stop() {
     if (!this.start) return;
     for (const name of ['mechanics','strategy'])
@@ -41,7 +51,7 @@ export class Journal {
       this.actions.push('- ' + time + ' ' + label[req.action] + ' ' + id + (ok ? ' · 已点击' : ' · 已跳过'));
       this.actions = this.actions.slice(-20);
     }
-    const key = [s.view, s.mode, s.paused, s.roster, s.nextSeal, s.invites.join()].join('/');
+    const key = [s.view, s.mode, s.paused, s.roster, s.nextSeal, s.invites.join(),Object.values(s.items).join()].join('/');
     if (!req && !outcomes.length && key === this.key && now - this.last < 15000) return;
     this.last = now;
     this.key = key;

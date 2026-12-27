@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-27 14:20。实时状态请看两个目录的 live.md 和本机事件文件。
+最后核对时间为上海时间 2026-12-27 14:29。实时状态请看两个目录的 live.md 和本机事件文件。
 
 ## 正在验证
 
@@ -10,4 +10,4 @@
 
 ## 恢复动作
 
-运行 `node --test` 和 `node pilot.mjs status`。首批分配已读档验证。核对 `.local/events.jsonl` 中的 `elixir`、`elixir-deferred`、`round.recipient` 及 `.local/doses.json`。首批用药后仅两场未换装，随后卫星升阶。为后续用药补上按阵容及装备分组的观察记录。复查 `seal-prices` 和 `outcome.inventoryConfirmed`。暴击率期望校正已接入，实用时核对原生统计。
+运行 `node --test` 和 `node pilot.mjs status`。Mina 累计 6 瓶攻击灵药，已读档验证。第 4 封印重刷获胜，奖励核对成功。核对下一条 `elixir-study` 的阵容中断原因和实战样本，再看低质量样本占比。检查定向收集、徽章和星星的已有配置，保留玩家选择。暴击率期望校正已接入，实用时核对原生统计。

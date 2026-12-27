@@ -42,6 +42,6 @@ export async function valueRewards(api, s, targets) {
   if (end.epoch !== s.epoch || end.paused || end.focused || end.view !== 'home' ||
       end.mode !== 'normal' || end.fever.running || end.skillActive ||
       end.levels !== s.levels || end.formation !== s.formation || end.equipped !== s.equipped ||
-      end.endTick !== s.endTick || end.phase !== s.phase) return [];
+      end.endTick !== s.endTick || end.phase !== s.phase || end.progress !== s.progress) return [];
   return values.sort((a,b)=>b.gain-a.gain);
 }
