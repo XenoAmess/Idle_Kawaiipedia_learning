@@ -172,6 +172,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function snapshot() {
     const view = screen();
     const rows = invitations();
+    const unlock=rows.find(r=>r.unlock);
+    const share=unlock?.unlock.share;
+    const gauge=state.unlockGauge;
     const next = unlocked(state.challengeProgress);
     const owned = Object.values(state.units).filter(u => u.constellation > 0);
     // A battle drop is automatically worn only when that slot was empty.
@@ -239,7 +242,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         running: !!(state.fever.battles || state.battleFever), round: state.battleFever || 0 },
       invites: rows.filter(r => r.usable).map(r => r.rare),
       waiting: rows.filter(r => r.next > 0).map(r => [r.rare, Math.ceil(r.next)]),
-      unlock: rows.find(r => r.unlock)?.unlock?.share ?? null,
+      unlock: share ?? null,
+      lrRemaining: unlock?.rare===5 && gauge?.rare===5 && gauge.damage>0 && share>0 && share<=1
+        ? Math.ceil(gauge.damage*(1-share)/share) : null,
       offers, stage: element('.invite-screen.is-open')?.dataset.stage,
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
       ownSelector: ownsSelector(),
