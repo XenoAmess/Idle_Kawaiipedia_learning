@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareGear,gearOptions,compareGearFrames } from '../gear-scout.mjs';
+import { auditGearFrames,compareGear,gearOptions,compareGearFrames } from '../gear-scout.mjs';
 import { pairedDamage } from '../rounds.mjs';
 
 function data() {
@@ -20,6 +20,26 @@ test('frame check rejects mismatched, locked or ambiguous item references before
   s.pool.a[0].locked=false;
   s.pool.a.push({...s.pool.a[0]});
   await assert.rejects(run(),/replacement/);
+});
+
+test('an extended gear audit matches two fresh blocks by seed and rejects partial controls',async()=>{
+  const s=data(),seen=[];
+  const run=mode=>auditGearFrames(s,'Test','jewel','new',async (snapshot,work)=>work(async request=>{
+    if (!request.frames) return mode==='stale' ? {...snapshot.reference,damage:100} : snapshot.reference;
+    const {gear,seedStart,samples}=request;
+    seen.push([gear?.to,seedStart,samples]);
+    const firstTen=Array(samples).fill(gear ? (seedStart===320?12:8) : 10);
+    const results=Array(samples).fill(gear?33:30);
+    if (gear && mode==='partial') firstTen.pop();
+    return {firstTen,results};
+  }));
+  await assert.rejects(run('stale'),/control mismatch/);
+  const result=await run('complete');
+  assert.deepEqual(seen,[[undefined,320,96],['new',320,96],[undefined,416,96],['new',416,96]]);
+  assert.deepEqual(result.firstTen.halves,[0.2,-0.2]);
+  assert.equal(result.firstTen.samples,192);
+  assert.equal(result.full.gain,0.1);
+  await assert.rejects(run('partial'),/Incomplete/);
 });
 
 test('paired estimates preserve ties, disjoint halves and variability in damage differences',()=>{

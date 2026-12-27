@@ -21,12 +21,14 @@ if (!isMainThread && workerData?.snapshot) {
   parentPort.on('message',async options=>{
     const {speedId,amount,gear}=options;
     const snapshot=speedId!=null ? speedVariant(data,speedId,amount) : data;
+    const trial=gear ? changeGear(snapshot,gear) : snapshot;
     if (options.frames) {
-      await verifyWarmControl(engine,snapshot);
-      parentPort.postMessage(projectCombat(engine,{snapshot},speedHoldout));
+      await verifyWarmControl(engine,trial);
+      const settings=options.seedStart==null ? speedHoldout :
+        {...speedHoldout,seedStart:options.seedStart,samples:options.samples};
+      parentPort.postMessage(projectCombat(engine,{snapshot:trial},settings));
       return;
     }
-    const trial=gear ? changeGear(snapshot,gear) : snapshot;
     const result=await replay(engine.estimateDpsByUnit,trial,{...options,speedId:undefined});
     parentPort.postMessage(speedId || gear || options.swaps?.length ? {damage:result.damage} : result);
   });

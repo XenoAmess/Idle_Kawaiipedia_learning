@@ -29,10 +29,31 @@ export function gearOptions({pool,world}) {
   return options;
 }
 
-export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=false) {
+function resolveGear(snapshot,name,slot,to) {
   const options=gearOptions(snapshot).filter(o=>o.name===name && o.slot===slot && o.to===to);
   if (options.length!==1) throw new Error('Expected one supported replacement from the current gear screen');
-  const change=options[0];
+  return options[0];
+}
+
+export async function auditGearFrames(snapshot,name,slot,to,workers=withReplayWorkers) {
+  const change=resolveGear(snapshot,name,slot,to);
+  const seedStart=320,samples=96;
+  return workers(snapshot,async send=>{
+    if (!snapshot.reference || !sameForecast(snapshot.reference,await send({seconds:30,samples:40})))
+      throw new Error('Native gear control mismatch');
+    const pairs=await Promise.all([seedStart,seedStart+samples].map(start=>
+      Promise.all([null,change].map(gear=>send({frames:true,seedStart:start,samples,gear})))));
+    const matched=key=>pairedDamage(...[0,1].map(side=>pairs.flatMap(pair=>{
+      const values=pair[side][key];
+      if (!Array.isArray(values) || values.length!==samples) throw new Error('Incomplete gear replay');
+      return values;
+    })));
+    return {time:snapshot.time,change,seedStart,firstTen:matched('firstTen'),full:matched('results')};
+  });
+}
+
+export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=false) {
+  const change=resolveGear(snapshot,name,slot,to);
   const estimate=engine.estimateDpsByUnit;
   if (!snapshot.reference || !sameForecast(snapshot.reference,await replay(estimate,snapshot)))
     throw new Error('Native gear control mismatch');
@@ -89,9 +110,10 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
   const frames=process.argv[2]==='--frames';
   const [name,slot,to,flag]=process.argv.slice(3);
-  if (frames && (process.argv.length>7 || (flag && flag!=='--holdout')))
-    throw new Error('Use --frames NAME SLOT INSTANCE [--holdout]');
-  const results=frames ? await compareGearFrames(await loadEstimator({combat:true}),snapshot,name,slot,to,flag==='--holdout') :
+  if (frames && (process.argv.length>7 || (flag && !['--holdout','--extended'].includes(flag))))
+    throw new Error('Use --frames NAME SLOT INSTANCE [--holdout|--extended]');
+  const results=frames && flag==='--extended' ? await auditGearFrames(snapshot,name,slot,to) :
+    frames ? await compareGearFrames(await loadEstimator({combat:true}),snapshot,name,slot,to,flag==='--holdout') :
     await compareGear(snapshot);
   console.log(JSON.stringify(results,null,2));
 }
