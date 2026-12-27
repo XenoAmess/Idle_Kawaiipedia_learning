@@ -12,17 +12,18 @@ const can=(u,element)=>[u.element,...u.elementOptions].find(c=>c===element || c=
 
 // Close gaps in one mixed line by trading with intact rows that can absorb
 // the displaced units. Retain the original color of every working row.
-export function repairs(units,frozen=new Set()) {
+export function repairs(units,frozen=new Set(),target) {
   const positions=new Map(units.map(u=>[u.id,u.position]));
   const original=elementRows(units,positions);
   const plans=[];
   for (const i of new Set(units.map(row))) {
+    if (target!=null && i!==target) continue;
     const group=units.filter(u=>row(u)===i);
     if (group.length!==5 || original.has(i)) continue;
     for (const color of ['fire','water','wind','dark']) {
       if (group.some(u=>frozen.has(u.id) && ![color,'light'].includes(u.element))) continue;
       const gaps=group.filter(u=>!can(u,color));
-      if (!gaps.length || gaps.length>2) continue;
+      if (!gaps.length || gaps.length>(target==null?2:3)) continue;
       const options=gaps.map(u=>units.filter(v=>row(v)!==i && !frozen.has(v.id) &&
         can(v,color) && (!original.has(row(v)) || can(u,original.get(row(v))))));
       const finish=donors=>{
@@ -58,7 +59,9 @@ export async function screenRepairs(snapshot,plans,send) {
   const baseline=await measure({},30,40);
   if (!sameForecast(snapshot.reference,baseline)) throw new Error('Replay mismatch');
   let candidates=plans.map(p=>({...p,gains:{}}));
-  for (const [seconds,samples,limit] of [[30,8,32],[30,40,8],[10,40,4],[30,160,4],[10,160,4],[60,160,4]]) {
+  const stages=[[30,8,32],[30,40,8],[10,40,4],[30,160,4],[10,160,4],[60,160,4]];
+  if (plans.length>500) stages.unshift([30,2,256]);
+  for (const [seconds,samples,limit] of stages) {
     if (!candidates.length) break;
     const key=seconds+'s@'+samples;
     const base=seconds===30 && samples===40 ? baseline : await measure({},seconds,samples);
@@ -74,14 +77,25 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const snapshot=JSON.parse(fs.readFileSync(process.argv[2] || path.join(local,'combat.json')));
   const units=Object.values(snapshot.world.units);
+  const target=process.argv[3]===undefined ? undefined : Number(process.argv[3])-1;
+  if (target!=null && (!Number.isSafeInteger(target) || target<0 || !units.some(u=>row(u)===target)))
+    throw new Error('Expected a one-based formation row');
   const leaders=units.toSorted((a,b)=>snapshot.reference.dps[b.id]-snapshot.reference.dps[a.id]).slice(0,2);
   const frozen=new Set(units.filter(u=>['Irise','Shion'].includes(u.name) ||
     leaders.some(l=>Math.abs(row(l)-row(u))<=1)).map(u=>u.id));
   for (const file of fs.readdirSync(local).filter(f=>/^formation-group(-\d+)?\.json$/.test(f))) {
     const record=JSON.parse(fs.readFileSync(path.join(local,file)));
-    for (const u of record.pairs.slice(0,record.applied).flat()) frozen.add(u.id);
+    // A named mixed row can trade its own former partners. Other trial
+    // rows, the two leaders and their immediate supports remain protected.
+    if (!Number.isInteger(record.applied) || record.applied<0 || record.applied>record.pairs.length ||
+        record.pending) throw new Error('Check prior formation trial');
+    for (const u of record.pairs.slice(0,record.applied).flat()) {
+      const member=snapshot.world.units[u.id];
+      if (!member) throw new Error('Capture a current roster including prior trials');
+      if (row(member)!==target) frozen.add(u.id);
+    }
   }
-  const plans=repairs(units,frozen);
+  const plans=repairs(units,frozen,target);
   console.error('Screening',plans.length,'repairs');
   const finalists=await withReplayWorkers(snapshot,send=>screenRepairs(snapshot,plans,send));
   console.log(JSON.stringify(finalists,null,2));

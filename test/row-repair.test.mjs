@@ -24,6 +24,20 @@ test('fill a mixed row using two wildcards without breaking the donor rows',()=>
     assert.ok(!repairs(units,new Set([id])).some(p=>p.color==='fire'));
 });
 
+test('only an explicit target can borrow three members from three working rows',()=>{
+  const colors=['water','dark','wind'];
+  const units=[...colors,'fire','fire',...colors.flatMap(c=>[c,c,c,c,'light'])]
+    .map((element,position)=>({element,position,id:String(position),elementOptions:[element]}));
+  assert.deepEqual(repairs(units),[]);
+  assert.deepEqual(repairs(units,new Set(),1),[]);
+  const plans=repairs(units,new Set(),0);
+  assert.equal(plans.length,1);
+  assert.equal(plans[0].color,'fire');
+  assert.equal(plans[0].rows,4);
+  assert.deepEqual(plans[0].swaps,[['0','9'],['1','14'],['2','19']]);
+  for (const id of ['2','14']) assert.deepEqual(repairs(units,new Set([id]),0),[]);
+});
+
 test('do not sacrifice a working dark row when borrowing a wildcard',()=>{
   const units=team().slice(0,10);
   for (const u of units.slice(5)) u.elementOptions=[u.element='light'];
