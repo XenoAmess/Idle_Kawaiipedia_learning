@@ -191,7 +191,8 @@ async function run() {
             }
           }
           const refill = !!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
-          let req = policy.decide(s, now, reserve,protectStudy(dosing.saved.study,s),refill);
+          const holdBuild=protectStudy(dosing.saved.study,s);
+          let req = policy.decide(s, now, reserve,holdBuild,refill);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
@@ -204,7 +205,9 @@ async function run() {
             if (targets.length) {
               const values = await valueRewards(api,s,targets);
               policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now};
+              const studyInvite=policy.studyInvite(s,values[0],holdBuild,refill);
               logEvent({event:'seal-prices',values,forecast:policy.estimate(),...(refill?{refill:true}:{}),
+                ...(studyInvite?{studyInvite}:{}),
                 ...(policy.deferForStock(s,values[0])?{stockDeferred:s.items.attack_up}:{}),
                 ...(values.length && policy.deferForLR(s,values[0])?{lrDeferred:s.lrRemaining}:{})});
               journal.record(s,policy,null,false,now,outcomes);

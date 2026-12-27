@@ -83,3 +83,24 @@ test('defer only low-return stage 7 repeats near LR, preserving first clears and
   for (const diff of [{gain:0.2},{id:8},{item:'speed_up'}])
     assert.equal(p.deferForLR(s,{...pick,...diff}),false);
 });
+
+test('a near invitation preserves the ongoing study ahead of a repeat, without holding up scarce doses or first clears',()=>{
+  const pick={id:7,item:'attack_up',count:10,gain:0.0156};
+  const p=Object.assign(new Policy(),{forecast:12e9,damage:Array(5).fill(4e9),gearId:1,
+    review:{epoch:1,endTick:500,levels:400,values:[pick],at:900000}});
+  const s={view:'home',mode:'normal',phase:'result',resultLeft:8,epoch:1,endTick:500,
+    gear:1,levels:400,canChallenge:true,fever:{charge:700},invites:[],items:{attack_up:5},
+    nextSeal:9,nextHp:25e9,repeat:[{...pick,hp:6e8}],waiting:[[4,200],[5,52]],
+    seals:[...Array(6).fill([1]),[15,4e9],[1,5.1e9]]};
+  const decide=(diff={},hold=true)=>p.decide({...s,...diff},900000,false,hold);
+  assert.equal(p.studyInvite(s,pick,true,false),52);
+  assert.equal(decide(),undefined);
+  assert.equal(decide({waiting:[[4,32]]}),undefined);
+  assert.equal(decide({waiting:[[4,53]]}).value,7);
+  assert.equal(decide({waiting:undefined}).value,7);
+  assert.equal(decide({items:{attack_up:2}}).value,7);
+  assert.equal(decide({},false).value,7);
+  assert.equal(decide({nextHp:10e9}).advance,true);
+  assert.equal(decide({invites:[4]}).action,'invite');
+  assert.equal(p.decide(s,900000,true,true,true).prediction.refill,true);
+});
