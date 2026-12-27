@@ -1,6 +1,6 @@
 # 实验交接
 
-最后核对时间为上海时间 2026-12-28 01:56。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 120216，240 人，47 行生效，第 5 行保留支援。第 48 行第十次换阵已完成，勿重复。第 9 封印已首通，Mina 单挑第 9 阶。44 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器两次复核未续，保护到 01:58:10。Claridia 换 Beni 按帧复核有分歧，不应用。用 support240-phase-*.json 验证实战起始条件差异。新代码有自动按帧复核，等招募和用药窗口空闲再用 `.\play.ps1 -Reload`，勿启动两份。
+最后核对时间为上海时间 2026-12-28 02:00。先读两份 live.md、`node pilot.mjs status`、`.local/worker.pid` 和 `node --test`。单例 234176，241 人，47 行生效，第 5 行保留支援。第 48 行第十次换阵完成，勿重复。第 9 封印已首通，Mina 单挑第 9 阶。44 枚徽章和 5 张贴纸已挂。星星与装备目标均为 Melancia，玩家取消或改选优先。Carne 武器保护已到期。Claridia 换 Beni 在 5 组真实战斗起点均未赢过半数。01:59:46 触发新 row-audit，先检查其来源和结果。Pyrabelle 为固定暗，左右增益 80%，研究 `.local/pyrabelle.json` 的 6 套放宽历史配对约束的离线对照，不直接应用。维护用 `.\play.ps1 -Reload`，勿重复启动。
 
 ## 下一步
 
