@@ -425,3 +425,43 @@ test('delay a speed scan only for a piece eligible at the upcoming result',()=>{
   assert.equal(p.placementDue({canPin:false},state,1000),false);
   assert.equal(p.lastTick,undefined);
 });
+
+test('a fresh poll may price one more drop only after the exact verified board append',async()=>{
+  const {s,api,placed,piece}=scenario();
+  const p=new PinController();
+  piece.count=3;
+  p.observe(s.collection);
+  let previews=0;
+  const simulate=api.simulate;
+  api.simulate=(...args)=>{previews++;return simulate(...args);};
+  api.pin=async plan=>{placed.push(plan);return {verified:true,placement:plan.nextId};};
+  const mount=()=>{
+    const plan=placed.at(-1);
+    const board=s.collection.boards.find(b=>b.board===plan.board);
+    board.placed.push({...plan.spot,id:s.collection.nextId++});
+    s.collection.revision++;
+    s.collection.mounted['pin/a']=placed.length;
+    piece.count--;
+    p.observe(s.collection);
+  };
+  const first=await p.attempt(api,s,1000,()=>false);
+  assert.ok(first.verified);
+  const firstCount=previews;
+  assert.equal(await p.attempt(api,s,2500,()=>false),undefined);
+  mount();
+  const c=s.collection;
+  for(const change of [{epoch:2},{focused:true},{paused:true},{levels:1},{resultLeft:6},
+    {formation:'new'},{equipped:'new'},{fever:{ready:true}},{invites:[1]},
+    {collection:{...c,nextId:7}},{collection:{...c,revision:4}},
+    {collection:{...c,boards:c.boards.map(b=>({...b,placed:[]}))}}])
+    assert.equal(await p.attempt(api,{...s,...change},3000,()=>false),undefined);
+  assert.equal(p.secondOpening(s,5001),false);
+  assert.equal(previews,firstCount);
+  const next=await p.attempt(api,s,3400,()=>false);
+  assert.ok(next.second && next.verified);
+  assert.ok(previews>firstCount);
+  assert.notEqual(placed[0].spot.slot,placed[1].spot.slot);
+  mount();
+  assert.equal(await p.attempt(api,s,4700,()=>false),undefined);
+  assert.equal(placed.length,2);
+});

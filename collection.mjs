@@ -78,8 +78,18 @@ export class PinController {
     this.saved={mounted,reserved,layouts};
     this.persist(this.saved);
   }
+  secondOpening(s,now) {
+    const a=this.first;
+    if (!a || s.phase!=='result' || !(s.resultLeft>=6.5) || now<a.at || now-a.at>4000 ||
+        s.paused || s.focused || s.invites?.length || s.fever?.running || s.fever?.ready ||
+        s.collection?.nextId!==a.id+1 || s.collection.revision!==a.revision+1 ||
+        ['epoch','endTick','levels','equipped','formation'].some(k=>a[k]!==s[k])) return false;
+    return !!s.collection.boards.find(b=>b.board===a.board)?.placed.some(p=>
+      p.id===a.id && p.kind===a.kind && p.x===a.x && p.y===a.y);
+  }
   nextPiece(api,s,now) {
-    if (!api.canPin || now<this.next || (s.endTick!=null && s.endTick===this.lastTick)) return;
+    const same=s.endTick!=null && s.endTick===this.lastTick;
+    if (!api.canPin || (same ? !this.secondOpening(s,now) : now<this.next)) return;
     // Same-kind drops can queue for several settlements after FEVER. Only
     // change the preview order, never infer a board choice from one fight.
     const damage=p=>s.contributions?.[p.id] || 0;
@@ -101,6 +111,8 @@ export class PinController {
         s.fever.running || s.fever.ready || stopped()) return;
     const first=this.nextPiece(api,s,now);
     if (!first) return;
+    const second=s.endTick!=null && this.lastTick===s.endTick;
+    this.first=undefined;
     this.lastTick=s.endTick;
     this.next=now+15000;
     const futureKey='future/'+key(first);
@@ -161,9 +173,16 @@ export class PinController {
       mounted[k]=(mounted[k] || 0)+1;
       this.saved={...this.saved,mounted,reserved:this.saved.reserved || {}};
       this.persist(this.saved);
+      // Only an exact, verified append opens one more comparison on a
+      // fresh poll. No cached prices, coordinates or identity are reused.
+      if (!second && Number.isSafeInteger(nextId) && outcome.placement===nextId &&
+          Number.isSafeInteger(revision) && Number.isSafeInteger(endTick))
+        this.first={at:now,id:nextId,revision,epoch,endTick,levels,equipped,formation,
+          board:best.board,kind:best.kind,x:best.spot.x,y:best.spot.y};
     }
     const {name,id,board,kind,gainPercent,gain,checkGain,projection}=best;
-    return {event:'pin',name,id,board,kind,gainPercent,gain,checkGain,projection,...outcome};
+    return {event:'pin',name,id,board,kind,gainPercent,gain,checkGain,projection,...outcome,
+      ...(second?{second:true}:{})};
   }
 }
 
