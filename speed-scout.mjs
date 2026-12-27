@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fork } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
-import { loadEstimator, replay, sameForecast } from './replay.mjs';
+import { sameForecast } from './replay.mjs';
+import { withSpeedWorkers } from './speed-worker.mjs';
 
 // Prefix and full estimates have different baselines. Subtract absolute damage sums.
 function laterPositive(d) {
@@ -27,11 +28,11 @@ export async function scout(snapshot,measure) {
     if (!list.length) return list;
     if (!bases.has(key)) bases.set(key,(await measure(null,seconds,n)).damage);
     const base=bases.get(key);
-    for (const entry of list) {
+    await Promise.all(list.map(async entry=>{
       const damage=(await measure(entry.id,seconds,n)).damage;
       entry.deltas[key]=damage-base;
       entry.gains[key]=entry.deltas[key]/base;
-    }
+    }));
     return list.sort((a,b)=>b.gains[key]-a.gains[key]);
   };
   const all=roster.map(({id,name})=>({id,name,gains:{},deltas:{}}));
@@ -69,6 +70,14 @@ export async function scout(snapshot,measure) {
   return {time:snapshot.time,roster:roster.length,checked:checked.length,screened,finalists,picks};
 }
 
+export async function analyze(data) {
+  const start=performance.now();
+  return withSpeedWorkers(data,async (measure,workers)=>{
+    const report=await scout(data,measure);
+    return {...report,workers,elapsed:Math.round(performance.now()-start)};
+  });
+}
+
 export function currentHints(report,state,now) {
   const age=now-Date.parse(report?.time);
   if (!(age>=0 && age<900000) || !report?.picks?.length) return [];
@@ -102,7 +111,7 @@ export class SpeedScout {
       this.report=msg;
       this.next=Date.now()+300000;
       log({event:'speed-preview',roster:msg.roster,checked:msg.checked,screened:msg.screened,
-        picks:msg.picks.map(p=>p.name)});
+        workers:msg.workers,elapsed:msg.elapsed,picks:msg.picks.map(p=>p.name)});
     });
     child.on('exit',()=>{this.child=null;});
     child.send(data);
@@ -113,10 +122,6 @@ export class SpeedScout {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  const analyze=async data=>{
-    const estimator=await loadEstimator();
-    return scout(data,(id,seconds,samples)=>replay(estimator,data,{seconds,samples,speedId:id}));
-  };
   if (process.send) {
     process.once('message',async data=>{
       try { process.send(await analyze(data)); }
