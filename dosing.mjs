@@ -257,13 +257,23 @@ export class Dosing {
     if (!item || !api.canDose || stopped()) return;
     speedHints=speedHints.filter(h=>!h.blocks || (matchesSpeedProof(h,s,now) &&
       !s.waiting?.some(([,sec])=>sec<=30) && !(this.saved.usedAt?.speed_up>=h.captured)));
-    // A high-return, short-lived proposal may use the next regular slot.
-    // Never displace an expedited attack or bypass a failed speed review.
-    if (item!=='speed_up' && !(now<this.hold.speed_up) && now-(this.saved.last ?? -Infinity)>=120000) {
-      const strong=speedHints.filter(h=>h.blocks && [10,30,60].every(k=>h.native[k]>=0.02) &&
+    const accelerated=backlog(s,this.saved,now);
+    const regular=now-(this.saved.last ?? -Infinity)>=120000;
+    // A fully priced stack may take a busy slot after two other doses.
+    // Do not repeatedly displace unserved items or an early attack repeat.
+    const lastSpeed=this.saved.usedAt?.speed_up ?? 0;
+    const waiting=accelerated && now-lastSpeed>=180000 &&
+      rotation.filter(k=>k!=='speed_up' && this.saved.usedAt?.[k]>lastSpeed).length>=2 &&
+      rotation.every(k=>!s.items[k] || !this.saved.promotedAt ||
+        (this.saved.usedAt?.[k]??0)>=this.saved.promotedAt);
+    let promoted=false;
+    if (item!=='speed_up' && !(now<this.hold.speed_up) && (regular || waiting)) {
+      const strong=speedHints.filter(h=>h.blocks && (regular || (h.amount===s.items.speed_up && now-h.captured>=120000)) &&
+        [10,30,60].every(k=>h.native[k]>=0.02) &&
         h.blocks.every(t=>t.firstTen.gain>=0.02 && t.full.gain>=0.02));
       if (strong.length) {
         item='speed_up';
+        promoted=!regular;
         speedHints=strong;
       }
     }
@@ -273,7 +283,6 @@ export class Dosing {
     }
     this.next = now + 12000;
     let comparison;
-    const accelerated=backlog(s,this.saved,now);
     const early=!accelerated && now-this.saved.last<120000;
     try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared); }
     catch (err) {
@@ -314,6 +323,7 @@ export class Dosing {
       this.followup=undefined;
       this.saved.quickDoses=accelerated && now-this.saved.last<90000 ? (this.saved.quickDoses||0)+1 : 0;
       this.saved.last = Date.now();
+      if (promoted) this.saved.promotedAt=this.saved.last;
       if (this.saved.flow) this.saved.flow=recordSpend(this.saved.flow,item,result,this.saved.last);
       this.saved.rotationVersion = 1;
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
@@ -327,6 +337,7 @@ export class Dosing {
     return {event:result ? 'elixir' : 'elixir-deferred',...plan,baseline,endTick, ...receipt,
       ...(comparison.prescreen?{prescreen:comparison.prescreen}:{}),
       ...(early?{early:true}:{}),
+      ...(promoted?{promoted:true}:{}),
       ...(accelerated?{backlog:true}:{}),
       reason:result ? undefined : 'stale or interrupted'};
   }

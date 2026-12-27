@@ -393,3 +393,30 @@ test('a backlog comparison uses regular dose checks and persists the next slower
   assert.equal(restarted.pick(rich,d.saved.last+89999),undefined);
   assert.equal(restarted.pick(rich,d.saved.last+90000),'attack_up');
 });
+
+test('a strong full-stack speed proof can take one busy slot without starving a displaced type',async()=>{
+  const now=Date.now();
+  const team={...s,epoch:3,collection:{revision:2,starRevision:3},positions:{a:1},worn:{a:{}},
+    formation:'1:water',items:{attack_up:4,crit_rate_up:31,speed_up:22}};
+  const h={samples:160,wins:110,gain:0.05,standardError:0.004,halves:[0.04,0.06]};
+  const proof={id:'a',boardRevision:2,starRevision:3,speed:403,used:193,position:1,amount:22,
+    formation:team.formation,epoch:3,worn:{},captured:now-216000,native:{10:.05,30:.05,60:.05},
+    blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
+  const usedAt={attack_up:now-57000,crit_rate_up:now-310000,crit_mult_up:now-158000,speed_up:now-243000};
+  for (const [overrides,p,expected] of [[{},proof,true],[{promotedAt:now-245000},proof,false],
+      [{usedAt:{...usedAt,crit_mult_up:0}},proof,false],[{usedAt:{...usedAt,speed_up:now-160000}},proof,false],
+      [{},{...proof,amount:21},false],[{},{...proof,captured:now-90000},false]]) {
+    const d=ready();
+    d.saved={last:now-57000,usedAt:{...usedAt},...overrides};
+    let item;
+    const api={canDose:true,read:async()=>team,simulate:async(_,n,p)=>{
+      if(p) item=p.item;
+      return {epoch:3,damage:p?1050:1000,units:[{...unit,dps:20,pos:1,
+        uses:{speed_up:193,crit_rate_up:10},base:{speed:403,critRate:25,critMult:3}}]};
+    },dose:async()=>({verified:true})};
+    const e=await d.attempt(api,team,now,()=>false,[p]);
+    assert.equal(item,expected?'speed_up':'crit_rate_up');
+    assert.equal(!!e.promoted,expected);
+    if(expected) assert.equal(d.saved.promotedAt,d.saved.last);
+  }
+});
