@@ -512,3 +512,39 @@ test('never revive a reviewed, stale, corrupt or mismatched formation queue',asy
     assert.equal(f.sent.length,0);
   }
 });
+
+test('a speed review waits for its own pause acknowledgement and resumes the same row search',async()=>{
+  const f=trial(),reserve=want=>f.watch.reserveSpeed(want,e=>f.logs.push(e));
+  assert.equal(reserve(true),true);
+  await f.poll();
+  assert.equal(reserve(true),false);
+  assert.equal(reserve(true),false);
+  assert.deepEqual(f.sent.slice(1),[{hold:1}]);
+  reserve(false);
+  f.child.emit('message',{yielded:1});
+  assert.equal(reserve(true),false);
+  f.child.emit('message',{yielded:1});
+  assert.equal(reserve(true),false);
+  f.child.emit('message',{yielded:2});
+  assert.equal(reserve(true),true);
+  assert.equal(reserve(true),true);
+  reserve(false);
+  assert.deepEqual(f.sent.slice(1),[{hold:1},{hold:0},{hold:2},{hold:0}]);
+  assert.equal(f.child.killed,undefined);
+  f.complete();
+  await f.poll(80000);
+  assert.equal(f.saved[1][0],'row-review');
+  assert.equal(f.logs.filter(e=>e.event==='row-paused').length,1);
+});
+
+test('takeover invalidates a held search and ignores a late acknowledgement',async()=>{
+  const f=trial();
+  await f.poll();
+  f.watch.reserveSpeed(true,()=>{});
+  f.s.epoch++;
+  await f.poll(80000);
+  f.child.emit('message',{yielded:1});
+  assert.ok(f.child.killed);
+  assert.equal(f.watch.child,undefined);
+  assert.equal(f.logs.at(-1).event,'row-review-discarded');
+});

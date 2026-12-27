@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { checkedFrameEngine,projectFrames,withSpeedWorkers,withReplayWorkers } from '../replay-worker.mjs';
+import { ReplayGate,checkedFrameEngine,projectFrames,withSpeedWorkers,withReplayWorkers } from '../replay-worker.mjs';
 import {frameSource} from '../replay.mjs';
 import {projectCombat} from '../carry.mjs';
 
@@ -111,4 +111,54 @@ test('late frame failure reruns the whole block with the standard gauge and neve
   assert.deepEqual(seen,[[false,4,800],[true,4,800],[true,160,800],[false,160,800]]);
   assert.deepEqual(result,{results:[160],seedStart:800,directGauge:false});
   assert.throws(()=>projectFrames(normal,null,trial,opts,()=>{throw Error('invalid control')}),/invalid control/);
+});
+
+test('yield every pool at the next trial boundary and retain jobs, results and ordering',async()=>{
+  const sent=[],lanes=[],acks=[];
+  const gate=new ReplayGate(token=>acks.push(token));
+  const spawn=()=>{
+    const thread=new EventEmitter();
+    thread.postMessage=m=>sent.push(m);
+    thread.terminate=async()=>{};
+    lanes.push(thread);
+    return thread;
+  };
+  const run=i=>withReplayWorkers({},send=>Promise.all([send(i),send(i+2)]),{count:1,gate,spawn});
+  const both=Promise.all([run(0),run(1)]);
+  gate.request(100);
+  assert.deepEqual(sent,[0,1]);
+  lanes[1].emit('message',11);
+  assert.deepEqual(acks,[]);
+  lanes[0].emit('message',10);
+  assert.deepEqual(acks,[100]);
+  assert.deepEqual(sent,[0,1]);
+  gate.request(0);
+  assert.deepEqual(sent,[0,1,2,3]);
+  lanes[0].emit('message',12);
+  lanes[1].emit('message',13);
+  assert.deepEqual(await both,[[10,12],[11,13]]);
+  assert.equal(gate.active,0);
+  assert.equal(gate.listenerCount('resume'),0);
+  gate.request(101);
+  assert.deepEqual(acks,[100,101]);
+  const later=run(4);
+  assert.equal(sent.length,4);
+  gate.request(0);
+  lanes[2].emit('message',14);
+  lanes[2].emit('message',16);
+  assert.deepEqual(await later,[14,16]);
+});
+
+test('a failing pool releases its in-flight work while paused',async()=>{
+  const acks=[],thread=new EventEmitter();
+  const gate=new ReplayGate(t=>acks.push(t));
+  thread.postMessage=()=>{};
+  thread.terminate=async()=>{};
+  const run=withReplayWorkers({},send=>send(1),{count:1,gate,spawn:()=>thread});
+  gate.request(9);
+  thread.emit('error',Error('cancelled'));
+  await assert.rejects(run,/cancelled/);
+  assert.equal(gate.active,0);
+  assert.equal(gate.listenerCount('resume'),0);
+  assert.deepEqual(acks,[9]);
 });

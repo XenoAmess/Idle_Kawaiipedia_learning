@@ -9,8 +9,8 @@ import {rowChoices} from './elements.mjs';
 import {supportPlans,extraSupports} from './support.mjs';
 import {loadEstimator} from './replay.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
-import {withReplayWorkers} from './replay-worker.mjs';
-import {auditCandidates,auditShortlist} from './row-audit.mjs';
+import {ReplayGate,withReplayWorkers} from './replay-worker.mjs';
+import {auditCandidates,auditShortlist,auditRowGroup} from './row-audit.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
@@ -97,7 +97,7 @@ export function splitRepairs(fill) {
   return {singles,others};
 }
 
-export async function analyzeFormation(data,notify) {
+export async function analyzeFormation(data,notify,gate) {
   const engine=await loadEstimator({combat:true});
   const {support,equipped,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data),engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
@@ -112,7 +112,7 @@ export async function analyzeFormation(data,notify) {
         doubles:doubles.length,fill:fill.length,results});
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
-  },{count:2});
+  },{count:2,gate});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,paired:paired.length,results};
@@ -170,6 +170,18 @@ export class FormationWatch {
     if (!free(s) || now<this.next) return false;
     this.waitingSince??=now;
     return now-this.waitingSince<25000;
+  }
+  serial=0;
+  reserveSpeed(wanted,log) {
+    const child=this.child;
+    if (!child) return true;
+    if (wanted!==!!this.hold && child.connected!==false) {
+      this.hold=wanted?++this.serial:0;
+      this.yielded=false;
+      child.send({hold:this.hold});
+      log({event:wanted?'row-pause-request':'row-resume'});
+    }
+    return wanted && !!this.yielded;
   }
   close() {
     const child=this.child;
@@ -241,11 +253,20 @@ export class FormationWatch {
       if (!queue) this.map(data);
       this.layout=layout;
       this.epoch=s.epoch;
+      this.hold=0;
+      this.yielded=false;
       const child=this.child=this.spawn();
       this.next=now+120000;
       const fail=error=>log({event:queue?'row-audit-error':'row-review-error',message:String(error).slice(0,120)});
       child.on('message',report=>{
         if (this.child!==child) return;
+        if (report.yielded!=null) {
+          if (this.hold && report.yielded===this.hold) {
+            this.yielded=true;
+            log({event:'row-paused'});
+          }
+          return;
+        }
         if (report.error || report.time!==data.time) return fail(report.error || 'Wrong snapshot');
         if (queue) {
           if (report.source!==queue.time || !Array.isArray(report.results) || !report.results.length ||
@@ -286,14 +307,26 @@ export class FormationWatch {
 if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   process.once('message',async data=>{
+    // A held queue cannot resume after losing its parent.
+    const orphaned=()=>process.exit(1);
+    process.once('disconnect',orphaned);
+    const gate=new ReplayGate(yielded=>process.send({yielded}));
+    process.on('message',({hold})=>{
+      if (Number.isSafeInteger(hold) && hold>=0) gate.request(hold);
+    });
     try {
       if (data.plans) {
         const {snapshot,source,plans,seedStart}=data;
-        const results=await auditShortlist(snapshot,plans,seedStart);
+        const workers=(source,run,options)=>withReplayWorkers(source,run,{...options,gate});
+        const results=await auditShortlist(snapshot,plans,seedStart,(source,group,opts)=>
+          auditRowGroup(source,group,opts,workers));
         process.send({source,time:snapshot.time,results});
-      } else process.send(await analyzeFormation(data,report=>process.send(report)));
+      } else process.send(await analyzeFormation(data,report=>process.send(report),gate));
     }
     catch (error) {process.send({error:error.message});}
-    finally {process.disconnect();}
+    finally {
+      process.off('disconnect',orphaned);
+      if (process.connected) process.disconnect();
+    }
   });
 }

@@ -392,9 +392,10 @@ async function run() {
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,placing);
           const speedRate=supply?.items.speed_up.rate;
           const wantsSpeed=idle && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
-            !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
+            !speedSlot.wait && !scout.child && api.canDose &&
             !dosing.saved.pending && !placing && speedReview.reserve(s,now);
-          if (wantsSpeed && !reviewed && performance.now()-started<350) {
+          const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child),logEvent);
+          if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
             await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
           }
           // A slow forecast or missed capture is not a free slot for a

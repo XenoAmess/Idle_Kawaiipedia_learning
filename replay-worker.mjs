@@ -1,4 +1,5 @@
 import os from 'node:os';
+import {EventEmitter} from 'node:events';
 import { Worker, parentPort, workerData, isMainThread } from 'node:worker_threads';
 import { changeGear,loadEstimator,replay } from './replay.mjs';
 import { cachedStats,projectCombat,verifyWarmControl } from './carry.mjs';
@@ -81,8 +82,28 @@ export function withSpeedWorkers(snapshot,run,settings) {
     run((speedId,seconds,samples,frames=false,seedStart)=>send({speedId,seconds,samples,frames,seedStart}),count),settings);
 }
 
+// A shared gate covers every pool in a row comparison. Stop dispatching
+// new trials, finish in-flight work and only then acknowledge the handoff.
+export class ReplayGate extends EventEmitter {
+  active=0;
+  hold=0;
+  constructor(notify) {
+    super();
+    this.notify=notify;
+  }
+  request(token) {
+    this.hold=token;
+    if (!token) this.emit('resume');
+    else if (!this.active) this.notify(token);
+  }
+  begin() { this.active++; }
+  end() {
+    if (--this.active===0 && this.hold) this.notify(this.hold);
+  }
+}
+
 export async function withReplayWorkers(snapshot,run,{
-  count=Math.max(1,Math.min(4,Math.floor(os.availableParallelism()/4))),
+  gate,count=Math.max(1,Math.min(4,Math.floor(os.availableParallelism()/4))),
   spawn=()=>new Worker(import.meta.filename,{workerData:{snapshot},
     execArgv:['--experimental-vm-modules']})
 }={}) {
@@ -95,15 +116,17 @@ export async function withReplayWorkers(snapshot,run,{
     for (const lane of workers) lane.current?.reject(failure);
   }
   function dispatch() {
-    if (failure) return;
+    if (failure || gate?.hold) return;
     for (const lane of workers) {
       if (!waiting.length) break;
       if (lane.current) continue;
       lane.current=waiting.shift();
+      gate?.begin();
       try { lane.thread.postMessage(lane.current.options); }
       catch (error) { fail(error);break; }
     }
   }
+  gate?.on('resume',dispatch);
   try {
     for (let i=0;i<count;i++) {
       const thread=spawn();
@@ -114,6 +137,7 @@ export async function withReplayWorkers(snapshot,run,{
       thread.on('message',result=>{
         lane.current.resolve(result);
         lane.current=null;
+        gate?.end();
         dispatch();
       });
     }
@@ -124,6 +148,8 @@ export async function withReplayWorkers(snapshot,run,{
     });
     return await run(measure,count);
   } finally {
+    gate?.off('resume',dispatch);
     await Promise.all(workers.map(({thread})=>thread.terminate()));
+    for (const lane of workers) if (lane.current) gate?.end();
   }
 }
