@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterTrial, monitorTrial, tryGear } from '../gear-trial.mjs';
+import { filterTrial, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
 const back={...change,from:'b',to:'a'};
@@ -43,4 +43,42 @@ test('trial requires both gains, no focus or build change, and verified readback
     assert.equal(wear,Number(['ok','lost'].includes(mode)));
     assert.deepEqual(statuses,mode==='ok'?['pending','active']:mode==='lost'?['pending']:[]);
   }
+});
+
+test('renew only a verified two-horizon advantage over the exact old item without a live equip',async()=>{
+  for (const mode of ['ok','short','long','slot','epoch','change','expired','missing','stop']) {
+    const s={...state(),phase:'battle',battleLeft:9,endTick:50,worn:{x:{weapon:'b'}}};
+    let calls=0;
+    const api={read:async()=>s,canWear:true,wear:()=>assert.fail(),simulate:async(_,n,_e,_p,seconds,g)=>{
+      calls++;
+      assert.equal(n,80);
+      if (g) assert.deepEqual(g,back);
+      if (calls===2 && mode==='slot') s.worn.x.weapon='c';
+      if (calls===3 && mode==='epoch') s.epoch++;
+      if (calls===4 && mode==='change') s.endTick++;
+      if (mode==='missing') return null;
+      const bad=mode==='short'&&seconds===10 || mode==='long'&&seconds===30;
+      return {epoch:4,damage:g?100:bad?101:105};
+    }};
+    const run=t=>reviewRetention(t,api,structuredClone(s),100,()=>mode==='stop' && calls>=3,
+      ()=>mode==='expired'?200:190);
+    const r=await run(record);
+    if (['ok','short','long'].includes(mode)) {
+      assert.equal(calls,4);
+      assert.equal(r.review.renew,mode==='ok');
+      assert.equal(r.until,mode==='ok'?1800190:200);
+      assert.equal(await run({...record,...r}),undefined);
+      assert.equal(calls,4);
+    } else assert.equal(r,undefined);
+    assert.equal(record.until,200);
+  }
+});
+
+test('no retention simulation outside the final three minutes or without a clean opening',async()=>{
+  const s={...state(),phase:'battle',battleLeft:9,worn:{x:{weapon:'b'}}};
+  const api={canWear:true,simulate:()=>assert.fail()};
+  for(const [trial,diff] of [[{...record,until:180101},{}],[{...record,until:100},{}],
+    [{...record,status:'expired'},{}],[record,{focused:true}],[record,{invites:[4]}],
+    [record,{waiting:[[4,32]]}],[record,{battleLeft:6}],[record,{fever:{running:true}}]])
+    assert.equal(await reviewRetention(trial,api,{...s,...diff},100,()=>false),undefined);
 });

@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { attach,local,profile } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
+import { nearRecruit } from './rounds.mjs';
 
 const file=path.join(local,'gear-trial.json');
 export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
@@ -33,6 +34,35 @@ export function filterTrial(req,trial,s) {
 function safe(s,epoch) {
   return !s.paused && !s.focused && s.mode==='normal' && s.view==='home' && !s.skillActive &&
     s.epoch===epoch && !s.fever.ready && !s.fever.running && s.fever.charge<1750 && !s.invites.length;
+}
+
+// Re-evaluate an exact reversal near expiry without wearing either
+// item. A conclusive failure leaves the original expiry in force.
+export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now) {
+  if (trial?.status!=='active' || !(trial.until>now && trial.until-now<=180000) ||
+      trial.review?.until===trial.until || !api.canWear || stopped()) return;
+  const change=reverse(trial.change);
+  const valid=s=>safe(s,first.epoch) && s.phase==='battle' && !nearRecruit(s) &&
+    s.worn[change.unitId]?.[change.slot]===change.from &&
+    ['levels','formation','progress','equipped','gear','endTick'].every(k=>s[k]===first[k]);
+  if (!valid(first) || !(first.battleLeft>=8)) return;
+  const estimates=[];
+  for (const [seconds,minimum] of [[10,1.05],[30,1.02]]) {
+    const damage=[];
+    for (const gear of [null,change]) {
+      const result=await api.simulate([],80,null,null,seconds,gear);
+      if (result?.epoch!==first.epoch || !(Number.isFinite(result?.damage) && result.damage>0) ||
+          stopped() || !valid(await api.read())) return;
+      damage.push(result.damage);
+    }
+    const [current,prior]=damage;
+    estimates.push({seconds,current,prior,pass:current>=minimum*prior});
+  }
+  const at=clock();
+  if (stopped() || !(at>=now && at<trial.until)) return;
+  const renew=estimates.every(t=>t.pass);
+  const until=renew?at+1800000:trial.until;
+  return {until,review:{at,until:trial.until,renew,estimates,endTick:first.endTick}};
 }
 
 export async function tryGear(api,first,change,undo,persist,stopped) {
