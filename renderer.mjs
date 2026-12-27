@@ -139,6 +139,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         recruited:state.units[unitId]?.constellation>0}));
     return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
+      starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
   }
   function combatSnapshot(includeGear=false) {
@@ -760,7 +761,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
 }
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
-export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities) {
+export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities,compareStars=false) {
   const s=this.snapshot();
   if (s.focused || s.paused || s.view!=='home' || s.mode!=='normal') return null;
   const hunted=targets(),star=starUnit(state),cd=roomCd(state);
@@ -782,6 +783,19 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
     return {pool:pool.length,rarity,selected};
   }
   const unlocked=state.unlockedRares;
+  if (compareStars) {
+    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
+    const listed=pool.map(u=>({id:u.id,name:u.name,count:state.stars?.byUnit?.[u.id]?.count || 0}));
+    const choices=[...new Set([star,...listed.filter(u=>u.count>0 && u.count<200 &&
+      state.units[u.id].constellation>0 && unlocked.includes(state.units[u.id].rare)).map(u=>u.id)])];
+    const cases=choices.map(id=>{
+      const odds=probabilities(pool,weights(spawn,unlocked),hunted,id,cd);
+      if (odds.length!==pool.length || !odds.every(p=>Number.isFinite(p) && p>=0 && p<=1) ||
+          Math.abs(odds.reduce((a,b)=>a+b,0)-1)>1e-9) throw new Error('Invalid encounter probabilities');
+      return {id,odds};
+    });
+    return {active:star,revision:state.stars.revision,listed,cases,hunted,search,cd:cd?.id || null};
+  }
   const current=distribution(unlocked);
   const withLR=unlocked.includes(4) && !unlocked.includes(5) ? distribution([...unlocked,5]) : undefined;
   // Resolve eligibility against a private selection. Retain the previous
@@ -793,6 +807,29 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
     if (candidate===search.id) withSearchStar=distribution(unlocked,candidate);
   }
   return {search,current,withLR,withSearchStar};
+}
+
+// Commit one choice through the vault's own selector and persistence
+// callback. No vault opening, sounds, or changes to equipment or collection.
+export async function changeStar(state,select,onSelect,targets,active,req) {
+  const s=this.snapshot();
+  const {from,to,guard,revision,hunt,search}=req;
+  const sameTargets=()=>JSON.stringify(targets())===JSON.stringify(hunt);
+  if (!from || from===to || s.focused || s.paused || s.view!=='home' || s.mode!=='normal' ||
+      s.phase!=='result' || !(s.resultLeft>=4) || s.skillActive || s.fever.running ||
+      s.fever.ready || s.fever.charge>=1750 || s.invites.length ||
+      s.waiting?.some(([,n])=>n<=40) || !sameTargets() ||
+      ['epoch','endTick','levels','equipped','progress','formation'].some(k=>s[k]!==guard[k]) ||
+      state.stars.selectedUnitId!==from || active(state)!==from || state.stars.revision!==revision ||
+      !(state.units[to]?.constellation>0) || !(state.stars.byUnit[to]?.count>0) ||
+      !state.unlockedRares.includes(state.units[to].rare) ||
+      JSON.stringify(search)!==JSON.stringify(s.collection?.search)) return null;
+  const stable=()=>JSON.stringify([state.favoriteUnitId,state.collectionSearch,state.stars.byUnit]);
+  const before=stable();
+  if (!select(state.stars,to)) return null;
+  await onSelect();
+  return {verified:active(state)===to && state.stars.selectedUnitId===to &&
+    state.stars.revision===revision+1 && sameTargets() && before===stable()};
 }
 
 // Use only the inventory's own selector and save callbacks. Never add a
@@ -960,6 +997,26 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
+    selectStar: async request=>{
+      const vault=vars.find(p=>p.name==='starVault')?.value;
+      const open=vault?.objectId && (await props(vault)).result.find(p=>p.name==='open')?.value;
+      const refs=open?.objectId && (await props(open)).internalProperties?.find(p=>p.name==='[[Scopes]]');
+      const list=refs ? (await props(refs.value)).result : [];
+      const sources=[...vars];
+      for (const p of list) if (['Module','Closure (createStarVault)'].includes(p.value.description))
+        sources.push(...(await props(p.value)).result);
+      const inputs=['gameState','selectStar','onSelect','getEquipmentTargetUnitIds','activeStarUnitId'].map(name=>{
+        const objectId=sources.find(p=>p.name===name &&
+          (name==='gameState' || p.value?.type==='function'))?.value?.objectId;
+        if (!objectId) throw new Error('Missing star handler '+name);
+        return {objectId};
+      });
+      const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:changeStar.toString(),arguments:[...inputs,{value:request}],
+        returnByValue:true,userGesture:false,awaitPromise:true});
+      if (reply.exceptionDetails) throw new Error('Inspect the star choice before retrying');
+      return reply.result.value;
+    },
     selectSticker: async request=>{
       const scope=scopes && (await props(scopes.value)).result.find(p=>
         p.value.description==='Closure (createEquipmentUI)');
@@ -991,7 +1048,7 @@ export async function bind(cdp) {
       if (reply.exceptionDetails) throw new Error('Inspect formation before retrying');
       return reply.result.value;
     },
-    encounters: async () => {
+    encounters: async (compareStars=false) => {
       const picker=vars.find(p=>p.name==='pickStarEncounter')?.value;
       const stars=picker?.objectId ? await moduleVars(picker) : [];
       const entries=['gameState','SPAWN_WEIGHTS','getEquipmentTargetUnitIds','firstMeetings','isAngelUnit',
@@ -1002,7 +1059,7 @@ export async function bind(cdp) {
         return {objectId};
       });
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
-        functionDeclaration:encounterProfile.toString(),arguments:inputs,returnByValue:true,userGesture:false});
+        functionDeclaration:encounterProfile.toString(),arguments:[...inputs,{value:compareStars}],returnByValue:true,userGesture:false});
       if (reply.exceptionDetails) throw new Error('Cannot read encounter model');
       return reply.result.value;
     },

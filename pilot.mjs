@@ -11,6 +11,7 @@ import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards } from './rewards.mjs';
+import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
@@ -41,6 +42,11 @@ async function run() {
   const pins = new PinController(fs.existsSync(boardFile) ? JSON.parse(fs.readFileSync(boardFile)) : {},saved=>{
     fs.writeFileSync(boardFile+'.tmp',JSON.stringify(saved));
     fs.renameSync(boardFile+'.tmp',boardFile);
+  });
+  const starFile=file('stars.json');
+  const stars=new StarFocus(fs.existsSync(starFile) ? JSON.parse(fs.readFileSync(starFile)) : null,state=>{
+    fs.writeFileSync(starFile+'.tmp',JSON.stringify(state));
+    fs.renameSync(starFile+'.tmp',starFile);
   });
   const trial = readTrial();
   const scout = new SpeedScout();
@@ -96,6 +102,8 @@ async function run() {
           const started=performance.now();
           const s = await api.read();
           pins.observe(s.collection);
+          const starChange=stars.observe(s.collection);
+          if (starChange) logEvent(starChange);
           failures = 0;
           const now = Date.now();
           updateMap(s.collection,pins.saved,now);
@@ -274,6 +282,12 @@ async function run() {
               if (pin) logEvent(pin);
               if (pin?.event==='pin')
                 outcomes.push({...pin,action:'pin',result:pin.verified?'observed':'unconfirmed'});
+              if (!pin && !s.platePlan) {
+                try {
+                  const star=await stars.attempt(api,s,now,()=>fs.existsSync(stop));
+                  if (star) logEvent(star);
+                } catch (error) { logEvent({event:'star-error',message:error.message.slice(0,120)}); }
+              }
               if (!pin && api.canPlate && s.platePlan && plateTick!==s.endTick && !s.paused && !s.focused &&
                   s.view==='home' && s.mode==='normal' && s.phase==='result' && s.resultLeft>=3 &&
                   !s.invites.length && !s.fever.ready && !s.fever.running && !s.skillActive && !fs.existsSync(stop)) {
