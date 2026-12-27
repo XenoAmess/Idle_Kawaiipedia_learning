@@ -58,12 +58,21 @@ export class Journal {
     const common = '本地自动记录，' + time + '。关闭后保留最后一次观测。\n\n';
     const rows = s.seals.map(([count,best],i) => count || best ? '| ' + (i+1) + ' | ' + count +
       ' | ' + n(best) + ' |' : '').filter(Boolean);
+    const c = s.collection;
+    const target = c?.search;
+    const collection = c ? [
+      '- 装备目标 ' + (c.hunt.join('、') || '无') + '，星星目标 ' + (c.star || '无') + '。',
+      '- 定向收集 ' + (target ? target.name + ' ' + target.kind + ' ' + target.wins + '/600' : '无') + '。',
+      '- 待摆放 ' + (c.free.map(p=>p.name+' '+p.kind+' ×'+p.count).join('、') || '无') +
+        '，技能书' + (c.skillOpen ? '已开放' : '未开放') + '。'
+    ] : [];
     const summary = [
       '# 实时机制观察', '', common + '- 当前为 ' + s.mode + ' / ' + s.phase + '，界面为 ' + s.view + '。',
       '- 稀有度累计进度 ' + pct(s.unlock) + '。第 ' + s.nextSeal + ' 封印目标为 ' + n(s.nextHp) + '。',
       '- FEVER 充能 ' + s.fever.charge + ' 秒，' + (s.fever.running ? '正在进行' : s.fever.ready ? '可开启' : '充能中') + '。',
       '- 可用邀请档位 ' + (s.invites.map(i=>tier[i]).join('、') || '无') + '。',
       '- 灵药库存 ' + Object.entries(s.items).map(([k,v]) => k + ' ×' + v).join('，') + '。',
+      ...collection,
       '- 邀请倒计时 ' + (s.waiting.map(([i,sec]) => tier[i] + ' ' + sec + ' 秒').join('，') || '无') + '。',
       '', '| 封印 | 胜场 | 最高伤害 |', '|---|---:|---:|', ...rows, ''
     ];

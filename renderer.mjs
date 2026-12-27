@@ -62,6 +62,32 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
   }
+  function collection() {
+    const p = state.pinboard;
+    if (!p?.boards || !p.placed) return null;
+    const targets = [state.equipment.targetUnitId,...(state.equipment.extraTargetUnitIds || [])].filter(Boolean);
+    const t = state.collectionSearch?.target;
+    const search = t ? {
+      id:t.unitId, name:state.units[t.unitId]?.name, kind:t.kind,
+      wins:state.collectionSearch.progress?.[t.kind+':'+t.unitId] || 0
+    } : null;
+    const free = [];
+    const boards = p.boards.map(board=>({board,pin:30,sticker:10}));
+    for (const kind of ['pin','sticker']) {
+      const left = {...(kind==='pin'?p.pins:p.stickers)};
+      for (const entry of p.placed) {
+        if ((entry.kind || 'pin') !== kind) continue;
+        left[entry.unitId]--;
+        const b = boards.find(x=>x.board===entry.board);
+        if (b) b[kind]--;
+      }
+      for (const [id,count] of Object.entries(left))
+        if (count > 0) free.push({id,name:state.units[id]?.name,kind,count});
+    }
+    return {search,free,boards,hunt:targets.map(id=>state.units[id]?.name),
+      star:state.units[state.stars?.selectedUnitId]?.name || null,
+      skillOpen:!!state.challengeProgress.stages[45]?.cleared};
+  }
   function snapshot() {
     const view = screen();
     const rows = invitations();
@@ -103,6 +129,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         return (gear?.jewel || '') + '/' + (gear?.weapon || '');
       }).join('|'),
       items: state.itemInventory, gear: state.equipment.nextId,
+      collection: collection(),
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
         running: !!(state.fever.battles || state.battleFever), round: state.battleFever || 0 },
       invites: rows.filter(r => r.usable).map(r => r.rare),
@@ -169,7 +196,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     button.click();
     return true;
   }
-  async function simulation(swaps = [], samples = 8, elixir = null) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
       !!state.battleFever || !!state.fever.battles;
@@ -199,8 +226,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       if (item === 'crit_rate_up' && uses[item] > Math.ceil((100-u.baseCritRate)*50)) return null;
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
+    let world = state;
+    if (pin) {
+      const {id,kind,board} = pin;
+      const c = collection();
+      if (!c || elixir || swaps.length || !positions.has(id) || !['pin','sticker'].includes(kind) ||
+          !c.boards.some(b=>b.board===board && b[kind]>0) ||
+          ![...c.free,c.search].some(p=>p?.id===id && p.kind===kind)) return null;
+      // A separate board and placement list keep the game's cached bonuses untouched.
+      const placed = [...state.pinboard.placed, {board,unitId:id,kind}];
+      world = {...state,pinboard:{...state.pinboard,placed}};
+    }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
-    const result = await estimateDps(state, 30, { positions, samples }, { getBaseStats:base, getRowBonuses },
+    const result = await estimateDps(world, 30, { positions, samples }, { getBaseStats:base, getRowBonuses },
       { sliceMs: 4, cancelled: cancel });
     if (!result || cancel()) return null;
     const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * 30);
@@ -335,9 +373,9 @@ export async function bind(cdp) {
     canDose: !!useId,
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),
-    simulate: (swaps, samples, elixir) => call(function (input) {
-      return this.simulation(input.swaps, input.samples, input.elixir);
-    }, { swaps, samples, elixir }),
+    simulate: (swaps, samples, elixir, pin) => call(function (input) {
+      return this.simulation(input.swaps, input.samples, input.elixir, input.pin);
+    }, { swaps, samples, elixir, pin }),
     swap: (pair, epoch) => call(function (input) { return this.swap(input); }, {pair, epoch}),
     click: request => call(function (request) { return this.click(request); }, request)
   };

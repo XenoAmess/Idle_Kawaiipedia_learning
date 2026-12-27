@@ -35,6 +35,8 @@ node pilot.mjs stop
 
 用 `node elixirs.mjs attack_up` 做只读灵药对照。也可指定 `crit_rate_up`、`crit_mult_up` 或 `speed_up`。脚本用整批库存的假设值比较角色，不会使用物品。若中途有升级、换装、接管或库存变化，丢弃本轮对照。
 
+用 `node collection.mjs` 查看定向收集、星星目标和空余板位。优先模拟第一件可用徽章或贴纸，没有闲置物品时可以预估当前追踪目标掉落后的效果。输出的 `owned: false` 表示假设掉落。不会移动已有摆放或改动追踪目标。
+
 - [游戏原生机制](docs/mechanics/README.md)
 - [游玩策略和交接](docs/strategy/README.md)
 - [实测结果与失败经验](docs/strategy/experiments.md)
