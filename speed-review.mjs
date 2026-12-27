@@ -14,7 +14,7 @@ export function speedTarget(stock,rate=0) {
 // A nomination cannot grow after capture. Under sustained simultaneous
 // drops, price the stock closer to the next turn. Reserve at least the
 // measured audit duration in a busy four-item rotation.
-export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch) {
+export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch,placing=false) {
   const rates=supply?.items;
   const last=saved.usedAt?.speed_up;
   const busy=rates?.speed_up.rate>=2 && ['attack_up','crit_mult_up','crit_rate_up']
@@ -24,7 +24,7 @@ export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch) {
     saved.flow?.changes.filter(e=>e.item==='speed_up' && e.count>0 && now-e.at<300000).length>=2);
   // Do not start a long layout job in the short hand-off between a
   // nomination and consumption if more speed stock is already waiting.
-  const reserved=wait || !!(batch && now-batch.captured<360000 &&
+  const reserved=wait || (placing && s.items.speed_up>=2 && !nearRecruit(s,120)) || !!(batch && now-batch.captured<360000 &&
     (busy || s.items.speed_up-batch.amount>=2));
   return {wait,reserved};
 }

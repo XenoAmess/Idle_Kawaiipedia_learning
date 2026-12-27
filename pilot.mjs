@@ -388,14 +388,14 @@ async function run() {
               reviewed=true;
             }
           }
-          const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch);
+          const placing=pins.placementDue(api,s,now);
+          const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,placing);
           if (idle && !reviewed && !batch && !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
-              !dosing.saved.pending && !pins.placementDue(api,s,now) && performance.now()-started<350) {
+              !dosing.saved.pending && !placing && performance.now()-started<350) {
             reviewed=await speedReview.start(api,s,now,logEvent,supply?.items.speed_up.rate,()=>fs.existsSync(stop));
           }
           await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child && !speedReview.child && !speedSlot.reserved);
-          if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) &&
-              !pins.placementDue(api,s,now))
+          if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(pollDelay(publicState,performance.now()-started,!!policy.job,nextDose));

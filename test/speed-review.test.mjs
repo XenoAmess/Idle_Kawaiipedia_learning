@@ -87,3 +87,11 @@ test('time repeated speed snapshots to avoid pricing an empty queue or losing an
   assert.equal(plan(now,140000,s,{captured:now-360000,amount:130}).reserved,false);
   assert.equal(plan(now,140000,s).reserved,false);
 });
+
+test('a pending board placement cannot give a long layout scan the next speed opening',()=>{
+  const reserve=state=>speedWindowPlan(state,{},undefined,1000,undefined,undefined,true).reserved;
+  assert.equal(reserve(s),true);
+  assert.equal(reserve({...s,items:{speed_up:1}}),false);
+  assert.equal(reserve({...s,waiting:[[5,80]]}),false);
+  assert.equal(speedWindowPlan(s,{},undefined,1000).reserved,false);
+});
