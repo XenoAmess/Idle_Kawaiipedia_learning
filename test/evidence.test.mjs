@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Evidence } from '../evidence.mjs';
+import { Evidence,battleReceipt } from '../evidence.mjs';
 import { Policy } from '../policy.mjs';
 
 test('do not credit a click with a gain before the game confirms it', () => {
@@ -35,4 +35,42 @@ test('challenge estimate falls back to observed median without simulation', () =
   assert.equal(p.estimate(),450);
   p.forecast = 300;
   assert.equal(p.estimate(),345);
+});
+
+test('reconnect can observe an ongoing timed battle once without sending an action',()=>{
+  const before={epoch:4,play:4400,items:{attack_up:11}};
+  for (const req of [{action:'solo',value:'m',prediction:{id:'m',predicted:14306131,tier:8}},
+    {action:'start',value:7}]) {
+    const receipt=battleReceipt(22,before,req,775720221);
+    const sent={time:new Date(1000).toISOString(),event:req.action,target:req.value,success:true,
+      prediction:req.prediction,receipt:JSON.parse(JSON.stringify(receipt))};
+    const s={epoch:4,play:4406,mode:req.action==='solo'?'solo':'challenge',phase:'battle'};
+    const e=new Evidence();
+    e.resume([sent,{event:'stopped'}],22,s,6500);
+    assert.deepEqual(e.update(s,8000),[]);
+    const result={...s,phase:'result',solo:{id:'m',before:7,equipped:8,damage:13873871},
+      challengeResult:{stage:7,won:true,rewards:[{item:'attack_up',count:10}]},items:{attack_up:21}};
+    const [outcome]=e.update(result,34000);
+    assert.equal(outcome.resumed,true);
+    assert.equal(outcome.result,'observed');
+    if (s.mode==='solo') assert.equal(outcome.improved,true);
+    else {
+      assert.equal(outcome.inventoryConfirmed,true);
+      assert.equal(outcome.forecast,775720221);
+    }
+    assert.deepEqual(e.update(result,36000),[]);
+    for (const [events,pid,change,time] of [
+      [[sent,outcome]],[[sent,{event:'control-change'}]],[[sent],23],[[sent],22,{epoch:5}],
+      [[sent],22,{focused:true}],[[sent],22,{mode:'normal'}],[[sent],22,{play:1}],
+      [[sent],22,{},91000],[[{...sent,receipt:undefined}]]
+    ]) {
+      const other=new Evidence();
+      other.resume(events,pid??22,{...s,...change},time??8000);
+      assert.deepEqual(other.pending,[]);
+    }
+    const lost=new Evidence();
+    lost.resume([sent],22,s,6500);
+    assert.equal(lost.update({...result,mode:'normal'},50000)[0].result,'unconfirmed');
+  }
+  assert.equal(battleReceipt(22,before,{action:'gear'}),undefined);
 });

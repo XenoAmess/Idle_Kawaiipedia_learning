@@ -6,7 +6,7 @@ import { running, withPilotLock } from './worker-lock.mjs';
 import { bind } from './renderer.mjs';
 import { Policy, rankRecruits } from './policy.mjs';
 import { Journal, publicStatus } from './journal.mjs';
-import { Evidence } from './evidence.mjs';
+import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { valueRewards } from './rewards.mjs';
@@ -70,7 +70,9 @@ async function run() {
         let lastFormation;
         let lastEquipment;
         let lastProgress, lastEpoch;
-        const rounds = new RoundTracker(recentEvents(),attachedPid);
+        const history=recentEvents();
+        const rounds = new RoundTracker(history,attachedPid);
+        evidence.resume(history,attachedPid,await api.read(),Date.now());
         dosing.rounds = [];
         policy.damage = [];
         policy.forecast = null;
@@ -177,14 +179,16 @@ async function run() {
               if (fs.existsSync(stop)) break;
             }
             success = await api.click(req);
-            if (success) evidence.expect(s, req, now, policy.estimate());
+            const forecast=policy.estimate();
+            if (success) evidence.expect(s, req, now, forecast);
             policy.done(s, req, success, Date.now());
             if (success && req.action === 'solo') {
               policy.damage = [];
               forecastAt = now + 35000;
             }
             if (success && ['start','back','solo'].includes(req.action)) persistPolicy();
-            logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction });
+            logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
+              receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
           } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
             const sim = await api.forecast();
