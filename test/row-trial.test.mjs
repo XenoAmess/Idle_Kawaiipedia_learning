@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
-import {rowVariant} from '../row-audit.mjs';
+import {rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
 import {liveComparison} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
@@ -73,6 +73,21 @@ test('no mutation after a player edit, stale settlement, unknown color, collisio
   assert.equal(f.run({},cells=>new Map([...cells.map((id,i)=>[id,i]),['6',4]])),null);
   assert.equal(f.calls(),0);
 });
+test('independent confirmation records a new seed window without weakening the sample minimum',()=>{
+  assert.deepEqual(frameEvidence(),{seedStart:260,samples:48});
+  assert.deepEqual(frameEvidence(900,96),{seedStart:900,samples:96});
+  for (const values of [[100,48],[260,20],[300,49],[300,162],[Number.MAX_SAFE_INTEGER,160]])
+    assert.throws(()=>frameEvidence(...values),/independent/);
+});
+
+test('three wins cannot mask one large loss, and the seed is reproducible',()=>{
+  const report=pairedFrames([100,100,100,100],[102,35,108,103],900);
+  assert.equal(report.wins,3);
+  assert.ok(report.gain<0);
+  assert.deepEqual(report.worst,{seed:901,before:100,after:35,delta:-65});
+  assert.deepEqual(report.best,{seed:902,before:100,after:108,delta:8});
+});
+
 test('reject invalid permutations and unavailable elements offline',()=>{
   const {state}=fixture();
   const s={world:state,rows:[]};
