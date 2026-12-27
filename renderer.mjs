@@ -118,7 +118,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           fresh:!!(kind==='pin'?p.fresh:p.freshStickers)?.[id]});
     }
     for (const b of boards) b.placed=p.placed.filter(n=>n.board===b.board)
-      .map(({id,x,y,r,kind})=>({id,x,y,r,kind:kind || 'pin'}));
+      .map(({id,x,y,r,kind,unitId})=>({id,x,y,r,kind:kind || 'pin',name:state.units[unitId]?.name}));
     return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};

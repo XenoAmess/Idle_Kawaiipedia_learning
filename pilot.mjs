@@ -12,6 +12,7 @@ import { Dosing, recoverRotation } from './dosing.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards } from './rewards.mjs';
 import { PinController } from './collection.mjs';
+import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints } from './speed-scout.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
@@ -34,6 +35,7 @@ function logEvent(event) {
 
 async function run() {
   const policy = new Policy();
+  const updateMap=boardMapWriter(logEvent);
   const boardFile=file('pins.json');
   const pins = new PinController(fs.existsSync(boardFile) ? JSON.parse(fs.readFileSync(boardFile)) : {},saved=>{
     fs.writeFileSync(boardFile+'.tmp',JSON.stringify(saved));
@@ -93,6 +95,7 @@ async function run() {
           pins.observe(s.collection);
           failures = 0;
           const now = Date.now();
+          updateMap(s.collection,pins.saved,now);
           if (recheck) {
             logEvent({event:'challenge-recheck',reason:recheck.reason,endTick:recheck.endTick,
               elapsed:now-recheck.at,available:s.canChallenge,remaining:s.resultLeft,

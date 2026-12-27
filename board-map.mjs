@@ -6,6 +6,7 @@ import { nextSlot } from './board-layout.mjs';
 
 const labels={attack:'攻击',critRate:'暴击率',critMult:'暴击倍率',speed:'速度',ability:'能力',all:'全属性'};
 const kinds={pin:'徽章',sticker:'贴纸'};
+const target=path.join(local,'board-map.html');
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 
 export function inspectBoard({board,placed},slots) {
@@ -35,12 +36,14 @@ function cell(p) {
   const {kind,at,slot}=p;
   const x=(180+2840*p.x).toFixed(2),y=(180+1640*p.y).toFixed(2);
   const key=slot?String(slot).padStart(2,'0'):'手动';
+  const description=at?escape(at.name || '已挂')+' #'+Number(at.id):'预留';
   const shape=kind==='pin'?'<circle r="210"/>':'<rect x="-270" y="-270" width="540" height="540" rx="66"/>';
   const position=`class="${kind} ${at?'taken':'free'}" transform="translate(${x} ${y})"`;
   return {face:`<g ${position} tabindex="0">
-    <title>${key} · ${kinds[kind]} · ${at?'已挂 #'+Number(at.id):'预留'} · ${p.x.toFixed(4)}, ${p.y.toFixed(4)}</title>
+    <title>${key} · ${kinds[kind]} · ${description} · ${p.x.toFixed(4)}, ${p.y.toFixed(4)}</title>
     <g class="face" transform="rotate(${Number(at?.r||0)})">${shape}</g></g>`,
-    label:`<g ${position}><text y="36" text-anchor="middle" font-size="${at?112:100}">${key}</text></g>`};
+    label:`<g ${position}><text y="36" text-anchor="middle" font-size="${at?112:100}">${key}</text></g>`,
+    entry:at?`<li><b>${key}</b> ${kinds[kind]} · ${description}</li>`:''};
 }
 
 function section({board,cells,other,room,used,missing}) {
@@ -52,6 +55,7 @@ function section({board,cells,other,room,used,missing}) {
       ${objects.map(o=>o.face).join('\n')}
       ${objects.map(o=>o.label).join('\n')}
     </svg><p>还能放 ${room.pin} 枚徽章和 ${room.sticker} 张贴纸</p>
+    ${used?`<details><summary>查看已挂物品</summary><ul>${objects.map(o=>o.entry).join('')}</ul></details>`:''}
     ${other.length?'<p>有 '+other.length+' 件位于规划格外，保留原位。</p>':''}
     ${missing?'<p>有 '+missing+' 个位置需要复查，当前不移动任何物品。</p>':''}</section>`;
 }
@@ -72,6 +76,9 @@ export function renderPlan(status,saved) {
   .pin{color:#046456;fill:#c8ebe4}.sticker{color:#8c4405;fill:#ffdeb4}
   .face{stroke:currentColor;stroke-width:9;fill-opacity:.65}text{fill:currentColor;font-weight:700;pointer-events:none}
   .free text{stroke:#fff;stroke-width:18;paint-order:stroke}
+  details{font-size:14px;margin-top:10px}summary{cursor:pointer;color:#046456}
+  ul{list-style:none;padding:0;margin:6px 0}li{padding:3px 0;border-top:1px solid #eef2f4}
+  li b{display:inline-block;min-width:2.2em;font-variant-numeric:tabular-nums}
   .free .face{stroke-dasharray:20 14}.taken .face{fill:currentColor;fill-opacity:.97}.taken text{fill:white}
   g[tabindex]:is(:hover,:focus) .face{stroke:#122939;stroke-width:20}
   #only:checked~main .free{display:none}input{accent-color:#046456}label{cursor:pointer}
@@ -81,9 +88,31 @@ export function renderPlan(status,saved) {
   <footer>上海时间 ${escape(time)} 的本机快照。将鼠标放在格号上可查看坐标。图中序号是每块板各自的固定格号。</footer></html>`;
 }
 
+function saveMap(html) {
+  const tmp=target+'.'+process.pid+'.tmp';
+  fs.writeFileSync(tmp,html);
+  fs.renameSync(tmp,target);
+}
+
+// A report failure must never disrupt game observation or placement guards.
+export function boardMapWriter(log,save=saveMap) {
+  let last,retry=0;
+  return (collection,saved,now)=>{
+    if (!collection?.boards?.length || now<retry) return;
+    const key=JSON.stringify(collection.boards);
+    if (last===key) return;
+    try {
+      save(renderPlan({time:now,collection},saved));
+      last=key;
+    } catch {
+      retry=now+60000;
+      log({event:'board-map-error'});
+    }
+  };
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const read=name=>JSON.parse(fs.readFileSync(path.join(local,name),'utf8'));
-  const target=path.join(local,'board-map.html');
-  fs.writeFileSync(target,renderPlan(read('status.json'),read('pins.json')));
+  saveMap(renderPlan(read('status.json'),read('pins.json')));
   console.log(target);
 }
