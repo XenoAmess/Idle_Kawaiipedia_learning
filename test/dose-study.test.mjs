@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { beginStudy, protectStudy } from '../dose-study.mjs';
 import { Dosing } from '../dosing.mjs';
+import { RoundTracker } from '../rounds.mjs';
 
 const s = {epoch:1,endTick:300,play:600,formation:'f',equipped:'e',progress:'p',ranks:{a:6},contributions:{a:35}};
 const plan = {id:'a',item:'attack_up',amount:3};
@@ -9,6 +10,39 @@ const first = {damage:100,byUnit:{a:10},ranks:{a:6}};
 const baseline = [first,{...first,ranks:{a:5}},first,first];
 const normal = {event:'round',damage:110};
 const make = () => beginStudy(s,plan,'p',baseline);
+
+test('only the existing dose study may use damage settled just before an empty slot is filled',()=>{
+  for (const diff of [{},{beforeAutoEquip:'other'},{progress:'new'},{fever:{round:1}},{epoch:2}]) {
+    const d=new Dosing({study:make()});
+    d.record({...s,endTick:400},normal);
+    d.record({...s,endTick:500},normal);
+    const tracker=new RoundTracker();
+    const battle={...s,phase:'battle',mode:'normal',endTick:600,battleLeft:9,fever:{round:0}};
+    tracker.observe(battle);
+    const end={...battle,phase:'result',lastDamage:125,equipped:'new',beforeAutoEquip:'e',...diff};
+    const sample=tracker.observe(end);
+    assert.equal(sample.event,'excluded-round');
+    const report=d.record(end,sample);
+    const eligible=!Object.keys(diff).length;
+    assert.equal(report.after.count,eligible?3:2);
+    assert.equal(report.reason==='complete',eligible);
+    assert.equal(d.rounds.length,0);
+    assert.equal(d.saved.study,undefined);
+    assert.equal(tracker.observe(end),undefined);
+  }
+});
+
+test('a mid-battle or earlier gear change cannot be attributed to a new reward',()=>{
+  const battle={...s,phase:'battle',mode:'normal',endTick:600,battleLeft:9,fever:{round:0}};
+  const tracker=new RoundTracker();
+  tracker.observe(battle);
+  tracker.observe({...battle,equipped:'other'});
+  const end={...battle,phase:'result',lastDamage:125,equipped:'new',beforeAutoEquip:'e'};
+  const sample=tracker.observe(end);
+  assert.equal(sample.autoEquip,undefined);
+  const d=new Dosing({study:make()});
+  assert.equal(d.record(end,sample).after.count,0);
+});
 
 test('only give an active, comparable post-dose settlement a short equipment and solo hold',()=>{
   const study=make();

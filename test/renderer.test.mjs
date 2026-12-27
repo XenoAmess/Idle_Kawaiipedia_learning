@@ -173,6 +173,29 @@ test('a native seal launch only accepts an eligible unchanged home settlement',t
   assert.equal(calls,2);
 });
 
+test('only matching battle drops can explain a newly equipped slot at settlement',t=>{
+  const {state}=setup(t);
+  const item={ownerUnitId:'v',slot:'jewel',instanceId:'new'};
+  const result={hit:true,type:'jewel',equipmentItem:item};
+  const equipped={weapon:'same',jewel:'new'};
+  Object.assign(state,{units:{v:{id:'v',position:1,constellation:1}},currentEnemy:{id:'v'},
+    equipment:{byUnit:{v:{equipped}}},challengeProgress:{stages:{}},fever:{},battleMode:'normal',
+    battlePhase:'result',battleTimer:0,damageClockSeconds:5000.2,lastBattleDamage:{total:123.2},
+    lastBattleDrops:{totalDamage:123.2,results:[result]}});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>8);
+  assert.equal(api.snapshot().equipped,'new/same');
+  assert.equal(api.snapshot().beforeAutoEquip,'/same');
+  for (const change of [{battleMode:'challenge'},{battlePhase:'battle'},{lastBattleDamage:{total:123.3}},
+    {currentEnemy:{id:'x'}},{lastBattleDrops:{totalDamage:123.2,results:[{...result,hit:false}]}}]) {
+    const original={...state};
+    Object.assign(state,change);
+    assert.equal(api.snapshot().beforeAutoEquip,undefined);
+    Object.assign(state,original);
+  }
+  equipped.jewel='another';
+  assert.equal(api.snapshot().beforeAutoEquip,undefined);
+});
+
 test('native gear actions reject protected items, focus changes and stale slot recommendations',t=>{
   const f=setup(t);
   const owner={equipped:{weapon:'a'},items:['a','b'].map(instanceId=>({

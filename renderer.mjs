@@ -163,6 +163,23 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const rows = invitations();
     const next = unlocked(state.challengeProgress);
     const owned = Object.values(state.units).filter(u => u.constellation > 0);
+    // A battle drop is automatically worn only when that slot was empty.
+    const drops=state.lastBattleDrops;
+    const filled=new Set();
+    if (state.battleMode==='normal' && state.battlePhase==='result' &&
+        drops?.totalDamage>0 && drops.totalDamage===state.lastBattleDamage?.total) {
+      for (const {hit,type,equipmentItem:item} of drops.results || []) {
+        if (!hit || !item?.instanceId || !['weapon','jewel'].includes(type) || item.slot!==type ||
+            item.ownerUnitId!==state.currentEnemy?.id) continue;
+        if (state.equipment.byUnit[item.ownerUnitId]?.equipped?.[type]===item.instanceId)
+          filled.add(item.instanceId);
+      }
+    }
+    const equipmentKey=omit=>owned.map(u=>{
+      const gear=state.equipment.byUnit[u.id]?.equipped;
+      const slot=id=>omit?.has(id)?'':id || '';
+      return slot(gear?.jewel)+'/'+slot(gear?.weapon);
+    }).join('|');
     const offers = [];
     if (view === 'invite') {
       for (const b of document.querySelectorAll('.invite-screen .recruit-select[id^="invite-pick-"]')) {
@@ -203,10 +220,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
       worn: Object.fromEntries(owned.map(u=>[u.id,state.equipment.byUnit[u.id]?.equipped || {}])),
       recommendations: view==='bulk' && bulk?.open && bulk.mode==='best' ? bulk.plan : null,
-      equipped: owned.map(u => {
-        const gear = state.equipment.byUnit[u.id]?.equipped;
-        return (gear?.jewel || '') + '/' + (gear?.weapon || '');
-      }).join('|'),
+      equipped: equipmentKey(),
+      beforeAutoEquip: filled.size ? equipmentKey(filled) : undefined,
       items: state.itemInventory, gear: state.equipment.nextId,
       collection: collection(),
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),

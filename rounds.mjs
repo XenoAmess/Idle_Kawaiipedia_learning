@@ -46,6 +46,11 @@ export class RoundTracker {
         equipped:s.equipped, progress:s.progress, reject:s.battleLeft < 6.5 ? 'late' : null };
     }
     const a = this.active;
+    // Preserve pre-drop evidence for the dose study only. All live decisions require the new build.
+    const autoEquip=a && !a.reject && s.phase==='result' && !s.fever.round &&
+      s.epoch===a.epoch && s.endTick===a.endTick && s.formation===a.formation &&
+      s.progress===a.progress && s.equipped!==a.equipped &&
+      typeof s.beforeAutoEquip==='string' && s.beforeAutoEquip===a.equipped;
     if (a) {
       if (s.epoch !== a.epoch) a.reject ??= 'focus';
       if (s.formation !== a.formation || s.equipped !== a.equipped || s.progress !== a.progress)
@@ -58,7 +63,8 @@ export class RoundTracker {
     const result = { event: reject ? 'excluded-round' : s.fever.round ? 'fever-round' : 'round',
       reason: reject || undefined, damage:s.lastDamage, roster:s.roster, levels:s.levels,
       feverRound:s.fever.round, endTick:s.endTick, rare:s.enemyRare, boost:s.reelBoost };
-    if (!reject) {
+    if (autoEquip) result.autoEquip=true;
+    if (!reject || autoEquip) {
       // Only carry the first observation in memory. Avoid copying the roster to every JSONL event.
       Object.defineProperty(result,'opening',{value:{ranks:a.ranks,favoriteTimes:a.favoriteTimes}});
     }
