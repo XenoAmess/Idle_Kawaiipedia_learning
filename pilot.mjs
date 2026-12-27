@@ -15,6 +15,7 @@ import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints } from './speed-scout.mjs';
+import { FormationWatch } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 import { SealProjection } from './seal-projection.mjs';
 
@@ -43,6 +44,7 @@ async function run() {
   });
   const trial = readTrial();
   const scout = new SpeedScout();
+  const formations = new FormationWatch();
   const projection = new SealProjection();
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
@@ -284,7 +286,9 @@ async function run() {
               outcomes.push({...event,action:'elixir',result:event.verified?'observed':'unconfirmed'});
             }
           }
-          if (!req && !policy.job && !fs.existsSync(stop)) await scout.start(api,s,now,logEvent);
+          const idle=!req && !policy.job && !fs.existsSync(stop);
+          await formations.poll(api,s,now,logEvent,idle && !scout.child);
+          if (idle && !formations.child) await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(pollDelay(publicState,performance.now()-started,!!policy.job));
         }
@@ -299,6 +303,7 @@ async function run() {
         await sleep(3500);
       } finally {
         scout.close();
+        formations.close();
         projection.close();
         client?.cdp.close();
       }

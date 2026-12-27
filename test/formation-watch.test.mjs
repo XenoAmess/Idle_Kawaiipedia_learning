@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {FormationWatch,reviewPlans} from '../formation-watch.mjs';
+
+function trial() {
+  const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
+    battleLeft:8,invites:[],fever:{},roster:1,endTick:19};
+  const snapshot={rows:[],world:{units:{a:{id:'a',position:0,element:'water'}}}};
+  const sim={damage:30,units:[{id:'a',dps:1}],epoch:1};
+  const api={capture:async()=>structuredClone(snapshot),simulate:async()=>sim,read:async()=>s};
+  const child=new EventEmitter();
+  const sent=[],saved=[],logs=[],maps=[];
+  child.send=data=>sent.push(data);
+  child.kill=()=>{child.killed=true;};
+  const watch=new FormationWatch({spawn:()=>child,map:data=>maps.push(data),save:(k,v)=>saved.push([k,v])});
+  const poll=(now=50000,allow=true)=>watch.poll(api,s,now,x=>logs.push(x),allow);
+  const complete=()=>{
+    child.emit('message',{time:sent[0].time,results:[],roster:1,active:0});
+    child.emit('exit',0);
+  };
+  return {s,sim,child,sent,saved,maps,logs,watch,poll,complete,api};
+}
+
+test('refresh once per formation and publish matching offline evidence only',async()=>{
+  const f=trial();
+  await f.poll();
+  assert.equal(f.maps.length,1);
+  assert.deepEqual(f.sent[0].reference,{damage:30,dps:{a:1}});
+  await f.poll(60000);
+  assert.equal(f.sent.length,1);
+  f.complete();
+  await f.poll(200000);
+  assert.deepEqual(f.saved.map(([k])=>k),['row-review-snapshot','row-review']);
+  await f.poll(600000);
+  assert.equal(f.sent.length,1);
+  f.s.formation='0:wind';
+  await f.poll(610000);
+  assert.equal(f.sent.length,2);
+});
+
+test('abandon a pending report on player takeover or any positional edit',async()=>{
+  for (const change of [s=>s.epoch++,s=>s.formation='0:dark',s=>s.positions={b:0}]) {
+    const f=trial();
+    await f.poll();
+    change(f.s);
+    await f.poll(80000);
+    assert.ok(f.child.killed);
+    f.complete();
+    assert.equal(f.saved.length,0);
+    assert.equal(f.logs.at(-1).event,'row-review-discarded');
+  }
+});
+
+test('no new comparison under a pause, near a result or when sampling is interrupted',async()=>{
+  for (const edit of [f=>f.s.focused=true,f=>f.s.paused=true,f=>f.s.battleLeft=4,
+    f=>f.s.fever.ready=true,f=>f.s.view='invite',f=>f.sim.epoch++,f=>f.s.invites.push(4),
+    f=>f.api.read=async()=>({...f.s,endTick:20}),f=>f.api.capture=async()=>null]) {
+    const f=trial();
+    edit(f);
+    await f.poll();
+    assert.equal(f.maps.length+f.sent.length,0);
+  }
+  const f=trial();
+  await f.poll(80000,false);
+  assert.equal(f.sent.length,0);
+});
+
+test('look for supports in the last two rows and element switches on mixed rows',()=>{
+  const colors=['fire','fire','fire','water','fire','water','water','water','water','water'];
+  const units=colors.map((element,position)=>({id:String(position),name:'u'+position,element,position,
+    elementOptions:position===3?[element,'fire']:[element],
+    trait:{target:position===8?'right':'self'}}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[4,7].includes(u.position)?500:10]));
+  const plans=reviewPlans({world:{units},reference:{dps},rows:[[1,{}]]});
+  assert.equal(plans.choices.length,1);
+  assert.deepEqual(plans.choices[0].elements,{3:'fire'});
+  assert.ok(plans.support.some(p=>p.names.join(',')==='u3,u8'));
+  assert.equal(plans.fill.length,0);
+});
+
+test('an analysis error cannot stop the pilot',async()=>{
+  const f=trial();
+  f.api.simulate=async()=>{throw new Error('interrupted');};
+  await f.poll();
+  assert.equal(f.logs[0].event,'row-review-error');
+  assert.equal(f.sent.length,0);
+});
