@@ -67,7 +67,7 @@ node --experimental-vm-modules replay.mjs --verify
 
 `node --experimental-vm-modules carry.mjs --frames` 只处理带有效强化计时的配对，在副本中以每秒 60 步比较。每条输出含按秒、按帧和各自的 24 样本均值与中位数。字段 `frame` 是按帧均值，`frame50` 是按帧中位数。普通战斗和封印请分开统计。
 
-用 `node --experimental-vm-modules replay.mjs --verify` 得到本机快照，再运行 `node --experimental-vm-modules formation-frames.mjs El Vacaria Edana Quadra`。每两个名字对应一次换位，不能重复。程序只在离线副本中交换，重算同行加成，预热 15 秒后测量 30 秒。结果含两种布局的 32 样本均值、中位数和各角色贡献的伤害总量，按变动绝对值排序。对已实施的方案再输入同一组名字，表示模拟换回。
+用 `node --experimental-vm-modules replay.mjs --verify` 得到本机快照，再运行 `node --experimental-vm-modules formation-frames.mjs El Vacaria Edana Quadra`。每两个名字对应一次换位，不能重复。程序只在离线副本中交换，重算同行加成，预热 15 秒后测量 30 秒。结果含两种布局的 32 样本均值、中位数和各角色贡献的伤害总量，按变动绝对值排序。末尾加 `--holdout` 时改用独立的 48 组配对样本。两种模式都报告 10 秒和 30 秒的平均增幅、标准误、胜出次数和前后半段结果。对已实施的方案再输入同一组名字，表示模拟换回。
 
 - [游戏原生机制](docs/mechanics/README.md)
 - [游玩策略和交接](docs/strategy/README.md)

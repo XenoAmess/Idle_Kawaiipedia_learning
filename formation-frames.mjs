@@ -6,6 +6,7 @@ import { local } from './game.mjs';
 import { replayRows } from './elements.mjs';
 import { replay,loadEstimator,sameForecast } from './replay.mjs';
 import { projectCombat,verifyWarmControl } from './carry.mjs';
+import { pairedDamage } from './rounds.mjs';
 
 export function planFormation(snapshot,names) {
   if (!names.length || names.length%2 || new Set(names).size!==names.length)
@@ -29,14 +30,16 @@ export function planFormation(snapshot,names) {
   return {swaps,next};
 }
 
-export async function compareFormationFrames(engine,snapshot,names) {
+export async function compareFormationFrames(engine,snapshot,names,holdout=false) {
   const {swaps,next}=planFormation(snapshot,names);
   const estimate=engine.estimateDpsByUnit;
   if (!snapshot.reference || !sameForecast(snapshot.reference,await replay(estimate,snapshot)))
     throw new Error('A matching native reference is required');
   await verifyWarmControl(engine,snapshot);
   await verifyWarmControl(engine,next,snapshot,swaps);
-  const evaluate=plan=>projectCombat(engine,{snapshot:plan},{seconds:30,samples:32,carry:false,hz:60,byUnit:true});
+  const seedStart=holdout?160:0;
+  const evaluate=plan=>projectCombat(engine,{snapshot:plan},
+    {seconds:30,samples:holdout?48:32,carry:false,hz:60,byUnit:true,split:true,seedStart});
   const before=evaluate(snapshot),after=evaluate(next);
   const units=Object.values(snapshot.world.units).map(({id,name})=>{
     const a=Math.round(before.damageByUnit[id]||0),b=Math.round(after.damageByUnit[id]||0);
@@ -44,12 +47,16 @@ export async function compareFormationFrames(engine,snapshot,names) {
   }).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
   return {time:snapshot.time,names,samples:before.samples,seconds:before.seconds,
     mean:[before.mean,after.mean],median:[before.median,after.median],
-    gain:after.mean/before.mean-1,units};
+    gain:after.mean/before.mean-1,seedStart,firstTen:pairedDamage(before.firstTen,after.firstTen),
+    full:pairedDamage(before.results,after.results),units};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json')));
-  const report=await compareFormationFrames(await loadEstimator({combat:true}),snapshot,process.argv.slice(2));
+  const names=process.argv.slice(2);
+  const holdout=names.at(-1)==='--holdout';
+  if (holdout) names.pop();
+  const report=await compareFormationFrames(await loadEstimator({combat:true}),snapshot,names,holdout);
   console.log(JSON.stringify(report));
 }

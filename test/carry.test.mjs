@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { frameGauge,initialSurge,nextBattle,projectCombat,sealSnapshot,saveSealSnapshot } from '../carry.mjs';
-import { planFormation } from '../formation-frames.mjs';
+import { planFormation,compareFormationFrames } from '../formation-frames.mjs';
 
 test('a formation copy recomputes rows without modifying the reference',()=>{
   const units=Object.fromEntries([...'abcdef'].map((id,position)=>[id,
@@ -21,6 +21,35 @@ test('a formation copy recomputes rows without modifying the reference',()=>{
     assert.throws(()=>planFormation(snapshot,names));
   units.a.name='b';
   assert.throws(()=>planFormation(snapshot,['b','f']),/ambiguous/);
+});
+
+test('paired formation holdout exposes an early loss even when the full fight improves',async()=>{
+  const units=Object.fromEntries(['a','b'].map((id,position)=>[id,{id,position,name:id,favoriteSeconds:0}]));
+  const data={world:{units},rows:[],stats:{},reference:{damage:90,dps:{a:2,b:1}}};
+  const noop=()=>{},seeds=[];
+  const engine={collectionBonuses:noop,achievementBonuses:noop,starStatMultiplier:noop,
+    pinUnitBonuses:noop,satelliteDamageMultiplier:noop,getEquipmentModifiers:noop,
+    resetEquipmentSpecials:u=>u,nextAbilitySurgeAt:noop,comparisonDice:noop,
+    seededRandom:seed=>seeds.push(seed),estimateDpsByUnit:async()=>new Map([['a',2],['b',1]]),
+    simulateCombatSecond([a],positions,update,random,clock,surge,dice,dealt) {
+      const extra=a.position && !Number.isInteger(clock/1000) ? (clock<=25000?-1:1) : 0;
+      if (dealt) {
+        dealt.set('a',(dealt.get('a')||0)+2+extra);
+        dealt.set('b',(dealt.get('b')||0)+1);
+      }
+      return 3+extra;
+    }};
+  for (const holdout of [false,true]) {
+    const r=await compareFormationFrames(engine,data,['a','b'],holdout);
+    const count=holdout?48:32;
+    const ids=Array.from({length:count},(_,i)=>'formation:'+(i+(holdout?160:0)));
+    assert.deepEqual(seeds.slice(-count*2),[...ids,...ids]);
+    assert.equal(r.samples,count);
+    assert.equal(r.firstTen.wins,0);
+    assert.equal(r.full.wins,count);
+    assert.ok(r.firstTen.gain<0 && r.full.gain>0);
+    assert.equal(units.a.position,0);
+  }
 });
 
 test('frame warmup resets attack progress per sample and only counts measured damage',()=>{
