@@ -205,7 +205,8 @@ export class Dosing {
       for (const [id,value] of Object.entries(estimates)) critReturns[id]=value.weighted;
       // Keep just the two highest contributors for comparing estimates in local logs.
       sample.rateWindows=Object.entries(estimates).sort(([a],[b])=>s.contributions[b]-s.contributions[a])
-        .slice(0,2).map(([id,v])=>({id,...v,damage:s.contributions[id]}));
+        .slice(0,2).map(([id,{tails,...v}])=>({id,...v,damage:s.contributions[id],
+          tail:tails?.find(t=>t.amount===s.items?.crit_rate_up)}));
     }
     const rateCurves=Object.fromEntries(Object.entries(estimates || {}).filter(([,v])=>v.curve)
       .map(([id,v])=>[id,v.curve]));

@@ -142,7 +142,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     // arrive. Only hypothetical stat copies use this horizon. The live panel
     // and final receipt still require the actual, unchanged inventory.
     const dominant=damage>=total*.9;
-    const horizon=dominant ? stock>=48 ? stock*2 : stock+4 : stock;
+    if (!dominant && stock<4) return;
+    // An entire small stack may arrive at settlement. Reuse each of the
+    // first 48 integer prices across all exact amounts and their segments.
+    const horizon=dominant ? stock>=48 ? stock*2 : 48 : stock;
     const limit=Math.min(horizon,Math.floor((100-getBaseStats(u).critRate)*50+1e-7),5000);
     // Keep exact, non-standard stacks separate from the doubling series.
     const measured=new Map();
