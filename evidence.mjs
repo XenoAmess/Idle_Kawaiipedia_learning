@@ -24,6 +24,11 @@ export class Evidence {
       if (action === 'collect' && s.view !== 'welcome') change = { view: s.view };
       if (action === 'start' && s.challengeResult?.stage === value) {
         change = { ...s.challengeResult, forecast };
+        if (change.rewards?.length) {
+          const totals = {};
+          for (const {item,count} of change.rewards) totals[item] = (totals[item] || 0) + count;
+          change.inventoryConfirmed = Object.entries(totals).every(([key,n])=>s.items[key]-prev.items[key]===n);
+        }
       }
       if (action === 'solo' && s.mode === 'solo' && s.solo?.id === value)
         change = { ...s.solo, forecast:prediction.predicted, targetTier:prediction.tier,

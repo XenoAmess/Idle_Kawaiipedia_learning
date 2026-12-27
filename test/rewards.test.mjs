@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Policy } from '../policy.mjs';
+import { repeatTargets, valueRewards } from '../rewards.mjs';
+import { Evidence } from '../evidence.mjs';
+
+const repeat=[
+  {item:'attack_up',id:1,hp:140000,count:1},
+  {item:'attack_up',id:4,hp:20500000,count:3},
+  {item:'crit_rate_up',id:5,hp:31500000,count:3},
+  {item:'attack_up',id:7,hp:600000000,count:10},
+  {item:'attack_up',id:11,hp:10,count:100}
+];
+const s={mode:'normal',phase:'result',view:'home',resultLeft:9,endTick:500,levels:4500,
+  inv:0,epoch:1,invites:[],fever:{charge:600},gear:1,repeat,seals:repeat.map(()=>[1]),
+  nextSeal:7,nextHp:600000000,canChallenge:true,items:{attack_up:21,crit_rate_up:1}};
+
+test('filter by confirmed clears, observed shortfalls and guaranteed reward size',()=>{
+  const ids=(hp,ratios)=>repeatTargets(s,hp,ratios).map(x=>x.id);
+  assert.deepEqual(ids(120e6),[4,5]);
+  assert.deepEqual(ids(120e6,[0.2,0.6,0.9,1.3]),[4]);
+  assert.deepEqual(ids(30e6),[1]);
+  assert.deepEqual(ids(2e12),[4,5]);
+});
+
+test('reward preview prices unowned inventory and ignores stale sessions and zero-roll noise',async()=>{
+  const unit={name:'A',id:'a',rawAttack:100,uses:{attack_up:0},dps:3,base:{critRate:20,critMult:3}};
+  const api={read:async()=>s,simulate:async(_,n,plan)=>{
+    if(plan) assert.equal(plan.rewardStage,4);
+    return {epoch:1,units:[unit],damage:plan?110:100};
+  }};
+  const targets=repeatTargets(s,120e6);
+  const prices=await valueRewards(api,{...s,items:{}},targets);
+  assert.equal(prices[0].id,4);
+  assert.ok(prices[1].gain>0);
+  api.read=async()=>({...s,epoch:2});
+  assert.deepEqual(await valueRewards(api,s,targets),[]);
+});
+
+test('farm the highest predicted reward, shorten cooldown only for scarce high gains',()=>{
+  const p=Object.assign(new Policy(),{damage:Array(5).fill(5e7),gearId:1,lastSeal:0});
+  assert.equal(p.pricing(s,180000).length,2);
+  p.review={epoch:1,endTick:500,levels:4500,values:[{id:4,item:'attack_up',gain:0.045}]};
+  assert.equal(p.decide(s,180000),undefined);
+  assert.equal(p.decide({...s,items:{attack_up:6}},180000).value,4);
+  assert.equal(p.decide(s,900000).value,4);
+  for(const change of [{endTick:600},{epoch:2},{levels:4501},{fever:{charge:1780}}])
+    assert.equal(p.decide({...s,...change},900000),undefined);
+});
+
+test('match awarded items against inventory, even for multiple reward kinds',()=>{
+  for(const actual of [3,4]){
+    const e=new Evidence();
+    e.expect(s,{action:'start',value:4},0,999);
+    const rewards=[{item:'attack_up',count:3},{item:'crit_rate_up',count:3,bonus:true}];
+    const result=e.update({...s,items:{attack_up:24,crit_rate_up:actual},
+      challengeResult:{stage:4,damage:1000,won:true,rewards}},31000)[0];
+    assert.equal(result.inventoryConfirmed,actual===4);
+  }
+});

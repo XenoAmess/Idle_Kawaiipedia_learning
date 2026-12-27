@@ -88,8 +88,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       nextSeal: next, nextHp: challenge(next)?.hp,
       challengeResult: state.challengeRun?.result ? {
         stage: state.challengeRun.result.stageId, won: state.challengeRun.result.defeated,
-        damage: Math.round(state.challengeRun.result.totalDamage)
+        damage: Math.round(state.challengeRun.result.totalDamage),
+        rewards: state.challengeRun.result.rewards.map(({itemId,count,bonus})=>({item:itemId,count,bonus:!!bonus}))
       } : null,
+      repeat: Array.from({length:10},(_,i)=>challenge(i+1)).filter(stage=>stage?.rewards?.length===1)
+        .map(({id,hp,rewards})=>({id,hp,item:rewards[0].itemId,count:rewards[0].count})),
       seals: Object.values(state.challengeProgress.stages).map(s => [s.clearCount, Math.floor(s.bestDamage)]),
       bulkReady: available(element('#equipment-inventory [data-focus="bulk-go"]')),
       changes: element('#equipment-inventory .eq-total')?.innerText?.slice(0,90)
@@ -158,7 +161,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const {id, item, amount} = elixir;
       const u = state.units[id];
       if (!positions.has(id) || !['attack_up','crit_rate_up','crit_mult_up','speed_up'].includes(item) ||
-          !Number.isSafeInteger(amount) || amount < 1 || !(state.itemInventory[item] >= amount)) return null;
+          !Number.isSafeInteger(amount) || amount < 1) return null;
+      if (elixir.rewardStage) {
+        const reward = challenge(elixir.rewardStage)?.rewards?.[0];
+        if (!state.challengeProgress.stages[elixir.rewardStage]?.clearCount ||
+            reward?.itemId !== item || reward?.count !== amount) return null;
+      } else if (!(state.itemInventory[item] >= amount)) return null;
       const uses = { ...u.permanentItemUses, [item]:(u.permanentItemUses[item] || 0) + amount };
       if (item === 'crit_rate_up' && uses[item] > Math.ceil((100-u.baseCritRate)*50)) return null;
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);

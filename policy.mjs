@@ -1,4 +1,5 @@
 import { median } from './rounds.mjs';
+import { repeatTargets } from './rewards.mjs';
 
 // Prefer immediate expected damage. A modest bonus breaks ties for useful team buffs.
 export function score(o) {
@@ -19,6 +20,23 @@ export class Policy {
   next = 0;
   failures = 0;
   forecast = null;
+  ratios = [];
+  review;
+  observeChallenge({damage,forecast}) {
+    const ratio = damage / forecast;
+    if (Number.isFinite(ratio) && ratio > 0) this.ratios = [...this.ratios,ratio].slice(-12);
+  }
+  pricing(s, now) {
+    if (this.job || now < this.next || s.paused || s.focused || s.view !== 'home' ||
+        s.mode !== 'normal' || s.phase !== 'result' || s.resultLeft < 5 || s.skillActive ||
+        !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
+        s.invites.length || this.damage.length < 5 || now-this.lastSeal < 180000 ||
+        this.review?.endTick === s.endTick || s.nextSeal > 11) return [];
+    if (now-this.lastSeal < 900000 && (this.review?.at ?? -Infinity) > now-120000) return [];
+    const targets = repeatTargets(s,this.estimate(),this.ratios);
+    if (now-this.lastSeal < 900000 && !targets.some(t=>s.items[t.item] <= 6)) return [];
+    return targets;
+  }
   estimate() {
     if (!this.damage.length) return this.forecast;
     const observed = 3 * median(this.damage);
@@ -77,16 +95,19 @@ export class Policy {
       if (pick) return { ...act('solo',pick.id,2500), prediction:pick };
     }
     // Normal rounds grow the rarity meter. Sample challenges only with enough normal damage.
-    if (!s.canChallenge || s.fever.running || s.phase !== 'result' || this.damage.length < 5 ||
-        now - this.lastSeal < 900000) return;
+    if (!s.canChallenge || s.fever.running || s.fever.charge > 1750 || s.skillActive ||
+        s.phase !== 'result' || s.resultLeft < 2 || this.damage.length < 5 ||
+        now - this.lastSeal < 180000) return;
     const estimate = this.estimate();
-    if (s.nextSeal !== 11 && s.nextHp > 0 && estimate >= s.nextHp * 0.95 &&
+    if (now - this.lastSeal >= 900000 && s.nextSeal < 11 && s.nextHp > 0 && estimate >= s.nextHp * 0.95 &&
         !s.seals[s.nextSeal-1]?.[0]) return act('challenge', s.nextSeal);
-    // Infrequent repeat for basic elixirs, balanced by current inventory.
-    const options = [['attack_up', 4, 20500000], ['crit_rate_up', 5, 31500000], ['crit_mult_up', 6, 42000000]]
-      .filter(([,id,hp]) => s.seals[id-1]?.[0] > 0 && estimate > hp*1.5)
-      .sort(([a],[b]) => s.items[a] - s.items[b]);
-    if (options.length && s.nextSeal <= 10) return act('challenge', options[0][1]);
+    const review = this.review;
+    if (!review || review.epoch !== s.epoch || review.endTick !== s.endTick ||
+        review.levels !== s.levels || s.nextSeal > 11) return;
+    const pick = review.values[0];
+    if (!pick || !repeatTargets(s,estimate,this.ratios).some(t=>t.id===pick.id)) return;
+    if (now-this.lastSeal < 900000 && (pick.gain < 0.01 || s.items[pick.item] > 6)) return;
+    return { ...act('challenge',pick.id), prediction:pick };
   }
 
   done(s, request, success, now) {
