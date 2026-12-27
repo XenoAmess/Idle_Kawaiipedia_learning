@@ -71,6 +71,9 @@ export async function analyzeFormation(data) {
 const identity=s=>JSON.stringify([s.formation,s.positions]);
 const free=s=>s && !s.focused && !s.paused && s.view==='home' && s.mode==='normal' &&
   s.phase==='battle' && !s.fever.running && !s.fever.ready && !s.skillActive && !s.invites.length;
+// An invitation can invalidate a multi-round scan before it finishes.
+// Preserve completed evidence and don't reserve a scan slot while waiting.
+const nearRecruit=s=>s.waiting?.some(([,seconds])=>Number.isFinite(seconds) && seconds>0 && seconds<=40);
 const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
   execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
 const persist=(name,value)=>{
@@ -89,7 +92,7 @@ export class FormationWatch {
   // A speed scan takes longer than a normal combat cycle. Give the
   // changed formation one opportunity to capture the next battle start.
   deferSpeed(s,now) {
-    if (this.child) return true;
+    if (this.child || nearRecruit(s)) return true;
     if (this.complete===identity(s)) return false;
     if (!free(s) || now<this.next) return false;
     this.waitingSince??=now;
@@ -122,14 +125,14 @@ export class FormationWatch {
           gain:report.results[0]?.gains['30s@160']});
       }
       if (!allow || this.child || this.pending || this.complete===layout || now<this.next ||
-          !free(s) || s.battleLeft<7) return;
+          !free(s) || nearRecruit(s) || s.battleLeft<7) return;
       this.next=now+20000;
       const data=await api.capture();
       if (!data) return;
       const sim=await api.simulate([],40);
       if (!sim || sim.epoch!==s.epoch || JSON.stringify(data)!==JSON.stringify(await api.capture())) return;
       const end=await api.read();
-      if (!free(end) || end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
+      if (!free(end) || nearRecruit(end) || end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
       data.time=new Date(now).toISOString();
       data.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
       this.map(data);

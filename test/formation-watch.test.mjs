@@ -177,3 +177,36 @@ test('a single new light member can complete the preceding row with two flexible
   dps[24]=600;
   assert.deepEqual(reviewPlans(data).mixed,[]);
 });
+
+test('skip new scans in the last two rounds before recruitment, including after capture',async()=>{
+  const f=trial();
+  f.s.waiting=[[4,1200],[5,40]];
+  let captures=0;
+  const capture=f.api.capture;
+  f.api.capture=async()=>{captures++;return capture();};
+  await f.poll();
+  assert.equal(captures,0);
+  assert.equal(f.watch.deferSpeed(f.s,50000),true);
+  f.s.waiting=[[5,41]];
+  f.api.read=async()=>({...f.s,waiting:[[5,40]]});
+  await f.poll(51000);
+  assert.equal(captures,2);
+  assert.equal(f.sent.length,0);
+  f.s.formation='0:light';
+  f.s.waiting=[];
+  f.api.read=async()=>f.s;
+  await f.poll(73000);
+  assert.equal(f.sent.length,1);
+});
+
+test('an imminent invitation preserves completed evidence but blocks a new speed scan',async()=>{
+  const f=trial();
+  await f.poll();
+  f.complete();
+  f.s.waiting=[[4,2]];
+  await f.poll(65000);
+  assert.equal(f.saved.length,2);
+  assert.equal(f.watch.deferSpeed(f.s,65000),true);
+  f.s.waiting=[[4,700]];
+  assert.equal(f.watch.deferSpeed(f.s,71000),false);
+});
