@@ -295,8 +295,10 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(calls,6);
   a.permanentItemUses.speed_up=1;
   state.itemInventory.speed_up=24;
+  state.pinboard={revision:2,boards:[],pins:{},stickers:{},placed:[],fresh:{},freshStickers:{}};
+  state.stars={revision:3};
   const ss=api.snapshot(),h={samples:160,wins:110,gain:0.02,standardError:0.004,halves:[0.01,0.03]};
-  const sp={id:'a',amount:20,speed:201,used:1,position:1,formation:ss.formation,epoch:ss.epoch,worn:ss.worn.a,
+  const sp={id:'a',boardRevision:2,starRevision:3,amount:20,speed:201,used:1,position:1,formation:ss.formation,epoch:ss.epoch,worn:ss.worn.a,
     captured:Date.now()-500,native:{10:.02,30:.02,60:.02},blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
   const multi={...ss,id:'a',amount:20,stock:24,item:'speed_up',used:1,screen:4,gain:4,gainPercent:2,
     horizons:{10:.02,60:.02},share:.45,observedShare:.5,speedProof:sp};
@@ -310,12 +312,12 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
 
 test('speed proof requires two fresh distinct blocks and a live comparison before use',async()=>{
   const now=Date.now();
-  const team={...s,epoch:3,positions:{a:1},worn:{a:{weapon:'w'}},formation:'1:water',items:{speed_up:24}};
+  const team={...s,epoch:3,collection:{revision:2,starRevision:3},positions:{a:1},worn:{a:{weapon:'w'}},formation:'1:water',items:{speed_up:24}};
   const h={samples:160,wins:110,gain:0.02,standardError:0.004,halves:[0.01,0.03]};
-  const proof={id:'a',speed:201,used:1,position:1,amount:20,formation:team.formation,
+  const proof={id:'a',boardRevision:2,starRevision:3,speed:201,used:1,position:1,amount:20,formation:team.formation,
     epoch:3,worn:team.worn.a,captured:now-1000,native:{10:0.02,30:0.02,60:0.02},
     blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
-  for (const diff of [{epoch:4},{amount:21},{captured:now-900000},{worn:{}},{formation:'changed'},
+  for (const diff of [{epoch:4},{boardRevision:1},{starRevision:2},{amount:21},{captured:now-900000},{worn:{}},{formation:'changed'},
     {blocks:[proof.blocks[0],proof.blocks[0]]},{native:{10:0.001,30:0.02,60:0.02}}]) {
     const d=ready();
     const result=await d.attempt({canDose:true,read:()=>assert.fail()},team,now,()=>false,[{...proof,...diff}]);

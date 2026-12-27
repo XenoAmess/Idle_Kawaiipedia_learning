@@ -18,6 +18,8 @@ export function matchesSpeedProof(p,s,now,failed=speedAuditFailure) {
   if (!p || !Number.isSafeInteger(p.amount) || p.amount<2 || p.amount>20 ||
       !(s.items?.speed_up>=p.amount+4) || !Number.isSafeInteger(p.used) || p.used<0 ||
       !(Number.isFinite(p.speed) && p.speed>0) || !Number.isSafeInteger(p.epoch) || p.epoch!==s.epoch || !s.formation || p.formation!==s.formation ||
+      !Number.isSafeInteger(p.boardRevision) || p.boardRevision!==s.collection?.revision ||
+      !Number.isSafeInteger(p.starRevision) || p.starRevision!==s.collection?.starRevision ||
       !Number.isInteger(p.position) || s.positions?.[p.id]!==p.position ||
       !p.worn || !s.worn?.[p.id] || !['weapon','jewel'].every(k=>p.worn[k]===s.worn?.[p.id]?.[k]) ||
       !Number.isSafeInteger(p.captured) || !(now>=p.captured && now-p.captured<900000) ||

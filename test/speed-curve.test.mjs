@@ -104,7 +104,7 @@ test('screen both horizons for stability, paired wins and uncertainty',()=>{
 test('a nomination binds two completed audits to the original capture, preserving reserve and expiry',async()=>{
   const now=Date.now();
   const data={...structuredClone(snapshot),time:new Date(now).toISOString(),epoch:8,formation:'1:water'};
-  data.world={units:{a:{name:'A',id:'a',element:'water',position:1,permanentItemUses:{speed_up:1}}},
+  data.world={pinboard:{revision:2},stars:{revision:3},units:{a:{name:'A',id:'a',element:'water',position:1,permanentItemUses:{speed_up:1}}},
     itemInventory:{speed_up:8},equipment:{byUnit:{}}};
   const send=async ({frames,samples,seedStart,speedId})=>{
     if (!frames) return speedId?{damage:1030}:snapshot.reference;

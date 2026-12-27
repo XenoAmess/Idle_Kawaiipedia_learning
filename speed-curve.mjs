@@ -79,9 +79,11 @@ export function nominateSpeed(snapshot,reports,now=Date.now()) {
       ['fast','full','extended'].every(k=>gains[k]===r.gains[k]))) return;
   const worn=world.equipment.byUnit[id]?.equipped || {};
   const proof={id,amount,position:u.position,used:u.permanentItemUses.speed_up,speed:stats[id].speed,
+    boardRevision:world.pinboard?.revision,starRevision:world.stars?.revision,
     worn,epoch,formation,captured:Date.parse(time),blocks:rows.map(r=>r.holdout),
     native:{10:gains.fast,30:gains.full,60:gains.extended}};
-  const original={epoch,formation,positions:{[id]:u.position},worn:{[id]:worn},items:world.itemInventory};
+  const collection={revision:world.pinboard?.revision,starRevision:world.stars?.revision};
+  const original={epoch,formation,collection,positions:{[id]:u.position},worn:{[id]:worn},items:world.itemInventory};
   if (matchesSpeedProof(proof,original,now)) return proof;
 }
 
