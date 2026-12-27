@@ -52,6 +52,7 @@ async function run() {
   });
   const trial = readTrial();
   const scout = new SpeedScout();
+  const speedFile=file('speed-batch.json');
   const formations = new FormationWatch();
   const projection = new SealProjection();
   const journal = new Journal();
@@ -307,7 +308,14 @@ async function run() {
             }
           } else if (!policy.job && !advance?.collect && now >= policy.next) {
             const doseStarted=performance.now();
-            const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),currentHints(scout.report,s,now));
+            const hints=currentHints(scout.report,s,now);
+            if (dosing.pick(s,now) && fs.existsSync(speedFile)) {
+              try {
+                const proof=JSON.parse(fs.readFileSync(speedFile,'utf8'));
+                if (Array.isArray(proof?.blocks)) hints.push(proof);
+              } catch { logEvent({event:'speed-batch-invalid'}); }
+            }
+            const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),hints);
             if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
             if (event?.event==='elixir-deferred' && event.item==='speed_up') scout.refreshIfStale(s,now);
             if (!event && !reserve && !dosing.saved.study) {

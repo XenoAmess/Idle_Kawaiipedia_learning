@@ -8,22 +8,10 @@ import { sameForecast } from './replay.mjs';
 import { withReplayWorkers,speedHoldout } from './replay-worker.mjs';
 import { stableSpeed,speedStage,passesFrames } from './speed-scout.mjs';
 
-// A single low-frequency attack can reverse a small average. For large
-// doses require evidence on a separate 160-pair block at both horizons.
-export function speedAuditFailure(holdout) {
-  for (const key of ['firstTen','full']) {
-    const h=holdout?.[key];
-    if (h?.samples!==160 || !Number.isFinite(h.gain) || !Number.isFinite(h.standardError) ||
-        h.standardError<0 || !Number.isSafeInteger(h.wins) || h.wins<0 || h.wins>160 ||
-        !Array.isArray(h.halves) || h.halves.length!==2 || !h.halves.every(Number.isFinite)) return key+'-incomplete';
-    if (!h.halves.every(n=>n>0)) return key+'-split';
-    if (h.wins<=80) return key+'-wins';
-    if (!(h.gain>2*h.standardError)) return key+'-uncertain';
-  }
-}
+import {matchesSpeedProof,speedAuditFailure} from './speed-batch.mjs';
+export {speedAuditFailure};
 
-// Explore the whole range for specific units without feeding multi-bottle
-// plans to the live single-bottle controller.
+// Curve and audit reports alone never authorize a dose.
 export async function speedCurve(snapshot,names,limit,send,{screen=false,seedStart}={}) {
   const {reference,world,referenceSamples=40}=snapshot;
   const strict=seedStart!==undefined;
@@ -75,8 +63,65 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
   return {time:snapshot.time,rows};
 }
 
+// Build a single-use nomination only from two strict audits of the same
+// captured combat state. Never refresh its lifetime when replayed.
+export function nominateSpeed(snapshot,reports,now=Date.now()) {
+  const {time,epoch,formation,world,stats}=snapshot;
+  const units=Object.values(world.units);
+  if (!Array.isArray(reports) || reports.length!==2 || !snapshot.reference ||
+      formation!==units.map(u=>u.position+':'+u.element).join('|') ||
+      !reports.every(r=>r.time===time && r.rows?.length===1)) return;
+  const rows=reports.map(r=>r.rows[0]);
+  const {speedId:id,amount,gains}=rows[0];
+  const u=world.units[id];
+  if (!u || !rows.every(r=>r.speedId===id && r.name===u.name && r.amount===amount &&
+      r.passesFrames && !r.failedAt && stableSpeed(r.deltas) &&
+      ['fast','full','extended'].every(k=>gains[k]===r.gains[k]))) return;
+  const worn=world.equipment.byUnit[id]?.equipped || {};
+  const proof={id,amount,position:u.position,used:u.permanentItemUses.speed_up,speed:stats[id].speed,
+    worn,epoch,formation,captured:Date.parse(time),blocks:rows.map(r=>r.holdout),
+    native:{10:gains.fast,30:gains.full,60:gains.extended}};
+  const original={epoch,formation,positions:{[id]:u.position},worn:{[id]:worn},items:world.itemInventory};
+  if (matchesSpeedProof(proof,original,now)) return proof;
+}
+
+export function saveNomination(proof) {
+  const file=path.join(local,'speed-batch.json');
+  const tmp=file+'.'+process.pid+'.tmp';
+  fs.writeFileSync(tmp,JSON.stringify(proof));
+  fs.renameSync(tmp,file);
+}
+
+async function reviewBatch(snapshot,name,amount,seeds) {
+  if (seeds.length!==2 || Math.abs(seeds[0]-seeds[1])<160 || !Number.isSafeInteger(amount) ||
+      amount<2 || amount>20 || amount+4>snapshot.world.itemInventory.speed_up)
+    throw new Error('Expected two disjoint blocks and a dose leaving four bottles');
+  const reports=await withReplayWorkers(snapshot,send=>{
+    // Reuse identical deterministic comparisons, never the independent frame pairs.
+    const cache=new Map();
+    const compare=options=>{
+      if (options.frames) return send(options);
+      const key=JSON.stringify(options);
+      if (!cache.has(key)) cache.set(key,send(options));
+      return cache.get(key);
+    };
+    return Promise.all(seeds.map(seedStart=>speedCurve(snapshot,[name],[amount],compare,{screen:true,seedStart})));
+  });
+  const proof=nominateSpeed(snapshot,reports);
+  if (!proof) throw new Error('No qualifying batch: '+JSON.stringify(reports));
+  saveNomination(proof);
+  console.log(JSON.stringify({name,amount,native:proof.native,blocks:proof.blocks}));
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  if (process.argv[2]==='--nominate') {
+    const [, , ,file,seeds,amount,name]=process.argv;
+    await reviewBatch(JSON.parse(fs.readFileSync(file,'utf8')),name,Number(amount),seeds.split(',').map(Number));
+  } else await printCurve();
+}
+
+async function printCurve() {
   const audit=process.argv[2]==='--audit';
   const screen=audit || process.argv[2]==='--screen';
   const snapshot=JSON.parse(fs.readFileSync(audit?process.argv[3]:path.join(local,'combat.json'),'utf8'));

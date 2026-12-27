@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {speedCurve,speedAuditFailure} from '../speed-curve.mjs';
+import {nominateSpeed,speedCurve,speedAuditFailure} from '../speed-curve.mjs';
 import {speedVariant} from '../replay-worker.mjs';
 
 const snapshot={reference:{damage:1000,dps:{a:33}},world:{
@@ -99,4 +99,28 @@ test('screen both horizons for stability, paired wins and uncertainty',()=>{
       assert.equal(speedAuditFailure({firstTen:good,full:good,[key]:{...good,...patch}}),key+'-'+why);
   }
   assert.equal(speedAuditFailure({firstTen:good,full:good}),undefined);
+});
+
+test('a nomination binds two completed audits to the original capture, preserving reserve and expiry',async()=>{
+  const now=Date.now();
+  const data={...structuredClone(snapshot),time:new Date(now).toISOString(),epoch:8,formation:'1:water'};
+  data.world={units:{a:{name:'A',id:'a',element:'water',position:1,permanentItemUses:{speed_up:1}}},
+    itemInventory:{speed_up:8},equipment:{byUnit:{}}};
+  const send=async ({frames,samples,seedStart,speedId})=>{
+    if (!frames) return speedId?{damage:1030}:snapshot.reference;
+    const hits=Array(samples).fill(speedId?103:100);
+    return {seedStart,firstTen:hits,results:hits};
+  };
+  const audits=await Promise.all([800,960].map(seedStart=>speedCurve(data,['A'],[4],send,{screen:true,seedStart})));
+  const p=nominateSpeed(data,audits,now+100);
+  assert.equal(p.captured,now);
+  assert.equal(p.amount,4);
+  assert.equal(p.used,1);
+  assert.deepEqual(p.native,{10:.03,30:.03,60:.03});
+  assert.equal(nominateSpeed(data,audits,now+900000),undefined);
+  assert.equal(nominateSpeed({...data,formation:'2:water'},audits,now),undefined);
+  assert.equal(nominateSpeed(data,[audits[0],audits[0]],now),undefined);
+  assert.equal(nominateSpeed(data,[audits[0],{...audits[1],time:'newer'}],now),undefined);
+  data.world.itemInventory.speed_up=7;
+  assert.equal(nominateSpeed(data,audits,now),undefined);
 });

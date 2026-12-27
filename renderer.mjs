@@ -1,5 +1,6 @@
 import { slotImpact } from './board-layout.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
+import { matchesSpeedProof,speedAuditFailure,speedBatchReady } from './speed-batch.mjs';
 import { worthSolo } from './solo-chance.mjs';
 
 // Sent to the game renderer via Runtime.callFunctionOn. State is read only.
@@ -9,7 +10,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
   placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable,
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
-  formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo) {
+  formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
+  speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -547,7 +549,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       plan.smallGain>0 && plan.secondGain>=Math.max(plan.smallGain*0.85,plan.rivalGain*1.5);
     if (!useElixir || !getBaseStats || !Object.hasOwn(fields,item) ||
         !Number.isSafeInteger(amount) || amount < 1 ||
-        (amount > (item === 'speed_up' ? 1 : 3) && !expanded && !rateCheck(plan)) ||
+        (amount > (item === 'speed_up' ? 1 : 3) && !expanded && !rateCheck(plan) && !speedReady(plan)) ||
         !Number.isSafeInteger(stock) || stock < amount || state.itemInventory[item] !== stock ||
         !Object.hasOwn(state.units,id) || !Number.isSafeInteger(used)) return null;
     const u = state.units[id];
@@ -558,6 +560,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
         s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels ||
         s.progress !== plan.progress) return null;
+    if (item==='speed_up' && amount>1 && (!speedCheck(plan.speedProof,s,Date.now(),frameFailure) ||
+        getBaseStats(u).speed!==plan.speedProof.speed || s.waiting?.some(([,sec])=>sec<=30))) return null;
     const field = fields[item];
     const current = () => ({ stock:state.itemInventory[item], used:state.units[id].permanentItemUses[item],
       stat:getBaseStats(state.units[id])[field] });
@@ -1059,7 +1063,7 @@ export async function bind(cdp) {
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()});}`
+    functionDeclaration: `function(...args){return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {

@@ -49,7 +49,7 @@ export function previewPlans(units,stock,item,hints) {
   const picks=hints.flatMap(h=>{
     const u=units.find(x=>x.id===h.id && x.pos===h.position && x.base.speed===h.speed &&
       (x.uses.speed_up || 0)===h.used);
-    return u ? [{id:u.id,name:u.name,item,amount:1}] : [];
+    return u ? [{id:u.id,name:u.name,item,amount:h.blocks?h.amount:1,...(h.blocks?{speedProof:h}:{})}] : [];
   });
   // The scout can nominate a unit only. All damage numbers come from a new live comparison.
   return picks;

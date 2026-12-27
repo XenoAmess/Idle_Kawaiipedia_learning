@@ -227,7 +227,8 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
     itemInventory:{attack_up:7,crit_rate_up:7,crit_mult_up:22},challengeProgress:{stages:{}}};
   let calls=0;
   const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,
-    u=>({attack:100+100*u.permanentItemUses.attack_up,critMult:1+u.permanentItemUses.crit_mult_up/100,
+    u=>({attack:100+100*u.permanentItemUses.attack_up,speed:200+(u.permanentItemUses.speed_up||0),
+      critMult:1+u.permanentItemUses.crit_mult_up/100,
       critRate:u.baseCritRate+u.permanentItemUses.crit_rate_up/50}),null,null,null,null,null,null,
     (id,item,n)=>{calls++; state.itemInventory[item]-=n; a.permanentItemUses[item]+=n; return true;});
   window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
@@ -292,4 +293,42 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(api.dose(steady).verified,true);
   assert.equal(api.dose(steady),null);
   assert.equal(calls,6);
+  a.permanentItemUses.speed_up=1;
+  state.itemInventory.speed_up=24;
+  const ss=api.snapshot(),h={samples:160,wins:110,gain:0.02,standardError:0.004,halves:[0.01,0.03]};
+  const sp={id:'a',amount:20,speed:201,used:1,position:1,formation:ss.formation,epoch:ss.epoch,worn:ss.worn.a,
+    captured:Date.now()-500,native:{10:.02,30:.02,60:.02},blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
+  const multi={...ss,id:'a',amount:20,stock:24,item:'speed_up',used:1,screen:4,gain:4,gainPercent:2,
+    horizons:{10:.02,60:.02},share:.45,observedShare:.5,speedProof:sp};
+  for (const diff of [{speedProof:null},{speedProof:{...sp,speed:202}},{horizons:{10:0,60:.02}},
+    {amount:3},{observedShare:.2},{speedProof:{...sp,blocks:{length:2}}}]) assert.equal(api.dose({...multi,...diff}),null);
+  assert.equal(api.dose(multi).verified,true);
+  assert.equal(api.dose(multi),null);
+  assert.equal(state.itemInventory.speed_up,4);
+  assert.equal(calls,7);
+});
+
+test('speed proof requires two fresh distinct blocks and a live comparison before use',async()=>{
+  const now=Date.now();
+  const team={...s,epoch:3,positions:{a:1},worn:{a:{weapon:'w'}},formation:'1:water',items:{speed_up:24}};
+  const h={samples:160,wins:110,gain:0.02,standardError:0.004,halves:[0.01,0.03]};
+  const proof={id:'a',speed:201,used:1,position:1,amount:20,formation:team.formation,
+    epoch:3,worn:team.worn.a,captured:now-1000,native:{10:0.02,30:0.02,60:0.02},
+    blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
+  for (const diff of [{epoch:4},{amount:21},{captured:now-900000},{worn:{}},{formation:'changed'},
+    {blocks:[proof.blocks[0],proof.blocks[0]]},{native:{10:0.001,30:0.02,60:0.02}}]) {
+    const d=ready();
+    const result=await d.attempt({canDose:true,read:()=>assert.fail()},team,now,()=>false,[{...proof,...diff}]);
+    assert.equal(result.event,'elixir-deferred');
+  }
+  for(const gain of [1,30]){
+    const d=ready();
+    const next={...team,items:{...team.items,attack_up:6}};
+    assert.equal(d.pick(next,now),'attack_up');
+    const event=await d.attempt({canDose:true,read:async()=>next,simulate:async(_,n,p)=>({
+      epoch:3,damage:p?1000+gain:1000,units:[{...unit,pos:1,dps:20,uses:{speed_up:1},base:{speed:201}}]}),
+      dose:async p=>{assert.equal(gain,30);assert.equal(p.amount,20);assert.equal(p.speedProof,proof);
+        return {verified:true};}},next,now,()=>false,[proof]);
+    assert.equal(event.event,gain===30?'elixir':'elixir-deferred');
+  }
 });

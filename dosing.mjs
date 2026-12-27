@@ -1,6 +1,7 @@
 import { compareElixirs,rivalFor } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
+import { matchesSpeedProof,speedBatchReady } from './speed-batch.mjs';
 import { CriticalWindow } from './crit-window.mjs';
 
 // Restore the rotation for installations that already used elixirs before streak tracking.
@@ -147,8 +148,20 @@ export class Dosing {
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
   async attempt(api, s, now, stopped = () => false, speedHints = []) {
-    const item = this.pick(s,now);
+    let item = this.pick(s,now);
     if (!item || !api.canDose || stopped()) return;
+    speedHints=speedHints.filter(h=>!h.blocks || (matchesSpeedProof(h,s,now) &&
+      !s.waiting?.some(([,sec])=>sec<=30) && !(this.saved.usedAt?.speed_up>=h.captured)));
+    // A high-return, short-lived proposal may use the next regular slot.
+    // Never displace an expedited attack or bypass a failed speed review.
+    if (item!=='speed_up' && !(now<this.hold.speed_up) && now-(this.saved.last ?? -Infinity)>=120000) {
+      const strong=speedHints.filter(h=>h.blocks && [10,30,60].every(k=>h.native[k]>=0.02) &&
+        h.blocks.every(t=>t.firstTen.gain>=0.02 && t.full.gain>=0.02));
+      if (strong.length) {
+        item='speed_up';
+        speedHints=strong;
+      }
+    }
     if (item==='speed_up' && !speedHints.length) {
       this.hold[item]=now+60000;
       return {event:'elixir-deferred',item,reason:'no current frame-confirmed speed nominee'};
@@ -173,7 +186,7 @@ export class Dosing {
       this.followup=undefined;
       return {event:'elixir-deferred',item,reason:'early repeat not confirmed'};
     }
-    if (!plan) {
+    if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan))) {
       this.hold[item] = now + 300000;
       return {event:'elixir-deferred',item,reason:'insufficient evidence'};
     }
@@ -185,6 +198,8 @@ export class Dosing {
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
+      ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,
+        gainPercent:plan.gainPercent,horizons:plan.horizons}:{}),
       smallGain:plan.smallGain,secondGain:plan.secondGain,rivalGain:plan.rivalGain});
     if (!result || result.verified) delete this.saved.pending;
     if (!result) this.hold[item] = now + 60000;

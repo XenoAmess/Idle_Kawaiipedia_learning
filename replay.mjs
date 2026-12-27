@@ -120,15 +120,23 @@ async function capture(verify,gear=false) {
   const {cdp}=await attach();
   try {
     const api=await bind(cdp);
+    const time=new Date().toISOString();
+    const initial=verify?await api.read():null;
     const snapshot=await api.capture(gear);
     if (!snapshot) throw new Error('Capture during normal combat without FEVER');
     if (verify) {
       const sim=await api.simulate([],40);
-      if (!sim || JSON.stringify(snapshot)!==JSON.stringify(await api.capture(gear)))
+      const after=await api.capture(gear);
+      const end=await api.read();
+      if (!sim || initial.paused || end.paused || initial.focused || end.focused ||
+          sim.epoch!==initial.epoch || end.epoch!==initial.epoch || end.formation!==initial.formation ||
+          JSON.stringify(snapshot)!==JSON.stringify(after))
         throw new Error('Wait for a stable, unattended normal round to verify');
+      snapshot.epoch=initial.epoch;
+      snapshot.formation=initial.formation;
       snapshot.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
     }
-    snapshot.time=new Date().toISOString();
+    snapshot.time=time;
     fs.mkdirSync(local,{recursive:true});
     fs.writeFileSync(snapshotFile,JSON.stringify(snapshot));
     return snapshot;
