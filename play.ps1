@@ -1,8 +1,15 @@
+param([switch]$Reload)
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $node = (Get-Command node.exe).Source
-    if (!(Get-Process -Name 'Starlit Archive Idle Collector' -ErrorAction SilentlyContinue)) {
+    if ($Reload) {
+        & $node pilot.mjs drain
+        if ($LASTEXITCODE -ne 0) { throw 'Reload cancelled' }
+        if (!(Get-Process -Name 'Starlit Archive Idle Collector' -ErrorAction SilentlyContinue)) {
+            throw 'Game closed during reload'
+        }
+    } elseif (!(Get-Process -Name 'Starlit Archive Idle Collector' -ErrorAction SilentlyContinue)) {
         & $node launch.mjs
         if ($LASTEXITCODE -ne 0) { throw 'Game did not reach a playable state' }
     }

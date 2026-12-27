@@ -4,13 +4,65 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { running, withPilotLock } from '../worker-lock.mjs';
+import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilotLock } from '../worker-lock.mjs';
 
 function fixture(t) {
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'pilot-test-'));
   t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
   return temp;
 }
+
+test('maintenance waits for normal combat with no owned menu, takeover or dose in progress',()=>{
+  const s={mode:'normal',phase:'battle',battleLeft:8,view:'home',items:{attack_up:8},
+    endTick:500,fever:{},invites:[]};
+  const dosing={saved:{attackStreak:2}};
+  assert.ok(maintenanceWindow(s,null,dosing));
+  assert.equal(maintenanceWindow(s,{type:'gear'},dosing),false);
+  for (const change of [{view:'gear'},{view:'bulk'},{view:'seals'},{phase:'result'},{battleLeft:4.9},
+    {mode:'challenge'},{paused:true},{focused:true},{reason:'grace'},{invites:[4]},
+    {skillActive:true},{fever:{ready:true}},{fever:{running:true}}])
+    assert.equal(maintenanceWindow({...s,...change},null,dosing),false);
+  for (const saved of [{study:{}},{pending:{}}]) assert.equal(maintenanceWindow(s,null,{saved}),false);
+  dosing.followup={tick:500};
+  assert.equal(maintenanceWindow(s,null,dosing),false);
+  assert.ok(maintenanceWindow({...s,endTick:600},null,dosing));
+});
+
+test('only the requested live pilot may acknowledge before expiration and release its lock',async t=>{
+  const dir=fixture(t);
+  const file=path.join(dir,'maintenance');
+  await assert.rejects(requestMaintenance(dir),/No active/);
+  let waiting;
+  await withPilotLock(dir,dir,async()=>{
+    assert.equal(acceptMaintenance(dir),false);
+    for (const value of ['bad', '1 1 10', process.pid+' '+process.pid+' 1']) {
+      fs.writeFileSync(file,value);
+      assert.equal(acceptMaintenance(dir,180001),false);
+    }
+    waiting=requestMaintenance(dir);
+    assert.ok(acceptMaintenance(dir));
+    assert.ok(running(dir));
+  });
+  await waiting;
+  assert.equal(running(dir),false);
+  assert.equal(fs.existsSync(file),false);
+  assert.equal(fs.existsSync(file+'.accepted'),false);
+});
+
+test('explicit stop or a lost pilot never authorizes a replacement',async t=>{
+  const dir=fixture(t);
+  for (const stopped of [false,true]) {
+    let waiting;
+    await withPilotLock(dir,dir,async()=>{
+      waiting=requestMaintenance(dir);
+      if (stopped) {
+        fs.writeFileSync(path.join(dir,'stop'),'');
+        assert.equal(acceptMaintenance(dir),false);
+      }
+    });
+    await assert.rejects(waiting,/not confirmed/);
+  }
+});
 
 function tryChild(directory,profile) {
   const body=`import { withPilotLock } from '${new URL('../worker-lock.mjs',import.meta.url)}';

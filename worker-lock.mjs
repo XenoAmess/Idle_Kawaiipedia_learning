@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 
 function owner(file) {
@@ -16,6 +17,46 @@ export function running(directory) {
   if (!Number.isSafeInteger(n) || n<1) throw new Error('Bad worker.pid');
   try { process.kill(n,0); return true; }
   catch (e) { if (e.code!=='ESRCH') throw e; return false; }
+}
+
+// Maintenance is cooperative. The active loop acknowledges a request only at
+// a safe observation boundary, before deciding on any more actions.
+export function maintenanceWindow(s,job,dosing) {
+  return !job && !s.focused && !s.paused && !s.reason && s.view==='home' &&
+    s.mode==='normal' && s.phase==='battle' && s.battleLeft>=5 && !s.skillActive &&
+    !s.invites.length && !s.fever.ready && !s.fever.running &&
+    !dosing.saved.pending && !dosing.saved.study &&
+    !(dosing.followup?.tick===s.endTick && s.items.attack_up>=6 && dosing.saved.attackStreak<3);
+}
+
+export function acceptMaintenance(directory,now=Date.now()) {
+  const file=path.join(directory,'maintenance');
+  if (!fs.existsSync(file) || fs.existsSync(path.join(directory,'stop'))) return false;
+  const token=owner(file);
+  const [pid,caller,at]=token?.split(' ').map(Number) || [];
+  if (pid!==process.pid || !(now>=at && now-at<180000) || !Number.isSafeInteger(caller) || caller<1) return false;
+  try { process.kill(caller,0); } catch { return false; }
+  fs.writeFileSync(file+'.accepted',token);
+  return true;
+}
+
+export async function requestMaintenance(directory) {
+  const lock=path.join(directory,'worker.pid'),file=path.join(directory,'maintenance');
+  const pid=owner(lock);
+  if (!pid || !running(directory)) throw new Error('No active pilot to reload');
+  const at=Date.now();
+  const token=[pid,process.pid,at].join(' ');
+  fs.writeFileSync(file,token);
+  try {
+    while (owner(lock)===pid && Date.now()-at<185000) {
+      if (owner(file)!==token) throw new Error('Maintenance request superseded');
+      await sleep(250);
+    }
+    if (owner(lock) || owner(file+'.accepted')!==token || fs.existsSync(path.join(directory,'stop')))
+      throw new Error('Maintenance not confirmed. No replacement started.');
+  } finally {
+    for (const f of [file,file+'.accepted']) if (owner(f)===token) fs.rmSync(f,{force:true});
+  }
 }
 
 // Serialize stale PID recovery and all actions for the same game profile across checkouts.

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { attach, local, profile, ended } from './game.mjs';
-import { running, withPilotLock } from './worker-lock.mjs';
+import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilotLock } from './worker-lock.mjs';
 import { bind } from './renderer.mjs';
 import { Policy, rankRecruits, directChallenge } from './policy.mjs';
 import { Journal, publicStatus } from './journal.mjs';
@@ -112,6 +112,10 @@ async function run() {
             logEvent({event:'gear-release',reason:release});
           }
           const publicState = publicStatus(s,policy.job);
+          if (maintenanceWindow(s,policy.job,dosing) && acceptMaintenance(local)) {
+            logEvent({event:'maintenance',endTick:s.endTick,battleLeft:s.battleLeft});
+            return;
+          }
           const state = publicState.paused ? 'paused' : s.mode;
           const marker = state + '/' + publicState.reason;
           if (marker !== lastState || now - lastLog > 60000) {
@@ -294,7 +298,8 @@ async function run() {
 if (mode === 'stop') {
   if (running(local)) fs.writeFileSync(stop, '');
   console.log('Stop requested. Game left open.');
-} else if (mode === 'run') await withPilotLock(local,profile,run);
+} else if (mode === 'drain') await requestMaintenance(local);
+else if (mode === 'run') await withPilotLock(local,profile,run);
 else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
@@ -302,4 +307,4 @@ else if (mode === 'status') {
     const state = publicStatus(await api.read());
     console.log(JSON.stringify({ running: running(local), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
-} else throw new Error('Use status, run or stop');
+} else throw new Error('Use status, run, drain or stop');
