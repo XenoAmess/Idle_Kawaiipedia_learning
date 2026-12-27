@@ -55,3 +55,14 @@ test('retain raw outcomes and report estimated damage without the opening favori
   assert.equal(report.after.personalMedianWithoutFavorite,100);
   assert.deepEqual(report.after.favoriteSeconds,[7200]);
 });
+
+test('three post-dose rounds cannot replace a missing same-level baseline',()=>{
+  const study=beginStudy(s,plan,'p',[{...first,ranks:{a:5}},first]);
+  const d=new Dosing({study});
+  for (const endTick of [400,500]) d.record({...s,endTick},normal);
+  const result=d.record({...s,endTick:600},normal);
+  assert.equal(result.reason,'short-baseline');
+  assert.equal(result.before.count,1);
+  assert.equal(result.after.count,3);
+  assert.equal(d.saved.study,undefined);
+});

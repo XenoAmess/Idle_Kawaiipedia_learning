@@ -34,7 +34,7 @@ export function observeStudy(study, s, sample) {
     study.lastTick = s.endTick;
     const times=sample.opening?.favoriteTimes ?? s.favoriteTimes;
     study.after.push({ own:s.contributions[id] || 0, team:sample.damage, favoriteSeconds:times?.[id] ?? 0 });
-    if (study.after.length >= 3) reason='complete';
+    if (study.after.length >= 3) reason=before.count>=3 ? 'complete' : 'short-baseline';
   }
   if (reason) return {event:'elixir-study',reason,id,name,item,amount,rank,endTick,before,after:summary(study.after)};
 }

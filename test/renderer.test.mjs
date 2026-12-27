@@ -105,3 +105,19 @@ test('a group swap rechecks the settlement and build inside the renderer', t=>{
   a.constellation=1;
   assert.equal(api.swap(request),true);
 });
+
+test('new achievement or sacrament invalidates samples, changing achievement counters does not',t=>{
+  const {state}=setup(t);
+  Object.assign(state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{},
+    achievements:{earned:{a:true,b:true},facts:{}},sacraments:{revision:1}});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1);
+  const base=api.snapshot().progress;
+  state.achievements.facts.damage=200;
+  state.achievements.earned={b:true,a:true};
+  assert.equal(api.snapshot().progress,base);
+  state.achievements.earned.c={earnedAt:1};
+  const changed=api.snapshot().progress;
+  assert.notEqual(changed,base);
+  state.sacraments.revision++;
+  assert.notEqual(api.snapshot().progress,changed);
+});

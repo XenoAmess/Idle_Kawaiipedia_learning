@@ -60,7 +60,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   function progress(owned) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
-    return [state.relics?.revision,state.stars?.revision,state.pinboard?.revision,...owned.map(u=>
+    const earned=state.achievements?.earned || {};
+    return [state.relics?.revision,state.stars?.revision,state.pinboard?.revision,
+      state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id]).sort().join(','),...owned.map(u=>
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
   }
