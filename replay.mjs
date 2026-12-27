@@ -10,7 +10,7 @@ import { replayRows } from './elements.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
-export async function loadEstimator() {
+export async function loadEstimator({combat=false}={}) {
   if (!vm.SourceTextModule) throw new Error('Use node --experimental-vm-modules replay.mjs');
   const a=archive();
   const modules=new Map();
@@ -18,7 +18,13 @@ export async function loadEstimator() {
   Object.assign(context,{performance,setTimeout});
   const load=id=>{
     if (!/^src\/renderer\/[\w/-]+\.js$/.test(id)) throw new Error('Unsupported game dependency '+id);
-    if (!modules.has(id)) modules.set(id,new vm.SourceTextModule(a.get(id),{context,identifier:id}));
+    if (!modules.has(id)) {
+      const extra=combat && id==='src/renderer/systems/offline.js' ?
+        '\nexport {simulateCombatSecond,comparisonDice,seededRandom,nextAbilitySurgeAt,refreshEquipmentStats,'+
+        'collectionBonuses,achievementBonuses,starStatMultiplier,pinUnitBonuses,satelliteDamageMultiplier,'+
+        'getEquipmentModifiers,resetEquipmentSpecials};' : '';
+      modules.set(id,new vm.SourceTextModule(a.get(id)+extra,{context,identifier:id}));
+    }
     return modules.get(id);
   };
   try {
@@ -32,7 +38,7 @@ export async function loadEstimator() {
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     system('satellite').configureSatellites(data('satellite-angels'));
-    return root.namespace.estimateDpsByUnit;
+    return combat ? root.namespace : root.namespace.estimateDpsByUnit;
   } finally { a.close(); }
 }
 

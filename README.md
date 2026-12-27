@@ -56,6 +56,8 @@ node --experimental-vm-modules replay.mjs --verify
 
 第一行只读取普通战斗数据并保存到本机 `.local/combat.json`。第二行完全离线，分别试算给指定角色 1 瓶速度灵药，输出 10、30 和 60 秒相对全队基准的增幅百分数。第三行只在无人接管、无弹窗的稳定普通战斗中运行，重新采集并对照渲染器模拟的总伤害和逐人 DPS。出现差异时停用该次回放结果。这些命令不参与实时用药。
 
+`node --experimental-vm-modules carry.mjs --record 300` 在常驻程序运行时只读采集 300 秒普通结算快照，保存在本机 `.local/warm-*.json`。省略 `--record 300` 可离线复算。按实际下一场比较预热基准、带攻条及临时增益的预测和实战伤害。遇到换装、用药、接管或漏场会排除相应记录。每次计算都要先核对预热对照组，模拟中仍需估算下一次技能爆发的时间。此实验暂不影响实际决策。
+
 - [游戏原生机制](docs/mechanics/README.md)
 - [游玩策略和交接](docs/strategy/README.md)
 - [实测结果与失败经验](docs/strategy/experiments.md)

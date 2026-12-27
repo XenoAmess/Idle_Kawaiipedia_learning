@@ -113,6 +113,23 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { rows,stats,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
       achievements:{earned:achievements.earned},room:{lamps:state.room.lamps},itemInventory} };
   }
+  function carrySnapshot() {
+    if (blocked() || screen()!=='home' || state.battlePhase!=='result') return null;
+    const snapshot=combatSnapshot();
+    if (!snapshot) return null;
+    const dynamic={};
+    const keys=['atkGauge','traitReadyAtMs','abilityUntilMs','abilitySinceMs','equipmentRally',
+      'equipmentEchoes','equipmentRecentAttacks','signatureState','signatureCasts','abilityWoken',
+      'traitPotencyBonus','satelliteDamage','waveDue','waveMarks'];
+    for (const id of Object.keys(snapshot.world.units)) {
+      const u=state.units[id];
+      dynamic[id]=Object.fromEntries(keys.map(k=>[k,u[k]]));
+      dynamic[id].activeBuffs=(u.activeBuffs || []).map(({sourceFileUrl,...buff})=>buff);
+    }
+    return {snapshot,dynamic,clock:state.traitClockMs,time:Date.now(),
+      endTick:Math.round(Math.round(state.damageClockSeconds*60)/6),
+      last:Math.round(state.lastBattleDamage?.total || 0)};
+  }
   function snapshot() {
     const view = screen();
     const rows = invitations();
@@ -445,7 +462,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, pin, recruits };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, pin, recruits };
 }
 
 export async function bind(cdp) {
@@ -527,6 +544,7 @@ export async function bind(cdp) {
   return {
     read: () => call(function () { return this.snapshot(); }),
     capture: () => call(function () { return this.combatSnapshot(); }),
+    carry: () => call(function () { return this.carrySnapshot(); }),
     recruits: ids=>call(function (value) {return this.recruits(value);},ids),
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),

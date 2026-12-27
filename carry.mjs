@@ -1,0 +1,125 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { median } from './rounds.mjs';
+import { loadEstimator, replay } from './replay.mjs';
+import { attach, local } from './game.mjs';
+import { bind } from './renderer.mjs';
+
+export function nextBattle(data,events) {
+  const index=events.findIndex(e=>e.event==='round' && e.endTick===data.endTick && e.damage===data.last &&
+    Math.abs(Date.parse(e.time)-data.time)<11000);
+  if (index<0) return;
+  let stage,dialogTime;
+  for (const e of events.slice(index+1)) {
+    if (Date.parse(e.time)-data.time>60000) return;
+    if (e.event==='paused' && e.reason==='dialog' && stage) {
+      dialogTime=Date.parse(e.time);
+      continue;
+    }
+    if (dialogTime!==undefined && !(e.action==='start' && Math.abs(Date.parse(e.time)-dialogTime)<1000)) return;
+    if (['control-change','progress-change','gear-change','roster-or-formation-change','paused',
+         'attached','stopped','disconnected','excluded-round','fever-round','solo','fever','recruit','pin','equip','elixir'].includes(e.event)) return;
+    if (e.event==='start' && e.success) stage=e.target;
+    if (e.event==='outcome' && e.action==='start') {
+      if (stage && e.stage===stage && e.result==='observed') return {seconds:30,actual:e.damage,stage};
+      return;
+    }
+    if (e.event==='round') {
+      if (!stage && e.endTick-data.endTick===100) return {seconds:10,actual:e.damage};
+      return;
+    }
+  }
+}
+
+// For carried combat use a new copy for every seed. The control follows the game's reset behavior.
+export function projectCombat(engine,data,{seconds=10,samples=24,carry=true}={}) {
+  const {snapshot:{world,stats,rows},dynamic,clock}=data;
+  if (![10,30].includes(seconds) || !Number.isInteger(samples) || samples<1 || samples>160)
+    throw new Error('Invalid combat horizon');
+  const roster=Object.values(world.units);
+  if (!roster.length || (carry && (!Number.isFinite(clock) || roster.some(u=>
+      !Number.isFinite(dynamic?.[u.id]?.atkGauge) || !Array.isArray(dynamic[u.id].activeBuffs)))))
+    throw new Error('Missing live combat data');
+  const bonuses=new Map(rows);
+  const relicBonuses=engine.collectionBonuses(world);
+  const achievementBonuses=engine.achievementBonuses(world.achievements);
+  const template=roster.map(u=>({...u,relicBonuses,achievementBonuses,
+    starMultiplier:engine.starStatMultiplier(world.stars,u.id),
+    pinBonuses:engine.pinUnitBonuses(world.pinboard,u.id),
+    satelliteDamage:engine.satelliteDamageMultiplier(world.satellite,u.id),
+    equipmentCombat:engine.getEquipmentModifiers(world.equipment,u.id)}));
+  const update=(u,t)=>engine.refreshEquipmentStats(u,stats[u.id],{},
+    bonuses.get(Math.floor(u.position/5))?.multipliers || {},t);
+  const results=[];
+  const warmup=carry?0:15;
+  const control=carry ? null : template.map(u=>({...u}));
+  for (let sample=0;sample<samples;sample++) {
+    const units=control || template.map(u=>({...u,...structuredClone(dynamic[u.id])}));
+    if (control) for (const u of units) Object.assign(engine.resetEquipmentSpecials(u),
+      {activeBuffs:[],atkGauge:0,traitReadyAtMs:0,abilityUntilMs:0,traitPotencyBonus:0});
+    const positions=new Map(units.map(u=>[u.position,u]));
+    const random=engine.seededRandom('formation:'+sample);
+    const start=carry?clock:0;
+    const surge={readyAt:engine.nextAbilitySurgeAt(start,random)};
+    const dice=engine.comparisonDice(units,sample);
+    let damage=0;
+    for (let i=1;i<=warmup+seconds;i++) {
+      const total=engine.simulateCombatSecond(units,positions,update,random,start+i*1000,surge,dice);
+      if (i>warmup) damage+=total;
+    }
+    if (!(damage>0 && Number.isFinite(damage))) throw new Error('Invalid combat simulation');
+    results.push(damage);
+  }
+  return {mean:Math.round(results.reduce((a,b)=>a+b,0)/samples),
+    median:Math.round(median(results)),samples,seconds,carry,results};
+}
+
+async function capture(seconds) {
+  if (!Number.isInteger(seconds) || seconds<1 || seconds>900) throw new Error('Use 1 to 900 seconds');
+  const {cdp}=await attach();
+  try {
+    const api=await bind(cdp);
+    const until=Date.now()+seconds*1000;
+    let last;
+    while (Date.now()<until) {
+      const s=await api.read();
+      if (!s.paused && !s.focused && s.view==='home' && s.phase==='result' &&
+          s.mode==='normal' && !s.fever.running && s.endTick!==last) {
+        const data=await api.carry();
+        if (data && data.endTick===s.endTick) {
+          fs.writeFileSync(path.join(local,'warm-'+data.time+'.json'),JSON.stringify(data),{flag:'wx'});
+          last=data.endTick;
+        }
+      }
+      await sleep(1600);
+    }
+  } finally { cdp.close(); }
+}
+
+export async function compareCarry(engine,data,seconds,samples=24) {
+  const reference=await replay(engine.estimateDpsByUnit,data.snapshot,{seconds,samples});
+  const control=projectCombat(engine,data,{seconds,samples,carry:false});
+  if (control.mean!==reference.damage) throw new Error('Control does not match native forecast');
+  const live=projectCombat(engine,data,{seconds,samples});
+  return {baseline:control.mean,withCarry:live.mean};
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  if (process.argv[2]==='--record') await capture(Number(process.argv[3]));
+  const engine=await loadEstimator({combat:true});
+  const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const seen=new Set();
+  for (const file of fs.readdirSync(local).filter(f=>/^warm-\d+\.json$/.test(f)).sort()) {
+    const data=JSON.parse(fs.readFileSync(path.join(local,file)));
+    const outcome=nextBattle(data,events);
+    const key=data.endTick+'/'+data.last;
+    if (!outcome || seen.has(key)) continue;
+    seen.add(key);
+    const model=await compareCarry(engine,data,outcome.seconds);
+    console.log(JSON.stringify({tick:data.endTick,previous:data.last,...outcome,...model}));
+  }
+}
