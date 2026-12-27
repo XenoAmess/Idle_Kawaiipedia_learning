@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutBoard } from '../board-layout.mjs';
-import { boardMapWriter,inspectBoard,renderPlan } from '../board-map.mjs';
+import { auditOrders,boardMapWriter,inspectBoard,renderPlan } from '../board-map.mjs';
+
+test('all feasible nonempty sticker and pin prefixes on a fresh board stay clear',()=>{
+  const slots=layoutBoard([]);
+  const before=structuredClone(slots);
+  // Sum of binomial(p+s, p) over 0..15 pins and 0..6 stickers, minus the empty prefix.
+  assert.deepEqual(auditOrders(slots,[]),{mixes:[{pin:15,sticker:6}],orders:245155,states:112});
+  assert.deepEqual(slots,before);
+});
 
 test('report real occupancy, free capacity and user moves without touching the plan',()=>{
   const slots=layoutBoard([]);
@@ -22,6 +30,8 @@ test('the static report is local and contains only display fields',()=>{
   const status={time:'2026-12-27T10:00:00Z',collection:{boards:[{board:'attack',placed:[]}]}};
   const text=renderPlan({...status,secret:'internal_details'},{layouts:{attack:layoutBoard([])}});
   assert.ok(text.includes('已挂 0 件'));
+  assert.match(text,/无重叠还能放 15 枚徽章和 6 张贴纸/);
+  assert.match(text,/含局部重叠共可再放 30 枚徽章和 10 张贴纸/);
   assert.equal(text.match(/tabindex="0"/g).length,40);
   assert.doesNotMatch(text,/internal_details|<script|https?:\/\//);
 });

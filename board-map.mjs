@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
-import { nextSlot } from './board-layout.mjs';
+import { clearCapacity,nextSlot } from './board-layout.mjs';
 
 const labels={attack:'攻击',critRate:'暴击率',critMult:'暴击倍率',speed:'速度',ability:'能力',all:'全属性'};
 const kinds={pin:'徽章',sticker:'贴纸'};
@@ -29,7 +29,7 @@ export function inspectBoard({board,placed},slots) {
     }
     room[kind]=n;
   }
-  return {board,cells,other,room,used:placed.length,missing:40-available.length};
+  return {board,cells,other,room,clear:clearCapacity(slots,placed),used:placed.length,missing:40-available.length};
 }
 
 function cell(p) {
@@ -46,15 +46,18 @@ function cell(p) {
     entry:at?`<li><b>${key}</b> ${kinds[kind]} · ${description}</li>`:''};
 }
 
-function section({board,cells,other,room,used,missing}) {
+function section({board,cells,other,room,clear,used,missing}) {
   const title=escape(labels[board]||board);
+  const mixes=clear.map(({pin,sticker})=>[pin && pin+' 枚徽章',sticker && sticker+' 张贴纸']
+    .filter(Boolean).join('和 ')).filter(Boolean);
   const objects=[...cells,...other.map(p=>({...p,at:p}))].sort((a,b)=>Number(!!a.at)-Number(!!b.at)).map(cell);
   return `<section><h2>${title}板 <small>已挂 ${used} / 40</small></h2>
     <svg role="img" aria-label="${title}板固定格位" viewBox="-100 -100 3400 2200">
       <rect x="0" y="0" width="3200" height="2000" rx="90" fill="#f5f7f9"/>
       ${objects.map(o=>o.face).join('\n')}
       ${objects.map(o=>o.label).join('\n')}
-    </svg><p>还能放 ${room.pin} 枚徽章和 ${room.sticker} 张贴纸</p>
+    </svg><p><strong>${mixes.length?'无重叠还能放 '+mixes.join('，或 '):'没有无重叠空位'}</strong></p>
+    <p>含局部重叠共可再放 ${room.pin} 枚徽章和 ${room.sticker} 张贴纸</p>
     ${used?`<details><summary>查看已挂物品</summary><ul>${objects.map(o=>o.entry).join('')}</ul></details>`:''}
     ${other.length?'<p>有 '+other.length+' 件位于规划格外，保留原位。</p>':''}
     ${missing?'<p>有 '+missing+' 个位置需要复查，当前不移动任何物品。</p>':''}</section>`;
@@ -85,13 +88,34 @@ export function renderPlan(status,saved) {
   </style><h1>徽章板固定格位</h1><p>已挂 ${used} 件，共规划 ${40*reports.length} 个位置。圆形为徽章，方形为贴纸，虚线表示预留。</p>
   <input type="checkbox" id="only"><label for="only">只看已挂物品</label>
   <main>${reports.map(section).join('\n')}</main>
-  <footer>上海时间 ${escape(time)} 的本机快照。将鼠标放在格号上可查看坐标。图中序号是每块板各自的固定格号。</footer></html>`;
+  <footer>上海时间 ${escape(time)} 的本机快照。将鼠标放在格号上可查看坐标。每块板独立编号。无重叠容量按当前固定格位及图面外框计算，已有物品保持原位。</footer></html>`;
 }
 
 function saveMap(html) {
   const tmp=target+'.'+process.pid+'.tmp';
   fs.writeFileSync(tmp,html);
   fs.renameSync(tmp,target);
+}
+
+// Offline only. Equal occupied slot sets have the same possible suffixes.
+export function auditOrders(slots,placed) {
+  const mixes=clearCapacity(slots,placed);
+  const cache=new Map();
+  function visit(added,pin,sticker) {
+    const key=added.map(p=>p.slot).sort((a,b)=>a-b).join(',');
+    if (cache.has(key)) return cache.get(key);
+    let orders=0;
+    for (const kind of ['pin','sticker']) {
+      const p=pin+Number(kind==='pin'),s=sticker+Number(kind==='sticker');
+      if (!mixes.some(m=>m.pin>=p && m.sticker>=s)) continue;
+      const next=nextSlot(slots,[...placed,...added],kind);
+      if (next?.overlap!==0) throw new Error('Early overlap after slots '+key+' before '+kind);
+      orders+=1+visit([...added,next],p,s);
+    }
+    cache.set(key,orders);
+    return orders;
+  }
+  return {mixes,orders:visit([],0,0),states:cache.size};
 }
 
 // A report failure must never disrupt game observation or placement guards.
@@ -113,6 +137,15 @@ export function boardMapWriter(log,save=saveMap) {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const read=name=>JSON.parse(fs.readFileSync(path.join(local,name),'utf8'));
-  saveMap(renderPlan(read('status.json'),read('pins.json')));
-  console.log(target);
+  const status=read('status.json'),saved=read('pins.json');
+  if (process.argv.includes('--check')) {
+    for (const b of status.collection.boards) {
+      const slots=saved.layouts[b.board];
+      const report=inspectBoard(b,slots);
+      console.log(b.board,{used:report.used,missing:report.missing,...auditOrders(slots,b.placed)});
+    }
+  } else {
+    saveMap(renderPlan(status,saved));
+    console.log(target);
+  }
 }

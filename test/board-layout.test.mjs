@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutBoard, nextSlot, slotImpact } from '../board-layout.mjs';
+import { clearCapacity,layoutBoard, nextSlot, slotImpact } from '../board-layout.mjs';
 import { PinController } from '../collection.mjs';
 
 function fill(slots,anchors,stickerFirst) {
@@ -61,6 +61,30 @@ test('restore the plan after restart, preserve a manual move, and only plan newl
   assert.equal(slotImpact(next,[moved]),null);
   assert.notEqual(nextSlot(now.attack,[moved],'pin').slot,next.slot);
   assert.deepEqual(boards[0].placed,[moved]);
+});
+
+test('a free pin should preserve room for both future stickers when a slot allows it',()=>{
+  const slots=[
+    {slot:1,kind:'pin',x:0.12,y:0},
+    {slot:2,kind:'pin',x:0.55,y:0},
+    {slot:3,kind:'sticker',x:0,y:0},
+    {slot:4,kind:'sticker',x:1,y:0}
+  ];
+  const saved=structuredClone(slots);
+  assert.deepEqual(clearCapacity(slots,[]),[{pin:2,sticker:1},{pin:1,sticker:2}]);
+  const first=nextSlot(slots,[],'pin');
+  assert.equal(first.slot,2);
+  assert.deepEqual(clearCapacity(slots,[first]),[{pin:1,sticker:1},{pin:0,sticker:2}]);
+  assert.equal(nextSlot(slots,[first],'sticker').slot,4);
+  assert.deepEqual(slots,saved);
+});
+
+test('clear counts include conflicts among empty slots and respect type limits off the grid',()=>{
+  const slots=layoutBoard([]);
+  assert.deepEqual(clearCapacity(slots,[]),[{pin:15,sticker:6}]);
+  const anchors=Array.from({length:29},(_,id)=>({id,kind:'pin',x:0.25,y:0.1}));
+  assert.deepEqual(clearCapacity(slots,anchors),[{pin:1,sticker:6}]);
+  assert.deepEqual(clearCapacity(slots,slots),[{pin:0,sticker:0}]);
 });
 
 test('reject invalid positions and protect the centre of an existing angled sticker',()=>{

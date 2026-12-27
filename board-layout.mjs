@@ -130,12 +130,57 @@ export function slotImpact(spot,placed) {
   return overlap<1e-8?0:overlap;
 }
 
+// Maximum additional sticker count for each possible pin count. Only the
+// conflict graph of unoccupied, unobstructed fixed positions is considered.
+export function clearCapacity(slots,placed) {
+  const pins=30-placed.filter(p=>p.kind!=='sticker').length;
+  const stickers=10-placed.filter(p=>p.kind==='sticker').length;
+  const spots=slots.filter(p=>(p.kind==='pin'?pins:stickers)>0 && slotImpact(p,placed)===0)
+    .sort((a,b)=>a.x-b.x || a.y-b.y);
+  const bit=i=>1n<<BigInt(i);
+  const conflicts=spots.map(p=>spots.reduce((mask,q,i)=>slotImpact(p,[q])===0?mask:mask|bit(i),0n));
+  const cache=new Map([[0n,[0]]]);
+  function solve(mask) {
+    if (cache.has(mask)) return cache.get(mask);
+    const i=spots.findIndex((_,j)=>mask&bit(j));
+    const result=solve(mask&~bit(i)).slice();
+    const withSpot=solve(mask&~conflicts[i]);
+    const pin=Number(spots[i].kind==='pin');
+    for (let j=0;j<withSpot.length && j+pin<=pins;j++)
+      result[j+pin]=Math.max(result[j+pin]??0,Math.min(stickers,withSpot[j]+1-pin));
+    cache.set(mask,result);
+    return result;
+  }
+  const counts=solve(bit(spots.length)-1n);
+  return counts.flatMap((sticker,pin)=>counts[pin+1]===sticker ? [] : [{pin,sticker}]).reverse();
+}
+
+// Count feasible (pin, sticker) totals under the staircase of maximal mixes.
+function mixCount(mixes) {
+  return mixes.reduce((sum,{pin,sticker},i)=>
+    sum+(pin-(mixes[i+1]?.pin??-1))*(sticker+1),0);
+}
+
 export function nextSlot(slots,placed,kind) {
   let best;
+  const clear=[];
   for (const spot of slots) {
     if (spot.kind!==kind) continue;
     const overlap=slotImpact(spot,placed);
+    if (overlap===0) clear.push(spot);
     if (overlap!==null && (!best || overlap<best.overlap)) best={...spot,overlap};
+  }
+  if (clear.length<2) return best;
+  const possible=clearCapacity(slots,placed).filter(m=>m[kind]>0).map(m=>({...m,[kind]:m[kind]-1}));
+  const limit=mixCount(possible);
+  let count=0;
+  for (const spot of clear) {
+    const remaining=mixCount(clearCapacity(slots,[...placed,spot]));
+    if (remaining>count) {
+      best={...spot,overlap:0};
+      count=remaining;
+      if (count===limit) break;
+    }
   }
   return best;
 }
