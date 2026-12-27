@@ -16,9 +16,9 @@ export function repairs(units,frozen=new Set(),target,donorRow,limit) {
   const positions=new Map(units.map(u=>[u.id,u.position]));
   const original=elementRows(units,positions);
   const plans=[];
-  for (const i of new Set(units.map(row))) {
+  const lines=Map.groupBy(units,row);
+  for (const [i,group] of lines) {
     if (target!=null && i!==target) continue;
-    const group=units.filter(u=>row(u)===i);
     if (group.length!==5 || original.has(i)) continue;
     for (const color of ['fire','water','wind','dark']) {
       if (group.some(u=>frozen.has(u.id) && ![color,'light'].includes(u.element))) continue;
@@ -32,22 +32,33 @@ export function repairs(units,frozen=new Set(),target,donorRow,limit) {
           for (const d of options[donors.length]) if (!donors.includes(d)) finish([...donors,d]);
           return;
         }
-        const swaps=[],elements={},moved={};
+        const swaps=[],elements={},moved={},replacements=new Map();
         const set=(u,c)=>{if (c && u.element!==c) elements[u.id]=c;};
         for (const u of group) set(u,can(u,color));
         for (const [j,d] of donors.entries()) {
           const g=gaps[j];
           swaps.push([g.id,d.id]);
+          replacements.set(g,d);
+          replacements.set(d,g);
           moved[g.id]=d.position;
           moved[d.id]=g.position;
           set(d,can(d,color));
           if (original.has(row(d))) set(g,can(g,original.get(row(d))));
         }
-        const arranged=units.map(u=>({...u,position:moved[u.id]??u.position,element:elements[u.id]??u.element}));
-        if (rowElement(arranged.filter(u=>row(u)===i))!==color) return;
-        const updated=elementRows(arranged,new Map(arranged.map(u=>[u.id,u.position])));
-        if ([...original].some(([r,c])=>updated.get(r)!==c)) return;
-        plans.push({row:i,color,swaps,positions:moved,elements,rows:updated.size});
+        // Only the target and the rows lending a member can change.
+        // Apply all exchanges together before checking a shared donor row.
+        const after=r=>rowElement(lines.get(r).map(old=>{
+          const u=replacements.get(old) || old;
+          return elements[u.id] ? {element:elements[u.id]} : u;
+        }));
+        if (after(i)!==color) return;
+        let rows=original.size+1;
+        for (const r of new Set(donors.map(row))) {
+          const updated=after(r);
+          if (original.has(r) && original.get(r)!==updated) return;
+          if (updated && !original.has(r)) rows++;
+        }
+        plans.push({row:i,color,swaps,positions:moved,elements,rows});
       };
       finish([]);
     }

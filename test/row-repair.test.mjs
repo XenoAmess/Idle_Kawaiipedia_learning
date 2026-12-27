@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {elementRows} from '../elements.mjs';
 import {repairs,screenRepairs} from '../row-repair.mjs';
 import {trialFile} from '../row-trial.mjs';
 
@@ -89,4 +90,22 @@ test('stack row trials and refuse to write past an uncertain application',t=>{
   assert.throws(()=>trialFile(dir,true),/prior/);
   fs.writeFileSync(second,JSON.stringify({apply:{verified:true}}));
   assert.equal(trialFile(dir,true),second);
+});
+
+test('recheck shared donors together and count each newly completed row exactly once',()=>{
+  const units=['fire','fire','fire','wind','wind','wind','wind','wind','fire','fire',
+    'water','water','water','light','light','dark','dark','light'].map((element,position)=>({
+      id:String(position),position,element,elementOptions:[element]
+    }));
+  const plans=repairs(units,new Set(),0);
+  const pair=plans.find(p=>p.rows===3 && p.swaps.every(([,id])=>Number(id)<10));
+  assert.ok(pair);
+  assert.equal(pair.swaps.length,2);
+  for(const p of plans) {
+    const after=units.map(u=>({...u,element:p.elements[u.id]||u.element}));
+    const rows=elementRows(after,new Map(after.map(u=>[u.id,p.positions[u.id]??u.position])));
+    assert.equal(rows.size,p.rows);
+    assert.equal(rows.get(0),p.color);
+    assert.equal(rows.get(2),'water');
+  }
 });
