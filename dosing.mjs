@@ -70,9 +70,9 @@ export class Dosing {
     if (this.rounds.length > 6) this.rounds.shift();
     return report;
   }
-  due(s, now) {
+  due(s, now, lookahead = 0) {
     if (this.saved.pending || now < this.next ||
-        now - (this.saved.last ?? -Infinity) < 120000 || s.paused || s.focused ||
+        now + lookahead - (this.saved.last ?? -Infinity) < 120000 || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>s.items[item] > 0 && !(now < this.hold[item]);
@@ -86,7 +86,9 @@ export class Dosing {
     return this.due(s,now);
   }
   reserve(s, now) {
-    return this.rounds.length >= 2 && !!this.due(s,now);
+    // The next settlement is the remaining result time plus one 10-second normal battle.
+    const untilNext = Math.max(0,Math.min(10,s.resultLeft || 0)) * 1000 + 10000;
+    return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
   async attempt(api, s, now, stopped = () => false) {
     const item = this.pick(s,now);

@@ -96,6 +96,17 @@ test('speed also needs a nonnegative ten-second and positive sixty-second result
   assert.equal(selectRecipient([{...plan,horizons:{10:0,60:0.1}}],rounds).id,'a');
 });
 
+test('defer gear one result ahead without shortening the actual two-minute consumption interval',()=>{
+  const d=ready();
+  d.saved.last=10000;
+  assert.equal(d.reserve(s,111999),false);
+  assert.equal(d.reserve(s,112000),true);
+  assert.equal(d.pick(s,128000),undefined);
+  assert.equal(d.pick(s,130000),'attack_up');
+  d.next=135000;
+  assert.equal(d.reserve(s,130000),false);
+});
+
 test('native handler checks focus, inventory, stage, cap and gear, rejects replay after one batch',t=>{
   let focus=false;
   globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
