@@ -16,8 +16,10 @@ export class Evidence {
         return false;
       }
       let change;
-      if (action === 'recruit' && s.roster > prev.roster)
-        change = { roster: s.roster };
+      if (action === 'recruit' && s.roster > prev.roster && (!s.ranks || s.ranks[value] > 0)) {
+        change = { roster:s.roster,level:s.ranks?.[value],position:s.positions?.[value] };
+        if (prediction) change.matched = prediction.position===change.position && prediction.level===change.level;
+      }
       if (action === 'equip' && s.equipped && prev.equipped !== s.equipped)
         change = { equipmentChanged: true };
       if (action === 'fever' && s.fever.running) change = { charge: s.fever.charge };

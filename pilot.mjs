@@ -3,7 +3,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { attach, local, ended } from './game.mjs';
 import { bind } from './renderer.mjs';
-import { Policy } from './policy.mjs';
+import { Policy, rankRecruits } from './policy.mjs';
 import { Journal, publicStatus } from './journal.mjs';
 import { Evidence } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
@@ -158,6 +158,16 @@ async function run() {
           }
           let success = false;
           if (req && !fs.existsSync(stop)) {
+            if (req.action==='recruit' && !s.fever.running && s.offers.length>1 && s.offers.length<=3) {
+              const report = await api.recruits(s.offers.map(o=>o.id));
+              const best = rankRecruits(s.offers,report);
+              logEvent({event:'recruit-preview',fallback:req.value,choice:best?.id ?? req.value,report});
+              if (best) {
+                req.value=best.id;
+                req.prediction=best;
+              }
+              if (fs.existsSync(stop)) break;
+            }
             success = await api.click(req);
             if (success) evidence.expect(s, req, now, policy.estimate());
             policy.done(s, req, success, Date.now());

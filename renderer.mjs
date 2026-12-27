@@ -3,7 +3,7 @@
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
   estimateDps, getBaseStats, getRowBonuses, performSwap,
   soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir, calculateStats,
-  placePin, boardChanged, saveBoard, pinBonuses) {
+  placePin, boardChanged, saveBoard, pinBonuses, placeNewRecruit, isRecruitReady, isInvitable) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -150,6 +150,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
       progress: progress(owned),
       ranks: Object.fromEntries(owned.map(u=>[u.id,u.constellation])),
+      positions: Object.fromEntries(owned.map(u=>[u.id,u.position])),
       favoriteTimes: Object.fromEntries(owned.filter(u=>u.favoriteSeconds>0).map(u=>[u.id,u.favoriteSeconds])),
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
       equipped: owned.map(u => {
@@ -217,6 +218,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (action === 'invite' && !invitations().some(r => r.usable && r.rare === value)) return false;
     if (action === 'recruit' && (element('.invite-screen')?.dataset.stage !== 'cards' ||
         !snapshot().offers.some(o => o.id === value))) return false;
+    if (action === 'recruit' && request.prediction &&
+        (request.prediction.id !== value || joinLevel(state.units[value])!==request.prediction.level)) return false;
     if (action === 'start' && (value !== snapshot().selected || value === 11)) return false;
     if (action === 'equip' && !shown(element('#equipment-inventory .eq-total'))) return false;
     const button = element(selector);
@@ -352,6 +355,49 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       previous===JSON.stringify(p.placed.slice(0,count)) && Object.keys(after).some(k=>after[k]>before[k]);
     return {verified,placement:placed.id,before,after};
   }
+  async function recruits(ids) {
+    if (!estimateDps || !getBaseStats || !getRowBonuses || !placeNewRecruit || !isRecruitReady || !isInvitable ||
+        !Array.isArray(ids) || ids.length < 1 || ids.length>3 || new Set(ids).size!==ids.length) return null;
+    const start=snapshot();
+    const allowed=s=>!s.paused && !s.focused && !s.skillActive && s.mode==='normal' && !s.fever.running &&
+      s.view===start.view && (s.view==='home' || (s.view==='invite' && s.stage==='cards' &&
+      ids.length===s.offers.length && ids.every(id=>s.offers.some(o=>o.id===id))));
+    if (!allowed(start) || ids.some(id=>!Object.hasOwn(state.units,id) || !isInvitable(state.units[id]))) return null;
+    const cancel=()=>blocked() || start.epoch!==lock.epoch || state.battleMode!=='normal' ||
+      !!state.battleFever || !!state.fever.battles;
+    const all=Object.values(state.units);
+    const candidates=ids.map(id=>{
+      // The game swaps two positions on recruitment. Give it private copies of the entire waiting list.
+      const copies=all.map(u=>({...u}));
+      const unit=copies.find(u=>u.id===id);
+      unit.constellation=joinLevel(unit);
+      placeNewRecruit(copies,unit,isRecruitReady);
+      return {id,name:unit.name,level:unit.constellation,position:unit.position,
+        world:{...state,units:{...state.units,[id]:unit}}};
+    });
+    const samples=[8,24];
+    const predictions=[];
+    for (const {id,name,level,position,world} of [{world:state},...candidates]) {
+      const positions=new Map(Object.values(world.units).filter(u=>u.constellation>0).map(u=>[u.id,u.position]));
+      if (new Set(positions.values()).size!==positions.size) return null;
+      const estimates=[];
+      for (const n of samples) {
+        if (cancel() || screen()!==start.view) return null;
+        const result=await estimateDps(world,30,{positions,samples:n},{getBaseStats,getRowBonuses},
+          {sliceMs:4,cancelled:cancel});
+        if (!result || cancel()) return null;
+        const total=Math.round([...result.values()].reduce((a,b)=>a+b,0)*30);
+        if (!(total>0 && Number.isFinite(total))) return null;
+        estimates.push(total);
+      }
+      predictions.push({id,name,level,position,estimates});
+    }
+    const end=snapshot();
+    if (!allowed(end) || ['epoch','levels','equipped','formation','progress'].some(k=>end[k]!==start[k]) ||
+        candidates.some(p=>joinLevel(state.units[p.id])!==p.level)) return null;
+    const {estimates:baseline}=predictions.shift();
+    return {samples,baseline,predictions};
+  }
   async function forecast() {
     const sim = await simulation();
     if (!sim) return null;
@@ -377,7 +423,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, pin };
+  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, pin, recruits };
 }
 
 export async function bind(cdp) {
@@ -439,6 +485,11 @@ export async function bind(cdp) {
   const calculateId = vars.find(p=>p.name==='calculateEquipmentStats')?.value?.objectId;
   args.push(calculateId ? {objectId:calculateId} : {value:null});
   for (const objectId of boardIds) args.push(objectId ? {objectId} : {value:null});
+  if (!boardIds.length) for (let i=0;i<4;i++) args.push({value:null});
+  for (const name of ['placeNewRecruit','isRecruitReady','isInvitable']) {
+    const objectId=vars.find(p=>p.name===name)?.value?.objectId;
+    args.push(objectId ? {objectId} : {value:null});
+  }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
   });
@@ -454,6 +505,7 @@ export async function bind(cdp) {
   return {
     read: () => call(function () { return this.snapshot(); }),
     capture: () => call(function () { return this.combatSnapshot(); }),
+    recruits: ids=>call(function (value) {return this.recruits(value);},ids),
     canDose: !!useId,
     canPin: boardIds.length===4 && boardIds.every(Boolean),
     pin: plan=>call(function (input) {return this.pin(input);},plan),

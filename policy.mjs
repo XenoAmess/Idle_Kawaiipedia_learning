@@ -8,6 +8,17 @@ export function score(o) {
   return o.attack * o.speed * (1 + (o.level - 1) * 100 / 998) * (1 + crit * (o.mult - 1)) * support;
 }
 
+export function rankRecruits(offers, report) {
+  const {predictions,baseline}=report || {};
+  if (!predictions || offers.length<2 || predictions.length!==offers.length ||
+      !offers.every(o=>predictions.some(p=>p.id===o.id && p.level===o.level))) return;
+  const [short,long]=[0,1].map(i=>[...predictions].sort((a,b)=>b.estimates[i]-a.estimates[i]));
+  const best=long[0];
+  if (best.id!==short[0].id || best.estimates[0]<=baseline[0] || best.estimates[1]<=baseline[1] ||
+      best.estimates[1]-long[1].estimates[1]<baseline[1]*0.0001) return;
+  return {...best,gain:(best.estimates[1]-baseline[1])/baseline[1]};
+}
+
 export class Policy {
   job = null;
   lastGear = -Infinity;

@@ -11,7 +11,7 @@ const holds = {player:'玩家接管',mini:'迷你模式',grace:'等待焦点切�
   dialog:'存在其他面板',unowned:'保留玩家打开的面板'};
 
 export function publicStatus(s,job) {
-  const {equipped,formation,contributions,repeat,critReturns,ranks,progress,favoriteTimes,...state}=s;
+  const {equipped,formation,contributions,repeat,critReturns,ranks,positions,progress,favoriteTimes,...state}=s;
   const menus = {gear:'gear',bulk:'gear',invite:'invite',seals:'challenge'};
   const owner = menus[s.view];
   if (!state.reason && job !== undefined && owner && (job?.epoch !== s.epoch || job?.type !== owner))
