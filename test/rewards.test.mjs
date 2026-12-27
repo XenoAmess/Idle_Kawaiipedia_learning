@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { repeatTargets, valueRewards } from '../rewards.mjs';
 import { Evidence } from '../evidence.mjs';
+import { Dosing } from '../dosing.mjs';
 
 const repeat=[
   {item:'attack_up',id:1,hp:140000,count:1},
@@ -14,6 +15,53 @@ const repeat=[
 const s={mode:'normal',phase:'result',view:'home',resultLeft:9,endTick:500,levels:4500,
   inv:0,epoch:1,invites:[],fever:{charge:600},gear:1,repeat,seals:repeat.map(()=>[1]),
   nextSeal:7,nextHp:600000000,canChallenge:true,items:{attack_up:21,crit_rate_up:1}};
+
+test('replay the low-stock conflict without crediting the interrupted battle or skipping a first clear',()=>{
+  const ledger={attackStreak:1,last:0,recent:{item:'attack_up',amount:6}};
+  const dosing=new Dosing(ledger);
+  const p=Object.assign(new Policy(),{forecast:2861692923});
+  const state={...s,seals:[...Array(6).fill([1]),[7,2548688405]],nextSeal:8,nextHp:5e9,
+    endTick:70703,items:{attack_up:3,crit_rate_up:60},contributions:{a:1}};
+  for (const damage of [1083317762,865931300]) {
+    dosing.record(state,{event:'round',damage});
+    p.damage.push(damage);
+  }
+  assert.ok(dosing.reserve(state,115223));
+  assert.ok(!p.refillWindow(state,115223,ledger));
+  state.endTick=70803;
+  dosing.record(state,{event:'round',damage:1103904425});
+  p.damage.push(1103904425);
+  const now=135366;
+  assert.ok(dosing.reserve(state,now));
+  assert.equal(dosing.pick(state,now),'attack_up');
+  assert.ok(p.refillWindow(state,now,ledger));
+  assert.equal(p.decide(state,now,true,false,true),undefined);
+  assert.ok(p.pricing(state,now).some(t=>t.id===7 && t.count===10));
+  for (const diff of [{study:{}},{pending:{}},{attackStreak:3},{recent:{item:'speed_up'}}])
+    assert.equal(p.refillWindow(state,now,{...ledger,...diff}),false);
+  for (const diff of [{paused:true},{focused:true},{invites:[1]},{fever:{running:true}},
+    {items:{attack_up:6}},{resultLeft:6},{forecast:1,nextHp:2e9},{seals:[...Array(6).fill([1]),[1,2e9]]}])
+    assert.equal(p.refillWindow({...state,...diff},now,ledger),false);
+  assert.ok(p.refillWindow({...state,items:{attack_up:0}},now,ledger));
+  const pick={id:7,item:'attack_up',count:10,gain:0.032};
+  p.review={epoch:1,levels:4500,endTick:70803,at:now,values:[pick]};
+  assert.equal(p.decide(state,now,true),undefined);
+  const reviewed={...state,resultLeft:5};
+  assert.ok(p.refillWindow(reviewed,now+1000,ledger));
+  const req=p.decide(reviewed,now+1000,true,false,true);
+  assert.equal(req.value,7);
+  assert.ok(req.prediction.refill);
+  assert.equal(p.decide({...state,invites:[2]},now,true,false,true).action,'invite');
+  for (const diff of [{gain:0.009},{count:3},{stress:{}},{item:'crit_rate_up',id:5}]) {
+    p.review.values=[{...pick,...diff}];
+    assert.equal(p.decide(state,now,true,false,true),undefined);
+  }
+  assert.equal(p.refillWindow({...state,endTick:70903},now+20000,ledger),false);
+  p.damage.push(1e9,1e9);
+  assert.ok(p.decide({...state,nextHp:2e9},now,true,false,true).advance);
+  p.lastSeal=now;
+  assert.equal(p.refillWindow(state,now+10000,ledger),false);
+});
 
 test('filter by confirmed clears, observed shortfalls and guaranteed reward size',()=>{
   const ids=(hp,ratios)=>repeatTargets(s,hp,ratios).map(x=>x.id);

@@ -157,7 +157,8 @@ async function run() {
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance }));
           const reserve = api.canDose && dosing.reserve(s,now);
-          let req = policy.decide(s, now, reserve,protectStudy(dosing.saved.study,s));
+          const refill = !!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
+          let req = policy.decide(s, now, reserve,protectStudy(dosing.saved.study,s),refill);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
@@ -165,12 +166,12 @@ async function run() {
               id:trial.change.unitId,remaining:s.recommendations.length-1});
             req=adjusted;
           }
-          if (!req && !reserve && !fs.existsSync(stop)) {
+          if (!req && (!reserve || refill) && !fs.existsSync(stop)) {
             const targets = policy.pricing(s, now);
             if (targets.length) {
               const values = await valueRewards(api,s,targets);
               policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now};
-              logEvent({event:'seal-prices',values,forecast:policy.estimate()});
+              logEvent({event:'seal-prices',values,forecast:policy.estimate(),...(refill?{refill:true}:{})});
               journal.record(s,policy,null,false,now,outcomes);
               continue; // Read back the focus guard and remaining result time before opening a menu.
             }

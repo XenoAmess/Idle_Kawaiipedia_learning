@@ -75,6 +75,21 @@ export class Policy {
     return targets.filter(t=>s.items?.[t.item]<=6 && s.seals[t.id-1]?.[0]>=2 &&
       s.seals[t.id-1]?.[1]>=2*t.hp && this.forecast>=6*t.hp && this.damage.every(d=>d>=2*t.hp));
   }
+  // One review before a partial attack batch or an unintended switch at zero stock.
+  // Never borrow a first-clear window or use a speculative higher-stage reward.
+  refillWindow(s,now,ledger) {
+    if (ledger.pending || ledger.study || ledger.recent?.item!=='attack_up' ||
+        !(ledger.attackStreak>=1 && ledger.attackStreak<3) ||
+        !(s.items?.attack_up>=0 && s.items.attack_up<6) || this.damage.length<3 ||
+        this.job || !s.canChallenge || !this.forecast || this.advanceWindow(s,now) ||
+        s.paused || s.focused || s.skillActive || s.mode!=='normal' || s.view!=='home' ||
+        s.phase!=='result' || s.invites.length || s.fever.ready || s.fever.running || s.fever.charge>1750 ||
+        now-this.lastSeal<180000 || now<this.next || s.resultLeft<3) return false;
+    if (this.review?.endTick!==s.endTick &&
+        (s.resultLeft<7 || now-this.review?.at<120000)) return false;
+    return this.repeats(s).some(t=>t.item==='attack_up' && t.count>=6 && !t.stress &&
+      this.forecast>=t.hp*2 && s.seals[t.id-1]?.[0]>=2 && s.seals[t.id-1]?.[1]>=2*t.hp);
+  }
   pricing(s, now) {
     if (this.job || now < this.next || s.paused || s.focused || s.view !== 'home' ||
         s.mode !== 'normal' || s.phase !== 'result' || s.resultLeft < 5 || s.skillActive ||
@@ -92,7 +107,7 @@ export class Policy {
     return this.forecast ? Math.round(this.forecast * 0.7 + observed * 0.3) : observed;
   }
 
-  decide(s, now, reserveDose = false, holdBuild = false) {
+  decide(s, now, reserveDose = false, holdBuild = false, refill = false) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
@@ -144,15 +159,15 @@ export class Policy {
     if (s.fever.ready && !s.fever.running) return act('fever', null, 4000);
     // Preserve a clean round and leave time for the multi-step dialog during normal results.
     if (s.phase !== 'result' || s.skillActive) return;
-    const gearDue = !holdBuild && now-this.lastGear > 300000 && this.gearId !== s.gear;
+    const gearDue = !holdBuild && !refill && now-this.lastGear > 300000 && this.gearId !== s.gear;
     if (s.resultLeft < 5 && (s.invites.length || gearDue)) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
     // A farming run must not reset the first-clear retry clock or discard a qualifying window.
     if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true };
-    if (reserveDose || this.advanceWindow(s,now)?.collect) return;
+    if ((reserveDose && !refill) || this.advanceWindow(s,now)?.collect) return;
     if (gearDue) return act('gear');
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
-    if (!holdBuild && this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
+    if (!holdBuild && !refill && this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
         s.phase === 'result' && s.resultLeft >= 1.5 && now - this.lastSolo >= 240000) {
       const pick = this.candidates.find(c => c.gain >= 0.002 && c.tier > c.best &&
         now - (this.soloAt[c.id] ?? -Infinity) >= 3600000);
@@ -167,9 +182,10 @@ export class Policy {
         review.levels !== s.levels || s.nextSeal > 11) return;
     const pick = review.values[0];
     if (!pick || !this.repeats(s).some(t=>t.id===pick.id && t.item===pick.item)) return;
+    if (refill && (pick.item!=='attack_up' || pick.stress || !(pick.count>=6 && pick.gain>=0.01))) return;
     if ((now-this.lastSeal < 900000 || this.damage.length < 3) &&
         (!(pick.gain>=0.01) || !(s.items[pick.item]<=6))) return;
-    return { ...act('challenge',pick.id), prediction:pick };
+    return { ...act('challenge',pick.id), prediction:refill?{...pick,refill:true}:pick };
   }
 
   done(s, request, success, now) {
