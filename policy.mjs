@@ -91,7 +91,9 @@ export class Policy {
     if (!((missing?this.forecast:this.estimate())>=s.nextHp*0.95)) return;
     // A repeat would lock out any new challenge for the next three minutes.
     if (remaining>180000) return;
-    return {missing,remaining,collect:remaining<=Math.max(1,missing)*20000};
+    // Gear and consumables reset all samples, including the ones already
+    // gathered. Keep them if a fresh set of five could not finish sooner.
+    return {missing,remaining,collect:remaining<=5*20000};
   }
   repeats(s) {
     if (!this.damage.length) return [];

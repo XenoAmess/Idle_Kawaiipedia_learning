@@ -319,3 +319,20 @@ test('post-ending first clears require five rounds, a confirmed unlock and the c
     assert.equal(p.decide({...selector,seals:seals.with(id-1,[1,hp])},902000).action,'close');
   }
 });
+
+test('changing equipment would restart all five rounds even with only one sample missing',()=>{
+  const state={...s,nextSeal:12,nextHp:5e12,seals:Array.from({length:13},(_,i)=>[i<11?1:0,0])};
+  const p=Object.assign(new Policy(),{damage:[2710000000000],forecast:8500817218698,gearId:2,
+    lastAdvance:0,lastSeal:231000});
+  assert.equal(p.decide(state,799999).action,'gear');
+  for(let i=0;i<5;i++){
+    const at=803073+i*20000;
+    assert.deepEqual(p.advanceWindow(state,at),{remaining:900000-at,missing:4-i,collect:true});
+    assert.equal(p.decide(state,at),undefined);
+    assert.equal(p.challengeRecheck({...state,canChallenge:false,resultLeft:9},at,{},false),'advance');
+    p.damage.push(1600000000000);
+  }
+  assert.equal(p.decide(state,900000).value,12);
+  p.forecast=2e12;
+  assert.equal(p.decide(state,899999).action,'gear');
+});
