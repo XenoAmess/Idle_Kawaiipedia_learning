@@ -266,3 +266,20 @@ test('separate a small one-swap pool from the two-sample cut without duplication
   assert.deepEqual(splitRepairs([...singles,...others]),{singles,others});
   assert.deepEqual(splitRepairs(singles),{singles:[],others:singles});
 });
+
+test('a recruit during a long row review gets the first free battle before speed starts',async()=>{
+  const f=trial();
+  f.watch.deferSpeed(f.s,49000);
+  await f.poll(50000);
+  Object.assign(f.s,{roster:2,phase:'result',view:'other',paused:true,formation:'0:water,1:wind'});
+  await f.poll(184000);
+  assert.equal(f.logs.at(-1).event,'row-review-discarded');
+  assert.equal(f.child.killed,true);
+  f.complete();
+  Object.assign(f.s,{phase:'battle',view:'home',paused:false,endTick:119,battleLeft:9.7});
+  await f.poll(192000);
+  assert.equal(f.watch.deferSpeed(f.s,192000),true);
+  assert.equal(f.sent.length,2);
+  assert.equal(f.maps.length,2);
+  assert.equal(f.saved.length,0);
+});

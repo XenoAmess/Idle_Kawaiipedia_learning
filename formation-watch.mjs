@@ -132,8 +132,12 @@ export class FormationWatch {
     const layout=identity(s);
     if ((this.child || this.pending) && (layout!==this.layout || this.epoch!==s.epoch)) {
       this.close();
-      this.next=now+12000;
+      // Wait for a fresh poll, not a fixed delay that can give the next
+      // battle to a two-minute speed scan. free() still gates player grace.
+      this.next=now;
+      this.waitingSince=undefined;
       log({event:'row-review-discarded',roster:s.roster});
+      return;
     }
     try {
       if (this.pending && free(s)) {
