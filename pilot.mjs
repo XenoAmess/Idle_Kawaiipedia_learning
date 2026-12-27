@@ -393,7 +393,7 @@ async function run() {
           const placing=pins.placementDue(api,s,now);
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,placing);
           const wantsSpeed=idle && !batch && !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
-            !dosing.saved.pending && !placing && speedReview.eligible(s,now);
+            !dosing.saved.pending && !placing && speedReview.reserve(s,now);
           if (wantsSpeed && !reviewed && performance.now()-started<350) {
             await speedReview.start(api,s,now,logEvent,supply?.items.speed_up.rate,()=>fs.existsSync(stop));
           }

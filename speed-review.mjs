@@ -7,8 +7,11 @@ import {matchesSpeedProof} from './speed-batch.mjs';
 
 export function speedTarget(stock,rate=0) {
   if (!Number.isSafeInteger(stock) || stock<2 || !Number.isFinite(rate) || rate<0) return 0;
-  const amount=Math.max(20,Math.ceil(stock/2+6*rate));
-  return stock-amount<5 ? stock : amount;
+  // A second audit costs two independent frame blocks even for a tiny
+  // remainder. Include it in the proposal if it cannot fill the next lot.
+  const minimum=20;
+  const amount=Math.max(minimum,Math.ceil(stock/2+6*rate));
+  return stock-amount<minimum ? stock : amount;
 }
 
 // A nomination cannot grow after capture. Under sustained simultaneous
@@ -57,6 +60,11 @@ export class SpeedReview {
   eligible(s,now) {
     return !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
       s.battleLeft>=6 && s.fever.charge<1680 && !!s.collection;
+  }
+  // Recruitment can invalidate a fresh result during the brief retry
+  // delay. Keep the next opening free without starting an audit early.
+  reserve(s,now) {
+    return this.eligible(s,now+15000);
   }
   async start(api,s,now,log,rate,stopped) {
     const amount=speedTarget(s.items.speed_up,rate);

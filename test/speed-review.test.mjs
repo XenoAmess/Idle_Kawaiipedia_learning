@@ -24,7 +24,8 @@ function fixture(){
 }
 
 test('speed proposals scale past twenty and allow the full available amount',()=>{
-  for (const [stock,rate,n] of [[0,0,0],[1,8,0],[4,0,4],[24,0,24],[51,0,26],
+  for (const [stock,rate,n] of [[0,0,0],[1,8,0],[4,0,4],[24,0,24],[39,0,39],[40,0,20],[51,0,26],
+      [103,103/15,103],[128,128/15,128],
       [51,8,51],[200,5,130],[2000,160,1960],[45,NaN,0]]) assert.equal(speedTarget(stock,rate),n);
 });
 
@@ -107,4 +108,19 @@ test('the speed slot is visible before capture and expires on a stale clock or i
   assert.equal(child.message,undefined);
   assert.equal(review.eligible(s,Date.now()),false);
   assert.ok(review.eligible(s,Date.now()+16000));
+});
+
+test('a stale nomination reserves a short retry window without skipping the next capture guard',async()=>{
+  const {review,child,start}=fixture();
+  const now=Date.now();
+  review.next=now+10000;
+  assert.equal(review.reserve(s,now),true);
+  assert.equal(review.eligible(s,now),false);
+  assert.equal(await start(),undefined);
+  assert.equal(child.message,undefined);
+  assert.equal(review.reserve({...s,focused:true},now),false);
+  assert.equal(review.reserve({...s,waiting:[[5,60]]},now),false);
+  assert.equal(review.reserve({...s,items:{speed_up:1}},now),false);
+  review.next=now+120000;
+  assert.equal(review.reserve(s,now),false);
 });
