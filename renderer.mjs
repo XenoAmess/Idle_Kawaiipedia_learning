@@ -389,6 +389,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return changed.length===1 && changed[0]===change.unitId &&
       state.equipment.byUnit[change.unitId].equipped[change.slot]===change.to;
   }
+  // Let input and rendering run between slices, without accumulating the
+  // nested timer delay on every simulation in a batch.
+  function yieldSimulation() {
+    const tasks=globalThis.scheduler;
+    if (typeof tasks?.postTask==='function') return tasks.postTask(()=>{}, {priority:'background'});
+    if (typeof tasks?.yield==='function') return tasks.yield();
+    return new Promise(resolve=>setTimeout(resolve,0));
+  }
   async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null) {
     const epoch = lock.epoch;
     const cancel = () => blocked() || epoch !== lock.epoch || state.battleMode !== 'normal' ||
@@ -439,8 +447,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
     const result = await estimateDps(world, seconds, { positions, samples }, { getBaseStats:base, getRowBonuses },
-      { sliceMs: 4, cancelled: cancel });
-    if (!result || cancel()) return null;
+      { sliceMs: 4, cancelled: cancel, yieldControl: yieldSimulation });
+    if (!result || cancel() || screen()!=='home') return null;
     const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * seconds);
     if (!Number.isFinite(damage) || damage <= 0) return null;
     return { damage, epoch, units: units.map(u => ({

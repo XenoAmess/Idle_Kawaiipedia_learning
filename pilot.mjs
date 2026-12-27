@@ -259,8 +259,9 @@ async function run() {
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length});
             forecastAt = now + (sim ? 300000 : 15000);
           } else if (!policy.job && !advance?.collect && now >= policy.next) {
+            const doseStarted=performance.now();
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),currentHints(scout.report,s,now));
-            if (event) logEvent(event);
+            if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
             if (!event && !reserve && !dosing.saved.study) {
               const pin = await pins.attempt(api,s,now,()=>fs.existsSync(stop));
               if (pin) logEvent(pin);

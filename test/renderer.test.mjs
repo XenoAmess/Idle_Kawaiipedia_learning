@@ -98,6 +98,43 @@ test('recover the original selector after takeover and grace, discard the old ta
   assert.deepEqual(p.candidates,[]);
   assert.equal(p.decide(api.snapshot(),17000),undefined);
 });
+test('forecast slices use background priority and discard results after focus or a dialog change',async t=>{
+  const f=setup(t);
+  const {state}=f;
+  state.units={a:{id:'a',position:1,constellation:1}};
+  state.fever={};
+  const old=globalThis.scheduler;
+  t.after(()=>{if (old===undefined) delete globalThis.scheduler; else globalThis.scheduler=old;});
+  let count=0,beforeResume=()=>{},modal=false;
+  const estimator=async (world,seconds,options,helpers,task)=>{
+    assert.equal(task.sliceMs,4);
+    assert.equal(task.cancelled(),false);
+    await task.yieldControl();
+    return new Map([['a',10]]);
+  };
+  const api=observe(state,()=>[],null,()=>modal,null,null,estimator,()=>({}),()=>({}));
+  globalThis.scheduler={
+    postTask:async(fn,opts)=>{
+      assert.equal(opts.priority,'background');
+      count++;
+      beforeResume();
+      return fn();
+    }
+  };
+  assert.equal((await api.simulation()).damage,300);
+  beforeResume=()=>{modal=true;};
+  assert.equal(await api.simulation(),null);
+  modal=false;
+  beforeResume=()=>{f.listeners.focus();};
+  assert.equal(await api.simulation(),null);
+  assert.equal(count,3);
+  f.lock.idleAt=0;
+  globalThis.scheduler={async yield(){count++;}};
+  assert.equal((await api.simulation()).damage,300);
+  assert.equal(count,4);
+  globalThis.scheduler=undefined;
+  assert.equal((await api.simulation()).damage,300);
+});
 function plateFixture(t) {
   const f=setup(t);
   const room={revision:8,wall:[null,'x',null,null,null,null,null],plates:{a:1,b:2,x:3,y:4,z:5},
