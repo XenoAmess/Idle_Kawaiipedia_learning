@@ -392,10 +392,14 @@ async function run() {
           }
           const placing=pins.placementDue(api,s,now);
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,placing);
-          if (idle && !reviewed && !batch && !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
-              !dosing.saved.pending && !placing && performance.now()-started<350) {
-            reviewed=await speedReview.start(api,s,now,logEvent,supply?.items.speed_up.rate,()=>fs.existsSync(stop));
+          const wantsSpeed=idle && !batch && !speedSlot.wait && !scout.child && !formations.child && api.canDose &&
+            !dosing.saved.pending && !placing && speedReview.eligible(s,now);
+          if (wantsSpeed && !reviewed && performance.now()-started<350) {
+            await speedReview.start(api,s,now,logEvent,supply?.items.speed_up.rate,()=>fs.existsSync(stop));
           }
+          // A slow forecast or missed capture is not a free slot for a
+          // longer job. Re-read the clocks before starting any other scan.
+          reviewed=reviewed || wantsSpeed || performance.now()-started>=350;
           await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child && !speedReview.child && !speedSlot.reserved);
           if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);

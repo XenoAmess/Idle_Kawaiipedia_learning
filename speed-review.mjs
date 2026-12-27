@@ -54,10 +54,13 @@ export class SpeedReview {
     this.next=now+5000;
     log({event:'speed-audit-discarded',reason:stale?'build or control':'expired'});
   }
+  eligible(s,now) {
+    return !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
+      s.battleLeft>=6 && s.fever.charge<1680 && !!s.collection;
+  }
   async start(api,s,now,log,rate,stopped) {
     const amount=speedTarget(s.items.speed_up,rate);
-    if (!amount || this.child || now<this.next || !free(s) || s.battleLeft<6 ||
-        s.fever.charge>=1680 || !s.collection || stopped()) return;
+    if (!amount || !this.eligible(s,now) || stopped()) return;
     this.next=now+15000;
     const data=await api.capture();
     if (!data || stopped()) return;

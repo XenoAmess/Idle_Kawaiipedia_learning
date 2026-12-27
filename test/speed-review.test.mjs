@@ -95,3 +95,16 @@ test('a pending board placement cannot give a long layout scan the next speed op
   assert.equal(reserve({...s,waiting:[[5,80]]}),false);
   assert.equal(speedWindowPlan(s,{},undefined,1000).reserved,false);
 });
+
+test('the speed slot is visible before capture and expires on a stale clock or interrupted build',async()=>{
+  const {review,api,start,child}=fixture();
+  assert.ok(review.eligible(s,Date.now()));
+  for(const diff of [{focused:true},{phase:'result'},{battleLeft:5},{items:{speed_up:1}},
+    {fever:{charge:1680}},{waiting:[[5,99]]}])
+    assert.equal(review.eligible({...s,...diff},Date.now()),false);
+  api.capture=async()=>null;
+  await start();
+  assert.equal(child.message,undefined);
+  assert.equal(review.eligible(s,Date.now()),false);
+  assert.ok(review.eligible(s,Date.now()+16000));
+});
