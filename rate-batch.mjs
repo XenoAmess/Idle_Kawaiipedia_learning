@@ -2,7 +2,8 @@
 // comparison, so a rare critical roll alone cannot authorize twelve bottles.
 export function confirmedRateBatch(plan) {
   const {item,amount,stock,used,share,observedShare,expectedGain,rivalGain,curve}=plan;
-  if (item==='crit_rate_up' && amount>=24) {
+  const measuredDozen=amount===12 && curve?.step===3;
+  if (item==='crit_rate_up' && (amount>=24 || measuredDozen)) {
     const last=Math.log2(amount/3);
     if (!Number.isSafeInteger(amount) || !Number.isInteger(last) || amount>5000) return false;
     // Compare all three large doses in both native panels. A discrete roll
@@ -23,6 +24,14 @@ export function confirmedRateBatch(plan) {
           Math.min(a,b-a,(c-b)/2)<Math.max(expectedGain/16,(amount/3)*rivalGain)) return false;
     }
     if (plan.screen!==curve.screen[2] || plan.gain!==curve.gain[2]) return false;
+    if (curve.step!=null && curve.step!==amount/4) return false;
+    if (measuredDozen) {
+      if (plan.smallGain!==curve.gain[0] || plan.secondGain!==curve.gain[1]-curve.gain[0]) return false;
+      // Three measured rounds plus two current panels. Each segment must
+      // pay at least half of the expected return per bottle.
+      for (const [a,b,c] of [curve.screen,curve.gain])
+        if (Math.min(a,b-a,(c-b)/2)<expectedGain/8) return false;
+    }
     if (Math.abs(plan.screen-plan.gain)<=plan.gain*0.35) return true;
     // A single critical hit in the first six can inflate the small panel.
     // The first eight are included in the forty. Remove that prefix to

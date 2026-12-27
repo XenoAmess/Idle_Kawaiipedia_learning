@@ -53,8 +53,8 @@ export function doseTarget(item,stock,rate=0,room=Infinity) {
   const limit=Math.min(stock,room,item==='crit_rate_up'?5000:Infinity);
   const demand=stock/2+6*rate;
   if (item==='crit_rate_up') {
-    if (!(limit>=24)) return 0;
-    let amount=24;
+    if (!(limit>=12)) return 0;
+    let amount=limit>=24?24:12;
     while (amount<demand && amount*2<=limit) amount*=2;
     return amount;
   }

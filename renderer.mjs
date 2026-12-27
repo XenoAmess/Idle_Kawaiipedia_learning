@@ -136,7 +136,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (Number.isFinite(delta)) return Math.max(0,delta);
   }
   function rateCurve(u,damage,total) {
-    if (!(total>0 && damage>=total*0.005 && state.itemInventory?.crit_rate_up>=24) ||
+    if (!(total>0 && damage>=total*0.005 && state.itemInventory?.crit_rate_up>=12) ||
         !getBaseStats || !(getBaseStats(u).critRate<=99.76)) return;
     const sizes=[3,6,12];
     if (damage>=total*0.8) {

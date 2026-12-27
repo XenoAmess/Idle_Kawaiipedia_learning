@@ -36,8 +36,8 @@ export function recoverRotation(saved, events) {
 // only the measured points from the same control, never interpolations.
 function reuseSmaller(original,large) {
   const rate=original.item==='crit_rate_up';
-  const amount=rate?24:12;
-  if (original.amount!==3 || large.amount!==amount ||
+  const amount=large.amount;
+  if (original.amount!==3 || !(amount===12 || (rate && amount===24)) ||
       !Number.isSafeInteger(large.stock) || large.stock<amount || original.expansion) return;
   const baseline=original.damage-original.gain;
   if (!Number.isSafeInteger(baseline) || baseline<=0 || large.damage-large.gain!==baseline) return;
@@ -54,7 +54,7 @@ function reuseSmaller(original,large) {
     return price;
   };
   original.expansion=point(6);
-  if (rate && original.expansion) original.dozen=point(12);
+  if (rate && amount===24 && original.expansion) original.dozen=point(12);
 }
 
 // A short run of normal battles can be very noisy. Limit its influence over the 40-sample estimate.

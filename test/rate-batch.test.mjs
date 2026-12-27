@@ -144,3 +144,34 @@ test('isolate an early eight-sample jump only when the remaining 32 support all 
   assert.equal(guard({...selected,amount:48,stock:48,curve:{screen,gain,
     intervals:intervals.map(v=>[...v,v.at(-1)*2])}}),false);
 });
+
+test('a dominant carry can spend the measured dozen below 24 without estimating unobserved intervals',async()=>{
+  const run=async ({stock=23,cap=22.88,used=394,row=[.0006,.0012,.0024],end=930,share=99}={})=>{
+    const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
+      endTick:100,levels:10,items:{crit_rate_up:stock},contributions:{a:share,b:100-share}};
+    const d=new Dosing();
+    d.rounds=Array.from({length:3},(_,i)=>({byUnit:s.contributions,damage:100,
+      critReturns:{a:.0002,b:.00006},rateCurves:{a:i===1?row:[.0006,.0012,.0024]}}));
+    const unit={base:{critRate:cap,critMult:9.19},uses:{crit_rate_up:used}};
+    const values=(n,p)=>!p?0:p.id==='b'?3:p.amount===12 && n===40?end:p.amount*60;
+    const api={canDose:true,read:async()=>s,simulate:async(_,n,p)=>({
+      epoch:8,damage:300000+values(n,p),units:[{...unit,id:'a',dps:9990},{...unit,id:'b',dps:10}]
+    }),dose:async p=>{
+      if(p.amount===12) assert.ok(confirmedRateBatch(p));
+      return {verified:true};
+    }};
+    return d.attempt(api,s,Date.now());
+  };
+  for(const stock of [12,19,23]) {
+    const pick=await run({stock});
+    assert.equal(pick.amount,12);
+    assert.equal(pick.gain,930);
+    const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+    for(const diff of [{smallGain:1},{secondGain:1},{used:71},{stock:11},{share:.89},
+      {observedShare:.89},{rivalGain:100},{curve:{...pick.curve,intervals:[]}},
+      {curve:{...pick.curve,gain:[180,225,930]},secondGain:45}])
+      assert.equal(guard({...pick,...diff}),false);
+  }
+  for(const opts of [{cap:99.77},{row:[]},{row:[.0006,.0012,.0014]},
+    {used:71},{stock:11},{share:89},{end:270}]) assert.ok((await run(opts)).amount<=6);
+});
