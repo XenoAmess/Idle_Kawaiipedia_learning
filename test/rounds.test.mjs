@@ -12,6 +12,22 @@ const battle = { mode:'normal',phase:'battle',endTick:100,epoch:0,battleLeft:8,
   equipped:'a',formation:'b',fever:{round:0} };
 const result = { ...battle,phase:'result',battleLeft:0,lastDamage:123 };
 
+test('resume on a logged result without a second exclusion or a fabricated opening',()=>{
+  const attach={event:'attached',pid:41};
+  const sample={event:'round',endTick:100,time:new Date(1000).toISOString()};
+  const events=[attach,sample,{event:'stopped'},attach];
+  const tracker=new RoundTracker(events,41,10200);
+  assert.equal(tracker.observe(result),undefined);
+  assert.equal(tracker.observe({...result,endTick:200}).reason,'missing-start');
+  tracker.observe({...battle,endTick:300});
+  assert.equal(tracker.observe({...result,endTick:300}).event,'round');
+  for (const args of [[events,50,10500],[events,41,15000],[events,41,500],
+    [[sample,attach],41,8100],[[...events,{event:'game-closed'}],41,8100],
+    [[attach,sample,{...attach,pid:50}],41,8100]]) {
+    assert.equal(new RoundTracker(...args).observe(result).reason,'missing-start');
+  }
+});
+
 test('each observed round counts once including two identical results', () => {
   const tracker = new RoundTracker();
   for (const endTick of [100,200]) {

@@ -10,6 +10,26 @@ export function median(values) {
 export class RoundTracker {
   active;
   lastEnd;
+  constructor(events=[],pid,now=Date.now()) {
+    if (!Number.isInteger(pid) || pid<1) return;
+    // A reconnect can land on a settlement already logged by the previous worker.
+    // Restore only its identity, never evidence for a new decision.
+    const sample=events.findLastIndex(e=>['round','fever-round','excluded-round'].includes(e.event));
+    if (sample<0) return;
+    const previous=events[sample];
+    const elapsed=now-Date.parse(previous.time);
+    if (!(elapsed>=0 && elapsed<=12000 && Number.isFinite(previous.endTick))) return;
+    for (let i=events.length-1;i>=0;i--) {
+      const e=events[i];
+      if (e.event==='game-closed') return;
+      if (e.event!=='attached') continue;
+      if (e.pid!==pid) return;
+      if (i<sample) {
+        this.lastEnd=previous.endTick;
+        return;
+      }
+    }
+  }
   observe(s) {
     const valid = !s.paused && !s.focused && s.mode === 'normal' &&
       !s.skillActive && Number.isFinite(s.endTick);

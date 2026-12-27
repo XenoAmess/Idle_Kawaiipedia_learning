@@ -18,6 +18,11 @@ fs.mkdirSync(local, { recursive: true });
 const file = name => path.join(local, name);
 const stop = file('stop');
 const log = file('events.jsonl');
+function recentEvents() {
+  return fs.existsSync(log) ? fs.readFileSync(log,'utf8').split(/\r?\n/).flatMap(line=>{
+    try { return [JSON.parse(line)]; } catch { return []; }
+  }) : [];
+}
 function logEvent(event) {
   if (fs.existsSync(log) && fs.statSync(log).size > 4e6) fs.renameSync(log, log + '.old');
   fs.appendFileSync(log, JSON.stringify({ time: new Date().toISOString(), ...event }) + '\n');
@@ -31,10 +36,7 @@ async function run() {
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
   const savedDose = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger,'utf8')) : {};
-  const history = savedDose.last && !savedDose.rotationVersion && fs.existsSync(log) ?
-    fs.readFileSync(log,'utf8').split(/\r?\n/).flatMap(line=>{
-      try { return [JSON.parse(line)]; } catch { return []; }
-    }) : [];
+  const history = savedDose.last && !savedDose.rotationVersion ? recentEvents() : [];
   const dosing = new Dosing(recoverRotation(savedDose,history), saved=>{
     fs.writeFileSync(ledger+'.tmp',JSON.stringify(saved));
     fs.renameSync(ledger+'.tmp',ledger);
@@ -66,7 +68,7 @@ async function run() {
         let lastFormation;
         let lastEquipment;
         let lastProgress, lastEpoch;
-        const rounds = new RoundTracker();
+        const rounds = new RoundTracker(recentEvents(),attachedPid);
         dosing.rounds = [];
         policy.damage = [];
         policy.forecast = null;
