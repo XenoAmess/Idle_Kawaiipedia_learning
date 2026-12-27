@@ -28,6 +28,7 @@ node pilot.mjs stop
 
 - `node formation.mjs` 只做模拟。它寻找能补齐高输出角色所在元素行的换位方案，先初筛，再对前三个方案增加样本复测。
 - 先运行 `node --experimental-vm-modules replay.mjs --verify`，再运行 `node --experimental-vm-modules support.mjs`。后者只读取已核对的本机战斗快照，保护两名主力和已匹配的元素行，搜索可增加定向支援的换位。按多种时长和样本量下最低的模拟增幅排序，不操作游戏。
+- `node --experimental-vm-modules support.mjs --explore --joint` 允许牺牲次要元素行，离线组合三对互不重叠的换位。输出每一步的增幅和 160 次模拟的复核结果。`qualifies` 表示通过离线条件。实际换位仍需在当前阵容通过原生模拟。
 - 加上 `--explore` 也搜索能强化支援角色特性的邻格，并允许试算失去次要元素行的代价。仍保留两名主力的位置、主力所在行的加成及已有换位记录涉及的角色。
 - `node trial.mjs Irise Shion` 是一次真实的双人换位实验。两个参数为角色当前显示名。脚本会先用 80 个样本比较原位置和拟交换位置。预测提升至少 15% 才会执行。已有实验备份时不会重复进行。
 - `node trial.mjs undo` 在位置仍符合实验记录时换回这两人。不会整档回滚。原位置保存在本机 `.local/formation-trial.json`。这两项操作都只在普通结算、没有 FEVER 或待领邀请且玩家没有接管时使用游戏原生换位处理函数。常驻循环不主动改阵。

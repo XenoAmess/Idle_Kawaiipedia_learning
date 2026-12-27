@@ -44,8 +44,72 @@ export function supportPairs(units,dps,{explore=false,protectedIds=[]}={}) {
   return options;
 }
 
+// Two swaps can each preserve a row while jointly removing its last non-light member.
+export function jointOptions(units,dps,pairs,{explore=false}={}) {
+  const leads=[...units].sort((a,b)=>dps[b.id]-dps[a.id]).slice(0,2);
+  const start=new Map(units.map(u=>[u.id,u.position]));
+  const required=[...elementRows(units,start)].filter(([row])=>
+    !explore || leads.some(u=>Math.floor(u.position/5)===row));
+  const out=[];
+  function append(group,index,positions) {
+    if (group.length===3) { out.push(group); return; }
+    for (let i=index;i<pairs.length;i++) {
+      const [a,b]=pairs[i];
+      if (a===b || !start.has(a) || !start.has(b) ||
+          positions.get(a)!==start.get(a) || positions.get(b)!==start.get(b)) continue;
+      const next=new Map(positions);
+      next.set(a,start.get(b));
+      next.set(b,start.get(a));
+      const rows=elementRows(units,next);
+      if (required.every(([row,color])=>rows.get(row)===color)) append([...group,pairs[i]],i+1,next);
+    }
+  }
+  append([],0,start);
+  return out;
+}
+
+export async function compareJoint(snapshot,options,measure) {
+  const {reference,world}=snapshot;
+  if (!reference || !sameForecast(reference,await measure([],40,30)))
+    throw new Error('A matching native reference is required. Use replay.mjs --verify first.');
+  const units=Object.values(world.units);
+  const plans=supportPairs(units,reference.dps,options);
+  const cache=new Map();
+  async function damage(swaps,n,h=30) {
+    const key=JSON.stringify([swaps,n,h]);
+    if (!cache.has(key)) cache.set(key,(await measure(swaps,n,h)).damage);
+    return cache.get(key);
+  }
+  async function top(groups,n,limit) {
+    const scores=[];
+    for (const swaps of groups) scores.push({swaps,total:await damage(swaps,n)});
+    return scores.sort((a,b)=>b.total-a.total).slice(0,limit).map(x=>x.swaps);
+  }
+  const pairs=(await top(await top(plans.map(p=>[p]),8,40),40,14)).flat();
+  const groups=jointOptions(units,reference.dps,pairs,options);
+  const best=await top(await top(groups,8,12),80,3);
+  const gain=async (pairs,n,h)=>await damage(pairs,n,h)/await damage([],n,h)-1;
+  const results=[];
+  for (const swaps of best) {
+    const gains=[];
+    for (let count=1;count<=3;count++) {
+      const part=swaps.slice(0,count);
+      gains.push({short:await gain(part,80,10),full:await gain(part,80,30),long:await gain(part,80,60)});
+    }
+    const short=await gain(swaps,40,10);
+    const extended={short:await gain(swaps,160,10),full:await gain(swaps,160,30),long:await gain(swaps,160,60)};
+    const qualifies=gains.every(g=>Math.min(g.short,g.full,g.long)>0) &&
+      short>=0.10 && gains.at(-1).short>=0.10 && gains.at(-1).full>=0.15 &&
+      extended.short>=0.10 && extended.full>=0.15 && extended.long>0;
+    results.push({names:swaps.map(pair=>pair.map(id=>world.units[id].name)),gains,short,extended,qualifies});
+  }
+  return {time:snapshot.time,screened:plans.length,groups:groups.length,results};
+}
+
 export async function compareSupports(estimate,snapshot,options={}) {
   const {reference,world}=snapshot;
+  if (options.joint) return compareJoint(snapshot,options,
+    (swaps,samples,seconds)=>replay(estimate,snapshot,{swaps,samples,seconds}));
   const measure=(pair,samples,seconds=30)=>replay(estimate,snapshot,{samples,seconds,swaps:pair?[pair]:[]});
   if (!reference || !sameForecast(reference,await measure(null,40)))
     throw new Error('A matching native reference is required. Use replay.mjs --verify first.');
@@ -72,5 +136,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       const data=JSON.parse(fs.readFileSync(path.join(local,f),'utf8'));
       return (data.pair || data.pairs.flat()).map(u=>u.id);
     });
-  console.log(JSON.stringify(await compareSupports(await loadEstimator(),snapshot,{explore,protectedIds}),null,2));
+  const joint=process.argv.includes('--joint');
+  console.log(JSON.stringify(await compareSupports(await loadEstimator(),snapshot,{explore,protectedIds,joint}),null,2));
 }
