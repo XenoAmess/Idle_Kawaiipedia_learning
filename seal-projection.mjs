@@ -33,17 +33,21 @@ export async function predictSeal(engine,data,parallel=os.availableParallelism()
 // confirms the same live challenge is still in progress.
 export class SealProjection {
   constructor(spawn=()=>fork(import.meta.filename,[],{windowsHide:true,
-    execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']})) {
+    execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']}),clock=Date.now) {
     this.spawn=spawn;
+    this.clock=clock;
   }
   start(data) {
     this.close();
     const {stage,endTick,time,epoch}=data;
-    const pending=this.pending={stage,endTick,time,epoch};
+    const pending=this.pending={stage,endTick,time,epoch,launched:this.clock()};
     try {
       const child=pending.child=this.spawn();
       child.once('error',()=>{pending.error=true;});
-      child.once('message',msg=>{pending.report=msg;});
+      child.once('message',msg=>{
+        pending.received=this.clock();
+        pending.report=msg;
+      });
       child.once('exit',()=>{if (!pending.report) pending.error=true;});
       child.send(data,error=>{if (error) pending.error=true;});
     } catch { pending.error=true; }
@@ -58,10 +62,13 @@ export class SealProjection {
         !(s.battleLeft>1) || s.challengeResult || !(elapsed>=0 && elapsed<26000)) reason='late-or-changed';
     else if (p.error || p.report?.error) reason='simulation-failed';
     else if (!p.report) return;
-    else if (!['baseline','frame','frame50','withCarry','withSurge','surge50'].every(k=>
+    else if (!['baseline','base50','frame','frame50','withCarry','carry50','withSurge','surge50'].every(k=>
       Number.isFinite(p.report[k]) && p.report[k]>0)) reason='invalid-forecast';
     this.close();
     const info={stage:p.stage,endTick:p.endTick,elapsed};
+    // A worker may finish well before the next matching live poll.
+    if (p.time<=p.launched && p.launched<=p.received && p.received<=now)
+      info.timing={toLaunch:p.launched-p.time,worker:p.received-p.launched,toPoll:now-p.received};
     return reason?{event:'seal-projection-skipped',...info,reason}:
       {event:'seal-projection',...info,remaining:s.battleLeft,model:p.report};
   }
