@@ -2,7 +2,7 @@
 // Keep a single focus observer per page, including across controller restarts.
 export function observe(state, invitations, joinLevel, modalOpen, challenge, unlocked,
   estimateDps, getBaseStats, getRowBonuses, performSwap,
-  soloReach, satelliteProgress, satelliteAngel, startSoloBattle) {
+  soloReach, satelliteProgress, satelliteAngel, startSoloBattle, useElixir) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -68,6 +68,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       } : null,
       enemyRare: state.currentEnemy?.rare, reelBoost: state.battleReelBoost,
       lastDamage: Math.round(state.lastBattleDamage?.total || 0), best: Math.round(state.bestBattleDamage),
+      contributions: state.battlePhase === 'result' && state.battleMode === 'normal'
+        ? Object.fromEntries(Object.entries(state.lastBattleDamage?.byUnit || {}).map(([id,n])=>[id,Math.round(n)])) : null,
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
       formation: owned.map(u => u.position + ':' + u.element).join('|'),
       equipped: owned.map(u => {
@@ -183,6 +185,32 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     performSwap(a.id,b.id);
     return a.position === pair[1].pos && b.position === pair[0].pos;
   }
+  function dose(plan) {
+    const { id, item, amount, stock, used, epoch, endTick, formation, equipped, levels } = plan;
+    const fields = { attack_up:'attack', crit_rate_up:'critRate', crit_mult_up:'critMult', speed_up:'speed' };
+    if (!useElixir || !getBaseStats || !Object.hasOwn(fields,item) ||
+        !Number.isSafeInteger(amount) || amount < 1 || amount > (item === 'speed_up' ? 1 : 3) ||
+        !Number.isSafeInteger(stock) || stock < amount || state.itemInventory[item] !== stock ||
+        !Object.hasOwn(state.units,id) || !Number.isSafeInteger(used)) return null;
+    const u = state.units[id];
+    if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used ||
+        (item === 'crit_rate_up' && used + amount > Math.ceil((100-u.baseCritRate)*50))) return null;
+    const s = snapshot();
+    if (s.paused || s.view !== 'home' || s.mode !== 'normal' || s.phase !== 'result' ||
+        s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
+        s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels) return null;
+    const field = fields[item];
+    const current = () => ({ stock:state.itemInventory[item], used:state.units[id].permanentItemUses[item],
+      stat:getBaseStats(state.units[id])[field] });
+    const before = current();
+    if (epoch !== lock.epoch || blocked()) return null;
+    // The inventory UI's own handler consumes inventory, refreshes stats and requests a save.
+    const accepted = useElixir(id,item,amount);
+    const after = current();
+    const verified = accepted === true && after.used === used + amount &&
+      after.stock === stock - amount && after.stat > before.stat;
+    return { verified, field, before, after };
+  }
   async function forecast() {
     const sim = await simulation();
     if (!sim) return null;
@@ -208,7 +236,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, candidates:candidates.sort((a,b) => b.gain-a.gain) };
   }
-  return { snapshot, click, simulation, swap, forecast };
+  return { snapshot, click, simulation, swap, forecast, dose };
 }
 
 export async function bind(cdp) {
@@ -222,6 +250,19 @@ export async function bind(cdp) {
     return module ? (await props(module.value)).result : [];
   }
   const vars = await moduleVars(f.result);
+  async function itemHandler() {
+    const ui = vars.find(p => p.name === 'challengeUI')?.value;
+    if (!ui?.objectId) return;
+    const open = (await props(ui)).result.find(p => p.name === 'openItems')?.value;
+    if (open?.type !== 'function') return;
+    const scopes = (await props(open)).internalProperties?.find(p => p.name === '[[Scopes]]');
+    if (!scopes) return;
+    const scope = (await props(scopes.value)).result.find(p => p.value.description === 'Closure (createChallengeUI)');
+    if (!scope) return;
+    const handler = (await props(scope.value)).result.find(p => p.name === 'onUse')?.value;
+    if (handler?.type === 'function') return handler.objectId;
+  }
+  const useId = await itemHandler();
   const allSolo = vars.find(p=>p.name==='challengeAllSolo')?.value;
   if (allSolo?.objectId) vars.push(...(await moduleVars(allSolo)).filter(p=>p.name==='soloReach'));
   const args = ['gameState','invitationRows','getJoinLevel','isAnyModalOpen','getChallengeStage',
@@ -235,6 +276,7 @@ export async function bind(cdp) {
     const objectId = vars.find(p => p.name === name)?.value?.objectId;
     args.push(objectId ? { objectId } : { value: null });
   }
+  args.push(useId ? { objectId:useId } : { value:null });
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, functionDeclaration: observe.toString(), arguments: args
   });
@@ -249,6 +291,8 @@ export async function bind(cdp) {
   }
   return {
     read: () => call(function () { return this.snapshot(); }),
+    canDose: !!useId,
+    dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: () => call(function () { return this.forecast(); }),
     simulate: (swaps, samples, elixir) => call(function (input) {
       return this.simulation(input.swaps, input.samples, input.elixir);

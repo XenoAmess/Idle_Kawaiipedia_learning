@@ -7,6 +7,7 @@ import { Policy } from './policy.mjs';
 import { Journal } from './journal.mjs';
 import { Evidence } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
+import { Dosing } from './dosing.mjs';
 
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
@@ -36,6 +37,11 @@ async function run() {
   const policy = new Policy();
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
+  const ledger = file('doses.json');
+  const dosing = new Dosing(fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger,'utf8')) : {}, saved=>{
+    fs.writeFileSync(ledger+'.tmp',JSON.stringify(saved));
+    fs.renameSync(ledger+'.tmp',ledger);
+  });
   if (fs.existsSync(checkpoint)) {
     const saved = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
     if (saved.soloAt && typeof saved.soloAt === 'object') policy.soloAt = saved.soloAt;
@@ -55,6 +61,7 @@ async function run() {
         let lastFormation;
         let lastEquipment;
         const rounds = new RoundTracker();
+        dosing.rounds = [];
         policy.damage = [];
         policy.forecast = null;
         logEvent({ event: 'attached', pid: client.pid });
@@ -91,12 +98,18 @@ async function run() {
           lastFormation = s.formation;
           lastEquipment = s.equipped;
           const sample = rounds.observe(s);
-          if (sample) logEvent(sample);
+          dosing.record(s,sample);
+          if (sample) {
+            const recent = dosing.saved.recent;
+            if (recent && sample.event === 'round' && s.contributions)
+              sample.recipient = { id:recent.id, damage:s.contributions[recent.id] || 0 };
+            logEvent(sample);
+          }
           if (sample?.event === 'round') {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
           }
-          const { equipped, formation, ...publicState } = s;
+          const { equipped, formation, contributions, ...publicState } = s;
           fs.writeFileSync(file('status.json'), JSON.stringify({ time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate() }));
           const req = policy.decide(s, now);
@@ -121,6 +134,16 @@ async function run() {
             policy.candidates = sim?.candidates ?? [];
             if (sim) logEvent({ event: 'forecast', damage: sim.damage, solo:sim.candidates.length });
             forecastAt = now + (sim ? 300000 : 15000);
+          } else if (!policy.job && now >= policy.next) {
+            const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop));
+            if (event) logEvent(event);
+            if (event?.event === 'elixir') {
+              policy.damage = [];
+              policy.forecast = null;
+              policy.candidates = [];
+              forecastAt = 0;
+              outcomes.push({...event,action:'elixir',result:event.verified?'observed':'unconfirmed'});
+            }
           }
           journal.record(s, policy, req, success, now, outcomes);
           await sleep(policy.job ? 500 : 2400);
@@ -151,7 +174,7 @@ else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
-    const { equipped, formation, ...state } = await api.read();
+    const { equipped, formation, contributions, ...state } = await api.read();
     console.log(JSON.stringify({ running: running(), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
 } else throw new Error('Use status, run or stop');

@@ -9,7 +9,7 @@ const pct = x => x === null ? '已解锁全部档位' : (100*x).toFixed(5) + '%'
 const label = { invite:'打开邀请', letter:'拆信', recruit:'选择角色', gear:'打开装备',
   recommend:'计算推荐', equip:'确认更换', cancel:'取消空方案', back:'返回', leave:'离开邀请',
   fever:'启动 FEVER', challenge:'打开挑战', select:'选关', start:'开始挑战', close:'关闭选关',
-  collect:'继续冒险', solo:'天使单挑' };
+  collect:'继续冒险', solo:'天使单挑', elixir:'分配灵药' };
 
 export class Journal {
   start;
@@ -29,7 +29,9 @@ export class Journal {
     for (const entry of outcomes) {
       const result = {observed:'状态变化已确认',interrupted:'用户接管，停止归因',unconfirmed:'未能确认'}[entry.result];
       this.actions.push('- ' + time + ' ' + label[entry.action] + ' · ' + result +
-        (entry.damage ? '，实战伤害 ' + n(entry.damage) : '') +
+        (entry.action === 'elixir' ? '，' + entry.name + ' ' + entry.item + ' ×' + entry.amount +
+          '，库存 ' + entry.before.stock + ' → ' + entry.after.stock + '，模拟全队增幅 ' + entry.gainPercent + '%' :
+          entry.damage ? '，实战伤害 ' + n(entry.damage) : '') +
         (entry.action === 'solo' && entry.equipped != null ? '，装备阶数 ' + entry.before + ' → ' + entry.equipped : '') +
         (entry.won != null ? (entry.won ? '，获胜' : '，未突破') : ''));
     }
@@ -50,6 +52,7 @@ export class Journal {
       '- 稀有度累计进度 ' + pct(s.unlock) + '。第 ' + s.nextSeal + ' 封印目标为 ' + n(s.nextHp) + '。',
       '- FEVER 充能 ' + s.fever.charge + ' 秒，' + (s.fever.running ? '正在进行' : s.fever.ready ? '可开启' : '充能中') + '。',
       '- 可用邀请档位 ' + (s.invites.map(i=>tier[i]).join('、') || '无') + '。',
+      '- 灵药库存 ' + Object.entries(s.items).map(([k,v]) => k + ' ×' + v).join('，') + '。',
       '- 邀请倒计时 ' + (s.waiting.map(([i,sec]) => tier[i] + ' ' + sec + ' 秒').join('，') || '无') + '。',
       '', '| 封印 | 胜场 | 最高伤害 |', '|---|---:|---:|', ...rows, ''
     ];

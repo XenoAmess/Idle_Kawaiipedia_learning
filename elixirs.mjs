@@ -30,9 +30,9 @@ export function choices(units, inventory, item) {
   }));
 }
 
-export async function compareElixirs(api, item) {
+export async function compareElixirs(api, item, limit = Infinity) {
   const first = await api.read();
-  const busy = s => s.paused || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
+  const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation;
   if (busy(first)) throw new Error('Wait for uninterrupted normal play');
   async function sample(n, plan) {
@@ -42,12 +42,17 @@ export async function compareElixirs(api, item) {
     return result;
   }
   const start = await sample(8);
-  const plans = choices(start.units, first.items, item);
+  const stock = first.items[item];
+  const plans = choices(start.units, { [item]:Math.min(limit,stock) }, item);
   if (!plans.length) return {item,available:false};
   for (const p of plans) p.screen = (await sample(8,p)).damage - start.damage;
   const finalists = plans.sort((a,b)=>b.screen-a.screen).slice(0,3);
-  const base = (await sample(40)).damage;
+  const baseline = await sample(40);
+  const base = baseline.damage;
   for (const plan of finalists) {
+    const unit = baseline.units.find(u=>u.id === plan.id);
+    plan.used = unit.uses[item] || 0;
+    plan.share = unit.dps*30/base;
     const sim = await sample(40,plan);
     plan.damage = sim.damage;
     plan.gain = sim.damage - base;
@@ -56,7 +61,7 @@ export async function compareElixirs(api, item) {
   const end = await api.read();
   if (busy(end) || end.items[item] !== first.items[item] || end.levels !== first.levels)
     throw new Error('Inventory, level or lineup changed. Discard comparison.');
-  return {item, samples:40, baseline:base, roster:end.roster, levels:end.levels,
+  return {item, stock, samples:40, baseline:base, roster:end.roster, levels:end.levels,
     finalists:finalists.sort((a,b)=>b.damage-a.damage)};
 }
 

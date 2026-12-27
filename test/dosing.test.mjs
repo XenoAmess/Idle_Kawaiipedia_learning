@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Dosing, selectRecipient } from '../dosing.mjs';
+import { observe } from '../renderer.mjs';
+
+const s = {view:'home',mode:'normal',phase:'result',resultLeft:8,invites:[],fever:{},epoch:0,
+  endTick:100,levels:1,items:{attack_up:7},contributions:{a:70,b:30}};
+const unit = {id:'a',name:'A',dps:2,rawAttack:100,base:{},uses:{attack_up:0}};
+const mock = {canDose:true,read:async()=>s,
+  simulate:async(_,n,plan)=>({units:[unit],damage:plan ? 150 : 100,epoch:0})};
+
+function ready() {
+  const d = new Dosing();
+  for (let i=0;i<3;i++) d.record(s,{event:'round',damage:100});
+  return d;
+}
+
+test('guard dosing with measured contribution, simulation agreement, player state and fresh samples',()=>{
+  const d = ready();
+  const plan = {id:'a',share:0.4,screen:8,gain:10,amount:3};
+  assert.equal(selectRecipient([plan],d.rounds).observedShare,0.7);
+  for (const change of [{id:'x'},{screen:-1},{gain:0}])
+    assert.equal(selectRecipient([{...plan,...change}],d.rounds),undefined);
+  assert.equal(d.pick(s,0),'attack_up');
+  for (const change of [{focused:true},{paused:true},{phase:'battle'},{resultLeft:2},
+    {fever:{ready:true}},{invites:[2]},{skillActive:true}])
+    assert.equal(d.pick({...s,...change},0),undefined);
+  d.record({...s,epoch:1},{event:'fever-round',damage:100});
+  assert.equal(d.pick(s,0),undefined);
+});
+
+test('persist before sending, block any subsequent dose on ambiguous connection loss',async()=>{
+  const d = ready();
+  let disk;
+  d.persist = x=>{disk=structuredClone(x);};
+  await assert.rejects(d.attempt({...mock,dose:async plan=>{
+    assert.equal(plan.amount,3);
+    assert.equal(disk.pending.stock,7);
+    throw new Error('connection lost');
+  }},s,1000),/connection lost/);
+  const restarted=ready();
+  restarted.saved=disk;
+  assert.equal(restarted.pick(s,500000),undefined);
+});
+
+test('verified dose resets samples and imposes a persistent cooldown',async()=>{
+  const d=ready();
+  const event=await d.attempt({...mock,dose:async()=>({verified:true})},s,Date.now());
+  assert.equal(event.verified,true);
+  assert.equal(d.rounds.length,0);
+  const restarted=ready();
+  restarted.saved=d.saved;
+  assert.equal(restarted.pick(s,d.saved.last+119999),undefined);
+  assert.equal(restarted.pick(s,d.saved.last+120000),'attack_up');
+});
+
+test('native handler checks focus, inventory, stage, cap and gear, rejects replay after one batch',t=>{
+  let focus=false;
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.document={hasFocus:()=>focus,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const a={id:'a',constellation:1,position:1,element:'water',baseCritRate:99.98,
+    permanentItemUses:{attack_up:0,crit_rate_up:0}};
+  const state={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+    damageClockSeconds:10,battleTimer:0,resultTimer:5,fever:{},units:{a},equipment:{byUnit:{}},
+    itemInventory:{attack_up:7,crit_rate_up:7},challengeProgress:{stages:{}}};
+  let calls=0;
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,
+    u=>({attack:100+100*u.permanentItemUses.attack_up}),null,null,null,null,null,null,
+    (id,item,n)=>{calls++; state.itemInventory[item]-=n; a.permanentItemUses[item]+=n; return true;});
+  window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  const plan={...api.snapshot(),id:'a',item:'attack_up',amount:3,stock:7,used:0};
+  for (const change of [{amount:0},{amount:4},{stock:8},{used:1},{epoch:1},{endTick:200},
+    {equipped:'x'},{item:'crit_rate_up'},{item:'unknown'}]) assert.equal(api.dose({...plan,...change}),null);
+  focus=true;
+  assert.equal(api.dose(plan),null);
+  focus=false;
+  assert.equal(api.dose(plan).verified,true);
+  assert.equal(api.dose(plan),null);
+  assert.equal(calls,1);
+});
