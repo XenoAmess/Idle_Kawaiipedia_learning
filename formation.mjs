@@ -2,19 +2,21 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { attach } from './game.mjs';
 import { bind } from './renderer.mjs';
+import { rowElement } from './elements.mjs';
 
 // Recommend only. Preserve the carry's position and avoid breaking other full matching rows.
 export function plans(units, limit = 12) {
   const row = u => Math.floor(u.pos / 5);
   const group = u => units.filter(x => row(u) === row(x));
-  const complete = u => group(u).filter(x => x.element === u.element).length === 5;
+  const complete = u => !!rowElement(group(u));
+  const fits = (u,lead) => u.element===lead.element || u.element==='light';
   const sorted = [...units].sort((a,b) => b.dps - a.dps);
-  const lead = sorted.find(u => !complete(u) && group(u).length === 5 &&
-    group(u).filter(x => x.element === u.element).length >= 3);
+  const lead = sorted.find(u => u.element!=='light' && !complete(u) && group(u).length === 5 &&
+    group(u).filter(x => fits(x,u)).length >= 3);
   if (!lead) return [];
-  const gaps = group(lead).filter(x => x.element !== lead.element)
+  const gaps = group(lead).filter(x => !fits(x,lead))
     .sort((a,b) => Math.abs(a.pos - lead.pos) - Math.abs(b.pos - lead.pos));
-  const donors = units.filter(u => u.element === lead.element && row(u) !== row(lead) && !complete(u));
+  const donors = units.filter(u => fits(u,lead) && row(u) !== row(lead) && !complete(u));
   function rank(donor, gap) {
     const direction = donor.target.split(' ');
     const adjacent = Math.abs(lead.pos - gap.pos) === 1;

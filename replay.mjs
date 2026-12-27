@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { archive } from './archive.mjs';
 import { attach, local } from './game.mjs';
 import { bind } from './renderer.mjs';
+import { replayRows } from './elements.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
@@ -35,7 +36,7 @@ export async function loadEstimator() {
   } finally { a.close(); }
 }
 
-export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId}={}) {
+export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId,swaps=[]}={}) {
   const {world,stats,rows}=snapshot;
   if (Object.values(world.units).some(u=>!Number.isFinite(u.favoriteSeconds)))
     throw new Error('Missing favorite time. Capture a fresh combat snapshot.');
@@ -43,9 +44,16 @@ export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId}
     throw new Error('Speed preview requires a known character and a bottle');
   const units=Object.values(world.units);
   const positions=new Map(units.map(u=>[u.id,u.position]));
+  for (const [a,b] of swaps) {
+    if (!positions.has(a) || !positions.has(b) || a===b) throw new Error('Invalid replay swap');
+    const first=positions.get(a);
+    positions.set(a,positions.get(b));
+    positions.set(b,first);
+  }
+  const bonuses=swaps.length ? replayRows(units,positions,rows) : new Map(rows);
   const output=await estimate(world,seconds,{positions,samples},{
     getBaseStats:u=>u.id===speedId?{...stats[u.id],speed:stats[u.id].speed+1}:stats[u.id],
-    getRowBonuses:()=>new Map(rows)
+    getRowBonuses:()=>bonuses
   },{sliceMs:25});
   const damage=Math.round([...output.values()].reduce((sum,n)=>sum+n,0)*seconds);
   if (!Number.isFinite(damage) || damage<=0) throw new Error('Invalid replay result');

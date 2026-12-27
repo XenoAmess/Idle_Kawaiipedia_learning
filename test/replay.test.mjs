@@ -28,3 +28,23 @@ test('reject stale captures without favorite time and detect individual errors e
   assert.equal(sameForecast(estimate,{damage:1200,dps:{b:21,a:19}}),false);
   assert.equal(sameForecast(estimate,{damage:1201,dps:estimate.dps}),false);
 });
+
+test('a virtual swap moves a complete row bonus, preserves the snapshot and refuses unknown bonuses',async()=>{
+  const units=Object.fromEntries(['fire','light','fire','fire','fire','light','fire','fire','fire','dark']
+    .map((element,position)=>[String(position),{element,position,id:String(position),favoriteSeconds:0}]));
+  const bonus={multipliers:{attack:1.5}};
+  const data={world:{units},rows:[[0,bonus]]};
+  const before=structuredClone(data);
+  const estimator=async(world,seconds,{positions},{getRowBonuses})=>{
+    assert.equal(positions.get('9'),1);
+    assert.deepEqual([...getRowBonuses()],[[1,bonus]]);
+    return new Map([['9',100]]);
+  };
+  assert.equal((await replay(estimator,data,{swaps:[['1','9']]})).damage,3000);
+  assert.deepEqual(data,before);
+  await assert.rejects(replay(estimator,data,{swaps:[['1','unknown']]}),/Invalid replay swap/);
+  await assert.rejects(replay(estimator,{...data,rows:[]},{swaps:[['1','9']]}),/Original row/);
+  for (const i of [6,7,8]) units[i].element='light';
+  units[5].element='fire';
+  await assert.rejects(replay(estimator,data,{swaps:[['1','5']]}),/Missing native bonus/);
+});
