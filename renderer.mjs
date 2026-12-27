@@ -89,6 +89,54 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
   }
+  function pinSpot(neighbors,kind) {
+    // Coordinates are normalized to the region in which centres can move.
+    // Measure face sizes in board units, including manually rotated pieces.
+    const w=2.84,h=1.64,half=k=>k==='sticker'?0.27:0.21;
+    const existing=neighbors.map(n=>{
+      const angle=(n.r || 0)*Math.PI/180;
+      const extent=half(n.kind)*(Math.abs(Math.cos(angle))+Math.abs(Math.sin(angle)));
+      return {x:n.x*w,y:n.y*h,gap:extent+half(kind),ring:!n.r && (n.kind || 'pin')==='pin'};
+    });
+    const fits=(x,y,compact=false)=>existing.every(n=>{
+      const dx=Math.abs(n.x-x*w),dy=Math.abs(n.y-y*h);
+      if (dx>=n.gap-1e-8 || dy>=n.gap-1e-8) return true;
+      // Five staggered pin rows have 0.41 vertical pitch on a 1.64 high area.
+      // Allow only the outer 0.01 of two upright pin faces at a diagonal.
+      return compact && n.ring && dx>=w/11-1e-8 && dy>=h/4-1e-8;
+    });
+    if (kind==='pin') {
+      // Prefer the grid that leaves the most usable slots with the present layout.
+      const staggered=[];
+      for (const row of [0,2,4,1,3]) {
+        for (let col=0;col<6;col++) {
+          const x=(col*2+row%2)/11,y=row/4;
+          if (fits(x,y,true)) staggered.push({x,y});
+        }
+      }
+      let best=staggered;
+      const pitch=half(kind)*2;
+      if (staggered.length<=28) for (const left of [0.5,0,1]) for (const top of [0.5,0,1]) {
+        const aligned=[];
+        for (let row=0;row<4;row++) for (let col=0;col<7;col++) {
+          const x=((w-6*pitch)*left+pitch*col)/w,y=((h-3*pitch)*top+pitch*row)/h;
+          if (fits(x,y)) aligned.push({x,y});
+        }
+        if (aligned.length>=best.length) best=aligned;
+      }
+      if (best.length) return best.find(({x,y})=>fits(x,y)) || best[0];
+    }
+    // Search the edges of all occupied rectangles for space between manual placements.
+    const xs=[0],ys=[0];
+    for (const n of existing) {
+      xs.push((n.x+n.gap)/w);
+      ys.push((n.y+n.gap)/h);
+    }
+    xs.sort((a,b)=>a-b);
+    ys.sort((a,b)=>a-b);
+    for (const y of ys) for (const x of xs)
+      if (x<=1 && y<=1 && fits(x,y)) return {x,y};
+  }
   function collection() {
     const p = state.pinboard;
     if (!p?.boards || !p.placed) return null;
@@ -114,6 +162,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       for (const [id,count] of Object.entries(left))
         if (count > 0) free.push({id,name:state.units[id]?.name,kind,count,recruited:state.units[id]?.constellation>0,
           fresh:!!(kind==='pin'?p.fresh:p.freshStickers)?.[id]});
+    }
+    const kinds=new Set(free.filter(item=>item.recruited).map(item=>item.kind));
+    if (kinds.size) for (const b of boards) {
+      const neighbors=p.placed.filter(n=>n.board===b.board);
+      b.fits=Object.fromEntries([...kinds].map(k=>[k,b[k]>0 && !!pinSpot(neighbors,k)]));
     }
     return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
@@ -476,13 +529,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const p=state.pinboard;
     const neighbors=p.placed.filter(x=>x.board===board);
     // Reserve a clear area for the new piece. Never move, remove or replace an existing one.
-    let spot;
-    for (const y of [0.06,0.35,0.64,0.92]) {
-      for (const x of [0.05,0.23,0.41,0.59,0.77,0.95]) {
-        if (neighbors.every(n=>Math.abs(n.x-x)>=0.17 || Math.abs(n.y-y)>=0.27)) {spot={x,y};break;}
-      }
-      if (spot) break;
-    }
+    const spot=pinSpot(neighbors,kind);
     if (!spot) return null;
     const previous=JSON.stringify(p.placed);
     const count=p.placed.length;

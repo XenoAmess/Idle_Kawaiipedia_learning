@@ -16,6 +16,50 @@ test('preview free pieces first, respect capacity and keep a hunt separate from 
   assert.equal(actual[0].owned,true);
   assert.deepEqual(pinChoices({...collection,search:{id:'a',kind:'star'}}),[]);
 });
+test('an empty board can reach the 30-pin achievement, with sticker limits and rotations respected',t=>{
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.document={hasFocus:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  for (const kind of ['pin','sticker','mixed']) {
+    const rotated={id:1,unitId:'a',board:'attack',x:0,y:0,kind:'sticker',r:30};
+    const board={boards:['attack'],pins:{a:31},stickers:{a:11},placed:kind==='mixed'?[rotated]:[],nextId:2,revision:1};
+    const state={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+      damageClockSeconds:10,battleTimer:0,resultTimer:8,fever:{},equipment:{byUnit:{}},
+      challengeProgress:{stages:{}},units:{a:{id:'a',constellation:1,position:4}},pinboard:board};
+    const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,...Array(10).fill(null),
+      (p,board,unitId,x,y,r,kind)=>{
+        const pin={id:p.nextId++,board,unitId,x,y,r,kind};p.placed.push(pin);p.revision++;return pin;
+      },()=>{},()=>{},p=>({attack:p.placed.length*0.2}));
+    window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+    const capacity=kind==='mixed'?6:kind==='pin'?30:10;
+    for (let i=0;i<=capacity;i++) {
+      const s=api.snapshot();
+      const plan={...s,owned:true,id:'a',kind:kind==='mixed'?'pin':kind,board:'attack',
+        nextId:board.nextId,revision:board.revision};
+      if (i===capacity) {
+        if (kind!=='mixed') assert.equal(api.pin(plan),null);
+        break;
+      }
+      const previous=structuredClone(board.placed);
+      assert.equal(api.pin(plan)?.verified,true);
+      assert.deepEqual(board.placed.slice(0,-1),previous);
+      const added=board.placed.at(-1);
+      assert.ok(added.x>=0 && added.y>=0 && added.x<=1 && added.y<=1);
+      for (const old of previous) {
+        const dx=Math.abs(added.x-old.x)*2.84,dy=Math.abs(added.y-old.y)*1.64;
+        if (old.r) assert.ok(Math.max(dx,dy)>=0.21+0.27*(0.5+Math.sqrt(3)/2)-1e-8);
+        else if (kind==='sticker') assert.ok(Math.max(dx,dy)>=0.54-1e-8);
+        else assert.ok(Math.hypot(dx,dy)>=0.42-1e-8,'centre distance '+Math.hypot(dx,dy));
+      }
+    }
+  }
+});
+
+test('an unusable space on the top board leaves other boards available',()=>{
+  const c={boards:[{board:'attack',pin:6,fits:{pin:false}},{board:'critRate',pin:3,fits:{pin:true}}],
+    free:[{id:'a',kind:'pin',count:1,recruited:true}]};
+  assert.deepEqual(pinChoices(c).map(p=>p.board),['critRate']);
+});
 
 test('an unrecruited pin does not block other items or an explicitly requested future drop',()=>{
   const c={...collection,search:{id:'a',kind:'pin',name:'A'},free:[

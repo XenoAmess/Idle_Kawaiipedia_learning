@@ -7,7 +7,7 @@ export function pinChoices(c, name) {
   const choices = c.free.filter(p=>p.recruited!==false && (!name || p.name===name));
   if (!choices.length && c.search && (!name || c.search.name===name)) choices.push(c.search);
   return choices.slice(0,2).flatMap(item=>['pin','sticker'].includes(item.kind) ?
-    c.boards.filter(board=>board[item.kind]>0).map(({board})=>({
+    c.boards.filter(board=>board[item.kind]>0 && board.fits?.[item.kind]!==false).map(({board})=>({
       id:item.id, name:item.name, kind:item.kind, board, owned:item!==c.search, fresh:item.fresh
     })) : []);
 }
