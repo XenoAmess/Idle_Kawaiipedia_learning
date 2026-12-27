@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { attach, local, ended } from './game.mjs';
+import { attach, local, profile, ended } from './game.mjs';
+import { running, withPilotLock } from './worker-lock.mjs';
 import { bind } from './renderer.mjs';
 import { Policy, rankRecruits } from './policy.mjs';
 import { Journal, publicStatus } from './journal.mjs';
@@ -14,28 +15,14 @@ import { PinController } from './collection.mjs';
 const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
 const file = name => path.join(local, name);
-const lock = file('worker.pid');
 const stop = file('stop');
 const log = file('events.jsonl');
 function logEvent(event) {
   if (fs.existsSync(log) && fs.statSync(log).size > 4e6) fs.renameSync(log, log + '.old');
   fs.appendFileSync(log, JSON.stringify({ time: new Date().toISOString(), ...event }) + '\n');
 }
-function running() {
-  if (!fs.existsSync(lock)) return false;
-  const n = Number(fs.readFileSync(lock, 'utf8'));
-  if (!Number.isSafeInteger(n) || n < 1) throw new Error('Bad worker.pid');
-  try { process.kill(n, 0); return true; } catch (e) {
-    if (e.code !== 'ESRCH') throw e;
-    return false;
-  }
-}
 
 async function run() {
-  if (running()) throw new Error('Pilot already running');
-  fs.rmSync(lock, { force: true });
-  fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-  fs.rmSync(stop, { force: true });
   const policy = new Policy();
   const pins = new PinController();
   const journal = new Journal();
@@ -216,21 +203,20 @@ async function run() {
       } finally { client?.cdp.close(); }
     }
   } finally {
-    fs.rmSync(lock, { force: true });
     logEvent({ event: 'stopped' });
     journal.stop();
   }
 }
 
 if (mode === 'stop') {
-  if (running()) fs.writeFileSync(stop, '');
+  if (running(local)) fs.writeFileSync(stop, '');
   console.log('Stop requested. Game left open.');
-} else if (mode === 'run') await run();
+} else if (mode === 'run') await withPilotLock(local,profile,run);
 else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
     const state = publicStatus(await api.read());
-    console.log(JSON.stringify({ running: running(), pid, port, ...state }, null, 2));
+    console.log(JSON.stringify({ running: running(local), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
 } else throw new Error('Use status, run or stop');
