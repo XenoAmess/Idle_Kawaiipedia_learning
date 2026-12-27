@@ -989,8 +989,13 @@ export function commitRows(state,apply,positionsFromCells,bonuses,request) {
   const planned=rows(owned.map(u=>({...u,...desired.get(u.id)})));
   // A measured pair exchange can strengthen an existing row. Any
   // switches must be legal and leave all native bonuses in place.
-  const support=request.support && before.length===2 && planned.size===previous.size &&
-    before.every((u,i)=>desired.get(u.id).position===before[1-i].position);
+  const owners=new Map(before.map(u=>[u.position,u.id]));
+  const support=request.support && planned.size===previous.size &&
+    (before.length===2 || ([2,3,4].includes(request.pairs) && before.length===2*request.pairs)) &&
+    before.every(u=>{
+      const to=desired.get(u.id).position;
+      return to!==u.position && desired.get(owners.get(to))?.position===u.position;
+    });
   if (!undo && ((!support && planned.size<=previous.size) || [...previous].some(([i,b])=>
     JSON.stringify(b.multipliers)!==JSON.stringify(planned.get(i)?.multipliers)))) return null;
   if (!safe() || !apply({cells,elements})) return null;

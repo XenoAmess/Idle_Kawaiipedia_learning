@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
 import {auditRows,auditRowGroup,auditCandidates,auditShortlist,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
-import {invitationDue,liveComparison,matchesReview} from '../row-trial.mjs';
+import {invitationDue,liveComparison,matchesReview,confirmedPairs} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
 const after=[{id:'4',position:5,element:'water'},{id:'5',position:4,element:'fire'}];
@@ -199,4 +199,43 @@ test('audit an alternative to the dominant pair, then a different color and avoi
     selected.map(()=>({eligible:true})))).length,3);
   assert.deepEqual(await auditShortlist({},[],2000,run),[]);
   await assert.rejects(auditShortlist({},list,2000,async()=>[]),/incomplete/i);
+});
+
+test('atomic support changes require disjoint reciprocal swaps and preserve each active bonus',()=>{
+  const f=fixture();
+  const start=Array.from({length:6},(_,i)=>({id:String(i),position:i,element:'fire'}));
+  for (const u of start) Object.assign(f.state.units[u.id],u);
+  const swap={before:start,after:start.map((u,i)=>({...u,position:i^1})),support:true};
+  assert.equal(f.run(swap),null);
+  assert.equal(f.run({...swap,pairs:2}),null);
+  const cycle=start.map((u,i)=>({...u,position:(i+1)%6}));
+  assert.equal(f.run({...swap,pairs:3,after:cycle}),null);
+  assert.equal(f.run({...swap,pairs:3,after:swap.after.map(u=>u.id==='5'?{...u,element:'dark'}:u)}),null);
+  assert.equal(f.calls(),0);
+  assert.deepEqual(f.run({...swap,pairs:3}),{verified:true,from:1,to:1});
+  assert.equal(f.calls(),1);
+  assert.deepEqual(f.run({before:swap.after,after:start,undo:true}),{verified:true,from:1,to:1});
+  assert.equal(f.calls(),2);
+});
+
+test('two complete independent audits of the very same support changes are necessary',()=>{
+  const start=Array.from({length:6},(_,i)=>({id:String(i),position:i,element:'fire'}));
+  const record={time:new Date(20000).toISOString(),before:start,
+    after:start.map((u,i)=>({...u,position:i^1})),eligible:true,from:1,to:1,
+    holdout:{seedStart:900,samples:128},guard:{epoch:3,formation:'original',positions:{a:3}},
+    native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.02})),
+    frames:[0,1].map(()=>({wins:96,samples:128,halves:[.01,.03],gain:.02,standardError:.004}))};
+  const old={...structuredClone(record),time:new Date(10000).toISOString(),holdout:{seedStart:772,samples:128}};
+  assert.equal(confirmedPairs(record,old),3);
+  assert.equal(confirmedPairs(old,record),undefined);
+  assert.equal(confirmedPairs(record),undefined);
+  for (const edit of [o=>o.guard.epoch++,o=>o.before[0].element='wind',o=>o.after[1].position++,
+    o=>o.holdout.seedStart++,o=>o.holdout.samples=48,o=>o.eligible=false,o=>o.native[2].gain=-.01,
+    o=>o.frames[1].wins=64,o=>o.frames[0].halves[1]=0,o=>o.frames[0].standardError=.02]) {
+    const test=structuredClone(old);
+    edit(test);
+    assert.equal(confirmedPairs(record,test),undefined);
+  }
+  const cycle=start.map((u,i)=>({...u,position:(i+1)%6}));
+  assert.equal(confirmedPairs({...record,after:cycle},{...old,after:cycle}),undefined);
 });

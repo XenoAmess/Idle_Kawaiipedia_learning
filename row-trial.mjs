@@ -38,6 +38,36 @@ export function matchesReview(s,record) {
     Object.entries(g.positions).every(([id,pos])=>s.positions[id]===pos);
 }
 
+// A multi-pair support change has no extra row as a safety margin.
+// Require the exact final layout, other members and control period to
+// agree across two captures, with disjoint independent replay seeds.
+export function confirmedPairs(record,other) {
+  const n=record.before?.length;
+  const valid=r=>r?.eligible===true && r.from===r.to && Number.isSafeInteger(r.from) &&
+    Number.isSafeInteger(r.guard?.epoch) && !!r.guard.formation && !!r.guard.positions &&
+    r.before?.length===n && r.after?.length===n &&
+    Number.isSafeInteger(r.holdout?.seedStart) && r.holdout.seedStart>=260 &&
+    Number.isInteger(r.holdout.samples) && r.holdout.samples>=96 && r.holdout.samples<=160 &&
+    r.holdout.samples%2===0 && Number.isSafeInteger(r.holdout.seedStart+r.holdout.samples) &&
+    r.native?.length===4 && [[30,40],[10,160],[30,160],[60,160]].every(([seconds,samples],i)=>{
+      const g=r.native[i];
+      return g?.seconds===seconds && g.samples===samples && Number.isFinite(g.gain) && g.gain>0;
+    }) && Array.isArray(r.frames) && r.frames.length===2 && r.frames.every(h=>
+      h?.samples===r.holdout.samples && Number.isInteger(h.wins) && h.wins>h.samples/2 && h.wins<=h.samples &&
+      Number.isFinite(h.gain) && Number.isFinite(h.standardError) && h.standardError>=0 && h.gain>2*h.standardError &&
+      Array.isArray(h.halves) && h.halves.length===2 && h.halves.every(x=>Number.isFinite(x) && x>0));
+  if (![4,6,8].includes(n) || !valid(record) || !valid(other) || record.from!==other.from ||
+      !(Date.parse(record.time)>Date.parse(other.time)) ||
+      ['before','after','guard'].some(k=>JSON.stringify(record[k])!==JSON.stringify(other[k]))) return;
+  const [a,b]=[record.holdout,other.holdout].sort((x,y)=>x.seedStart-y.seedStart);
+  if (a.seedStart+a.samples>b.seedStart) return;
+  const moves=new Map(record.after.map(u=>[u.id,u.position]));
+  const owners=new Map(record.before.map(u=>[u.position,u.id]));
+  if (moves.size!==n || owners.size!==n || new Set(owners.values()).size!==n) return;
+  if (record.before.every(u=>moves.get(u.id)!==u.position &&
+      moves.get(owners.get(moves.get(u.id)))===u.position)) return n/2;
+}
+
 // An invitation that becomes usable during native forecasts invalidates
 // the comparison. Leave the entire settlement available for recruiting.
 export function invitationDue(s) {
@@ -64,6 +94,9 @@ export async function liveComparison(api,first,before,after) {
 
 async function trial(api,action,record,file) {
   const undo=action==='undo';
+  const pairs=confirmedPairs(record,record.confirmation);
+  if (action==='apply' && record.from===record.to && record.before.length!==2 && !pairs)
+    throw new Error('Expected two matching support audits');
   const {before,after}=undo ? {before:record.after,after:record.before} : record;
   const {epoch}=await api.read();
   for (let i=0;i<56;i++) {
@@ -82,7 +115,7 @@ async function trial(api,action,record,file) {
       record.pending={action,gains,endTick,time:new Date().toISOString()};
       save(file,record);
       const support=record.from===record.to && record.eligible;
-      const result=await api.applyRows({before,after,guard,undo,support});
+      const result=await api.applyRows({before,after,guard,undo,support,pairs});
       if (!result?.verified) throw new Error('Inspect the live layout before continuing');
       record[action]={...record.pending,...result};
       delete record.pending;
@@ -97,13 +130,18 @@ async function trial(api,action,record,file) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [action,input]=process.argv.slice(2);
+  const [action,input,confirmation]=process.argv.slice(2);
   if (!['apply','undo','preview'].includes(action)) throw new Error('Use preview REPORT, apply REPORT or undo');
   const run=async()=>{
     const file=action==='preview'?undefined:trialFile(local,action==='undo');
     const record=JSON.parse(fs.readFileSync(action==='undo'?file:input,'utf8'));
     if (record.pending || (action==='apply' && (!record.eligible || record.apply || fs.existsSync(file))))
       throw new Error('Check prior trial and evidence');
+    if (action==='apply' && record.from===record.to && record.before.length!==2) {
+      if (!confirmation) throw new Error('Supply the older independent audit as a second file');
+      record.confirmation=JSON.parse(fs.readFileSync(confirmation,'utf8'));
+      if (!confirmedPairs(record,record.confirmation)) throw new Error('Inconsistent support audits');
+    }
     const {cdp}=await attach();
     try { await trial(await bind(cdp),action,record,file); }
     finally { cdp.close(); }
