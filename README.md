@@ -4,7 +4,7 @@
 
 ## 启动和停止
 
-已在 Windows 11、Node.js 24、Windows PowerShell 5.1 和游戏 1.1.2 上实测。先登录 Steam。在仓库目录运行以下命令。
+已在 Windows 11、Node.js 24、Windows PowerShell 5.1 和游戏 1.1.2 和 1.1.3 上实测。先登录 Steam。在仓库目录运行以下命令。
 
 ```powershell
 .\play.ps1

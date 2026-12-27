@@ -17,7 +17,20 @@ export function archive() {
     const head=read(0,16);
     const start=8+head.readUInt32LE(4);
     const root=JSON.parse(read(16,head.readUInt32LE(12)));
-    return {close, get(name) {
+    function names() {
+      const result=[];
+      function visit(node,prefix) {
+        if (!node.files) {
+          if (!node.unpacked && node.offset!=null) result.push(prefix);
+          return;
+        }
+        for (const [key,child] of Object.entries(node.files))
+          visit(child,prefix ? prefix+'/'+key : key);
+      }
+      visit(root,'');
+      return result;
+    }
+    return {close, names, get(name) {
       const meta=name.split('/').reduce((node,k)=>node?.files?.[k],root);
       if (!meta || meta.unpacked || meta.offset==null) throw new Error('No packed entry for '+name);
       return read(start+Number(meta.offset),meta.size).toString('utf8');
