@@ -76,8 +76,8 @@ test('skip ending, challenge only when ready, and wait after start', () => {
   assert.equal(step(p, {...s, nextSeal:11}), undefined);
   assert.equal(step(p, {...s, phase:'battle'}), undefined);
   assert.equal(step(p, s).value, 7);
-  assert.equal(step(p, {...s, view:'seals',selected:4}, 1000).action,'select');
-  assert.equal(step(p, {...s, view:'seals',selected:7}, 2000).action,'start');
+  assert.equal(step(p, {...s, view:'seals',ownSelector:true,selected:4}, 1000).action,'select');
+  assert.equal(step(p, {...s, view:'seals',ownSelector:true,selected:7}, 2000).action,'start');
   assert.equal(step(p, s, 100000), undefined);
 });
 

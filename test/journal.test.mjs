@@ -21,4 +21,8 @@ test('only a matching multi-step job owns its dialog',()=>{
     assert.equal(publicStatus(s,job).reason,'unowned');
   assert.equal(publicStatus({...s,reason:'player'},null).reason,'player');
   assert.equal(publicStatus({...s,view:'home'},null).paused,false);
+  const page={...s,view:'seals',ownSelector:true};
+  assert.equal(publicStatus(page,null).paused,false);
+  assert.equal(publicStatus({...page,reason:'grace'},null).reason,'grace');
+  assert.equal(publicStatus({...page,ownSelector:false},{type:'challenge',epoch:4}).reason,'unowned');
 });

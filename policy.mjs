@@ -100,6 +100,10 @@ export class Policy {
     if (now < this.next) return;
     const act = (action, value, after = 700) => ({ action, value, after, view: s.view, epoch: s.epoch });
     const job = this.job;
+    if (!job && s.view==='seals' && s.ownSelector && s.phase==='result' && !s.skillActive) {
+      const {endTick,selected,resultLeft}=s;
+      return {...act('close',null,2000),recovery:{endTick,selected,resultLeft}};
+    }
     if (job) {
       if (s.view === 'home') {
         this.job = null;
@@ -124,6 +128,10 @@ export class Policy {
         }
       }
       if (job.type === 'challenge' && s.view === 'seals') {
+        if (!s.ownSelector) {
+          this.job=null;
+          return;
+        }
         if (age > 12000) return act('close');
         return act(s.selected === job.value ? 'start' : 'select', job.value);
       }
@@ -179,6 +187,12 @@ export class Policy {
     if (['gear','challenge','invite'].includes(action))
       this.job = { type: action, value, epoch: s.epoch, since: now, advance:request.advance };
     if (action === 'recommend') this.job.opened = true;
+    if (action==='close' && request.recovery) {
+      this.review=null;
+      this.damage=[];
+      this.forecast=null;
+      this.candidates=[];
+    }
     if (action === 'back') { this.lastGear = now; this.gearId = s.gear; }
     if (action === 'start') {
       this.lastSeal = now;

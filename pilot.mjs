@@ -185,6 +185,10 @@ async function run() {
             const forecast=policy.estimate();
             if (success) evidence.expect(s, req, now, forecast);
             policy.done(s, req, success, Date.now());
+            if (success && req.recovery) {
+              forecastAt=0;
+              logEvent({event:'seal-recovery',endTick:s.endTick,success});
+            }
             if (success && req.action === 'solo') {
               policy.damage = [];
               forecastAt = now + 35000;

@@ -25,6 +25,106 @@ function setup(t, swap) {
   return { click:api.click, swap:api.swap, button, lock, state, listeners, count:()=>count, focus:()=>{focused=true;} };
 }
 
+function selectorFixture(t) {
+  const f=setup(t);
+  Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages:{}},
+    fever:{charge:0},battlePhase:'result',resultTimer:8.9,battleTimer:0,damageClockSeconds:4750.2});
+  const dialog={open:false,checkVisibility:()=>true,closest:()=>null};
+  const selected={dataset:{stage:8}};
+  let mutations=[];
+  globalThis.MutationObserver=class {
+    observe(node,options) {
+      assert.equal(node,dialog);
+      assert.deepEqual(options.attributeFilter,['open']);
+    }
+    disconnect(){mutations=[];}
+    takeRecords(){return mutations.splice(0);}
+  };
+  t.after(()=>{delete globalThis.MutationObserver;});
+  const show=open=>{dialog.open=f.state.challengeSelecting=open;};
+  f.button('#challenge-button');
+  f.button('#challenge-dialog .screen-back');
+  f.button('#challenge-dialog .cg-go');
+  document.querySelector('#challenge-button').click=()=>show(true);
+  const back=document.querySelector('#challenge-dialog .screen-back');
+  const counted=back.click;
+  back.click=()=>{counted(); show(false);};
+  const query=document.querySelector;
+  document.querySelector=k=>k==='#challenge-dialog[open]' ? (dialog.open ? dialog : null) :
+    k==='#challenge-dialog .cg-node.is-selected' ? selected : query(k);
+  const bind=()=>observe(f.state,()=>[],null,()=>false,()=>null,()=>8);
+  const api=bind();
+  return {...f,bind,api,show,selected,mutations,open:()=>api.click({view:'home',action:'challenge',epoch:0})};
+}
+
+test('recover the original selector after takeover and grace, discard the old target and forecast',t=>{
+  const f=selectorFixture(t), p=new Policy();
+  const s=f.api.snapshot();
+  assert.ok(f.open());
+  p.done(s,{action:'challenge',value:7,after:700},true,0);
+  p.damage=[200,300,400];
+  p.forecast=900;
+  p.review={values:[{id:7}]};
+  p.candidates=[{id:'x'}];
+  const old={view:'seals',action:'close',epoch:0};
+  f.listeners.focus();
+  f.lock.focused=true;
+  assert.equal(p.decide(f.api.snapshot(),1000),undefined);
+  assert.equal(p.job,null);
+  f.lock.focused=false;
+  f.listeners.blur();
+  const api=f.bind();
+  assert.equal(p.decide(api.snapshot(),3000),undefined);
+  assert.equal(api.click({...old,epoch:f.lock.epoch}),false);
+  f.lock.idleAt=0;
+  assert.equal(api.click(old),false);
+  const after=api.snapshot();
+  const req=p.decide(after,16000);
+  assert.equal(req.action,'close');
+  assert.deepEqual(req.recovery,{endTick:47502,selected:8,resultLeft:8.9});
+  f.selected.dataset.stage=7;
+  assert.equal(api.click(req),false);
+  f.selected.dataset.stage=8;
+  f.state.battleMode='challenge';
+  assert.equal(api.click(req),false);
+  f.state.battleMode='normal';
+  assert.ok(api.click(req));
+  assert.equal(api.click(req),false);
+  assert.equal(f.count(),1);
+  p.done(after,req,true,16000);
+  assert.equal(api.snapshot().view,'home');
+  assert.equal(p.estimate(),null);
+  assert.equal(p.review,null);
+  assert.deepEqual(p.candidates,[]);
+  assert.equal(p.decide(api.snapshot(),17000),undefined);
+});
+
+test('manual, reopened and changed settlements lose all seal actions even with a matching job',t=>{
+  const f=selectorFixture(t);
+  const rejection=()=>{
+    const s=f.api.snapshot();
+    assert.equal(s.ownSelector,false);
+    const p=new Policy();
+    p.done(s,{action:'challenge',value:8,after:700},true,0);
+    assert.equal(p.decide(s,1000),undefined);
+    assert.equal(p.job,null);
+    for (const action of ['start','close']) assert.equal(f.api.click({view:'seals',epoch:0,action,value:8}),false);
+  };
+  f.show(true);
+  rejection();
+  f.show(false);
+  assert.ok(f.open());
+  f.show(false);
+  f.show(true);
+  f.mutations.push({},{}); // A close and reopen on the same node before the observer callback.
+  rejection();
+  f.show(false);
+  assert.ok(f.open());
+  f.state.resultTimer-=0.1;
+  rejection();
+  assert.equal(f.count(),0);
+});
+
 test('a native seal launch only accepts an eligible unchanged home settlement',t=>{
   const f=setup(t);
   const stages=Array.from({length:11},(_,i)=>({clearCount:i<7?1:0,bestDamage:5e6}));

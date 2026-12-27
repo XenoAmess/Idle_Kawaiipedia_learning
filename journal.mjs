@@ -14,7 +14,8 @@ export function publicStatus(s,job) {
   const {equipped,worn,recommendations,formation,contributions,repeat,critReturns,ranks,positions,progress,favoriteTimes,...state}=s;
   const menus = {gear:'gear',bulk:'gear',invite:'invite',seals:'challenge'};
   const owner = menus[s.view];
-  if (!state.reason && job !== undefined && owner && (job?.epoch !== s.epoch || job?.type !== owner))
+  if (!state.reason && job !== undefined && owner &&
+      (s.view==='seals' ? !s.ownSelector : job?.epoch !== s.epoch || job?.type !== owner))
     state.reason = 'unowned';
   return {...state,paused:!!(s.paused || state.reason),pauseReason:holds[state.reason] || null};
 }

@@ -23,6 +23,28 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   const element = selector => document.querySelector(selector);
   const shown = el => !!el?.checkVisibility() && !el.closest('[inert],[aria-hidden="true"]');
   const available = el => shown(el) && !el.disabled && el.ariaDisabled !== 'true';
+  function markSelector() {
+    const dialog=element('#challenge-dialog[open]');
+    if (!dialog?.open || !state.challengeSelecting || typeof MutationObserver!=='function') return;
+    lock.selector?.clear();
+    const clear=()=>{
+      observer.disconnect();
+      if (lock.selector?.observer===observer) delete lock.selector;
+    };
+    const observer=new MutationObserver(clear);
+    observer.observe(dialog,{attributes:true,attributeFilter:['open']});
+    lock.selector={dialog,observer,clear,clock:state.damageClockSeconds,left:state.resultTimer};
+  }
+  function ownsSelector() {
+    const tag=lock.selector;
+    if (!tag) return false;
+    if (tag.dialog!==element('#challenge-dialog[open]') || !tag.dialog.open || !state.challengeSelecting ||
+        tag.observer.takeRecords().length || state.damageClockSeconds!==tag.clock || state.resultTimer!==tag.left) {
+      tag.clear();
+      return false;
+    }
+    return true;
+  }
   const blocked = () => document.hasFocus() || lock.focused !== false || lock.mini ||
     performance.now() < lock.idleAt || !window.battleStageReady || !state.starterSelectionDone ||
     state.isResultPaused || state.endingOpen || !!state.endingState.pendingVictory;
@@ -194,6 +216,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       unlock: rows.find(r => r.unlock)?.unlock?.share ?? null,
       offers, stage: element('.invite-screen.is-open')?.dataset.stage,
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
+      ownSelector: ownsSelector(),
       canChallenge: available(element('#challenge-button')),
       nextSeal: next, nextHp: challenge(next)?.hp,
       challengeResult: state.challengeRun?.result ? {
@@ -212,6 +235,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // Synchronous guard for buttons and native handlers. No input events on the OS.
   function click(request) {
     const { action, value, view, epoch } = request;
+    if (view==='seals' && (!ownsSelector() || state.battlePhase!=='result' || state.skillRun)) return false;
+    if (request.recovery) {
+      if (view!=='seals' || action!=='close' || blocked() || epoch!==lock.epoch) return false;
+      const current=snapshot();
+      if (current.endTick!==request.recovery.endTick || current.selected!==request.recovery.selected ||
+          current.resultLeft!==request.recovery.resultLeft) return false;
+    }
     if (action==='start' && view==='home') {
       if (!startChallenge || !Number.isInteger(value) || value<1 || value>10 || !request.guard ||
           epoch!==lock.epoch || blocked() || screen()!=='home' || state.challengeSelecting || modalOpen()) return false;
@@ -276,6 +306,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       return wearPlan(plan).length>0;
     }
     button.click();
+    if (action==='challenge') markSelector();
+    if (request.recovery) return !state.challengeSelecting && !element('#challenge-dialog[open]') &&
+      state.battleMode==='normal' && screen()==='home';
     return true;
   }
   function eligibleGear({unitId,slot,from,to}) {
