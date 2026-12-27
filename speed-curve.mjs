@@ -30,15 +30,23 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
   if (!reference || !sameForecast(reference,await send({seconds:30,samples:referenceSamples})))
     throw new Error('Speed replay mismatch');
   let active=rows;
+  const pair=(seconds,samples)=>Promise.all([
+    seconds===30 && samples===referenceSamples ? reference : send({seconds,samples}),
+    ...active.map(({speedId,amount})=>send({speedId,amount,seconds,samples}))
+  ]);
+  let horizons;
   for (const [key,seconds,samples] of [['preview',30,8],['check',30,40],['short',10,24],
       ['long',60,24],['fast',10,160],['full',30,160],['extended',60,160]]) {
     if (!active.length) break;
-    // The bounded pool has private copies of the same snapshot. Compare
-    // control and treatments together, then prune before the next stage.
-    const [{damage:base},...trials]=await Promise.all([
-      seconds===30 && samples===referenceSamples ? reference : send({seconds,samples}),
-      ...active.map(({speedId,amount})=>send({speedId,amount,seconds,samples}))
-    ]);
+    // After all short screens pass for one strong candidate, give the
+    // longest job a head start. The same four lanes process 10s then 30s
+    // alongside 60s. Apply the original gates in order before frame work.
+    if (key==='fast' && screen && strict && active.length===1 && active[0].amount>=20 &&
+        Object.values(active[0].gains).every(g=>g>=.02)) {
+      const [extended,fast,full]=await Promise.all([pair(60,160),pair(10,160),pair(30,160)]);
+      horizons={fast,full,extended};
+    }
+    const [{damage:base},...trials]=horizons?.[key] ?? await pair(seconds,samples);
     active.forEach((row,i)=>{
       row.deltas[key]=trials[i].damage-base;
       row.gains[key]=row.deltas[key]/base;

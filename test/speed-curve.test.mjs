@@ -143,3 +143,28 @@ test('send the trial with its control and stop both before starting the next sta
   assert.deepEqual(before,[[undefined,30,40],[undefined,30,8],['a',30,8]]);
   assert.deepEqual(calls,before);
 });
+
+test('overlap long comparisons only after strong screens and preserve the first failed gate',async()=>{
+  for(const [amount,gain,expected] of [[24,30,6],[19,30,2],[24,10,2]]) {
+    const data={...snapshot,world:{...snapshot.world,itemInventory:{speed_up:24}}};
+    const gate=Promise.withResolvers();
+    const calls=[];
+    const task=speedCurve(data,['A'],[amount],async ({seconds,samples,speedId,frames})=>{
+      assert.ok(!frames);
+      if(samples===160) {
+        calls.push([seconds,!!speedId]);
+        await gate.promise;
+        return speedId?{damage:950}:snapshot.reference;
+      }
+      return speedId?{damage:1000+gain}:snapshot.reference;
+    },{screen:true,seedStart:320});
+    await new Promise(resolve=>setImmediate(resolve));
+    const launched=calls.length;
+    gate.resolve();
+    const {rows:[row]}=await task;
+    assert.equal(launched,expected);
+    assert.equal(row.failedAt,'fast');
+    assert.equal(row.deltas.extended,undefined);
+    assert.equal(row.holdout,undefined);
+  }
+});
