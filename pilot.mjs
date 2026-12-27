@@ -7,7 +7,7 @@ import { Policy } from './policy.mjs';
 import { Journal, publicStatus } from './journal.mjs';
 import { Evidence } from './evidence.mjs';
 import { RoundTracker } from './rounds.mjs';
-import { Dosing } from './dosing.mjs';
+import { Dosing, recoverRotation } from './dosing.mjs';
 import { valueRewards } from './rewards.mjs';
 
 const mode = process.argv[2] || 'status';
@@ -39,10 +39,16 @@ async function run() {
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
-  const dosing = new Dosing(fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger,'utf8')) : {}, saved=>{
+  const savedDose = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger,'utf8')) : {};
+  const history = savedDose.last && !savedDose.rotationVersion && fs.existsSync(log) ?
+    fs.readFileSync(log,'utf8').split(/\r?\n/).flatMap(line=>{
+      try { return [JSON.parse(line)]; } catch { return []; }
+    }) : [];
+  const dosing = new Dosing(recoverRotation(savedDose,history), saved=>{
     fs.writeFileSync(ledger+'.tmp',JSON.stringify(saved));
     fs.renameSync(ledger+'.tmp',ledger);
   });
+  if (dosing.saved !== savedDose) dosing.persist(dosing.saved);
   if (fs.existsSync(checkpoint)) {
     const saved = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
     if (saved.soloAt && typeof saved.soloAt === 'object') policy.soloAt = saved.soloAt;

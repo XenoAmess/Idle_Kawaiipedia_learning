@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Dosing, selectRecipient } from '../dosing.mjs';
+import { Dosing, recoverRotation, selectRecipient } from '../dosing.mjs';
 import { observe } from '../renderer.mjs';
 
 const s = {view:'home',mode:'normal',phase:'result',resultLeft:8,invites:[],fever:{},epoch:0,
@@ -14,6 +14,20 @@ function ready() {
   for (let i=0;i<3;i++) d.record(s,{event:'round',damage:100});
   return d;
 }
+
+test('restore only verified history ending in the same receipt; do not count a lost reply',()=>{
+  const entry={id:'a',event:'elixir',item:'attack_up',verified:true};
+  const list=[entry,{...entry,item:'speed_up'},entry,{...entry,verified:false},entry,entry]
+    .map((e,i)=>({...e,time:new Date(60000*i).toISOString()}));
+  const saved={recent:entry,last:300000,attackStreak:1};
+  const recovered=recoverRotation(saved,list);
+  assert.equal(recovered.attackStreak,3);
+  assert.equal(recovered.usedAt.speed_up,60000);
+  assert.equal(recoverRotation(recovered,list),recovered);
+  assert.equal(recoverRotation(saved,list.slice(0,-1)),saved);
+  const pending={...saved,pending:entry};
+  assert.equal(recoverRotation(pending,list),pending);
+});
 
 test('guard dosing with measured contribution, simulation agreement, player state and fresh samples',()=>{
   const d = ready();

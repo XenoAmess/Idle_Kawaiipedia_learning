@@ -1,6 +1,23 @@
 import { compareElixirs } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 
+// Restore the rotation for installations that already used elixirs before streak tracking.
+export function recoverRotation(saved, events) {
+  if (saved.rotationVersion || !saved.last || saved.pending) return saved;
+  const verified = events.filter(e=>e.event==='elixir' && e.verified === true &&
+    ['attack_up','crit_mult_up','crit_rate_up','speed_up'].includes(e.item) && Number.isFinite(Date.parse(e.time)));
+  const end=verified.at(-1);
+  if (!end || end.id!==saved.recent?.id || end.item!==saved.recent?.item ||
+      Math.abs(Date.parse(end.time)-saved.last)>5000) return saved;
+  const usedAt={...saved.usedAt};
+  let attackStreak=0;
+  for (const entry of verified) {
+    usedAt[entry.item]=Date.parse(entry.time);
+    attackStreak=entry.item==='attack_up' ? attackStreak+1 : 0;
+  }
+  return {...saved,rotationVersion:1,usedAt,attackStreak};
+}
+
 // A short run of normal battles can be very noisy. Limit its influence over the 40-sample estimate.
 export function selectRecipient(finalists, rounds) {
   if (rounds.length < 3) return;
@@ -102,6 +119,7 @@ export class Dosing {
     if (!result) this.hold[item] = now + 60000;
     if (result?.verified) {
       this.saved.last = Date.now();
+      this.saved.rotationVersion = 1;
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
       (this.saved.usedAt ??= {})[item] = this.saved.last;
       this.saved.recent = {...pending,name:plan.name,beforeShare:plan.observedShare,after:result.after};
