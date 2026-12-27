@@ -125,3 +125,26 @@ test('an analysis error cannot stop the pilot',async()=>{
   assert.equal(f.logs[0].event,'row-review-error');
   assert.equal(f.sent.length,0);
 });
+
+test('a full mixed last row can supply an earlier row without losing a switch or duplicating a repair',()=>{
+  const colors=['fire','water','dark','dark','water',...Array(15).fill('dark'),
+    'water','water','water','wind','wind'];
+  const units=colors.map((element,position)=>({id:String(position),name:'u'+position,
+    position,element,elementOptions:position===24?['water','wind']:[element]}));
+  const dps=Object.fromEntries(units.map(u=>[u.id,[11,12].includes(u.position)?500:10]));
+  const data={world:{units},reference:{dps},rows:[[1,{}],[2,{}],[3,{}]]};
+  const {donors}=reviewPlans(data);
+  assert.equal(donors.length,24);
+  assert.ok(donors.every(p=>p.row===0 && p.rows===4 && p.swaps.length===3));
+  assert.equal(donors.filter(p=>p.elements[24]==='water').length,18);
+  dps[1]=2000;
+  assert.deepEqual(reviewPlans(data).donors,[]);
+  dps[1]=10;
+  for (const i of [0,2,3]) units[i].elementOptions=[units[i].element='wind'];
+  units[24].elementOptions=['wind'];
+  const other=reviewPlans(data);
+  assert.ok(other.fill.some(p=>p.rows===5));
+  const key=p=>JSON.stringify(Object.entries(p.positions).sort());
+  const known=new Set(other.fill.map(key));
+  assert.ok(other.donors.every(p=>!known.has(key(p))));
+});

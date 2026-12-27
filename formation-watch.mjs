@@ -11,6 +11,7 @@ import {withReplayWorkers} from './replay-worker.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
+const arrangement=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
 export function reviewPlans(data) {
   const all=Object.values(data.world.units);
   const {dps}=data.reference;
@@ -24,17 +25,33 @@ export function reviewPlans(data) {
   const frozen=new Set([...core,...all.filter(u=>front.some(a=>Math.abs(line(a)-line(u))<=1)).map(u=>u.id)]);
   // An incomplete last row cannot itself activate a bonus. Its members
   // can still finish earlier rows without borrowing from any active row.
-  const fill=all.filter(u=>line(u)===last).length<5 ?
-    repairs(all,frozen,undefined,last) : repairs(all,frozen,last);
-  return {support,choices,fill};
+  const full=all.filter(u=>line(u)===last).length===5;
+  const fill=full ? repairs(all,frozen,last) : repairs(all,frozen,undefined,last);
+  // Receiving the fifth member doesn't remove the option to supply
+  // earlier rows. A two-row repair may be found from either direction.
+  const donors=[];
+  if (full && !data.rows.some(([i])=>i===last)) {
+    const known=new Set(fill.map(arrangement));
+    for (const p of repairs(all,frozen,undefined,last)) {
+      const key=arrangement(p);
+      if (!known.has(key)) donors.push(p);
+      known.add(key);
+    }
+  }
+  return {support,choices,fill,donors};
 }
 
 export async function analyzeFormation(data) {
-  const {support,choices,fill}=reviewPlans(data);
+  const {support,choices,fill,donors}=reviewPlans(data);
   const plans=[...support,...choices,...fill];
-  const results=await withReplayWorkers(data,send=>screenRepairs(data,plans,send),{count:2});
+  const results=await withReplayWorkers(data,async send=>{
+    const primary=await screenRepairs(data,plans,send);
+    if (!donors.length) return primary;
+    const earlier=await screenRepairs(data,donors,send);
+    return [...primary,...earlier].sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
+  },{count:2});
   return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
-    support:support.length,choices:choices.length,fill:fill.length,results};
+    support:support.length,choices:choices.length,fill:fill.length,donors:donors.length,results};
 }
 
 const identity=s=>JSON.stringify([s.formation,s.positions]);
@@ -87,7 +104,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,
-          choices:report.choices,fill:report.fill,passed:report.results.length,
+          choices:report.choices,fill:report.fill,donors:report.donors,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
       if (!allow || this.child || this.pending || this.complete===layout || now<this.next ||
