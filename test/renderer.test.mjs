@@ -638,22 +638,23 @@ test('settlement capture preserves the delayed signature queue separately withou
 
 test('direct post-ending launches cannot repeat the story or a completed reward stage',t=>{
   const f=setup(t);
-  const stages=Array.from({length:13},(_,i)=>({clearCount:i<11?1:0,bestDamage:0}));
+  const hp=[5e12,15e12,30e12,60e12,125e12,250e12,500e12,1e15,2e15];
+  const stages=Array.from({length:20},(_,i)=>({clearCount:i<11?1:0,bestDamage:0}));
   Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages},
     fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
   f.button('#challenge-button');
   let next=12,calls=0;
-  const args=[f.state,()=>[],null,()=>false,id=>({id,hp:id===12?5e12:15e12}),()=>next];
+  const args=[f.state,()=>[],null,()=>false,id=>({id,hp:hp[id-12]}),()=>next];
   args.length=26;
   const api=observe(...args,id=>{
     calls++;
     Object.assign(f.state,{battleMode:'challenge',challengeRun:{stage:{id}}});
     return true;
   });
-  for (const value of [12,13]) {
+  for (const value of [12,13,14,15,16,17,18,19,20]) {
     next=value;
     const request=directChallenge({action:'challenge',view:'home',epoch:0,value,advance:true},api.snapshot());
-    for (const diff of [{advance:false},{value:11},{value:14},{value:11,advance:false},{epoch:9}])
+    for (const diff of [{advance:false},{value:11},{value:21},{value:11,advance:false},{epoch:9}])
       assert.equal(api.click({...request,...diff}),false);
     f.state.endingState.pendingVictory={};
     assert.equal(api.click(request),false);
@@ -667,7 +668,7 @@ test('direct post-ending launches cannot repeat the story or a completed reward 
     assert.equal(api.click(request),false);
     assert.equal(api.click({...request,advance:false}),false);
   }
-  assert.equal(calls,2);
+  assert.equal(calls,9);
 });
 
 test('recheck the selected owners and focus on the 1.1.3 best gear screen',t=>{

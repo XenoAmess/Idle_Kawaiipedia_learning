@@ -91,7 +91,7 @@ test('reconnect can observe an ongoing timed battle once without sending an acti
 test('only reconnect to the same post-ending stage and check each first-clear reward',()=>{
   const items={attack_up:7,speed_up:6,crit_rate_up:165,crit_mult_up:20};
   const before={epoch:4,play:4400,items};
-  for (const target of [11,12,13,14]) {
+  for (const target of [11,12,13,14,20,21]) {
     const receipt=battleReceipt(22,before,{action:'start',value:target},5e12);
     const e={time:new Date(1000).toISOString(),event:'start',target,success:true,receipt};
     const s={...before,play:4406,mode:'challenge',phase:'battle',battleStage:target};
@@ -99,7 +99,7 @@ test('only reconnect to the same post-ending stage and check each first-clear re
     tracker.resume([e],22,{...s,battleStage:target+1},6500);
     assert.deepEqual(tracker.pending,[]);
     tracker.resume([e],22,s,6500);
-    if (target===11 || target===14) {
+    if (target===11 || target===21) {
       assert.deepEqual(tracker.pending,[]);
       continue;
     }
