@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { beginStudy, protectStudy } from '../dose-study.mjs';
 import { Dosing } from '../dosing.mjs';
 import { RoundTracker } from '../rounds.mjs';
+import { Policy } from '../policy.mjs';
 
 const s = {epoch:1,endTick:300,play:600,formation:'f',equipped:'e',progress:'p',ranks:{a:6},contributions:{a:35}};
 const plan = {id:'a',item:'attack_up',amount:3};
@@ -42,6 +43,24 @@ test('a mid-battle or earlier gear change cannot be attributed to a new reward',
   assert.equal(sample.autoEquip,undefined);
   const d=new Dosing({study:make()});
   assert.equal(d.record(end,sample).after.count,0);
+});
+
+test('prevent recommendation in the dosing result without blocking player control or invitations',()=>{
+  const study=make();
+  const end={...s,phase:'result',mode:'normal',view:'home',fever:{},play:605,
+    resultLeft:5.3,gear:2414,invites:[]};
+  const p=new Policy();
+  const decide=state=>p.decide(state,400000,false,protectStudy(study,state));
+  assert.equal(p.decide(end,400000).action,'gear');
+  assert.equal(protectStudy(study,end),true);
+  assert.equal(decide(end),undefined);
+  assert.equal(decide({...end,invites:[4]}).action,'invite');
+  assert.equal(decide({...end,fever:{ready:true}}).action,'fever');
+  assert.equal(decide({...end,focused:true}),undefined);
+  for (const diff of [{play:610},{endTick:400},{ranks:{a:7}},{formation:'other'},
+    {equipped:'other'},{progress:'other'},{paused:true},{focused:true},{epoch:2}])
+    assert.equal(protectStudy(study,{...end,...diff}),false);
+  assert.equal(decide({...end,endTick:400,play:620}).action,'gear');
 });
 
 test('only give an active, comparable post-dose settlement a short equipment and solo hold',()=>{
