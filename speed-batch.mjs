@@ -15,8 +15,8 @@ export function speedAuditFailure(holdout) {
 // A batch is only a nomination. Require the exact reviewed lineup and
 // control epoch, two independent frame blocks and a new native comparison.
 export function matchesSpeedProof(p,s,now,failed=speedAuditFailure) {
-  if (!p || !Number.isSafeInteger(p.amount) || p.amount<2 || p.amount>20 ||
-      !(s.items?.speed_up>=p.amount+4) || !Number.isSafeInteger(p.used) || p.used<0 ||
+  if (!p || !Number.isSafeInteger(p.amount) || p.amount<2 ||
+      !Number.isSafeInteger(s.items?.speed_up) || s.items.speed_up<p.amount || !Number.isSafeInteger(p.used) || p.used<0 ||
       !(Number.isFinite(p.speed) && p.speed>0) || !Number.isSafeInteger(p.epoch) || p.epoch!==s.epoch || !s.formation || p.formation!==s.formation ||
       !Number.isSafeInteger(p.boardRevision) || p.boardRevision!==s.collection?.revision ||
       !Number.isSafeInteger(p.starRevision) || p.starRevision!==s.collection?.starRevision ||

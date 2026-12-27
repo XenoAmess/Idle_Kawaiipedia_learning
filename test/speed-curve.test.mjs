@@ -101,7 +101,7 @@ test('screen both horizons for stability, paired wins and uncertainty',()=>{
   assert.equal(speedAuditFailure({firstTen:good,full:good}),undefined);
 });
 
-test('a nomination binds two completed audits to the original capture, preserving reserve and expiry',async()=>{
+test('a nomination binds two completed audits to the original capture, checking inventory and expiry',async()=>{
   const now=Date.now();
   const data={...structuredClone(snapshot),time:new Date(now).toISOString(),epoch:8,formation:'1:water'};
   data.world={pinboard:{revision:2},stars:{revision:3},units:{a:{name:'A',id:'a',element:'water',position:1,permanentItemUses:{speed_up:1}}},
@@ -121,6 +121,8 @@ test('a nomination binds two completed audits to the original capture, preservin
   assert.equal(nominateSpeed({...data,formation:'2:water'},audits,now),undefined);
   assert.equal(nominateSpeed(data,[audits[0],audits[0]],now),undefined);
   assert.equal(nominateSpeed(data,[audits[0],{...audits[1],time:'newer'}],now),undefined);
-  data.world.itemInventory.speed_up=7;
+  data.world.itemInventory.speed_up=4;
+  assert.deepEqual(nominateSpeed(data,audits,now),p);
+  data.world.itemInventory.speed_up=3;
   assert.equal(nominateSpeed(data,audits,now),undefined);
 });

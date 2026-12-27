@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {SpeedReview,speedTarget} from '../speed-review.mjs';
+import {evaluateSpeedBatch} from '../speed-curve.mjs';
+import {matchesSpeedProof} from '../speed-batch.mjs';
+
+const s={view:'home',phase:'battle',mode:'normal',fever:{charge:600},invites:[],battleLeft:9,
+  epoch:8,endTick:20,formation:'1:water',progress:'p',equipped:'e',levels:40,roster:1,
+  positions:{a:1},worn:{a:{}},collection:{revision:2,starRevision:3},items:{speed_up:200}};
+const data={world:{pinboard:{revision:2},stars:{revision:3},equipment:{byUnit:{}},itemInventory:s.items,
+  units:{a:{id:'a',name:'A',element:'water',position:1,permanentItemUses:{speed_up:61}}}},
+  stats:{a:{speed:271}}};
+function fixture(){
+  const child=new EventEmitter();
+  const review=new SpeedReview(()=>child);
+  child.send=m=>child.message=m;
+  child.kill=()=>child.killed=true;
+  const events=[];
+  const api={read:async()=>s,capture:async()=>structuredClone(data),
+    simulate:async()=>({damage:30000,epoch:8,units:[{id:'a',name:'A',dps:1000}]})};
+  const start=(state=s)=>review.start(api,state,Date.now(),e=>events.push(e),5,()=>false);
+  return {api,start,events,review,child};
+}
+
+test('speed proposals scale past twenty and allow the full available amount',()=>{
+  for (const [stock,rate,n] of [[0,0,0],[1,8,0],[4,0,4],[24,0,24],[51,0,26],
+      [51,8,51],[200,5,130],[2000,160,1960],[45,NaN,0]]) assert.equal(speedTarget(stock,rate),n);
+});
+
+test('two frame groups and independent fresh stock are mandatory above twenty',async()=>{
+  const {review,events,child,start}=fixture();
+  assert.equal(await start(),true);
+  const {data,name,amount,seeds}=child.message;
+  const sent=[];
+  const pool=async (snapshot,run)=>run(o=>{
+    sent.push(o);
+    if (!o.frames) return o.speedId?{damage:33000}:data.reference;
+    const hits=Array(160).fill(o.speedId?110:100);
+    return {seedStart:o.seedStart,firstTen:hits,results:hits};
+  });
+  const {proof}=await evaluateSpeedBatch(data,name,amount,seeds,pool);
+  assert.equal(proof.amount,130);
+  assert.equal(sent.filter(o=>o.frames).length,4);
+  assert.equal(sent.filter(o=>!o.frames && o.amount===130).length,7);
+  assert.ok(matchesSpeedProof(proof,s,Date.now()));
+  assert.ok(!matchesSpeedProof(proof,{...s,items:{speed_up:129}},Date.now()));
+  child.emit('message',{proof});
+  child.emit('exit',0);
+  assert.ok(events.at(-1).accepted);
+  assert.equal(review.proof,proof);
+  await assert.rejects(evaluateSpeedBatch(data,name,201,seeds,pool),/inventory/);
+  await assert.rejects(evaluateSpeedBatch(data,name,130,[300,459],pool),/disjoint/);
+});
+
+test('avoid player control and discard changed context without cancelling for unrelated attack doses',async()=>{
+  for(const diff of [{paused:true},{focused:true},{phase:'result'},{invites:[5]},
+    {waiting:[[5,110]]},{fever:{running:true}},{fever:{charge:1680}},{battleLeft:3}]) {
+    const {start,child}=fixture();
+    assert.equal(await start({...s,...diff}),undefined);
+    assert.equal(child.message,undefined);
+  }
+  for(const diff of [{epoch:9},{collection:{revision:3,starRevision:3}},{formation:'2:water'},
+    {worn:{a:{weapon:'changed'}}},{items:{speed_up:129}}]) {
+    const {review,start,child}=fixture();
+    await start();
+    review.observe({...s,progress:'new',levels:55},Date.now(),()=>assert.fail());
+    review.observe({...s,...diff},Date.now(),()=>{});
+    assert.equal(child.killed,true);
+    child.emit('message',{proof:{}});
+    assert.equal(review.proof,undefined);
+  }
+});

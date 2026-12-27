@@ -94,11 +94,11 @@ export function saveNomination(proof) {
   fs.renameSync(tmp,file);
 }
 
-async function reviewBatch(snapshot,name,amount,seeds) {
+export async function evaluateSpeedBatch(snapshot,name,amount,seeds,pool=withReplayWorkers) {
   if (seeds.length!==2 || Math.abs(seeds[0]-seeds[1])<160 || !Number.isSafeInteger(amount) ||
-      amount<2 || amount>20 || amount+4>snapshot.world.itemInventory.speed_up)
-    throw new Error('Expected two disjoint blocks and a dose leaving four bottles');
-  const reports=await withReplayWorkers(snapshot,send=>{
+      amount<2 || amount>snapshot.world.itemInventory.speed_up)
+    throw new Error('Expected two disjoint blocks and a dose within inventory');
+  const reports=await pool(snapshot,send=>{
     // Reuse identical deterministic comparisons, never the independent frame pairs.
     const cache=new Map();
     const compare=options=>{
@@ -109,7 +109,11 @@ async function reviewBatch(snapshot,name,amount,seeds) {
     };
     return Promise.all(seeds.map(seedStart=>speedCurve(snapshot,[name],[amount],compare,{screen:true,seedStart})));
   });
-  const proof=nominateSpeed(snapshot,reports);
+  return {proof:nominateSpeed(snapshot,reports),reports};
+}
+
+async function reviewBatch(snapshot,name,amount,seeds) {
+  const {proof,reports}=await evaluateSpeedBatch(snapshot,name,amount,seeds);
   if (!proof) throw new Error('No qualifying batch: '+JSON.stringify(reports));
   saveNomination(proof);
   console.log(JSON.stringify({name,amount,native:proof.native,blocks:proof.blocks}));

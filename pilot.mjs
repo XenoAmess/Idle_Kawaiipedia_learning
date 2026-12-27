@@ -18,6 +18,8 @@ import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
+import { SpeedReview } from './speed-review.mjs';
+import { matchesSpeedProof } from './speed-batch.mjs';
 import { FormationWatch } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 import { SealProjection } from './seal-projection.mjs';
@@ -52,6 +54,7 @@ async function run() {
   });
   const trial = readTrial();
   const scout = new SpeedScout();
+  const speedReview=new SpeedReview();
   const speedFile=file('speed-batch.json');
   const formations = new FormationWatch();
   const projection = new SealProjection();
@@ -187,6 +190,9 @@ async function run() {
             if (policy.damage.length > 18) policy.damage.shift();
           }
           const supply=dosing.track(s,attachedPid,now);
+          speedReview.observe(s,now,logEvent);
+          const batchCurrent=p=>p && !(dosing.saved.usedAt?.speed_up>=p.captured) && matchesSpeedProof(p,s,now);
+          const batch=batchCurrent(speedReview.proof)?speedReview.proof:undefined;
           const advance=policy.advanceWindow(s,now);
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply });
@@ -320,7 +326,8 @@ async function run() {
               (advance.missing>=4 && !dosing.saved.study && pins.nextPiece(api,s,now)))) {
             const doseStarted=performance.now();
             const hints=currentHints(scout.report,s,now);
-            if (dosing.pick(s,now) && fs.existsSync(speedFile)) {
+            if (batch) hints.unshift(batch);
+            if (!batch && dosing.pick(s,now) && fs.existsSync(speedFile)) {
               try {
                 const proof=JSON.parse(fs.readFileSync(speedFile,'utf8'));
                 if (Array.isArray(proof?.blocks)) hints.push(proof);
@@ -381,8 +388,12 @@ async function run() {
               reviewed=true;
             }
           }
-          await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child);
-          if (idle && !reviewed && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) &&
+          if (idle && !reviewed && !batch && !scout.child && !formations.child && api.canDose &&
+              !dosing.saved.pending && !pins.placementDue(api,s,now) && performance.now()-started<350) {
+            reviewed=await speedReview.start(api,s,now,logEvent,supply?.items.speed_up.rate,()=>fs.existsSync(stop));
+          }
+          await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child && !speedReview.child);
+          if (idle && !reviewed && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) &&
               !pins.placementDue(api,s,now))
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes);
@@ -398,6 +409,7 @@ async function run() {
         if (++failures >= 4) throw err;
         await sleep(3500);
       } finally {
+        speedReview.close();
         scout.close();
         formations.close();
         projection.close();

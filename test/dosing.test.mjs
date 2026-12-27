@@ -328,7 +328,7 @@ test('speed proof requires two fresh distinct blocks and a live comparison befor
   const proof={id:'a',boardRevision:2,starRevision:3,speed:201,used:1,position:1,amount:20,formation:team.formation,
     epoch:3,worn:team.worn.a,captured:now-1000,native:{10:0.02,30:0.02,60:0.02},
     blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
-  for (const diff of [{epoch:4},{boardRevision:1},{starRevision:2},{amount:21},{captured:now-900000},{worn:{}},{formation:'changed'},
+  for (const diff of [{epoch:4},{boardRevision:1},{starRevision:2},{amount:25},{captured:now-900000},{worn:{}},{formation:'changed'},
     {blocks:[proof.blocks[0],proof.blocks[0]]},{native:{10:0.001,30:0.02,60:0.02}}]) {
     const d=ready();
     const result=await d.attempt({canDose:true,read:()=>assert.fail()},team,now,()=>false,[{...proof,...diff}]);

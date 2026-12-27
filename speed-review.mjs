@@ -1,0 +1,104 @@
+import {fork} from 'node:child_process';
+import os from 'node:os';
+import {pathToFileURL} from 'node:url';
+import {nearRecruit} from './rounds.mjs';
+import {evaluateSpeedBatch} from './speed-curve.mjs';
+import {matchesSpeedProof} from './speed-batch.mjs';
+
+export function speedTarget(stock,rate=0) {
+  if (!Number.isSafeInteger(stock) || stock<2 || !Number.isFinite(rate) || rate<0) return 0;
+  const amount=Math.max(20,Math.ceil(stock/2+6*rate));
+  return stock-amount<5 ? stock : amount;
+}
+
+const free=s=>s.view==='home' && s.mode==='normal' && s.phase==='battle' && !s.paused && !s.focused &&
+  !s.fever.ready && !s.fever.running && !s.skillActive && !nearRecruit(s,120);
+const launch=()=>fork(import.meta.filename,[],{
+  windowsHide:true,execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']
+});
+
+export class SpeedReview {
+  constructor(spawn=launch) { this.spawn=spawn; }
+  next=0;
+  close() {
+    const child=this.child;
+    this.child=undefined;
+    child?.kill();
+  }
+  observe(s,now,log) {
+    if (!this.child) return;
+    const a=this.starting;
+    const stale=s.epoch!==a.epoch || s.formation!==a.formation ||
+      s.collection?.revision!==a.collection.revision || s.collection?.starRevision!==a.collection.starRevision ||
+      s.items.speed_up<this.amount || ['weapon','jewel'].some(k=>s.worn?.[this.id]?.[k]!==a.worn[this.id]?.[k]);
+    if (!stale && now-this.started<900000) return;
+    this.close();
+    this.next=now+5000;
+    log({event:'speed-audit-discarded',reason:stale?'build or control':'expired'});
+  }
+  async start(api,s,now,log,rate,stopped) {
+    const amount=speedTarget(s.items.speed_up,rate);
+    if (!amount || this.child || now<this.next || !free(s) || s.battleLeft<6 ||
+        s.fever.charge>=1680 || !s.collection || stopped()) return;
+    this.next=now+15000;
+    const data=await api.capture();
+    if (!data || stopped()) return;
+    const base=await api.simulate([],8);
+    if (!base || base.epoch!==s.epoch || stopped() ||
+        JSON.stringify(data)!==JSON.stringify(await api.capture())) return;
+    const end=await api.read();
+    if (!free(end) || stopped() || ['epoch','endTick','formation','equipped','progress','levels']
+      .some(k=>s[k]!==end[k]) || end.items.speed_up<amount) return;
+    const carry=base.units.toSorted((a,b)=>b.dps-a.dps)[0];
+    if (!carry || !(carry.dps*30>=base.damage*.7) || !s.worn?.[carry.id]) {
+      this.next=now+180000;
+      return;
+    }
+    data.time=new Date(now).toISOString();
+    data.formation=s.formation;
+    data.epoch=s.epoch;
+    data.referenceSamples=8;
+    data.reference={damage:base.damage,dps:Object.fromEntries(base.units.map(u=>[u.id,u.dps]))};
+    const child=this.child=this.spawn();
+    this.started=now;
+    this.starting=s;
+    this.id=carry.id;
+    this.amount=amount;
+    this.next=now+120000;
+    const fail=e=>log({event:'speed-audit-error',reason:String(e).slice(0,120)});
+    child.on('error',fail);
+    child.on('message',msg=>{
+      if (this.child!==child) return;
+      if (msg.error) return fail(msg.error);
+      const proof=msg.proof;
+      const finished=Date.now();
+      const valid=proof?.captured===now && proof.id===carry.id && proof.amount===amount &&
+        matchesSpeedProof(proof,s,finished);
+      if (valid) this.proof=proof;
+      this.next=finished+(valid?10000:120000);
+      log({event:'speed-audit',amount,name:carry.name,elapsed:finished-now,accepted:valid,
+        blocks:msg.blocks,native:proof?.native});
+    });
+    child.on('exit',code=>{
+      if (this.child!==child) return;
+      this.child=undefined;
+      if (code) fail('Exit '+code);
+    });
+    child.send({data,name:carry.name,amount,seeds:[now,now+160]});
+    log({event:'speed-audit-start',amount,stock:s.items.speed_up,name:carry.name,rate});
+    return true;
+  }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  process.once('message',async ({data,name,amount,seeds})=>{
+    try {
+      const {proof,reports}=await evaluateSpeedBatch(data,name,amount,seeds);
+      const blocks=reports.map(({rows:[r]})=>({failed:r.failedAt,firstTen:r.holdout?.firstTen.gain,
+        full:r.holdout?.full.gain,seed:r.holdout?.seedStart}));
+      process.send({proof,blocks});
+    } catch(error) { process.send({error:error.message}); }
+    finally { process.disconnect(); }
+  });
+}
