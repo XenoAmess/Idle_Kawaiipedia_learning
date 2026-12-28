@@ -234,7 +234,9 @@ async function run() {
             await sleep(recheck.delay);
             continue;
           }
-          const refill = !!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
+          const supplyDue=reserve && api.canStart && !batch && !speedReview.child &&
+            policy.supplyWindow(s,now,dosing.saved);
+          const refill=supplyDue?'supply':!!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
           const holdBuild=protectStudy(dosing.saved.study,s);
           let req = policy.decide(s, now, reserve,holdBuild,refill);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
@@ -247,7 +249,7 @@ async function run() {
             req=adjusted;
           }
           if (!req && (!reserve || refill) && !fs.existsSync(stop)) {
-            const targets = policy.pricing(s, now);
+            const targets = policy.pricing(s, now).filter(t=>!supplyDue || t.bundle);
             if (targets.length) {
               const values = await valueRewards(api,s,targets);
               policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now,

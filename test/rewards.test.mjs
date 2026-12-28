@@ -514,3 +514,27 @@ test('an early single-item review and a pending gear swap leave one supply quote
   assert.deepEqual(p.pricing({...state,endTick:600},now+20000),[]);
   assert.equal(p.challengeRecheck({...button,endTick:600},now+20000,{},false),undefined);
 });
+
+test('a two-bottle refill can wait for the 163-bottle award without violating the study or first-clear window',()=>{
+  const state={...s,supply20:true,nextSeal:22,nextHp:8e15,nextGenerated:true,
+    items:{attack_up:2,crit_mult_up:0,crit_rate_up:0,speed_up:13},
+    seals:Array.from({length:22},(_,i)=>i<21?[2,9.9e15]:[0,7.44e15])};
+  const p=Object.assign(new Policy(),{damage:[5.84e15,4.69e15,2.69e15],forecast:10.52e15,
+    ratios:Array(12).fill(.54),lastSeal:0,lastAdvance:0,gearId:1});
+  const now=290000;
+  const window=(diff={},ledger={})=>p.supplyWindow({...state,...diff},now,ledger);
+  assert.ok(window());
+  assert.equal(window({},{study:{}}),false);
+  assert.equal(window({},{pending:{}}),false);
+  for(const change of [{paused:true},{focused:true},{invites:[5]},{waiting:[[5,40]]},{resultLeft:6.9},
+      {items:{...state.items,speed_up:26}},{items:{...state.items,crit_mult_up:2}}])
+    assert.equal(window(change),false);
+  const offer={id:20,bundle:true,item:'attack_up',count:50,gain:.024};
+  p.review={values:[offer],endTick:s.endTick,levels:s.levels,epoch:s.epoch,at:now};
+  assert.ok(window({resultLeft:4}));
+  assert.equal(p.decide(state,now,true,false,'supply').value,20);
+  assert.equal(p.supplyWindow(state,900000,{}),false);
+  p.review.values=[{id:7,item:'attack_up',count:10,gain:.02}];
+  assert.equal(window(),false);
+  assert.equal(p.decide(state,now,true,false,'supply'),undefined);
+});

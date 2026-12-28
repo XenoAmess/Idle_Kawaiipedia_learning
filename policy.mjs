@@ -160,6 +160,20 @@ export class Policy {
     return {reason,endTick:s.endTick,epoch:s.epoch,at:fresh?now:previous.at,
       attempt:fresh?1:2,delay:fresh?550:700};
   }
+  // An unpriced speed remainder and a tiny power drop can otherwise
+  // spend the third sample just before the full stage 20 restock.
+  supplyWindow(s,now,ledger) {
+    if (!s.supply20 || ledger.pending || ledger.study || !(s.items.speed_up>=0 && s.items.speed_up<=13) ||
+        ![s.items.attack_up,s.items.crit_rate_up,s.items.crit_mult_up].every(n=>Number.isSafeInteger(n) && n>=0) ||
+        s.items.attack_up+s.items.crit_rate_up+s.items.crit_mult_up>3 || nearRecruit(s,55) ||
+        this.damage.length<3 || this.job || now<this.next || !s.canChallenge ||
+        s.paused || s.focused || s.skillActive || s.mode!=='normal' || s.view!=='home' ||
+        s.phase!=='result' || s.invites.length || s.fever.running || s.fever.ready ||
+        now-this.lastSeal<180000 || this.advanceWindow(s,now)) return false;
+    if (this.review?.endTick===s.endTick)
+      return s.resultLeft>=3 && this.review.values?.[0]?.bundle===true;
+    return s.resultLeft>=7 && this.pricing(s,now).some(t=>t.bundle);
+  }
   // One review before a partial attack batch or an unintended switch at zero stock.
   // Never borrow a first-clear window or use a speculative higher-stage reward.
   refillWindow(s,now,ledger) {
@@ -321,8 +335,9 @@ export class Policy {
         review.levels !== s.levels) return;
     const pick = review.values[0];
     if (!pick || !this.repeats(s).some(t=>t.id===pick.id && t.item===pick.item)) return;
+    if (refill==='supply' && !pick.bundle) return;
     if (pick.id===20 && (!pick.bundle || pick.count!==50 || !(pick.gain>=.01) ||
-        holdBuild || refill || s.resultLeft<3 || nearRecruit(s,55))) return;
+        holdBuild || (refill && refill!=='supply') || s.resultLeft<3 || nearRecruit(s,55))) return;
     if (this.deferForStock(s,pick) || this.deferForLR(s,pick) || this.studyInvite(s,pick,holdBuild,refill)) return;
     if (refill && (pick.item!=='attack_up' || pick.stress || !(pick.count>=6 && pick.gain>=0.01))) return;
     if ((now-this.lastSeal < 900000 || this.damage.length < 3) &&
