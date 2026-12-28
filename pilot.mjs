@@ -26,6 +26,7 @@ import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
+import { Zenith } from './zenith.mjs';
 import { FormationWatch } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 import { SealProjection } from './seal-projection.mjs';
@@ -83,6 +84,9 @@ async function run(expected,onReady,progress) {
       const scout=new SpeedScout();
       const speedReview=new SpeedReview();
       const formations=new FormationWatch();
+      const zfile=file('zenith.json');
+      const zenith=new Zenith(fs.existsSync(zfile)?JSON.parse(fs.readFileSync(zfile,'utf8')):null,
+        state=>writeState(zfile,state,{flush:true}));
       const projection=new SealProjection();
       try {
         const evidence = new Evidence();
@@ -437,7 +441,12 @@ async function run(expected,onReady,progress) {
           const idle=!req && !policy.job && !fs.existsSync(stop);
           scout.observeFormation(s,now,logEvent);
           let reviewed=false;
-          if (idle && performance.now()-started<300) {
+          if (idle && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
+              !formations.child && !speedReview.child && performance.now()-started<300) {
+            try { reviewed=!!await zenith.poll(api,s,now,logEvent,()=>fs.existsSync(stop)); }
+            catch (error) { logEvent({event:'zenith-error',message:error.message.slice(0,120)}); }
+          }
+          if (idle && !reviewed && performance.now()-started<300) {
             const screen=await dosing.prepare(api,s,now,()=>fs.existsSync(stop),!!batch,policy);
             if (screen) {
               logEvent(screen);
@@ -484,6 +493,7 @@ async function run(expected,onReady,progress) {
         policy.job = null;
         speedReview.close();
         scout.close();
+        zenith.close();
         formations.close();
         projection.close();
       }

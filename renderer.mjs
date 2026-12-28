@@ -254,7 +254,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
     const earned=state.achievements?.earned || {};
-    return [prior.relic??state.relics?.revision,prior.star??state.stars?.revision,state.pinboard?.revision,
+    return [Object.keys(state.zenith?.units||{}).join(','),prior.relic??state.relics?.revision,prior.star??state.stars?.revision,state.pinboard?.revision,
       prior.sacrament??state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id] && id!==prior.milestone).sort().join(','),...owned.map(u=>
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
@@ -711,7 +711,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (typeof tasks?.yield==='function') return tasks.yield();
     return new Promise(resolve=>setTimeout(resolve,0));
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false, favoriteTimes, resultTick) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false, favoriteTimes, resultTick, raised) {
     const epoch = lock.epoch;
     const expired=()=>resultTick!=null && (state.battlePhase!=='result' || !(state.resultTimer>=1.2) ||
       Math.round((Math.round(state.damageClockSeconds*60)+Math.round(state.battleTimer*60))/6)!==resultTick);
@@ -788,6 +788,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       // A separate board and placement list keep the game's cached bonuses untouched.
       const placed = [...state.pinboard.placed, {board,unitId:id,kind}];
       world = {...state,pinboard:{...state.pinboard,placed}};
+    }
+    if (raised) {
+      if (swaps.length || elixir || gear || pin || layout || !positions.has(raised.id)) return null;
+      world={...state,units:{...state.units,[raised.id]:raised}};
     }
     // Favorite time can jump by a minute halfway through a settlement.
     // Keep a comparison on the opening values, never change live units.
@@ -1438,6 +1442,41 @@ export function commitRows(state,apply,positionsFromCells,bonuses,request) {
   return {verified,from:previous.size,to:current.size};
 }
 
+// Native upgrade and normal post-upgrade callbacks. No detail screen,
+// ceremony, simulated input, inventory assignment or save-file edits.
+export async function zenithAction(state,tier,can,write,reach,refund,sync,dirty,owned,refresh,note,save,q) {
+  const s=this.snapshot();
+  if (!s.zenith || s.paused || s.focused || s.skillActive || s.view!=='home' ||
+      s.mode!=='normal' || s.invites.length || s.fever.ready || s.fever.running || s.epoch!==q.epoch) return null;
+  if (q.action==='list') return owned().filter(u=>can(state,u)).map(u=>({id:u.id,tier:tier(u)}));
+  const u=state.units[q.id],z=state.zenith;
+  if (!u || !can(state,u) || tier(u)!==q.tier || z.stock[q.tier]!==q.stock || !(q.stock>=1) ||
+      !Number.isSafeInteger(q.stock) || s.phase!=='result' || !(s.resultLeft>=1.5) ||
+      !['progress','levels','formation','equipped','endTick','roster'].every(k=>s[k]===q[k])) return null;
+  const copy={...u};
+  if (!write(copy)) return null;
+  if (q.action==='preview') {
+    if (![8,40].includes(q.samples)) return null;
+    const sim=await this.simulation([],q.samples,null,null,30,null,null,false,q.favoriteTimes,q.endTick,copy);
+    return sim && {damage:sim.damage,epoch:sim.epoch};
+  }
+  if (q.action!=='apply' || !Array.isArray(q.panels) || q.panels.length!==2 ||
+      !q.panels.every((p,i)=>p.samples===[8,40][i] && Number.isFinite(p.base) &&
+        Number.isFinite(p.damage) && p.base>0 && p.damage>p.base*(1+1e-10))) return null;
+  const result=reach(state,u.id);
+  if (!result) return null;
+  const returned=refund(state);
+  sync();
+  dirty();
+  refresh(owned(),state.traitClockMs);
+  note();
+  save();
+  const verified=result.unitId===q.id && result.tier===q.tier && z.stock[q.tier]===q.stock-1 &&
+    Object.hasOwn(z.units,q.id) && u.trait?.value===copy.trait?.value &&
+    ['baseAttack','baseSpeed','baseCritRate','baseCritMult'].every(k=>u[k]===copy[k]);
+  return {verified,returned,opened:result.opened,remaining:z.stock[q.tier],name:u.name};
+}
+
 export async function bind(cdp) {
   const props = object => cdp.send('Runtime.getProperties', { objectId: object.objectId, ownProperties: true });
   const f = await cdp.send('Runtime.evaluate', { expression: 'window.__astralAudioDiagnostics' });
@@ -1584,6 +1623,20 @@ export async function bind(cdp) {
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
         functionDeclaration:commitRows.toString(),arguments:[...inputs,{value:request}],returnByValue:true,userGesture:false});
       if (reply.exceptionDetails) throw new Error('Inspect formation before retrying');
+      return reply.result.value;
+    },
+    zenith: async request=>{
+      const inputs=['gameState','zenithTier','canReachZenith','writeZenith','reachZenith',
+        'returnExcessCritElixirs','syncAllUnitBaseStats','markCollectionStatsDirty','getOwnedUnits',
+        'refreshUnitStats','noteZenithTiers','saveGame'].map(name=>{
+          const objectId=vars.find(p=>p.name===name)?.value?.objectId;
+          if (!objectId) throw new Error('Zenith unavailable');
+          return {objectId};
+        });
+      const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:zenithAction.toString(),arguments:[...inputs,{value:request}],
+        returnByValue:true,userGesture:false,awaitPromise:true});
+      if (reply.exceptionDetails) throw new Error('Zenith action interrupted');
       return reply.result.value;
     },
     encounters: async (compareStars=false,referenceDamage,observed=[]) => {
