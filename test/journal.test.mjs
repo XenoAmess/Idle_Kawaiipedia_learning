@@ -97,3 +97,21 @@ test('explain idle stock using the actual rotation, per-item holds and first-cle
   assert.doesNotMatch(explain(220000,{focused:true}),/剩余/);
   assert.equal(explain(220000,{items:{...items,attack_up:0}}),'');
 });
+
+test('distinguish the speed review gate from its independent live comparison timer',()=>{
+  const items={attack_up:0,crit_mult_up:0,crit_rate_up:0,speed_up:116};
+  const s={items,invites:[],view:'home',mode:'normal',phase:'battle',battleLeft:8,fever:{charge:100}};
+  const d=new Dosing();
+  d.hold.speed_up=d.missingSpeedUntil=11111;
+  const explain=(diff={},gate={},review={},proof)=>elixirReport({...s,...diff},d,review,proof,1000,
+    undefined,undefined,gate).reasons.join(' ');
+  assert.match(explain({},{placing:true}),/速度药现场比价间隔剩余 11 秒.*徽章或贴纸/);
+  assert.match(explain({},{wait:true}),/合并下一批速度药/);
+  assert.match(explain({waiting:[[5,120]]}),/临近的招募/);
+  assert.match(explain({fever:{charge:1680}}),/FEVER/);
+  assert.match(explain({},{},{next:2001}),/速度审核重试间隔剩余 2 秒/);
+  assert.match(explain({battleLeft:5.9}),/普通战斗开局/);
+  assert.doesNotMatch(explain({},{placing:true},{},{amount:116,captured:900}),/徽章|暂无可用/);
+  for (const diff of [{focused:true},{paused:true},{mode:'challenge'},{fever:{running:true}}])
+    assert.doesNotMatch(explain(diff,{placing:true}),/速度审核|现场比价|暂无可用/);
+});

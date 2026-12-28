@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { remainingSlots } from './board-layout.mjs';
-import { median } from './rounds.mjs';
+import { median,nearRecruit } from './rounds.mjs';
 import { kinds,supplyRates } from './elixir-flow.mjs';
 
 const docs = name => path.join(import.meta.dirname, 'docs', name, 'live.md');
@@ -44,7 +44,7 @@ const label = { invite:'打开邀请', letter:'拆信', recruit:'选择角色', 
 
 const potionNames={attack_up:'攻击',crit_rate_up:'暴击率',crit_mult_up:'暴伤',speed_up:'速度'};
 
-export function elixirReport(s,dosing,review,proposal,now,advance,policy) {
+export function elixirReport(s,dosing,review,proposal,now,advance,policy,gate={}) {
   const {flow,pending,study}=dosing.saved;
   const held=!!(s.focused || pending);
   const supply=held ? undefined : supplyRates(flow,now);
@@ -62,7 +62,8 @@ export function elixirReport(s,dosing,review,proposal,now,advance,policy) {
       s.view==='home' && !s.skillActive && !s.invites.length && kinds.some(k=>items[k]>0)) {
     const seconds=until=>Math.ceil((until-now)/1000);
     for (const item of kinds) if (items[item]>0 && dosing.hold[item]>now)
-      reasons.push(potionNames[item]+'药暂缓复核，剩余 '+seconds(dosing.hold[item])+' 秒');
+      reasons.push(potionNames[item]+(item==='speed_up' && dosing.missingSpeedUntil===dosing.hold[item]
+        ? '药现场比价间隔剩余 ' : '药暂缓复核，剩余 ')+seconds(dosing.hold[item])+' 秒');
     const interval=dosing.interval(s,now);
     const burst=interval<120000 ? dosing.burstLimit(s,now) : 2;
     if (burst>2) reasons.push('持续高掉落，最多连续加速 '+burst+' 次，已加速 '+(dosing.saved.quickDoses||0)+' 次');
@@ -79,7 +80,18 @@ export function elixirReport(s,dosing,review,proposal,now,advance,policy) {
   if (review.child) reasons.push('速度药 '+review.amount+' 瓶逐帧验证中，已用 '+Math.max(0,Math.floor((now-review.started)/1000))+' 秒');
   else if (proposal && !(dosing.saved.usedAt?.speed_up>=proposal.captured))
     reasons.push('速度药 '+proposal.amount+' 瓶已通过离线验证，等待结算复核');
-  else if (items.speed_up>=2 && !held) reasons.push('暂无可用的批量速度药提名');
+  else if (items.speed_up>=2 && !held && !s.paused && s.mode==='normal' && s.view==='home' &&
+      !s.skillActive && !s.fever.running && !s.fever.ready && !s.invites.length) {
+    // These affect the separate offline review. They do not block the
+    // other three items or change the cooldown for a rejected live quote.
+    if (nearRecruit(s,120)) reasons.push('速度审核等候临近的招募，避免阵容变更后作废');
+    else if (s.fever.charge>=1680) reasons.push('速度审核等待本轮 FEVER 结束');
+    else if (gate.wait) reasons.push('四类药持续入库，等待合并下一批速度药');
+    else if (gate.placing) reasons.push('速度审核等候下一次徽章或贴纸比价');
+    else if (review.next>now) reasons.push('速度审核重试间隔剩余 '+Math.ceil((review.next-now)/1000)+' 秒');
+    else if (s.phase!=='battle' || s.battleLeft<6) reasons.push('速度审核等待普通战斗开局');
+    else reasons.push('暂无可用的批量速度药提名');
+  }
   return {rows,minutes:supply?.minutes,reasons};
 }
 

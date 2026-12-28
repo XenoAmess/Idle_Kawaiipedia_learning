@@ -216,7 +216,11 @@ async function run() {
           const advance=policy.advanceWindow(s,now);
           const ready=batch && dosing.resumeSpeed(s,now,batch);
           if (ready) logEvent(ready);
-          const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy);
+          const waitingPin=pins.placementDue(api,s,now);
+          const placing=waitingPin && !dosing.speedDuringStudy(s,now);
+          const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,waitingPin);
+          const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy,
+            {placing,wait:speedSlot.wait});
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
             elixirStatus:queue().reasons });
@@ -413,9 +417,6 @@ async function run() {
               reviewed=true;
             }
           }
-          const waitingPin=pins.placementDue(api,s,now);
-          const placing=waitingPin && !dosing.speedDuringStudy(s,now);
-          const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,waitingPin);
           const speedRate=supply?.items.speed_up.rate;
           const batchDue=idle && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
             !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing && speedReview.reserve(s,now);
