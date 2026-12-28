@@ -35,3 +35,26 @@ test('separate a delayed or abandoned proposal from real consumption',()=>{
   assert.equal(r.skips.waiting,1);
   assert.equal(r.startsLate,true);
 });
+
+test('pair throughput needs two distinct verified debits in a single uninterrupted settlement',()=>{
+  const first={...e,before:{...e.before,stock:132},after:{...e.after,stock:0}};
+  const second={...first,time:at(14149),item:'crit_mult_up',paired:{item:'attack_up',amount:132}};
+  const review=events=>auditElixirs(events,status,0);
+  const result=review([first,second,second]);
+  assert.equal(result.spent,264);
+  assert.equal(result.duplicates,1);
+  assert.deepEqual(result.pairs,{confirmed:1,bottles:264,secondBottles:132,
+    skipped:{},unmatched:0,medianGapMs:4149});
+  for(const records of [[second],[e,second],[first,{...second,id:'b'}],[first,{...second,endTick:2500}],
+    [first,{...second,time:at(20000)}],[first,{...second,recovered:true}],
+    [first,{event:'paused',time:at(11111)},second],[first,{...second,paired:{...second.paired,amount:128}}]]){
+    const r=review(records);
+    assert.equal(r.pairs.confirmed,0);
+    assert.equal(r.pairs.unmatched,1);
+    assert.equal(r.rows.crit_mult_up.spent,132);
+  }
+  const skipped=review([first,{...second,event:'elixir-pair-skipped',reason:'short settlement'},
+    {...second,event:'elixir-deferred',reason:'expired'}]);
+  assert.equal(skipped.spent,132);
+  assert.deepEqual(skipped.pairs.skipped,{'short settlement':1,expired:1});
+});

@@ -23,11 +23,21 @@ export function auditElixirs(events,snapshot,since) {
     largest:0,skipped:0,screenHits:0}]));
   const seen=new Set(),cost=[],audits=[],skips={};
   let first=Infinity,duplicates=0,invalid=0,confirmed=0;
+  const pairs={confirmed:0,bottles:0,secondBottles:0,skipped:{},unmatched:0};
+  const intervals=[];
+  let prior;
   for(const e of events) {
     const at=Date.parse(e.time);
     if (!Number.isFinite(at) || at>end) continue;
     first=Math.min(first,at);
     if (at<since) continue;
+    if (['paused','attached','stopped','disconnected','control-change','game-closed','round'].includes(e.event))
+      prior=undefined;
+    if (e.event==='elixir-pair-skipped' || (e.event==='elixir-deferred' && e.paired)) {
+      const reason=e.reason||'unknown';
+      pairs.skipped[reason]=(pairs.skipped[reason]||0)+1;
+      prior=undefined;
+    }
     if (e.event==='speed-audit' && Number.isFinite(e.elapsed)) {
       audits.push(e.elapsed);
       if (e.accepted) confirmed++;
@@ -38,10 +48,24 @@ export function auditElixirs(events,snapshot,since) {
       skips[reason]=(skips[reason]||0)+1;
     }
     if (e.event!=='elixir') continue;
-    if (!receipt(e)) { invalid++;continue; }
+    if (!receipt(e)) { invalid++;prior=undefined;continue; }
     const key=[e.id,e.endTick,e.item,e.after.used].join('/');
     if (seen.has(key)) { duplicates++;continue; }
     seen.add(key);
+    // Count a pair only with two separately reconciled receipts in
+    // this window. Never infer saved time or combine their gains.
+    if (e.paired) {
+      const gap=at-Date.parse(prior?.time);
+      if (!e.recovered && prior && prior.endTick===e.endTick && prior.id===e.id &&
+          prior.item===e.paired.item && prior.amount===e.paired.amount &&
+          prior.item!==e.item && prior.after.stock===0 && gap>=0 && gap<10000) {
+        pairs.confirmed++;
+        pairs.bottles+=prior.amount+e.amount;
+        pairs.secondBottles+=e.amount;
+        intervals.push(gap);
+      } else pairs.unmatched++;
+    }
+    prior=e.paired || e.recovered ? undefined : e;
     const item=rows[e.item];
     item.spent+=e.amount;
     item.batches++;
@@ -55,7 +79,8 @@ export function auditElixirs(events,snapshot,since) {
   return {from:new Date(since).toISOString(),until:snapshot.time,startsLate:first>since,rows,
     stock:sum('stock'),spent:sum('spent'),batches:sum('batches'),invalid,duplicates,
     perMinute:+(sum('spent')/minutes).toFixed(2),medianMs:median(cost),skips,
-    speed:{audits:audits.length,confirmed,medianMs:median(audits)},recent:snapshot.supply};
+    speed:{audits:audits.length,confirmed,medianMs:median(audits)},
+    pairs:{...pairs,medianGapMs:median(intervals)},recent:snapshot.supply};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
