@@ -14,7 +14,7 @@ export function confirmedRateBatch(plan) {
       row[0]>0 && row[1]>=.9*row[0] && row[1]<row[0] &&
       row[2]>=.9*(row[0]-row[1]) && row[2]<=row[0]-row[1];
     if (item!=='crit_rate_up' || typeof capped.id!=='string' || !capped.id || capped.id===plan.id ||
-        !Number.isFinite(capped.rate) || capped.rate<100 ||
+        !Number.isFinite(capped.rate) || capped.rate<0 || (capped.rate<100 && capped.room!==0) ||
         !eligible(capped.native) || share!==capped.native[2]/capped.native[0] ||
         !Array.isArray(capped.rounds) || capped.rounds.length<3 || capped.rounds.length>6 ||
         !capped.rounds.every(row=>eligible(row) && row.every(damage))) return false;

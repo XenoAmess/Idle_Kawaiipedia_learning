@@ -155,7 +155,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // Measure the permanent loadout without temporary buffs. Reaching
   // 100% alone is insufficient: overflow can still raise the multiplier.
   // Find the first whole dose that matches both stats at the native cap.
-  function rateRoom(u) {
+  function rateRoom(u,capOnly=false) {
     if (!getBaseStats || !calculateStats || !u.permanentItemUses) return;
     const used=u.permanentItemUses.crit_rate_up || 0;
     const maximum=rateLimit(u)-used;
@@ -163,8 +163,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const at=n=>calculateStats(getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,
       crit_rate_up:used+n}}),u.equipmentCombat || {},{},u.rowElementBonus?.multipliers || {},
       [],u.relicBonuses,u.starMultiplier,u.achievementBonuses,u.pinBonuses);
+    const current=capOnly && at(0);
+    if (capOnly && current.critRate!==100) return;
     const top=at(maximum);
     if (top.critRate!==100 || !Number.isFinite(top.critMult)) return;
+    if (capOnly) return current.critMult===top.critMult ? 0 : undefined;
     const done=n=>{
       const stats=at(n);
       return stats.critRate===top.critRate && stats.critMult===top.critMult;
@@ -373,10 +376,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       inherited(supply.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]) &&
       ['attack_up','crit_rate_up','crit_mult_up','speed_up'].every(k=>{
         const n=state.itemInventory?.[k];
-        return Number.isSafeInteger(n) && n>=0 && (k==='speed_up' || n<=6);
+        return Number.isSafeInteger(n) && n>=0 && (k==='speed_up' || k==='crit_rate_up' || n<=6);
       }));
-    const supply20=supplyTable && state.itemInventory.speed_up<=26;
-    const supply20Extra=supplyTable && !supply20;
     const nextGenerated=next>20 && nextStage?.id===next && nextStage.generated===true &&
       inherited(nextStage.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
       inherited(nextStage.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]);
@@ -437,14 +438,20 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const reason = focused ? 'player' : lock.mini ? 'mini' : state.isResultPaused ? 'result-paused' :
       performance.now() < lock.idleAt ? 'grace' : blocked() ? 'not-ready' :
       shown(element('#se-settings-overlay.is-open')) ? 'settings' : view === 'other' ? 'dialog' : null;
-    // A carry at the permanent base cap cannot use another critical bottle.
+    // A full permanent loadout must exhaust both critical chance and overflow.
     // Keep actual contributions intact. Exclude that carry only when deciding
     // whose curves to measure, never for damage or the other three items.
     const battle=state.battlePhase==='battle';
     const total=battle?state.totalDamage:state.lastBattleDamage?.total;
     const damageOf=id=>battle?state.battleDamageByUnit?.[id]?.damage:state.lastBattleDamage?.byUnit?.[id];
     const rateCapped=!reason && state.battleMode==='normal' && total>0 && getBaseStats
-      ? owned.find(u=>damageOf(u.id)>=total*.9 && getBaseStats(u).critRate>=100)?.id : undefined;
+      ? owned.find(u=>damageOf(u.id)>=total*.9 &&
+        (getBaseStats(u).critRate>=100 || rateRoom(u,true)===0))?.id : undefined;
+    const surplus=supplyTable && state.itemInventory.crit_rate_up>6;
+    const surplusCarry=surplus && rateCapped && damageOf(rateCapped)>=total*.99 &&
+      damageOf(rateCapped)<=total ? rateCapped : undefined;
+    const supply20=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up<=26;
+    const supply20Extra=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up>26;
     const rateTotal=rateCapped?total-damageOf(rateCapped):total;
     return {
       view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,doseTicket:lock.doseTicket,
@@ -505,7 +512,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
       ownSelector: ownsSelector(),ownMenu:menuOwner(view),
       canChallenge: available(element('#challenge-button')),
-      nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20, supply20Extra,
+      nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20, supply20Extra, surplusCarry,
       battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
       lastLaunch:lock.lastLaunch?.epoch===lock.epoch ? lock.lastLaunch : undefined,
       challengeResult: state.challengeRun?.result ? {
@@ -553,6 +560,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         Number.isSafeInteger(refill.used) && refill.used>=0 && refill.used===unit.permanentItemUses?.speed_up &&
         Number.isFinite(refill.speed) && refill.speed===getBaseStats(unit).speed && refill.amount<=Math.ceil(refill.speed/50);
       const bundle=value===20 && (s.supply20 || extra) && offer?.bundle===true && offer.id===20 &&
+        s.surplusCarry===request.guard.surplusCarry &&
         offer.item==='attack_up' && offer.count===50 && Number.isFinite(offer.gain) && offer.gain>=.01 &&
         s.fever.charge<1660 && s.resultLeft>=3;
       if (s.mode!=='normal' || s.phase!=='result' || !s.canChallenge || s.invites.length ||
@@ -899,7 +907,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (plan.curve?.toCap!==undefined && (item!=='crit_rate_up' ||
         getBaseStats(u).critRate!==plan.curve.toCap ||
         !Number.isFinite(u.baseCritRate) || used+amount!==rateLimit(u))) return null;
-    if (plan.curve?.capped && (s.rateCapped!==plan.curve.capped.id || item!=='crit_rate_up')) return null;
+    const capped=plan.curve?.capped;
+    if (capped && (item!=='crit_rate_up' || !s.rateCapped || s.rateCapped!==capped.id ||
+        getBaseStats(state.units[capped.id]).critRate!==capped.rate ||
+        (capped.rate<100 && rateRoom(state.units[capped.id])!==0))) return null;
     if (item==='speed_up' && amount>1 && (!speedCheck(plan.speedProof,s,Date.now(),frameFailure) ||
         getBaseStats(u).speed!==plan.speedProof.speed || s.waiting?.some(([,sec])=>sec<=30))) return null;
     const field = fields[item];

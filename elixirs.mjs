@@ -196,7 +196,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // Price the largest eligible curve first. Reserve the end of the result
   // for the actual inventory transaction and fall back to the priced three.
   const cappedId=rate && first.rateCapped;
-  const cappedUnit=cappedId && baseline.units.find(u=>u.id===cappedId && u.base.critRate>=100);
+  const cappedUnit=cappedId && baseline.units.find(u=>u.id===cappedId && (u.base.critRate>=100 || u.rateRoom===0));
   const excluded=cappedUnit ? cappedUnit.dps*30 : 0;
   const pool=base-excluded;
   const nativeDamage=p=>baseline.units.find(u=>u.id===p.id).dps*30;
@@ -209,7 +209,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     return eligible>0 && r.byUnit[leader.id]>=eligible*.9;
   });
   const capped=cappedUnit && leader && {
-    id:cappedId,rate:cappedUnit.base.critRate,native:[base,excluded,nativeDamage(leader)],
+    id:cappedId,rate:cappedUnit.base.critRate,room:cappedUnit.rateRoom,native:[base,excluded,nativeDamage(leader)],
     rounds:rounds.map(r=>r.rateCapped===cappedId?[r.damage,r.byUnit[cappedId],r.byUnit[leader.id]]:null)
   };
   if (allowPower && expand && limit===3 && primary && first.phase==='result' &&

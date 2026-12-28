@@ -9,7 +9,7 @@ import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilo
 import { bind } from './renderer.mjs';
 import { superviseConnection } from './connection.mjs';
 import { watchPilot,managedPilot,supervising,waitForMonitor } from './supervisor.mjs';
-import { Policy, rankRecruits, directChallenge } from './policy.mjs';
+import { Policy, rankRecruits, directChallenge, qualifySupply } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
@@ -108,7 +108,6 @@ async function run(expected,onReady) {
         while (!fs.existsSync(stop)) {
           const started=performance.now();
           const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
-          if (dosing.saved.pending) s.supply20=false;
           pins.observe(s.collection);
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);
@@ -146,11 +145,6 @@ async function run(expected,onReady) {
             ? Math.max(speedReview.elapsed,now-speedReview.started) : speedReview.elapsed;
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
           dosing.speedProof=batch;
-          const refillProof=speedReview.refill(s,now,dosing.saved);
-          if (refillProof) {
-            s.speedRefill=refillProof;
-            publicState.supply20=s.supply20=true;
-          }
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch),rounds.lastEnd,policy,now) &&
               acceptMaintenance(local,now,s.phase==='result')) {
             logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});
@@ -219,6 +213,12 @@ async function run(expected,onReady) {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
           }
+          if (!qualifySupply(s,dosing)) publicState.supply20=s.supply20=s.supply20Extra=false;
+          const refillProof=speedReview.refill(s,now,dosing.saved);
+          if (refillProof) {
+            s.speedRefill=refillProof;
+            publicState.supply20=s.supply20=true;
+          }
           const supply=dosing.track(s,attachedPid,now);
           const advance=policy.advanceWindow(s,now);
           const ready=batch && dosing.resumeSpeed(s,now,batch);
@@ -267,6 +267,7 @@ async function run(expected,onReady) {
               const studyInvite=policy.studyInvite(s,values[0],holdBuild,refill);
               logEvent({event:'seal-prices',values,forecast:policy.estimate(),...(refill?{refill:true}:{}),
                 ...(refillProof && targets.some(t=>t.bundle)?{speedRefill:refillProof.amount}:{}),
+                ...(s.surplusCarry && targets.some(t=>t.bundle)?{rateStock:s.items.crit_rate_up}:{}),
                 ...(studyInvite?{studyInvite}:{}),
                 ...(policy.deferForStock(s,values[0])?{stockDeferred:s.items.attack_up}:{}),
                 ...(values.length && policy.deferForLR(s,values[0])?{lrDeferred:s.lrRemaining}:{})});

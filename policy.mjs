@@ -7,9 +7,21 @@ import { matchSealPrediction } from './seal-audit.mjs';
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
 export const attackReserve=12;
 
+// A stock of critical bottles can outlast the other three items after
+// the carry exhausts overflow. Rebuild this evidence on every attach.
+export function qualifySupply(s,{saved,rounds}) {
+  if (saved.pending) return false;
+  const id=s.surplusCarry;
+  if (!id) return true;
+  return !saved.study && id===s.rateCapped && rounds.length>=3 &&
+    rounds.slice(-3).every(r=>r.rateCapped===id && Number.isFinite(r.damage) && r.damage>0 &&
+      r.byUnit?.[id]>=.99*r.damage && r.byUnit[id]<=r.damage);
+}
+
 export function directChallenge(request,s) {
   const {levels,formation,progress,equipped,endTick}=s;
   const guard={levels,formation,progress,equipped,endTick};
+  if (request.value===20 && s.surplusCarry) guard.surplusCarry=s.surplusCarry;
   if (request.value===20 && s.speedRefill) guard.speedRefill=s.speedRefill;
   return {...request,action:'start',guard};
 }
@@ -196,7 +208,7 @@ export class Policy {
     if (!s.supply20 || ledger.pending || ledger.study || !Number.isSafeInteger(stock) ||
         stock<0 || (stock>13 && s.speedRefill?.amount!==stock) ||
         ![s.items.attack_up,s.items.crit_rate_up,s.items.crit_mult_up].every(n=>Number.isSafeInteger(n) && n>=0) ||
-        s.items.attack_up+s.items.crit_rate_up+s.items.crit_mult_up>6 || nearRecruit(s,55) ||
+        s.items.attack_up+(s.surplusCarry ? 0 : s.items.crit_rate_up)+s.items.crit_mult_up>6 || nearRecruit(s,55) ||
         this.damage.length<3 || this.job || now<this.next || !s.canChallenge ||
         s.paused || s.focused || s.skillActive || s.mode!=='normal' || s.view!=='home' ||
         s.phase!=='result' || s.invites.length || s.fever.running || s.fever.ready ||

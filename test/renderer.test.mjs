@@ -980,6 +980,10 @@ test('only a permanently capped carry can leave the critical denominator, never 
     share:.009,observedShare:.009,expectedGain:240,rivalGain:3,curve};
   const guard=Function('return ('+confirmedRateBatch.toString()+')')();
   assert.ok(guard(plan));
+  const fullGear={...plan,curve:{...curve,capped:{...capped,room:0,rate:41.68}}};
+  assert.ok(guard(fullGear));
+  assert.equal(api.dose(fullGear),null);
+  assert.equal(guard({...plan,curve:{...curve,capped:{...capped,room:1,rate:41.68}}}),false);
   for (const bad of [{id:'b'},{rate:99.9999},{native:[3000000,2970000,26000]},
     {rounds:capped.rounds.slice(1)},{rounds:[...capped.rounds,null]},
     {rounds:[...capped.rounds,[1000,990,8]]},{rounds:[[1000,1000,9],...capped.rounds]}])
@@ -1013,6 +1017,10 @@ test('count critical overflow without letting temporary buffs or stale gear set 
     null,null,null,null,null,(id,item,n)=>{calls++;state.itemInventory[item]-=n;a.permanentItemUses[item]+=n;return true;},stats);
   const room=async()=>(await api.simulation()).units[0].rateRoom;
   assert.equal(await room(),1355);
+  assert.equal(api.snapshot().rateCapped,undefined); // temporary buff alone is insufficient
+  a.permanentItemUses.crit_rate_up+=4;
+  assert.equal(api.snapshot().rateCapped,undefined); // 100% with further overflow damage
+  a.permanentItemUses.crit_rate_up-=4;
   a.permanentItemUses.crit_rate_up+=1354;
   state.itemInventory.crit_rate_up=10;
   assert.equal(await room(),1);
@@ -1020,12 +1028,14 @@ test('count critical overflow without letting temporary buffs or stale gear set 
   assert.equal(api.dose({...plan,amount:2}),null);
   a.starMultiplier=2;
   assert.equal(await room(),0);
+  assert.equal(api.snapshot().rateCapped,'a');
   assert.equal(api.dose(plan),null);
   a.starMultiplier=1.85;
   assert.equal(api.dose(plan).verified,true);
   assert.equal(await room(),0);
   a.starMultiplier=1;
   assert.ok(await room()>=9);
+  assert.equal(api.snapshot().rateCapped,undefined);
   assert.equal(calls,1);
 });
 
@@ -1071,7 +1081,9 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
     fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
   f.button('#challenge-button');
   let speed=4458;
-  const args=[f.state,()=>[],null,()=>false,id=>id===20?stage:null,()=>22,null,()=>({speed})];
+  const args=[f.state,()=>[],null,()=>false,id=>id===20?stage:null,()=>22,null,u=>({speed,
+    critRate:u.baseCritRate+(u.permanentItemUses.crit_rate_up||0)/50})];
+  args[15]=(b,gear)=>({critRate:Math.min(100,b.critRate*gear.scale),critMult:Math.min(150,b.critRate*gear.scale)});
   args.length=26;
   const api=observe(...args,id=>{
     Object.assign(f.state,{battleMode:'challenge',challengeRun:{stage:{id}}});
@@ -1131,6 +1143,26 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
   items.crit_rate_up=0;
   assert.equal(api.click(request(proof)),true);
   assert.equal(f.state.challengeRun.stage.id,20);
+  f.state.battleMode='normal';
+  f.state.challengeRun=null;
+  items.crit_rate_up=61;
+  items.speed_up=0;
+  f.state.lastBattleDamage={byUnit:{a:999},total:1000};
+  Object.assign(f.state.units.a,{baseCritRate:15,equipmentCombat:{scale:4}});
+  f.state.units.a.permanentItemUses.crit_rate_up=1334;
+  const full=api.snapshot();
+  assert.equal(full.surplusCarry,'a');
+  assert.equal(full.supply20,true);
+  const restock=directChallenge({view:'home',epoch:0,value:20,prediction},full);
+  assert.equal(api.click({...restock,guard:{...restock.guard,surplusCarry:undefined}}),false);
+  f.state.units.a.equipmentCombat.scale=3;
+  assert.equal(api.snapshot().supply20,false); // crit chance full, overflow still valuable
+  assert.equal(api.click(restock),false);
+  f.state.units.a.equipmentCombat.scale=4;
+  f.state.lastBattleDamage.byUnit.a=989;
+  assert.equal(api.click(restock),false);
+  f.state.lastBattleDamage.byUnit.a=999;
+  assert.equal(api.click(restock),true);
 });
 
 function menuFixture(t,type) {

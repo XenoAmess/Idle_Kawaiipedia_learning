@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Policy } from '../policy.mjs';
+import { Policy,qualifySupply } from '../policy.mjs';
 import { repeatTargets, valueRewards } from '../rewards.mjs';
 import { Evidence } from '../evidence.mjs';
 import { Dosing } from '../dosing.mjs';
@@ -533,6 +533,17 @@ test('a two-bottle refill can wait for the 163-bottle award without violating th
   const window=(diff={},ledger={})=>p.supplyWindow({...state,...diff},now,ledger);
   assert.ok(window());
   assert.equal(window({},{study:{}}),false);
+  const surplus={items:{...state.items,crit_rate_up:61},rateCapped:'a',surplusCarry:'a'};
+  assert.equal(window({...surplus,surplusCarry:undefined}),false);
+  const row={damage:1000,byUnit:{a:999},rateCapped:'a'};
+  const check=(rows,saved={},s=surplus)=>qualifySupply(s,{saved,rounds:rows});
+  const rows=Array(3).fill(row);
+  assert.ok(check(rows) && window(surplus));
+  assert.equal(check(rows.slice(1)),false);
+  assert.equal(check(rows,{study:{}}),false);
+  assert.equal(check(rows,{pending:{}}),false);
+  for (const change of [{damage:0},{byUnit:{a:989}},{rateCapped:'b'},{rateCapped:undefined}])
+    assert.equal(check([row,{...row,...change},row]),false);
   assert.equal(window({},{pending:{}}),false);
   for(const change of [{paused:true},{focused:true},{invites:[5]},{waiting:[[5,40]]},{resultLeft:6.9},
       {items:{...state.items,speed_up:26}},{items:{...state.items,crit_mult_up:5}}])
