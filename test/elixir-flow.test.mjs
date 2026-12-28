@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {doseTarget,observeSupply,supplyRates,recordSpend,kinds} from '../elixir-flow.mjs';
+import {criticalRefill,doseTarget,observeSupply,supplyRates,recordSpend,kinds} from '../elixir-flow.mjs';
 import {Dosing} from '../dosing.mjs';
 
 const m=60000;
@@ -22,6 +22,23 @@ test('measure confirmed consumption separately and reset across discontinuities'
     [{...state(42),epoch:3},7,12],[state(40),7,10]])
     assert.deepEqual(observeSupply(f,s,pid,time*m).changes,[]);
   for(const s of [state(-1),state(1.2),{...state(),focused:true}]) assert.equal(observeSupply(f,s,7,12*m),undefined);
+});
+
+test('only carry a current large critical arrival to the same game and control window',()=>{
+  const bump=n=>({...state(),items:{...state().items,crit_rate_up:n}});
+  let f=observeSupply(null,bump(0),7,0);
+  f=observeSupply(f,bump(48),7,m);
+  assert.equal(criticalRefill(f,7,m),undefined);
+  f=observeSupply(f,bump(144),7,2*m);
+  f=observeSupply(f,bump(148),7,3*m);
+  assert.deepEqual(criticalRefill(f,7,6*m),{amount:96,epoch:2});
+  assert.equal(criticalRefill(f,7,7*m),undefined);
+  assert.equal(criticalRefill(f,8,4*m),undefined);
+  assert.equal(criticalRefill(f,7,m),undefined);
+  f=observeSupply(f,bump(198),7,4*m);
+  assert.deepEqual(criticalRefill(f,7,4*m),{amount:50,epoch:2});
+  const fresh=observeSupply(f,{...bump(198),epoch:3},7,4*m);
+  assert.equal(criticalRefill(fresh,7,4*m),undefined);
 });
 
 test('rising supply can accelerate a low stock rotation after restart',()=>{

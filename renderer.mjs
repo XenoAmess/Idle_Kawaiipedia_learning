@@ -163,7 +163,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const delta = expectation(changed)/expectation(base) - 1;
     if (Number.isFinite(delta)) return Math.max(0,delta);
   }
-  function rateCurve(u,damage,total) {
+  function rateCurve(u,damage,total,refill) {
     const stock=state.itemInventory?.crit_rate_up??0;
     if (!(total>0 && damage>=total*0.005 && Number.isSafeInteger(stock) && stock>=0) || !getBaseStats) return;
     // Sample the next doubling tier on the dominant unit before more drops
@@ -187,10 +187,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const last=Math.min(limit,stock>=48?stock+48:47);
     // Even when stock is higher, measure the final usable dose on all
     // windows. An amount below the inventory needs independent cap proof.
-    if (dominant) for (let n=Math.max(4,Math.min(stock,limit));n<=last;n++) {
-      if (n%12===0 && (n<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(n/k))))) continue;
+    const add=n=>{
+      if (n%12===0 && (n<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(n/k))))) return;
       const step=Math.floor(n/4);
       tails.push({amount:n,values:[step,2*step,n].map(price)});
+    };
+    if (dominant) {
+      for (let n=Math.max(4,Math.min(stock,limit));n<=last;n++) add(n);
+      if (refill && refill.epoch===lock.epoch && Number.isSafeInteger(refill.amount) &&
+          refill.amount>48 && stock+refill.amount<=limit) add(stock+refill.amount);
     }
     if (limit<12) return tails.length?{tails}:undefined;
     const sizes=[3,6,12];
@@ -319,7 +324,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return !blocked() && screen()==='home' && state.battlePhase==='result' && state.battleMode==='normal' &&
       !state.battleFever && !state.fever.battles && state.traitClockMs===clock && epoch===lock.epoch;
   }
-  function snapshot() {
+  function snapshot(refill) {
     const view = screen();
     const rows = invitations();
     const unlock=rows.find(r=>r.unlock);
@@ -422,12 +427,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         Object.fromEntries(owned.flatMap(u=>{
           const damage=state.battleDamageByUnit?.[u.id]?.damage;
           return rateTotal>0 && u.id!==rateCapped && damage>=rateTotal*0.005 ?
-            [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,rateTotal)]]] : [];
+            [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,rateTotal,refill)]]] : [];
         })) : null,
       rateCurves: state.battlePhase==='result' && state.battleMode==='normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.flatMap(u=>{
           if (u.id===rateCapped) return [];
-          const curve=rateCurve(u,damageOf(u.id),rateTotal);
+          const curve=rateCurve(u,damageOf(u.id),rateTotal,refill);
           return curve ? [[u.id,curve]] : [];
         })) : null,
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
@@ -1404,7 +1409,7 @@ export async function bind(cdp) {
     return reply.result.value;
   }
   return {
-    read: () => call(function () { return this.snapshot(); }),
+    read: refill => call(function (input) { return this.snapshot(input); },refill),
     selectStar: async request=>{
       const vault=vars.find(p=>p.name==='starVault')?.value;
       const open=vault?.objectId && (await props(vault)).result.find(p=>p.name==='open')?.value;

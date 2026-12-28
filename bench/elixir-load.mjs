@@ -3,7 +3,7 @@
 // synthetic, so these numbers are scheduling capacity, never gameplay.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {kinds} from '../elixir-flow.mjs';
+import {criticalRefill,kinds} from '../elixir-flow.mjs';
 import {SpeedReview,speedTarget,speedWindowPlan} from '../speed-review.mjs';
 import {Dosing} from '../dosing.mjs';
 import {confirmedPowerBatch} from '../power-batch.mjs';
@@ -117,11 +117,16 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,sc
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
       .filter(n=>n<=Math.min(horizon,4500-uses[id].crit_rate_up)).map(n=>delta*n);
     const curve={primary:series(3),midpoints:series(9),lower:series(15),upper:series(21)};
-    for(let amount=Math.max(Math.min(4500-uses[id].crit_rate_up,stack),4);amount<=Math.min(horizon,stack>=48?stack+48:47,4500-uses[id].crit_rate_up);amount++) {
-      if (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) continue;
+    const addTail=amount=>{
+      if (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) return;
       const step=Math.floor(amount/4);
       (curve.tails??=[]).push({amount,values:[step,2*step,amount].map(n=>delta*n)});
-    }
+    };
+    const limit=Math.min(horizon,4500-uses[id].crit_rate_up);
+    for(let amount=Math.max(Math.min(limit,stack),4);amount<=Math.min(limit,stack>=48?stack+48:47);amount++)
+      addTail(amount);
+    const jump=criticalRefill(d.saved.flow,7,now);
+    if (jump?.epoch===s.epoch && stack+jump.amount<=limit) addTail(stack+jump.amount);
     for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{[id]:[i*(id==='a'?200:2),delta,curve]}});
     d.record({...s,rateCurves:{[id]:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];
@@ -224,12 +229,13 @@ test('stock above the critical cap can reach the next recipient during the busy 
 
 for(const [rate,seconds,end,average,speed,peak] of [
   [48,60,432,732,292,584],[48,140,624,766,317,584],[48,240,768,891,425,728],
-  [68,60,642,1003,392,784],[96,60,908,1368,532,1064],[96,140,1292,1462,588,1064]
+  [68,60,612,993,392,784],[96,60,864,1363,532,1064],[96,140,1248,1452,588,1064]
 ]) test('measured review at '+rate+' drops per type per minute and '+seconds+' seconds',async t=>{
   const r=await run(t,rate,seconds*1000,true,false,false,1,true);
   const sum=values=>Object.values(values).reduce((a,b)=>a+b,0);
   assert.equal(r.skipped,19);
   assert.ok(sum(r.atHour)<=end);
+  if (seconds===60) assert.ok(r.atHour.crit_rate_up<=rate);
   assert.ok(sum(r.mean)<=average);
   assert.ok(r.mean.speed_up<=speed);
   assert.ok(r.peak.speed_up<=peak);

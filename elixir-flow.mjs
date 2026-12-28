@@ -45,6 +45,15 @@ export function supplyRates(flow,now) {
   return {minutes:elapsed,items};
 }
 
+// Add just one possible total beyond the dense 48-bottle preview.
+// This is a price point only, never a change to spendable inventory.
+export function criticalRefill(flow,pid,now) {
+  if (!flow || flow.pid!==pid || !Number.isSafeInteger(flow.epoch) || now<flow.last) return;
+  const refill=flow.changes.findLast(e=>e.item==='crit_rate_up' && Number.isSafeInteger(e.count) &&
+    e.count>48 && e.count<=5000 && e.at<=now && now-e.at<5*minute);
+  if (refill) return {amount:refill.count,epoch:flow.epoch};
+}
+
 // A busy four-type rotation can take six minutes. Size to the faster
 // observed supply window plus half the existing queue, within stock.
 // This is the amount to simulate. It cannot authorize consumption.

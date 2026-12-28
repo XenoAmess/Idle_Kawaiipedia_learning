@@ -10,6 +10,7 @@ import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mj
 import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
+import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards } from './rewards.mjs';
 import { soloMisses,soloOdds,worthSolo } from './solo-chance.mjs';
@@ -106,7 +107,7 @@ async function run() {
         logEvent({ event: 'attached', pid: client.pid });
         while (!fs.existsSync(stop)) {
           const started=performance.now();
-          const s = await api.read();
+          const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
           pins.observe(s.collection);
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);

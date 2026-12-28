@@ -803,6 +803,13 @@ test('critical samples look one doubling ahead on the leader without exceeding t
     15,30,60,120,240,480,21,42,84,168,336])]);
   assert.equal(series.lower.length,6);
   assert.equal(series.upper.length,5);
+  const preview=(amount,epoch=lock.epoch)=>api.snapshot({amount,epoch}).rateCurves.a.tails;
+  assert.equal(preview(50).at(-1).amount,338);
+  assert.equal(preview(85).length,series.tails.length+1);
+  // 384 is already on the doubling curve. Ignore stale, duplicate,
+  // fractional and beyond-horizon points even for the primary unit.
+  for (const amount of [48,96,85.5,289,Infinity]) assert.deepEqual(preview(amount),series.tails);
+  assert.deepEqual(preview(85,lock.epoch+1),series.tails);
   assert.equal(state.itemInventory.crit_rate_up,288);
   state.lastBattleDamage.byUnit.a=89;
   assert.equal(api.snapshot().rateCurves.a.midpoints.length,6);
@@ -829,6 +836,7 @@ test('critical samples look one doubling ahead on the leader without exceeding t
   state.itemInventory.crit_rate_up=11;
   a.baseCritRate=99.8;
   assert.deepEqual(api.snapshot().rateCurves.a.tails.map(t=>t.amount),[10]);
+  assert.deepEqual(preview(96).map(t=>t.amount),[10]);
   a.baseCritRate=99.94;
   assert.equal(api.snapshot().rateCurves.a,undefined);
   a.baseCritRate=96;
