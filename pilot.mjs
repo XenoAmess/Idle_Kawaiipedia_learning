@@ -383,7 +383,7 @@ async function run() {
           scout.observeFormation(s,now,logEvent);
           let reviewed=false;
           if (idle && performance.now()-started<300) {
-            const screen=await dosing.prepare(api,s,now,()=>fs.existsSync(stop));
+            const screen=await dosing.prepare(api,s,now,()=>fs.existsSync(stop),!!batch);
             if (screen) {
               logEvent(screen);
               reviewed=true;

@@ -312,12 +312,12 @@ export class Dosing {
   interval(s,now) {
     return backlog(s,this.saved,now) ? (this.saved.quickDoses>=2?90000:50000) : 120000;
   }
-  due(s, now, lookahead = 0) {
+  due(s, now, lookahead = 0, skipSpeed = false) {
     const elapsed=now-(this.saved.last ?? -Infinity);
     if (this.saved.pending || now < this.next || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
-    const eligible = item=>s.items[item] > 0 && !(now < this.hold[item]);
+    const eligible = item=>(!skipSpeed || item!=='speed_up') && s.items[item] > 0 && !(now < this.hold[item]);
     const interval=this.interval(s,now);
     if (interval<120000) {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
@@ -360,22 +360,30 @@ export class Dosing {
     if (this.rounds.length===1 && backlog(s,this.saved,now)) {
       // An automatic gear swap here discards the first sample. Only
       // reserve it for a measured batch due at the third settlement.
-      const item=this.due(s,now,untilNext+20000);
-      return !!item && item!=='speed_up' && s.items[item]>=4;
+      const head=this.due(s,now,untilNext+20000);
+      if (head!=='speed_up') return !!head && s.items[head]>=4;
+      const backup=this.due(s,now,untilNext+20000,true);
+      return ['attack_up','crit_mult_up'].includes(backup) && s.items[backup]>=4;
     }
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
-  async prepare(api,s,now,stopped) {
+  async prepare(api,s,now,stopped,speedReady=false) {
     if (s.phase!=='battle' || !(s.battleLeft>=7) || !api.canDose || this.rounds.length<2 ||
         !backlog(s,this.saved,now) || s.endTick===this.screenTick ||
         s.waiting?.some(([,seconds])=>seconds<=15) || stopped()) return;
-    const item=this.due({...s,phase:'result'},now,Math.ceil(s.battleLeft*1000)+500);
+    const result={...s,phase:'result'},ahead=Math.ceil(s.battleLeft*1000)+500;
+    const head=this.due(result,now,ahead);
+    // An unfinished frame review can yield to a power comparison at
+    // settlement. Screen only the fallback IDs, never change the rotation.
+    const behindSpeed=head==='speed_up' && !speedReady;
+    const item=behindSpeed ? this.due(result,now,ahead,true) : head;
     if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4) return;
     this.screenTick=s.endTick;
     this.prepared=undefined;
     try {
       this.prepared=await screenPower(api,s,item,stopped);
-      return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,elapsed:this.prepared?.elapsed};
+      return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,
+        ...(behindSpeed?{behindSpeed}:{}),elapsed:this.prepared?.elapsed};
     } catch (err) {
       return {event:'elixir-screen',item,endTick:s.endTick,ready:false,reason:err.message.slice(0,120)};
     }

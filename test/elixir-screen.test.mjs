@@ -5,7 +5,7 @@ import {compareElixirs} from '../elixirs.mjs';
 
 const s={view:'home',mode:'normal',phase:'battle',battleLeft:9,invites:[],fever:{},epoch:2,
   endTick:100,levels:18,items:{attack_up:47},contributions:{a:99,b:1},formation:'f',progress:'p',equipped:'e',roster:5};
-const units=['a','b','c','d','e'].map((id,i)=>({id,dps:i?5-i:990,uses:{attack_up:60},
+const units=['a','b','c','d','e'].map((id,i)=>({id,dps:i?5-i:990,uses:{attack_up:60,crit_mult_up:1090},
   rawAttack:500,base:{critRate:20,critMult:2}}));
 const result={...s,levels:19,phase:'result',resultLeft:9};
 function fixture(){
@@ -38,6 +38,47 @@ test('use only screened identities once, reprice the carry and its rivals after 
   assert.equal(e.gain,4700);
   assert.equal(e.rivalGain,9);
   for(const n of [8,40])assert.deepEqual(calls.filter(([m,,a])=>m===n && a===3).map(([,id])=>id).sort(),['a','b','e']);
+});
+
+test('screen the next power batch behind a pending speed review without consuming its turn',async()=>{
+  const {d,calls,api}=fixture();
+  const state={...s,items:{attack_up:150,speed_up:113,crit_rate_up:50,crit_mult_up:150}};
+  api.state=state;
+  d.track({...state,items:{attack_up:0,crit_mult_up:0,speed_up:0,crit_rate_up:0}},7,1000);
+  d.track(state,7,3000);
+  d.saved.usedAt={speed_up:10,crit_mult_up:20,attack_up:30,crit_rate_up:40};
+  const first={...state,phase:'result',resultLeft:9};
+  const round=d.rounds.pop();
+  assert.equal(d.reserve(first,20000),true);
+  assert.equal(d.reserve({...first,items:{speed_up:113}},20000),false);
+  assert.equal(d.reserve({...first,invites:[5]},20000),false);
+  d.rounds.push(round);
+  assert.equal(await d.prepare(api,state,42000,()=>false,true),undefined);
+  assert.equal(calls.length,0);
+  const preview=await d.prepare(api,state,42000,()=>false);
+  assert.equal(preview.item,'crit_mult_up');
+  assert.equal(preview.ready,true);
+  assert.equal(preview.behindSpeed,true);
+  assert.equal(d.hold.speed_up,undefined);
+  api.state={...first,levels:19};
+  d.record(api.state,{event:'round',damage:100});
+  assert.equal(d.pick(api.state,52000),'speed_up');
+  const refusal=await d.attempt(api,api.state,52000);
+  assert.equal(refusal.reason,'no current frame-confirmed speed nominee');
+  assert.equal(d.pick(api.state,52250),'crit_mult_up');
+  const e=await d.attempt(api,api.state,52250);
+  assert.equal(e.prescreen.saved,2);
+  assert.equal(e.amount,150);
+  assert.equal(e.verified,true);
+});
+
+test('no extra power screening when a different item would inherit the speed turn',async()=>{
+  const {d,calls,api}=fixture();
+  d.saved.usedAt={speed_up:1,crit_rate_up:2,attack_up:3};
+  const state={...s,items:{attack_up:150,crit_rate_up:50,speed_up:113}};
+  api.state=state;
+  assert.equal(await d.prepare(api,state,42000,()=>false),undefined);
+  assert.equal(calls.length,0);
 });
 
 test('skip an unsafe preview and ignore stale shortlists without skipping a normal comparison',async()=>{
