@@ -15,6 +15,12 @@ export function repeatTargets(s, estimate, ratios = [], forecast) {
   // Keep the safe fallback. For a larger award replay recent forecast errors with a haircut.
   // Two extra misses penalize small windows. This weight ranks alternatives, not win odds.
   const control=Math.min(forecast,estimate);
+  // Stage 20 is the cheapest source of the full four-item award. Price
+  // just the attack component and confirm the entire drop at settlement.
+  if (s.supply20 && s.nextSeal>20 && s.seals[19]?.[0]>0 && s.seals[19][1]>=2e15 &&
+      history.length>=8 && Number.isFinite(control) && control>=6e15 &&
+      observed[0]*.9*control>=2e15 && s.fever?.charge<1660)
+    targets.push({id:20,hp:2e15,item:'attack_up',count:50,bundle:true});
   if (history.length<8 || !Number.isFinite(control)) return targets;
   for (const stage of s.repeat || []) {
     const fallback=best.get(stage.item);
@@ -35,7 +41,7 @@ export async function valueRewards(api, s, targets) {
   const baseline = await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (!baseline || baseline.epoch !== s.epoch) return [];
   const values = [];
-  for (const {item,count,id,stress} of targets) {
+  for (const {item,count,id,stress,bundle} of targets) {
     const shortlist = choices(baseline.units,{[item]:count},item);
     const candidates = [...new Set([...shortlist.slice(0,2),shortlist.at(-1)])].filter(Boolean);
     let best;
@@ -53,6 +59,8 @@ export async function valueRewards(api, s, targets) {
       }
       if (gain > (best?.gain || 0)) best = {id,item,count,gain,recipient:plan.name};
     }
+    if (bundle && !(Number.isFinite(best?.gain) && best.gain>=.01)) continue;
+    if (bundle) best.bundle=true;
     if (best) values.push(stress?{...best,stress,winGain:best.gain,gain:best.gain*stress.weight}:best);
   }
   const end = await api.read();

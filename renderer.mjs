@@ -334,6 +334,16 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const nextStage=challenge(next);
     const inherited=(list,expected)=>Array.isArray(list) && list.length===expected.length &&
       expected.every(([item,count],i)=>list[i]?.itemId===item && list[i].count===count);
+    const supply=next>20 && startChallenge && challenge(20);
+    const cleared=state.challengeProgress?.stages?.[20];
+    const supply20=!!(supply && supply.id===20 && supply.hp===2e15 &&
+      cleared?.cleared && cleared.clearCount>=1 && cleared.bestDamage>=supply.hp &&
+      inherited(supply.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
+      inherited(supply.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]) &&
+      ['attack_up','crit_rate_up','crit_mult_up','speed_up'].every(k=>{
+        const n=state.itemInventory?.[k];
+        return Number.isSafeInteger(n) && n>=0 && n<=(k==='speed_up'?26:6);
+      }));
     const nextGenerated=next>20 && nextStage?.id===next && nextStage.generated===true &&
       inherited(nextStage.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
       inherited(nextStage.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]);
@@ -462,7 +472,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
       ownSelector: ownsSelector(),
       canChallenge: available(element('#challenge-button')),
-      nextSeal: next, nextHp: nextStage?.hp, nextGenerated,
+      nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20,
       battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
       challengeResult: state.challengeRun?.result ? {
         stage: state.challengeRun.result.stageId, won: state.challengeRun.result.defeated,
@@ -493,11 +503,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       if (!startChallenge || !allowedSeal(value) || !request.guard ||
           epoch!==lock.epoch || blocked() || screen()!=='home' || state.challengeSelecting || modalOpen()) return false;
       const s=snapshot();
+      const offer=request.prediction;
+      const bundle=value===20 && s.supply20 && offer?.bundle===true && offer.id===20 &&
+        offer.item==='attack_up' && offer.count===50 && Number.isFinite(offer.gain) && offer.gain>=.01 &&
+        s.fever.charge<1660 && s.resultLeft>=3;
       if (s.mode!=='normal' || s.phase!=='result' || !s.canChallenge || s.invites.length ||
           s.resultLeft<(request.advance?4:2) || s.skillActive || s.fever.ready || s.fever.running ||
           s.fever.charge>1750 || !(value<=s.nextSeal) ||
           (request.advance ? value!==s.nextSeal || !advanceSeal(s,allowedSeal) :
-            value>10 || !(s.seals[value-1]?.[0]>0)) ||
+            (value>10 && !bundle) || !(s.seals[value-1]?.[0]>0)) ||
           ['levels','formation','progress','equipped','endTick'].some(k=>s[k]!==request.guard[k]) ||
           epoch!==lock.epoch || blocked()) return false;
       // Same onStart as the seal selector, with no intermediate dialog to leave open.

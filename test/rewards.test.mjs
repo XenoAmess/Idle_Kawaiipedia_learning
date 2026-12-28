@@ -457,3 +457,35 @@ test('one earlier generated seal retry needs matching live evidence and five fre
   p.forecast=8e15;
   assert.equal(p.advanceDelay(state),900000);
 });
+
+test('price only the attack portion of a proven stage 20 repeat when all queues are low',async()=>{
+  const state={...s,supply20:true,nextSeal:22,nextHp:8e15,nextGenerated:true,repeat:[],
+    items:{attack_up:0,crit_mult_up:0,crit_rate_up:0,speed_up:0},
+    seals:Array.from({length:22},(_,i)=>i<21?[1,2.7e15]:[0,7.44e15])};
+  const now=200000;
+  const p=Object.assign(new Policy(),{damage:Array(5).fill(3e15),forecast:9.8e15,
+    ratios:Array(8).fill(.54),lastSeal:0,lastAdvance:0,gearId:1});
+  const api={read:async()=>state,simulate:async(_,n,plan)=>{
+    if (plan) {
+      assert.equal(plan.rewardStage,20);
+      assert.equal(plan.amount,50);
+    }
+    return {damage:plan?102:100,epoch:1,units:[{id:'a',name:'A',rawAttack:100,dps:3,uses:{attack_up:100},base:{}}]};
+  }};
+  const targets=p.pricing(state,now);
+  assert.equal(targets.length,1);
+  const values=await valueRewards(api,state,targets);
+  assert.equal(values[0].bundle,true);
+  p.review={values,epoch:1,endTick:s.endTick,levels:s.levels,at:now};
+  assert.equal(p.decide(state,now).value,20);
+  for (const diff of [{supply20:false},{waiting:[[5,50]]},{fever:{charge:1660}},{lrRemaining:10}])
+    assert.equal(p.decide({...state,...diff},now),undefined);
+  assert.equal(p.decide(state,now,false,true),undefined);
+  assert.equal(p.decide(state,now,true),undefined);
+  assert.equal(p.decide(state,179999),undefined);
+  assert.equal(p.decide(state,900000).value,22);
+  p.ratios[0]=.1;
+  assert.equal(p.decide(state,now),undefined);
+  p.ratios.shift();
+  assert.equal(p.decide(state,now),undefined);
+});

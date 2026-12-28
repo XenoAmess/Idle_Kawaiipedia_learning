@@ -213,7 +213,7 @@ export class Policy {
   // full reward cannot recover 30 seconds when its gain times the horizon
   // is smaller than that. Protect at most one normal 3-minute repeat interval.
   deferForLR(s,pick) {
-    if (pick.id!==7 || pick.item!=='attack_up' || !(pick.gain>0) || !this.damage.length ||
+    if ((pick.id!==7 && !pick.bundle) || pick.item!=='attack_up' || !(pick.gain>0) || !this.damage.length ||
         !Number.isFinite(s.lrRemaining) || s.lrRemaining<0 || !(this.estimate()>0)) return false;
     const seconds=60*s.lrRemaining/this.estimate();
     return seconds<=180 && seconds*pick.gain<30;
@@ -310,6 +310,8 @@ export class Policy {
         review.levels !== s.levels) return;
     const pick = review.values[0];
     if (!pick || !this.repeats(s).some(t=>t.id===pick.id && t.item===pick.item)) return;
+    if (pick.id===20 && (!pick.bundle || pick.count!==50 || !(pick.gain>=.01) ||
+        holdBuild || refill || s.resultLeft<3 || nearRecruit(s,55))) return;
     if (this.deferForStock(s,pick) || this.deferForLR(s,pick) || this.studyInvite(s,pick,holdBuild,refill)) return;
     if (refill && (pick.item!=='attack_up' || pick.stress || !(pick.count>=6 && pick.gain>=0.01))) return;
     if ((now-this.lastSeal < 900000 || this.damage.length < 3) &&

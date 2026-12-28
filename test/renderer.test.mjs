@@ -1058,3 +1058,41 @@ test('only the next generated first clear with the native reward set may start',
   assert.equal(api.click(request),true);
   assert.equal(calls,1);
 });
+
+test('stage 20 supply uses only the verified four-item table and a fresh direct launch',t=>{
+  const f=setup(t);
+  const stages=Object.fromEntries(Array.from({length:22},(_,i)=>[i+1,
+    {clearCount:i<21?1:0,cleared:i<21,bestDamage:i<21?3e15:0}]));
+  const items={attack_up:0,crit_rate_up:0,crit_mult_up:0,speed_up:0};
+  const rewards=Object.keys(items).map(itemId=>({itemId,count:itemId==='speed_up'?13:50}));
+  const stage={id:20,hp:2e15,rewards,firstClearRewards:rewards.filter((_,i)=>i!==1)
+    .map(({itemId})=>({itemId,count:100}))};
+  Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages},itemInventory:items,
+    fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
+  f.button('#challenge-button');
+  const args=[f.state,()=>[],null,()=>false,id=>id===20?stage:null,()=>22];
+  args.length=26;
+  const api=observe(...args,id=>{
+    Object.assign(f.state,{battleMode:'challenge',challengeRun:{stage:{id}}});
+    return true;
+  });
+  const prediction={id:20,bundle:true,count:50,item:'attack_up',gain:.024};
+  const launch=directChallenge({action:'challenge',view:'home',epoch:0,value:20,prediction},api.snapshot());
+  assert.ok(api.snapshot().supply20);
+  for(const diff of [{value:11},{value:21},{prediction:null},{prediction:{...prediction,gain:.009}},
+    {prediction:{...prediction,bundle:false}},{epoch:1},{guard:{}},{advance:true}])
+    assert.equal(api.click({...launch,...diff}),false);
+  for(const k of Object.keys(items)) {
+    items[k]=k==='speed_up'?27:7;
+    assert.equal(api.click(launch),false);
+    items[k]=0;
+  }
+  stages[20].cleared=false;
+  assert.equal(api.click(launch),false);
+  stages[20].cleared=true;
+  rewards[3].count--;
+  assert.equal(api.click(launch),false);
+  rewards[3].count++;
+  assert.equal(api.click(launch),true);
+  assert.equal(f.state.challengeRun.stage.id,20);
+});

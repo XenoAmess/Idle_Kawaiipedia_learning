@@ -109,6 +109,7 @@ async function run() {
         while (!fs.existsSync(stop)) {
           const started=performance.now();
           const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
+          if (dosing.saved.pending) s.supply20=false;
           pins.observe(s.collection);
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);

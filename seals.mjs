@@ -1,5 +1,5 @@
-// Stage 11 always plays the ending. Above it, only stages whose normal
-// victory flow is known are eligible, and only for the first clear.
+// Stage 11 always plays the ending. Later stages require a first-clear
+// check or the separate direct stage 20 supply guard.
 export function battleSeal(id) {
   return Number.isInteger(id) && ((id>=1 && id<=10) || (id>=12 && id<=45));
 }
