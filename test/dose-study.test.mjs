@@ -235,3 +235,24 @@ test('reserve the first clean sample only for a priced batch due two settlements
   d.record({...state,endTick:500},normal);
   assert.equal(d.pick(state,now+40000),'attack_up');
 });
+
+test('a pending board placement can share only protected early rounds with a large speed review',()=>{
+  const now=900000;
+  const d=new Dosing({last:now-7000,study:make()});
+  const state={...s,phase:'battle',mode:'normal',view:'home',battleLeft:9,invites:[],fever:{},
+    play:607,endTick:400,items:{speed_up:116,attack_up:157,crit_rate_up:59,crit_mult_up:0}};
+  assert.equal(d.speedDuringStudy(state,now),true);
+  for(const diff of [{paused:true},{focused:true},{epoch:2},{formation:'other'},{equipped:'other'},
+      {ranks:{a:7}},{progress:'new'},{endTick:500},{phase:'result'},{fever:{running:true}},
+      {items:{speed_up:116}},{items:{speed_up:19,attack_up:157}},{invites:[5]},{battleLeft:5}])
+    assert.equal(d.speedDuringStudy({...state,...diff},now),false);
+  d.saved.quickDoses=2;
+  assert.equal(d.speedDuringStudy(state,now),false);
+  d.saved.quickDoses=1;
+  d.record({...state,phase:'result'},normal);
+  assert.ok(d.speedDuringStudy({...state,endTick:500},now+20000));
+  d.record({...state,phase:'result',endTick:500},normal);
+  assert.equal(d.speedDuringStudy({...state,endTick:600},now+40000),false);
+  delete d.saved.study;
+  assert.equal(d.speedDuringStudy(state,now),false);
+});

@@ -396,6 +396,19 @@ export class Dosing {
     }
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
+  speedDuringStudy(s,now) {
+    // A pin cannot be placed during the first two post-dose settlements.
+    // Begin the independent frame check here only if another sizeable
+    // dose can occupy the third. A later board change still cancels it.
+    const study=this.saved.study;
+    if (!Array.isArray(study?.after) || study.after.length>=2 || s.phase!=='battle' || s.mode!=='normal' ||
+        !(s.items.speed_up>=20) || !(s.battleLeft>=6 && s.battleLeft<=10) ||
+        s.endTick!==study.lastTick+100 || s.ranks?.[study.id]!==study.rank ||
+        ['epoch','formation','equipped','progress'].some(k=>s[k]!==study[k])) return false;
+    const ahead=(2-study.after.length)*20000+Math.floor(s.battleLeft*1000);
+    const item=this.due({...s,phase:'result'},now,ahead,true);
+    return !!item && s.items[item]>=4;
+  }
   async prepare(api,s,now,stopped,speedReady=false,policy) {
     if (s.phase!=='battle' || !(s.battleLeft>=7) || !api.canDose || this.rounds.length<2 ||
         !backlog(s,this.saved,now) || s.endTick===this.screenTick ||

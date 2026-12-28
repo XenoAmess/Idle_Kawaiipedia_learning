@@ -402,8 +402,9 @@ async function run() {
               reviewed=true;
             }
           }
-          const placing=pins.placementDue(api,s,now);
-          const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,placing);
+          const waitingPin=pins.placementDue(api,s,now);
+          const placing=waitingPin && !dosing.speedDuringStudy(s,now);
+          const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,waitingPin);
           const speedRate=supply?.items.speed_up.rate;
           const batchDue=idle && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
             !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing && speedReview.reserve(s,now);
@@ -411,7 +412,9 @@ async function run() {
           const wantsSpeed=batchDue && !scout.child;
           const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child),logEvent);
           if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
-            await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
+            const launched=await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
+            if (launched && waitingPin) logEvent({event:'speed-audit-overlap',endTick:s.endTick,
+              observations:dosing.saved.study.after.length,stock:s.items.speed_up});
           }
           // A slow forecast or missed capture is not a free slot for a
           // longer job. Re-read the clocks before starting any other scan.
