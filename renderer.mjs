@@ -200,7 +200,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const delta = expectation(changed)/expectation(base) - 1;
     if (Number.isFinite(delta)) return Math.max(0,delta);
   }
-  function rateCurve(u,damage,total,refill) {
+  function rateCurve(u,damage,total,refill,split) {
     const stock=state.itemInventory?.crit_rate_up??0;
     if (!(total>0 && damage>=total*0.005 && Number.isSafeInteger(stock) && stock>=0) || !getBaseStats) return;
     // Sample the next doubling tier on the dominant unit before more drops
@@ -237,6 +237,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (limit<12) return tails.length?{tails}:undefined;
     const sizes=[3,6,12];
     if (damage>=total*0.8) for (let n=24;n<=limit;n*=2) sizes.push(n);
+    else if (split) for (let n=24;n<=Math.min(limit,192);n*=2) sizes.push(n);
     const primary=sizes.map(price);
     if (damage<total*.8 || limit<36) return tails.length?{primary,tails}:primary;
     const series=start=>{
@@ -453,6 +454,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       damageOf(rateCapped)<=total ? rateCapped : undefined;
     const supply20=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up<=26;
     const supply20Extra=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up>26;
+    const splitRate=rateCapped && damageOf(rateCapped)>=total*.99 && state.itemInventory?.crit_rate_up>=48;
     const rateTotal=rateCapped?total-damageOf(rateCapped):total;
     return {
       view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,doseTicket:lock.doseTicket,
@@ -478,12 +480,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         Object.fromEntries(owned.flatMap(u=>{
           const damage=state.battleDamageByUnit?.[u.id]?.damage;
           return rateTotal>0 && u.id!==rateCapped && damage>=rateTotal*0.005 ?
-            [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,rateTotal,refill)]]] : [];
+            [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,rateTotal,refill,splitRate)]]] : [];
         })) : null,
       rateCurves: state.battlePhase==='result' && state.battleMode==='normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.flatMap(u=>{
           if (u.id===rateCapped) return [];
-          const curve=rateCurve(u,damageOf(u.id),rateTotal,refill);
+          const curve=rateCurve(u,damageOf(u.id),rateTotal,refill,splitRate);
           return curve ? [[u.id,curve]] : [];
         })) : null,
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&

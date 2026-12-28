@@ -8,13 +8,15 @@ export function confirmedRateBatch(plan) {
   // Recompute eligibility from absolute contributions. A temporary buff,
   // a missing round or a different capped carry cannot qualify a successor.
   const capped=curve?.capped;
+  const trials=curve?.trials;
   const comparison=curve?.comparison;
+  if (trials!=null && (!capped || comparison!=null)) return false;
   if (comparison!=null && !capped) return false;
   let dominantRate=share>=.9 && share<=1 && observedShare>=.9 && observedShare<=1;
   if (capped!=null) {
     const eligible=row=>Array.isArray(row) && row.length===3 && row.every(Number.isFinite) &&
-      row[0]>0 && row[1]>=(comparison!=null ? .99 : .9)*row[0] && row[1]<row[0] &&
-      row[2]>=(comparison!=null ? .1 : .9)*(row[0]-row[1]) && row[2]<=row[0]-row[1];
+      row[0]>0 && row[1]>=(comparison!=null || trials ? .99 : .9)*row[0] && row[1]<row[0] &&
+      row[2]>=(trials ? .005 : comparison!=null ? .1 : .9)*(row[0]-row[1]) && row[2]<=row[0]-row[1];
     if (item!=='crit_rate_up' || typeof capped.id!=='string' || !capped.id || capped.id===plan.id ||
         !Number.isFinite(capped.rate) || capped.rate<0 || (capped.rate<100 && capped.room!==0) ||
         !eligible(capped.native) || share!==capped.native[2]/capped.native[0] ||
@@ -22,6 +24,23 @@ export function confirmedRateBatch(plan) {
         !capped.rounds.every(row=>eligible(row) && row.every(damage))) return false;
     const sum=i=>capped.rounds.reduce((n,row)=>n+row[i],0);
     dominantRate=observedShare===sum(2)/sum(0);
+  }
+  if (trials!=null) {
+    const intervals=curve.intervals;
+    if (!dominantRate || ![48,96,192].includes(amount) || !Number.isSafeInteger(stock) || stock<amount ||
+        !Number.isSafeInteger(used) || used<0 || !Array.isArray(intervals) || intervals.length!==3 ||
+        !intervals.every(v=>Number.isFinite(v) && v>0) ||
+        expectedGain!==Math.round(capped.native[2]*(intervals.reduce((a,b)=>a+b,0)/3)) ||
+        !Array.isArray(trials) || trials.length!==3 || !trials.every(p=>p?.amount===amount &&
+          typeof p.id==='string' && p.id && p.id!==capped.id && damage(p.expectedGain) &&
+          p.expectedGain>0 && damage(p.screen) && damage(p.gain)) ||
+        new Set(trials.map(p=>p.id)).size!==3) return false;
+    const score=p=>Math.min(p.screen,p.gain,p.expectedGain);
+    const winner=trials.find(p=>p.id===plan.id);
+    return !!winner && ['screen','gain','expectedGain'].every(k=>winner[k]===plan[k]) &&
+      winner.gain>=expectedGain*.4 && winner.gain<=expectedGain*2.5 &&
+      winner.screen>=winner.gain*.5 && winner.screen<=winner.gain*2 &&
+      trials.every(p=>score(winner)>=score(p));
   }
   if (comparison!=null) {
     if (!dominantRate || amount!==48 || !Number.isSafeInteger(stock) || stock<48 ||

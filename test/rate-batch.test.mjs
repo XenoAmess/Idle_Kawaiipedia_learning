@@ -392,3 +392,34 @@ test('after overflow saturation only a repeatable winner of three equal 48-bottl
   for (const change of [{amount:24},{used:23},{stock:47},{expectedGain:5000},{gain:710}])
     assert.equal(guard({...request,...change}),false);
 });
+
+test('price equal secondary stacks once, reject noise and recheck the winner in the renderer',async()=>{
+  const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
+    endTick:100,levels:10,items:{crit_rate_up:1456},rateCapped:'a'};
+  const units=['a','b','c','d'].map((id,i)=>({id,dps:[999000,390,380,70][i],
+    rateRoom:i===0?0:500,base:{critRate:40,critMult:5},uses:{crit_rate_up:3}}));
+  const byUnit={a:999000,b:390,c:380,d:70};
+  const curve=[.003,.006,.012,.024,.048,.096,.192];
+  const d=new Dosing();
+  d.rounds=[1,2,3].map(()=>({byUnit,damage:1000000,rateCapped:'a',
+    critReturns:{a:0,b:.001,c:.001,d:.001},rateCurves:{b:curve,c:curve,d:curve}}));
+  const calls=[];
+  let request;
+  const api={canDose:true,read:async()=>s,simulate:async()=>({epoch:8,damage:30000000,units}),
+    elixirPanels:async p=>{
+      calls.push(p.amount);
+      const damage=30000000+({b:2000,c:2100,d:400})[p.id];
+      return {epoch:8,damage,screen:damage};
+    },dose:async p=>{request=p;return {verified:true};}};
+  const result=await d.attempt(api,s,Date.now());
+  assert.equal(result.amount,192);
+  assert.equal(result.id,'c');
+  assert.deepEqual(calls,[192,192,192]);
+  assert.ok(guard(request));
+  const {trials}=request.curve;
+  for (const change of [{amount:96},{stock:191},{expectedGain:2},{screen:1},
+    {curve:{...request.curve,intervals:[.19,.19]}},
+    {curve:{...request.curve,trials:trials.map(t=>t.id==='b'?{...t,screen:2400,gain:2400}:t)}},
+    {curve:{...request.curve,trials:trials.slice(1)}}]) assert.equal(guard({...request,...change}),false);
+});

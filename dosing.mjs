@@ -142,6 +142,7 @@ function cappedDozen(original,large,rounds) {
 // A short run of normal battles can be very noisy. Limit its influence over the 40-sample estimate.
 export function selectRecipient(finalists, rounds) {
   if (rounds.length < 3) return;
+  if (finalists.some(p=>p.curve?.trials)) return finalists.find(p=>p.curve?.trials && confirmedRateBatch(p));
   const contenders = [];
   for (const plan of finalists) {
     if (!(plan.share > 0)) continue;
@@ -373,6 +374,10 @@ export class Dosing {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       const order=rotation.filter(eligible).sort((a,b)=>
         (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
+      if (s.rateCapped && s.items.crit_rate_up>=48 && order[0]==='crit_rate_up') {
+        const power=order.find(k=>['attack_up','crit_mult_up'].includes(k) && s.items[k]>=4);
+        if (power) return power;
+      }
       return backlogHead(order,s,this.saved,now);
     }
     if (elapsed+lookahead<interval) {
@@ -531,6 +536,11 @@ export class Dosing {
         !(plan.gainPercent>=1))) {
       this.followup=undefined;
       return {event:'elixir-deferred',item,reason:'early repeat not confirmed'};
+    }
+    if (item==='crit_rate_up' && s.rateCapped && s.items[item]>=48 && plan?.amount<=3 &&
+        plan.share<.001 && plan.expectedGain<comparison.baseline*1e-6) {
+      this.hold[item]=now+180000;
+      return {event:'elixir-deferred',item,reason:'waiting for measured secondary batch'};
     }
     const rejection={reason:'insufficient evidence'};
     if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan,rejection))) {
