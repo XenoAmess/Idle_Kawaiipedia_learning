@@ -62,6 +62,42 @@ export class SealProjection {
       child.send(data,error=>{if (error) pending.error=true;});
     } catch { pending.error=true; }
   }
+  // One ordinary cycle at most per retry interval. Never use a report
+  // obtained after a launch to decide whether that launch should occur.
+  held(s,now) {
+    const h=this.hold;
+    return !!h && h.epoch===s.epoch && h.stage===s.nextSeal && h.endTick===s.endTick &&
+      now>=h.at && now-h.at<30000;
+  }
+  async preflight(data,s,forecast,now) {
+    const h=this.hold;
+    if (!data || data.stage<21 || data.stage!==s.nextSeal || data.epoch!==s.epoch ||
+        data.endTick!==s.endTick || !(data.hp===s.nextHp && data.hp>0) || s.focused || s.paused ||
+        !(forecast>=data.hp*.95 && forecast<data.hp*1.25) || !(s.resultLeft>=8) ||
+        (h?.stage===data.stage && h.epoch===s.epoch && now-h.at<900000)) return;
+    this.start(data);
+    const p=this.pending;
+    const ms=Math.min(3500,Math.floor((s.resultLeft-5)*1000));
+    if (p.child && !p.error && !p.report) await new Promise(resolve=>{
+      const finish=()=>{clearTimeout(timer);resolve();};
+      const timer=setTimeout(finish,ms);
+      p.child.once('message',finish);
+      p.child.once('exit',finish);
+      p.child.once('error',finish);
+    });
+    const r=p.report;
+    const valid=!p.error && r?.frameHp===data.hp && r.frameSamples===24 &&
+      Number.isInteger(r.frameClears) && r.frameClears>=0 && r.frameClears<=24 &&
+      Number.isFinite(r.frame50) && r.frame50>0;
+    const defer=!!valid && r.frameClears<=6 && r.frame50<data.hp;
+    if (defer) {
+      this.hold={at:now,epoch:data.epoch,stage:data.stage,endTick:s.endTick};
+      this.close();
+    }
+    return {event:'seal-preflight',stage:data.stage,endTick:data.endTick,defer,
+      clears:valid?r.frameClears:undefined,median:valid?r.frame50:undefined,
+      status:valid?'priced':p.error || r?'invalid':'deadline'};
+  }
   poll(s,now) {
     const p=this.pending;
     if (!p) return;

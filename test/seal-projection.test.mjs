@@ -123,3 +123,22 @@ test('require the exact live first-clear threshold and a complete hit count',()=
     assert.equal(projection.poll(s,9000).event,ok?'seal-projection':'seal-projection-skipped');
   }
 });
+
+test('prospective weak start defers a single normal round without consuming a seal cooldown',async()=>{
+  for (const clears of [4,6,7,19,25]) {
+    const {projection,workers}=run();
+    const frame={...data,stage:31,hp:100};
+    const opening={...s,nextSeal:31,nextHp:100,endTick:data.endTick,resultLeft:9};
+    const pending=projection.preflight(frame,opening,105,2000);
+    workers.at(-1).emit('message',{...report,frameHp:100,frameSamples:24,frame50:88,frameClears:clears});
+    const result=await pending;
+    assert.equal(result.defer,clears<=6);
+    assert.equal(projection.held(opening,2100),clears<=6);
+    assert.equal(projection.held({...opening,epoch:2},2100),false);
+    const next={...opening,endTick:opening.endTick+100};
+    assert.equal(projection.held(next,22000),false);
+    if (clears<=6) assert.equal(await projection.preflight({...frame,endTick:next.endTick},next,105,22000),undefined);
+    else assert.ok(projection.pending);
+    projection.close();
+  }
+});

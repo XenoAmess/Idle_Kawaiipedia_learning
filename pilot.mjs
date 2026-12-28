@@ -306,11 +306,22 @@ async function run(expected,onReady,progress) {
               }
               if (fs.existsSync(stop)) break;
             }
-            let replayData;
+            let replayData,preflight;
+            if (req.advance && projection.held(s,now)) {
+              await sleep(500);
+              continue;
+            }
             if (req.action==='start' && req.view==='home') {
               req.launchForecast=policy.estimate();
               try { replayData=await sealSnapshot(api,s,req); }
               catch { logEvent({event:'seal-snapshot-error',step:'read'}); }
+              if (req.advance && replayData) {
+                preflight=await projection.preflight(replayData,s,req.launchForecast,now);
+                if (preflight) {
+                  logEvent(preflight);
+                  if (preflight.defer) continue;
+                }
+              }
               if (fs.existsSync(stop)) break;
             }
             success = await api.click(req);
@@ -332,8 +343,9 @@ async function run(expected,onReady,progress) {
               ...(req.earlyRetry?{earlyRetry:true}:{}),
               sealEstimate:success && req.action==='start'?policy.sealEstimate():undefined,
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
+            if (!success && preflight) projection.close();
             if (success && replayData) {
-              projection.start(replayData);
+              if (!preflight) projection.start(replayData);
               try {
                 saveSealSnapshot(replayData);
                 logEvent({event:'seal-snapshot',stage:req.value,endTick:s.endTick});
