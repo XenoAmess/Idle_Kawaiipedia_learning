@@ -264,3 +264,35 @@ test('regroup the exact native damage in first-hit order before rounding',()=>{
   assert.deepEqual(control.dps,{main:372146997167,aux:0,last:0});
   assert.notEqual(control.damage,control.dps.main*30);
 });
+
+test('combat binds the base and row once per projection and still refreshes every tick',()=>{
+  const units={a:{id:'a',position:0},b:{id:'b',position:5}};
+  let reads=0,calls=0;
+  const params={a:{speed:12},b:{speed:38}};
+  const stats=new Proxy(params,{get(obj,k){reads++;return obj[k]}});
+  const snapshot={world:{units},stats,rows:[[0,{multipliers:{speed:2}}],[1,{multipliers:{speed:3}}]]};
+  const noop=()=>{};
+  const engine={collectionBonuses:noop,achievementBonuses:noop,starStatMultiplier:noop,
+    pinUnitBonuses:noop,satelliteDamageMultiplier:noop,getEquipmentModifiers:noop,
+    resetEquipmentSpecials:u=>u,seededRandom:noop,nextAbilitySurgeAt:noop,comparisonDice:noop,
+    refreshEquipmentStats(u,base,favorite,row,t) {
+      calls++;
+      assert.equal(base,params[u.id]);
+      assert.equal(row.speed,u.position===0?2:3);
+      u.currentSpeed=base.speed*row.speed+(t>20000?1:0);
+    },
+    simulateCombatSecond(group,positions,update,random,t) {
+      for (const u of group) update(u,t);
+      return group[0].currentSpeed;
+    }};
+  const run=()=>projectCombat(engine,{snapshot},{seconds:10,samples:2,hz:60,carry:false});
+  assert.deepEqual(run().results,[14700,14700]);
+  assert.equal(reads,2);
+  units.a.position=5;
+  units.b.position=0;
+  params.a={speed:15};
+  assert.deepEqual(run().results,[27300,27300]);
+  assert.equal(reads,4);
+  assert.equal(calls,2*2*2*25*60);
+  assert.deepEqual(Reflect.ownKeys(units.a),['id','position']);
+});

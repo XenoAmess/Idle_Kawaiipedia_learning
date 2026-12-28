@@ -159,8 +159,13 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
     pinBonuses:engine.pinUnitBonuses(world.pinboard,u.id),
     satelliteDamage:engine.satelliteDamageMultiplier(world.satellite,u.id),
     equipmentCombat:engine.getEquipmentModifiers(world.equipment,u.id)}));
-  const update=(u,t)=>engine.refreshEquipmentStats(u,stats[u.id],{},
-    bonuses.get(Math.floor(u.position/5))?.multipliers || {},t);
+  // Base stats and row multipliers are fixed for this formation. Store
+  // them on the private copies only. The live buffs and clock still go
+  // through the same refresh on every tick and after every ability.
+  const fixed=Symbol('precomputed');
+  for (const u of template) u[fixed]={base:stats[u.id],
+    row:bonuses.get(Math.floor(u.position/5))?.multipliers || {}};
+  const update=(u,t)=>engine.refreshEquipmentStats(u,u[fixed].base,{},u[fixed].row,t);
   const results=[];
   const firstTen=[],firstThirty=[];
   const dealt=byUnit?new Map():undefined;
