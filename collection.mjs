@@ -84,8 +84,10 @@ export class PinController {
     const a=this.first;
     if (!a || s.phase!=='result' || !(s.resultLeft>=6.5) || now<a.at || now-a.at>4000 ||
         s.paused || s.focused || s.invites?.length || s.fever?.running || s.fever?.ready ||
-        s.collection?.nextId!==a.id+1 || s.collection.revision!==a.revision+1 ||
         ['epoch','endTick','levels','equipped','formation'].some(k=>a[k]!==s[k])) return false;
+    if (a.declined) return s.items?.speed_up>=20 && a.progress===s.progress &&
+      a.collection===JSON.stringify(s.collection);
+    if (s.collection?.nextId!==a.id+1 || s.collection.revision!==a.revision+1) return false;
     return !!s.collection.boards.find(b=>b.board===a.board)?.placed.some(p=>
       p.id===a.id && p.kind===a.kind && p.x===a.x && p.y===a.y);
   }
@@ -114,6 +116,7 @@ export class PinController {
     const first=this.nextPiece(api,s,now);
     if (!first) return;
     const second=s.endTick!=null && this.lastTick===s.endTick;
+    const afterDecline=second && this.first?.declined;
     this.first=undefined;
     this.lastTick=s.endTick;
     this.next=now+15000;
@@ -138,10 +141,21 @@ export class PinController {
         // even if the highest damage estimate comes from a crowded board.
         const options=report.plans.filter(p=>p.owned && p.damage>report.baseline)
           .sort((a,b)=>Number(a.overlap>0)-Number(b.overlap>0));
-        if (!options.length) {
+        const decline=reason=>{
           this.hold.set(key(first),now+300000);
-          return {event:'pin-deferred',reason:'no positive open board',name:first.name};
-        }
+          // A large speed lot is waiting on a stable board. One fresh
+          // poll may test another item after a purely read-only rejection.
+          if (!second && s.items?.speed_up>=20 && Number.isSafeInteger(s.endTick) &&
+              report.plans.length && [report.baseline,...report.plans.map(p=>p.damage)]
+                .every(n=>Number.isFinite(n) && n>0) &&
+              JSON.stringify(report.collection)===JSON.stringify(s.collection)) {
+            const {epoch,endTick,levels,equipped,formation,progress}=s;
+            this.first={at:now,declined:true,epoch,endTick,levels,equipped,formation,progress,
+              collection:JSON.stringify(s.collection)};
+          }
+          return {event:'pin-deferred',reason,name:first.name,...(afterDecline?{afterDecline}:{})};
+        };
+        if (!options.length) return decline('no positive open board');
         const control=await api.simulate([],8,null,null,30,null,report.favoriteTimes);
         if (!control || control.epoch!==s.epoch || stopped()) return;
         for (const plan of options) {
@@ -152,10 +166,7 @@ export class PinController {
             break;
           }
         }
-        if (!best) {
-          this.hold.set(key(first),now+300000);
-          return {event:'pin-deferred',reason:'inconsistent samples',name:first.name};
-        }
+        if (!best) return decline('inconsistent samples');
       }
     } catch (e) {
       return {event:'pin-deferred',reason:e.message.slice(0,120),name:first.name};
@@ -184,7 +195,7 @@ export class PinController {
     }
     const {name,id,board,kind,gainPercent,gain,checkGain,projection}=best;
     return {event:'pin',name,id,board,kind,gainPercent,gain,checkGain,projection,...outcome,
-      ...(second?{second:true}:{})};
+      ...(afterDecline?{afterDecline}:second?{second:true}:{})};
   }
 }
 

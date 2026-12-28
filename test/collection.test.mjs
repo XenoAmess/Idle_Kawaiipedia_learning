@@ -519,3 +519,44 @@ test('two blocked pins cannot crowd a sticker out of either preview queue',()=>{
   const p=new PinController({reserved:{'sticker/a':1}});
   assert.equal(p.nextPiece(api,s,0),undefined);
 });
+
+test('a waiting speed lot can clear six rejected pieces in three results without moving anything',async()=>{
+  const {s,api,placed,piece}=scenario();
+  s.items={speed_up:116};
+  s.collection.free='abcdef'.split('').map(id=>({...piece,id,name:id}));
+  const p=new PinController();
+  p.observe(s.collection);
+  api.simulate=async(_,n,e,pin)=>({epoch:1,damage:1000+(pin && n===40 && 'bdf'.includes(pin.id)?1:0)});
+  const attempt=t=>p.attempt(api,s,t,()=>false);
+  for (let i=0;i<3;i++) {
+    const t=i*20000;
+    s.endTick+=100;
+    assert.equal((await attempt(t)).reason,'no positive open board');
+    const second=await attempt(t+2000);
+    assert.ok(second.afterDecline);
+    assert.equal(second.reason,'inconsistent samples');
+    assert.equal(await attempt(t+3000),undefined);
+    assert.equal(p.placementDue(api,{...s,phase:'battle',battleLeft:9,endTick:s.endTick+100},t+11000),i<2);
+  }
+  assert.equal(p.hold.size,6);
+  assert.equal(placed.length,0);
+});
+
+test('a read-only pin rejection buys just one fresh comparison on an unchanged result',async()=>{
+  const {s,api,placed,piece}=scenario();
+  s.items={speed_up:20};
+  s.collection.free.push({...piece,name:'B',id:'b'},{...piece,name:'C',id:'c'});
+  const p=new PinController();
+  p.observe(s.collection);
+  api.simulate=async(_,n,e,pin)=>({epoch:1,damage:1000+Number(pin?.id==='b')});
+  assert.equal((await p.attempt(api,s,0,()=>false)).reason,'no positive open board');
+  for (const change of [{focused:true},{paused:true},{epoch:2},{progress:'changed'},{items:{speed_up:19}},
+      {resultLeft:6},{collection:{...s.collection,starRevision:1}},{collection:{...s.collection,free:[piece]}}])
+    assert.equal(await p.attempt(api,{...s,...change},2000,()=>false),undefined);
+  assert.equal(await p.attempt(api,s,2000,()=>true),undefined);
+  assert.equal(p.secondOpening(s,4001),false);
+  const result=await p.attempt(api,s,2500,()=>false);
+  assert.ok(result.verified && result.afterDecline && !result.second);
+  assert.equal(placed[0].id,'b');
+  assert.equal(p.secondOpening(s,3000),false);
+});
