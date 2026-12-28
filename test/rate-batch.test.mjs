@@ -403,7 +403,7 @@ test('price equal secondary stacks once, reject noise and recheck the winner in 
   const curve=[.003,.006,.012,.024,.048,.096,.192];
   const d=new Dosing();
   d.rounds=[1,2,3].map(()=>({byUnit,damage:1000000,rateCapped:'a',
-    critReturns:{a:0,b:.001,c:.001,d:.001},rateCurves:{b:curve,c:curve,d:curve}}));
+    critReturns:{a:0,b:.001,c:.001,d:.001},rateCurves:{b:curve},settledRates:{c:curve,d:curve}}));
   const calls=[];
   let request;
   const api={canDose:true,read:async()=>s,simulate:async()=>({epoch:8,damage:30000000,units}),
@@ -415,6 +415,7 @@ test('price equal secondary stacks once, reject noise and recheck the winner in 
   const result=await d.attempt(api,s,Date.now());
   assert.equal(result.amount,192);
   assert.equal(result.id,'c');
+  assert.equal(result.curve.windows,0);
   assert.deepEqual(calls,[192,192,192]);
   assert.ok(guard(request));
   const {trials}=request.curve;

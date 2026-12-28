@@ -109,21 +109,23 @@ export async function screenPower(api,s,item,stopped) {
     pool,ids:plans.slice(0,3).map(p=>p.id),elapsed:Math.round(performance.now()-tick)};
 }
 
-function splitTrials(baseline,units,rounds,carry,stock) {
+function splitTrials(baseline,rounds,carry,stock) {
   const recent=rounds.slice(-3);
-  const ranked=choices(units,{crit_rate_up:stock},'crit_rate_up').slice(0,5)
-    .map(p=>baseline.units.find(u=>u.id===p.id)).filter(u=>u && u!==carry &&
-      u.dps*30<(baseline.damage-carry.dps*30)*.9 && rounds.every(r=>r.byUnit[u.id]>0));
+  const residual=baseline.damage-carry.dps*30;
+  const ranked=baseline.units.filter(u=>u!==carry && u.dps*30<residual*.9 && u.dps*30>=residual*.005 &&
+    rounds.every(r=>r.byUnit[u.id]>=(r.damage-r.byUnit[carry.id])*.005));
   for (const amount of [192,96,48]) {
     if (amount>stock) continue;
     const index=Math.log2(amount/3);
     const pool=[];
     for (const unit of ranked) {
       if (!(unit.rateRoom>=amount && (100-unit.base.critRate)*50+1e-7>=amount)) continue;
-      const intervals=recent.map(r=>r.rateCurves?.[unit.id]?.[index]);
+      const quotes=recent.map(r=>r.settledRates?.[unit.id]);
+      const intervals=recent.map((r,i)=>r.rateCurves?.[unit.id]?.[index] ??
+        (quotes[i]?.primary??quotes[i])?.[index]);
       if (!intervals.every(v=>Number.isFinite(v) && v>0)) continue;
       const expectedGain=Math.round(unit.dps*30*(intervals.reduce((a,b)=>a+b,0)/3));
-      pool.push({unit,intervals,expectedGain});
+      pool.push({unit,intervals,expectedGain,windows:recent.filter(r=>r.rateCurves?.[unit.id]?.[index]!=null).length});
     }
     if (pool.length>=3) return {amount,pool:pool.sort((a,b)=>b.expectedGain-a.expectedGain).slice(0,3)};
   }
@@ -202,7 +204,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     (u.rateRoom===0 || u.base.critRate>=100) && u.dps*30>=base*.99 && u.dps*30<base);
   if (carry && stock>=48 && paired && allowPower && expand && limit===3 && resultTick!=null &&
       rounds.length>=3 && rounds.every(r=>r.rateCapped===carry.id && r.byUnit[carry.id]>=r.damage*.99)) {
-    const trials=splitTrials(baseline,units,rounds,carry,stock);
+    const trials=splitTrials(baseline,rounds,carry,stock);
     if (trials) {
       const {amount,pool}=trials;
       const prices=[];
@@ -215,13 +217,13 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       if (busy(end) || end.items[item]!==stock || end.phase!=='result' || end.endTick!==resultTick ||
           end.rateCapped!==carry.id || end.levels!==first.levels || !(end.resultLeft>=1.2))
         throw new Error('Elixir settlement expired');
-      const finalists=pool.map(({unit:u,intervals},i)=>{
+      const finalists=pool.map(({unit:u,intervals,windows},i)=>{
         const {id,expectedGain,screen,gain}=prices[i];
         const total=rounds.reduce((sum,r)=>sum+r.damage,0);
         return {id,name:u.name,item,amount,stock,used:u.uses[item]||0,screen,gain,expectedGain,
           share:u.dps*30/base,observedShare:rounds.reduce((sum,r)=>sum+r.byUnit[id],0)/total,
           damage:base+gain,gainPercent:100*gain/base,expectedPercent:100*expectedGain/base,
-          curve:{trials:prices,intervals,capped:{id:carry.id,rate:carry.base.critRate,room:carry.rateRoom,
+          curve:{trials:prices,intervals,windows,capped:{id:carry.id,rate:carry.base.critRate,room:carry.rateRoom,
             native:[base,carry.dps*30,u.dps*30],rounds:rounds.map(r=>[r.damage,r.byUnit[carry.id],r.byUnit[id]])}}};
       });
       return {item,stock,samples:40,baseline:base,roster:end.roster,levels:end.levels,finalists};
