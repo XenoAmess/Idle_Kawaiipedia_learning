@@ -253,3 +253,28 @@ test('three eligible roles keep their weighted shares across reviews and restart
   assert.deepEqual(counts,{a:300,b:1200,c:300});
   assert.equal(switches,150);
 });
+
+test('a stale gear review cannot switch a search and relinquishes its cooldown after one minute',async()=>{
+  const {s,c}=fixture();
+  c.huntLimit=2;
+  const h=new HuntController(null,()=>{});
+  h.observe(c,500,2);
+  h.ready={key:'prior gear',at:500,plan:{next:c.huntIds,goal:{id:'a',kind:'lamp'}}};
+  const log=[];
+  let captures=0;
+  const api={selectSearch:()=>assert.fail('stale write'),encounters:async()=>{captures++;return null;}};
+  const poll=now=>h.poll(api,s,now,e=>log.push(e),()=>false);
+  await poll(1000);
+  assert.equal(h.ready,undefined);
+  assert.equal(log[0].reason,'build or control changed');
+  s.phase='battle';
+  s.battleLeft=8;
+  await poll(60999);
+  assert.equal(captures,0);
+  s.focused=true;
+  await poll(61000);
+  assert.equal(captures,0);
+  s.focused=false;
+  await poll(61001);
+  assert.equal(captures,1);
+});
