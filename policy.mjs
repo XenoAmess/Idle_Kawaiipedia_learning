@@ -263,14 +263,28 @@ export class Policy {
     return seconds<=180 && seconds*pick.gain<30;
   }
 
+  // Restore only a page continuously witnessed by this renderer. A
+  // half-completed equipment review is dismissed without applying a plan.
+  resumeMenu(s,now) {
+    const tag=s.ownMenu;
+    const valid=tag && Number.isSafeInteger(tag.at) && now>=tag.at && now-tag.at<90000 &&
+      tag.epoch===s.epoch && !s.focused && !s.paused && !s.skillActive && s.mode==='normal' &&
+      (tag.type==='gear'?['gear','bulk'].includes(s.view):tag.type==='invite' && s.view==='invite');
+    if (this.job?.restored && (!valid || this.job.since!==tag.at)) this.job=null;
+    if (this.job || !valid) return;
+    this.job={type:tag.type,epoch:s.epoch,since:tag.at,restored:true,opened:true};
+    return {event:'menu-resumed',view:s.view,age:now-tag.at};
+  }
+
   decide(s, now, reserveDose = false, holdBuild = false, refill = false) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
     }
     if (now < this.next) return;
-    const act = (action, value, after = 700) => ({ action, value, after, view: s.view, epoch: s.epoch });
     const job = this.job;
+    const act = (action, value, after = 700) => ({ action, value, after, view: s.view, epoch: s.epoch,
+      ...(job?.restored?{resumeMenu:job.since}:{}) });
     if (!job && s.view==='seals' && s.ownSelector && s.phase==='result' && !s.skillActive) {
       const {endTick,selected,resultLeft}=s;
       return {...act('close',null,2000),recovery:{endTick,selected,resultLeft}};
@@ -294,6 +308,7 @@ export class Policy {
       if (job.type === 'gear') {
         if (s.view === 'gear') return act(job.opened || age > 15000 ? 'back' : 'recommend');
         if (s.view === 'bulk' && job.opened) {
+          if (job.restored) return act('cancel');
           if (s.bulkReady) {
             if (s.bestUnits===undefined) return act('equip');
             if (s.bestUnits===null) return age>9000?act('cancel'):undefined;

@@ -129,6 +129,8 @@ async function run(expected,onReady) {
             saveTrial(trial);
             logEvent({event:'gear-release',reason:release});
           }
+          const resumed=policy.resumeMenu(s,now);
+          if (resumed) logEvent(resumed);
           const publicState = publicStatus(s,policy.job);
           if (dosing.saved.pending) {
             const recovered=await dosing.reconcile(api,s,now);

@@ -1118,3 +1118,89 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
   assert.equal(api.click(request(proof)),true);
   assert.equal(f.state.challengeRun.stage.id,20);
 });
+
+function menuFixture(t,type) {
+  const f=setup(t);
+  const gear=type==='gear',selector=gear?'#equipment-inventory':'.invite-screen';
+  const button=gear?'#collection-equip-button':'.ir-slot[data-rare="5"]';
+  Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{charge:10},
+    battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
+  const root={hidden:true,dataset:{stage:'sealed'},getAttribute:()=>String(root.hidden),
+    checkVisibility:()=>!root.hidden,closest:()=>null};
+  const dialog={...root,closest:k=>k===selector?root:null,classList:{contains:k=>k==='eq-screen'}};
+  let records=[];
+  globalThis.MutationObserver=class {
+    observe(node,opts){
+      assert.equal(node,root);
+      assert.deepEqual(opts.attributeFilter,[gear?'aria-hidden':'hidden']);
+    }
+    takeRecords(){return records.splice(0);}
+    disconnect(){records=[];}
+  };
+  t.after(()=>{delete globalThis.MutationObserver;});
+  f.button(button);
+  f.button(gear?'#equipment-inventory .screen-back':'.invite-screen .iv-letter');
+  const query=document.querySelector;
+  let open=false;
+  document.querySelector=k=>(k===selector || (k===selector+'.is-open' && open))?root:query(k);
+  document.querySelectorAll=k=>gear && open && k.startsWith('dialog')?[dialog]:[];
+  query(button).click=()=>{root.hidden=false;open=gear;};
+  const bind=()=>observe(f.state,()=>[{rare:5,usable:true}],null,()=>false,()=>null,()=>1);
+  const start=()=>{
+    const api=bind();
+    assert.equal(api.click({view:'home',epoch:0,action:type,value:5}),true);
+    open=true;
+    return bind();
+  };
+  return {...f,root,bind,start,reopen:()=>{records=[{},{}];}};
+}
+
+for (const type of ['gear','invite']) {
+  test('restore an acknowledged '+type+' screen after rebind only while the same owner remains',t=>{
+    const f=menuFixture(t,type);
+    const api=f.start(),s=api.snapshot(),p=new Policy();
+    assert.equal(s.view,type);
+    assert.equal(s.ownMenu.type,type);
+    assert.equal(p.resumeMenu(s,Date.now()).event,'menu-resumed');
+    const act=p.decide(s,Date.now());
+    assert.equal(act.action,type==='gear'?'back':'letter');
+    assert.equal(api.click({...act,resumeMenu:act.resumeMenu-1}),false);
+    assert.equal(api.click({...act,action:type==='gear'?'recommend':'leave'}),false);
+    assert.equal(api.click(act),true);
+    assert.equal(f.count(),1);
+    f.reopen();
+    assert.equal(api.click(act),false);
+    assert.equal(api.snapshot().ownMenu,undefined);
+    assert.equal(p.resumeMenu(api.snapshot(),Date.now()),undefined);
+    assert.equal(p.job,null);
+    assert.equal(f.count(),1);
+  });
+
+  test('takeover permanently invalidates the restored '+type+' screen',t=>{
+    const f=menuFixture(t,type);
+    const api=f.start(),s=api.snapshot(),p=new Policy();
+    p.resumeMenu(s,Date.now());
+    const act=p.decide(s,Date.now());
+    f.listeners.focus();
+    f.listeners.blur();
+    f.lock.idleAt=0;
+    assert.equal(api.click({...act,epoch:f.lock.epoch}),false);
+    assert.equal(api.snapshot().ownMenu,undefined);
+    assert.equal(f.count(),0);
+  });
+}
+
+test('restored bulk gear can only cancel, recruitment still needs an actionable stage',()=>{
+  const state={mode:'normal',epoch:2,view:'bulk',ownMenu:{type:'gear',epoch:2,at:500},bulkReady:true};
+  const p=new Policy();
+  for(const diff of [{focused:true},{paused:true},{skillActive:true},{epoch:3},{ownMenu:null},{view:'invite'}])
+    assert.equal(p.resumeMenu({...state,...diff},1500),undefined);
+  assert.equal(p.resumeMenu(state,90500),undefined);
+  assert.ok(p.resumeMenu(state,1500));
+  assert.equal(p.decide(state,1500).action,'cancel');
+  const invite={...state,view:'invite',ownMenu:{type:'invite',epoch:2,at:2500}};
+  assert.ok(p.resumeMenu(invite,3500));
+  for (const stage of ['chosen','breaking','opening','silhouettes'])
+    assert.equal(p.decide({...invite,stage},3500),undefined);
+  assert.equal(p.decide({...invite,stage:'cards',offers:[{id:'a'}]},3500).action,'recruit');
+});

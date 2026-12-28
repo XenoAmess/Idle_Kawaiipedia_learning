@@ -78,6 +78,33 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       state.battleMode==='normal' && selected?.length===rest.length &&
       rest.every((id,i)=>id===selected[i] && state.units[id].constellation>0);
   }
+  // The invitation class is added on the next animation frame. Its
+  // hidden flag, like the equipment root's aria-hidden flag, is synchronous.
+  function markMenu(type,epoch) {
+    lock.menu?.clear();
+    const selector=type==='gear'?'#equipment-inventory':'.invite-screen';
+    const root=element(selector);
+    const visible=()=>type==='gear'?root.getAttribute('aria-hidden')==='false':root.hidden===false;
+    if (!root || typeof MutationObserver!=='function' || !visible() || epoch!==lock.epoch || blocked()) return;
+    const clear=()=>{
+      observer.disconnect();
+      if (lock.menu?.observer===observer) delete lock.menu;
+    };
+    const observer=new MutationObserver(clear);
+    observer.observe(root,{attributes:true,attributeFilter:[type==='gear'?'aria-hidden':'hidden']});
+    lock.menu={type,root,selector,epoch,at:Date.now(),visible,observer,clear};
+  }
+  function menuOwner(view) {
+    const tag=lock.menu;
+    if (!tag) return;
+    const {type,epoch,at}=tag;
+    if (tag.observer.takeRecords().length || epoch!==lock.epoch || document.hasFocus() ||
+        !tag.visible() || element(tag.selector)!==tag.root || Date.now()<at || Date.now()-at>=90000) {
+      tag.clear();
+      return;
+    }
+    if (!blocked() && (view===type || (type==='gear' && view==='bulk'))) return {type,epoch,at};
+  }
   function markSelector() {
     const dialog=element('#challenge-dialog[open]');
     if (!dialog?.open || !state.challengeSelecting || typeof MutationObserver!=='function') return;
@@ -476,7 +503,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         ? Math.ceil(gauge.damage*(1-share)/share) : null,
       offers, stage: element('.invite-screen.is-open')?.dataset.stage,
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
-      ownSelector: ownsSelector(),
+      ownSelector: ownsSelector(),ownMenu:menuOwner(view),
       canChallenge: available(element('#challenge-button')),
       nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20, supply20Extra,
       battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
@@ -499,6 +526,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function click(request) {
     const { action, value, view, epoch } = request;
     if (view==='seals' && (!ownsSelector() || state.battlePhase!=='result' || state.skillRun)) return false;
+    if (request.resumeMenu!==undefined) {
+      const owner=menuOwner(view);
+      if (!owner || owner.at!==request.resumeMenu || owner.epoch!==epoch || state.skillRun ||
+          !(owner.type==='gear'?['back','cancel']:['letter','recruit','leave']).includes(action)) return false;
+      if (action==='letter' && element('.invite-screen')?.dataset.stage!=='sealed') return false;
+      if (action==='leave' && element('.invite-screen')?.dataset.stage!=='none') return false;
+    }
     if (request.recovery) {
       if (view!=='seals' || action!=='close' || blocked() || epoch!==lock.epoch) return false;
       const current=snapshot();
@@ -625,6 +659,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     button.click();
     if (action==='challenge') markSelector();
+    if (action==='gear' || action==='invite') markMenu(action,epoch);
     if (request.recovery) return !state.challengeSelecting && !element('#challenge-dialog[open]') &&
       state.battleMode==='normal' && screen()==='home';
     return true;
