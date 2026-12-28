@@ -222,3 +222,34 @@ test('rotate only the shared search, count safe results once, survive restart an
   assert.equal(h.next,0);
   assert.equal(h.saved.queue,undefined);
 });
+
+test('three eligible roles keep their weighted shares across reviews and restarts',async()=>{
+  const {s,c}=fixture();
+  const queue=[{id:'b',kind:'star',turns:4},{id:'a',kind:'lamp',turns:1},{id:'c',kind:'plate',turns:1}];
+  c.huntIds=['a','b','c'];
+  const api={read:()=>s,selectSearch:req=>{
+    assert.deepEqual(req.next,['a','b','c']);
+    c.search={...req.goal,wins:0};
+    return {verified:true};
+  }};
+  let saved;
+  const save=x=>{saved=structuredClone(x);};
+  let h=new HuntController(null,save),now=10,switches=0;
+  h.observe(c,now,3,s);
+  s.roster=3;
+  const refresh=()=>h.apply(api,s,now,{next:c.huntIds,goal:h.saved.search,queue});
+  await refresh();
+  const counts={a:0,b:0,c:0};
+  for (let i=1;i<=1800;i++) {
+    s.endTick=i*100;
+    now+=20000;
+    if (i%11===0) h=new HuntController(saved,save);
+    counts[c.search.id]++;
+    h.observe(c,now,3,s);
+    h.observe(c,now,3,s);
+    if (now>=h.next) await refresh();
+    await h.poll(api,s,now,e=>{assert.equal(e.verified,true);switches++;},()=>false);
+  }
+  assert.deepEqual(counts,{a:300,b:1200,c:300});
+  assert.equal(switches,150);
+});

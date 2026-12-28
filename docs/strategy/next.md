@@ -1,6 +1,6 @@
 # 实验交接
 
-上海时间 2026-12-29 00:05 已核验收集 3/3，Melancia、El、Mina。共享非装备保底改用按收益轮换的本地计划。部署后通过 node hunt-report.mjs 区分当前生效与排队项，node health.mjs 查单实例连续性。不得用多个同时生效的保底计算收益。
+上海时间 2026-12-29 00:06:40 已热重载 c220fb3，实机 3/3 为 Melancia、El、Mina。用 node hunt-report.mjs 复核游戏当前唯一保底和本地轮换队列。用 node health.mjs 按需核查连续性。用户手动改动优先，不用模型巡检。
 
 ## 实时核对
 
