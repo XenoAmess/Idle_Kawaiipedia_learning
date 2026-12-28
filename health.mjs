@@ -1,3 +1,4 @@
+import {readEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -89,24 +90,12 @@ export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Dat
     retainedEvents:{disconnects,restores,crashes,restarts}};
 }
 
-// The last line may be in flight. An incomplete earlier record invalidates
-// continuity even when the following lines are still readable.
-export function parseEvents(raw) {
-  return raw.split(/\r?\n/).slice(0,-1).filter(Boolean).map(line=>{
-    try {
-      const e=JSON.parse(line);
-      if (e?.event && Number.isFinite(Date.parse(e.time))) return e;
-    } catch {}
-    return {event:'log-gap'};
-  });
-}
-
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const file=name=>path.join(local,name);
   const read=name=>fs.readFileSync(file(name),'utf8');
   const snapshot=JSON.parse(read('status.json'));
   const ledger=fs.existsSync(file('doses.json'))?JSON.parse(read('doses.json')):{};
-  const events=['events.jsonl.old','events.jsonl'].flatMap(name=>fs.existsSync(file(name))?parseEvents(read(name)):[]);
+  const events=readEvents(local);
   const status=health(events,snapshot,ledger,{worker:running(local),monitor:supervising(local),
     stop:fs.existsSync(file('stop'))});
   console.log(JSON.stringify(status,null,2));

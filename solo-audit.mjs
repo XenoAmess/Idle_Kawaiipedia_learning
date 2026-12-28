@@ -1,3 +1,4 @@
+import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,8 +68,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const engine=await loadEstimator({solo:true});
   if (!s.reference || !sameForecast(s.reference,await replay(engine.estimateDpsByUnit,s)))
     throw new Error('Verify the combat snapshot before estimating solo odds');
-  const lines=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/);
-  const timing=soloCost(lines.filter(Boolean).map(line=>JSON.parse(line)));
+  const timing=soloCost(recentEvents(local));
   const units=Object.values(s.world.units).sort((a,b)=>s.reference.dps[b.id]-s.reference.dps[a.id]);
   const top=process.argv[2] ? units.filter(u=>u.name===process.argv[2]) : units.slice(0,24);
   if (!top.length) throw new Error('Unknown unit');

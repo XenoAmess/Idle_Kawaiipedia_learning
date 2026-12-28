@@ -1,3 +1,4 @@
+import {eventWriter,recentEvents as readRecent} from './event-log.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -30,16 +31,8 @@ const mode = process.argv[2] || 'status';
 fs.mkdirSync(local, { recursive: true });
 const file = name => path.join(local, name);
 const stop = file('stop');
-const log = file('events.jsonl');
-function recentEvents() {
-  return fs.existsSync(log) ? fs.readFileSync(log,'utf8').split(/\r?\n/).flatMap(line=>{
-    try { return [JSON.parse(line)]; } catch { return []; }
-  }) : [];
-}
-function logEvent(event) {
-  if (fs.existsSync(log) && fs.statSync(log).size > 4e6) fs.renameSync(log, log + '.old');
-  fs.appendFileSync(log, JSON.stringify({ time: new Date().toISOString(), ...event }) + '\n');
-}
+const recentEvents=()=>readRecent(local,true);
+const logEvent=eventWriter(local);
 
 async function run(expected,onReady) {
   const policy = new Policy();

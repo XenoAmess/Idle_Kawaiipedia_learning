@@ -1,6 +1,6 @@
+import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {nextBattle,projectCombat,verifyWarmControl} from './carry.mjs';
@@ -51,7 +51,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const [first,...files]=process.argv.slice(2);
   if (!files.length) throw new Error('Use FIRST_SEED PHASE_FILE ...');
-  const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+  const events=recentEvents(local);
   const inputs=roundInputs(files.map(f=>JSON.parse(fs.readFileSync(f,'utf8'))),events);
   const engine=await loadEstimator({combat:true});
   let seedStart=Number(first);

@@ -1,3 +1,4 @@
+import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -183,7 +184,7 @@ async function trial(args) {
   if (!reviewed && !recover && !undo && args.length!==4) throw new Error('Supply unit ID, slot, old instance and new instance');
   const [unitId,slot,from,to]=args;
   if (recover) {
-    const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+    const events=recentEvents(local);
     if (!automaticReversal(previous,events,Date.now())) throw new Error('No confirmed automatic reversal');
   }
   if (reviewed) os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);

@@ -1,3 +1,4 @@
+import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -88,10 +89,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const snapshot=JSON.parse(read('status.json'));
   const input=process.argv[2] || '60';
   const since=/^\d+$/.test(input) ? Date.parse(snapshot.time)-Number(input)*60000 : Date.parse(input);
-  const records=['events.jsonl.old','events.jsonl'].flatMap(name=>{
-    if(!fs.existsSync(path.join(local,name))) return [];
-    const lines=read(name).split(/\r?\n/);
-    return lines.slice(0,-1).filter(Boolean).map(line=>JSON.parse(line));
-  });
+  const records=recentEvents(local);
   console.log(JSON.stringify(auditElixirs(records,snapshot,since),null,2));
 }

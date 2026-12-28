@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {health,parseEvents} from '../health.mjs';
+import {health} from '../health.mjs';
+import {parseEvents} from '../event-log.mjs';
 
 const stamp=n=>new Date(n*1000).toISOString();
 const e=(n,event='round',other={})=>({time:stamp(n),event,...other});

@@ -1,6 +1,6 @@
+import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {loadEstimator} from './replay.mjs';
@@ -37,7 +37,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [, ,name,item,count,firstSeed,...files]=process.argv;
   if (!files.length) throw new Error('Use NAME ITEM COUNT SEED FILE ...');
   const engine=await loadEstimator({combat:true});
-  const events=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+  const events=recentEvents(local);
   const seen=new Set();
   for (const [i,file] of files.entries()) {
     const data=JSON.parse(fs.readFileSync(file,'utf8'));

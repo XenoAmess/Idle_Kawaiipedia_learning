@@ -1,6 +1,5 @@
-import fs from 'node:fs';
+import {recentEvents} from './event-log.mjs';
 import { battleSeal } from './seals.mjs';
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { nextBattle } from './carry.mjs';
@@ -76,7 +75,6 @@ export function auditSeals(events) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const records=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').split(/\r?\n/);
-  const events=records.filter(Boolean).map(line=>JSON.parse(line));
+  const events=recentEvents(local);
   console.log(JSON.stringify(auditSeals(events),null,2));
 }

@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import {recentEvents} from './event-log.mjs';
 import { pathToFileURL } from 'node:url';
 import { local } from './game.mjs';
 import { median } from './rounds.mjs';
@@ -113,6 +112,5 @@ export function auditFarm(events) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const lines=fs.readFileSync(path.join(local,'events.jsonl'),'utf8').trim().split(/\r?\n/);
-  console.log(JSON.stringify(auditFarm(lines.filter(Boolean).map(line=>JSON.parse(line))),null,2));
+  console.log(JSON.stringify(auditFarm(recentEvents(local)),null,2));
 }
