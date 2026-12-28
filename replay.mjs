@@ -61,6 +61,22 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     system('satellite').configureSatellites(data('satellite-angels'));
+    if (combat && !frames) {
+      // Only scale the offline clock step. Equipment can also add an
+      // instant rush to the same gauge, even during another unit's turn.
+      const id='src/renderer/systems/offline.js';
+      let body;
+      try { body=frameSource(a.get(id)); } catch { return root.namespace; }
+      const scaled=new vm.SourceTextModule(body+'\nexport {simulateCombatSecond};',
+        {context,identifier:id});
+      await scaled.link((specifier,ref)=>{
+        const existing=modules.get(path.posix.join(path.posix.dirname(ref.identifier),specifier));
+        if (!existing) throw new Error('Unknown frame dependency');
+        return existing;
+      });
+      await scaled.evaluate({timeout:5000});
+      return {...root.namespace,simulateFrame:scaled.namespace.simulateCombatSecond};
+    }
     if (frames) {
       const {estimateDpsByUnit,...engine}=root.namespace;
       return {...engine,frameHz:60};

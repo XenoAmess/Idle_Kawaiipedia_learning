@@ -171,12 +171,14 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const firstTen=[],firstThirty=[];
   const dealt=byUnit?new Map():undefined;
   const warmup=carry?0:15;
+  const direct=hz===60 && engine.simulateFrame;
+  const step=direct || engine.simulateCombatSecond;
   const control=carry ? null : template.map(u=>({...u}));
   for (let sample=0;sample<samples;sample++) {
     const units=control || template.map(u=>({...u,...structuredClone(dynamic[u.id])}));
     if (control) for (const u of units) Object.assign(engine.resetEquipmentSpecials(u),
       {activeBuffs:[],atkGauge:0,traitReadyAtMs:0,abilityUntilMs:0,traitPotencyBonus:0});
-    if (hz!==1 && !engine.frameHz && (!control || sample===0)) for (const u of units) frameGauge(u,hz);
+    if (hz!==1 && !direct && !engine.frameHz && (!control || sample===0)) for (const u of units) frameGauge(u,hz);
     const positions=new Map(units.map(u=>[u.position,u]));
     const index=seedStart+sample;
     const random=engine.seededRandom('formation:'+index);
@@ -185,7 +187,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
     const dice=engine.comparisonDice(units,index);
     let damage=0;
     for (let i=1;i<=(warmup+seconds)*hz;i++) {
-      const total=engine.simulateCombatSecond(units,positions,update,random,start+i*1000/hz,surge,dice,
+      const total=step(units,positions,update,random,start+i*1000/hz,surge,dice,
         i>warmup*hz?dealt:undefined);
       if (i>warmup*hz) damage+=total;
       if (split && i===(warmup+10)*hz) firstTen.push(damage);

@@ -72,6 +72,15 @@ test('frame warmup resets attack progress per sample and only counts measured da
   assert.deepEqual(result.damageByUnit,{a:1200});
   assert.deepEqual(result.forecast,{damage:1200,dps:{a:120}});
   assert.equal(projectCombat(engine,{snapshot},params).damageByUnit,undefined);
+  const burst={...engine,simulateFrame([u]) {
+    const start=u.atkGauge;
+    u.atkGauge+=u.currentSpeed/60000;
+    u.atkGauge+=6.24;
+    assert.ok(Math.abs(u.atkGauge-start-6.265)<1e-10);
+    u.atkGauge-=Math.floor(u.atkGauge);
+    return 1;
+  }};
+  assert.deepEqual(projectCombat(burst,{snapshot},params).results,[600,600,600]);
   const seeds=[],indices=[];
   const later=projectCombat({...engine,seededRandom:s=>seeds.push(s),comparisonDice:(_,i)=>indices.push(i)},
     {snapshot},{...params,split:true,seconds:30,seedStart:160});
