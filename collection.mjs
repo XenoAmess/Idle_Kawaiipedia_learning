@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { attach } from './game.mjs';
 import { bind } from './renderer.mjs';
-import { layoutBoard,nextSlot,remainingSlots } from './board-layout.mjs';
+import { layoutBoard,nextSlot,remainingSlots,stickerFloor } from './board-layout.mjs';
 
 export function pinChoices(c, name, layouts) {
   if (!c) return [];
@@ -129,6 +129,10 @@ export class PinController {
         const b=s.collection.boards.find(b=>b.board===projection?.board && b[kind]>0);
         const spot=b && nextSlot(this.saved.layouts?.[b.board] || [],b.placed,kind);
         if (stopped()) return;
+        if (b && stickerFloor(s.collection.boards,b.board,kind)>0) {
+          this.hold.set(futureKey,now+1800000);
+          return {event:'pin-deferred',reason:'reserved until recruited',name};
+        }
         if (!spot || spot.overlap!==0 || !(projection.gain>0 && projection.checkGain>0)) {
           this.hold.set(futureKey,now+300000);
           return {event:'pin-deferred',reason:'no consistent clear pre-recruitment placement',name};
@@ -136,13 +140,16 @@ export class PinController {
         best={id,kind,name,projected:true,projection,board:b.board,owned:true,spot,overlap:0};
       } else {
         const report=await comparePins(api,first.name,first,this.saved.layouts || {});
-        if (!report) return;
+        if (!report || stopped() || JSON.stringify(report.collection)!==JSON.stringify(s.collection)) return;
+        const floor=p=>stickerFloor(report.collection.boards,p.board,p.kind);
+        const scarce=report.plans.length && report.plans.every(p=>floor(p)>0);
         // Every unobstructed board with a positive forecast gets first refusal,
         // even if the highest damage estimate comes from a crowded board.
-        const options=report.plans.filter(p=>p.owned && p.damage>report.baseline)
+        const options=report.plans.filter(p=>p.owned && p.damage>report.baseline &&
+          p.damage-report.baseline>=floor(p)*report.baseline)
           .sort((a,b)=>Number(a.overlap>0)-Number(b.overlap>0));
         const decline=reason=>{
-          this.hold.set(key(first),now+300000);
+          this.hold.set(key(first),now+(scarce?1800000:300000));
           // A large speed lot is waiting on a stable board. One fresh
           // poll may test another item after a purely read-only rejection.
           if (!second && s.items?.speed_up>=20 && Number.isSafeInteger(s.endTick) &&
@@ -155,14 +162,14 @@ export class PinController {
           }
           return {event:'pin-deferred',reason,name:first.name,...(afterDecline?{afterDecline}:{})};
         };
-        if (!options.length) return decline('no positive open board');
+        if (!options.length) return decline(scarce?'reserved sticker slots':'no positive open board');
         const control=await api.simulate([],8,null,null,30,null,report.favoriteTimes);
         if (!control || control.epoch!==s.epoch || stopped()) return;
         for (const plan of options) {
           const test=await api.simulate([],8,null,plan,30,null,report.favoriteTimes);
           if (!test || test.epoch!==s.epoch || stopped()) return;
-          if (test.damage>control.damage) {
-            best={...plan,allowOverlap:plan.overlap>0,gain:plan.damage-report.baseline,checkGain:test.damage-control.damage};
+          if (test.damage>control.damage && test.damage-control.damage>=floor(plan)*control.damage) {
+            best={...plan,baseline:report.baseline,checkBase:control.damage,allowOverlap:plan.overlap>0,gain:plan.damage-report.baseline,checkGain:test.damage-control.damage};
             break;
           }
         }
@@ -173,6 +180,7 @@ export class PinController {
     }
     const {epoch,endTick,formation,equipped,progress,levels}=s;
     const {nextId,revision}=s.collection;
+    if (stopped()) return;
     const outcome=await api.pin({...best,epoch,endTick,formation,equipped,progress,levels,nextId,revision});
     if (!outcome) {
       this.hold.set(first.recruited?key(first):futureKey,now+60000);

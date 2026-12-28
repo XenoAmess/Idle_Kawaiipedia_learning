@@ -10,6 +10,15 @@ export function remainingSlots(boards,kind) {
   return boards.reduce((sum,b)=>sum+Math.max(0,b[kind]),0);
 }
 
+// Fraction of total team damage required in both native forecasts.
+export function stickerFloor(boards,board,kind) {
+  if (kind!=='sticker') return 0;
+  const left=boards.find(b=>b.board===board)?.sticker;
+  const total=boards.reduce((n,b)=>n+b.sticker,0);
+  if (!Number.isSafeInteger(total) || !(left>0)) return Infinity;
+  return total<=4 || left===1 ? .02 : total<=8 || left===2 ? .005 : 0;
+}
+
 export function layoutBoard(placed) {
   if (!placed.length) {
     const slots=[];

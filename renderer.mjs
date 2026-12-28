@@ -1,6 +1,6 @@
 import { worthPack } from './rewards.mjs';
 import { combatCounts } from './combat-counts.mjs';
-import { slotImpact } from './board-layout.mjs';
+import { slotImpact,stickerFloor } from './board-layout.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedAuditFailure,speedBatchReady } from './speed-batch.mjs';
@@ -16,7 +16,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -961,6 +961,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.collection?.nextId!==nextId || !s.collection.free.some(p=>p.id===id && p.kind===kind &&
           p.recruited===!future && p.count>0) ||
         !s.collection.boards.some(b=>b.board===board && b[kind]>0)) return null;
+    const floor=slotFloor(s.collection.boards,board,kind);
+    if (floor && (future || ![plan.gain,plan.checkGain,plan.baseline,plan.checkBase]
+        .every(n=>Number.isFinite(n) && n>0) || plan.gain<floor*plan.baseline ||
+        plan.checkGain<floor*plan.checkBase)) return null;
     const p=state.pinboard;
     const neighbors=p.placed.filter(x=>x.board===board);
     // Re-evaluate the exact board immediately before the native call.
@@ -1514,7 +1518,7 @@ export async function bind(cdp) {
   args.push(history?{objectId:history}:{value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()});}`
+    functionDeclaration: `function(...args){const history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {

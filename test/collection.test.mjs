@@ -53,6 +53,10 @@ test('an empty board can reach the 30-pin achievement, with sticker limits and r
         assert.ok(overlap<=0.36);
         partial++;
       }
+      if (plan.kind==='sticker') {
+        if (i>=8) assert.equal(api.pin({...plan,allowOverlap:overlap>0}),null);
+        Object.assign(plan,{baseline:100,checkBase:100,gain:8,checkGain:8});
+      }
       const result=api.pin({...plan,allowOverlap:overlap>0,overlap});
       assert.equal(result?.verified,true);
       assert.equal(result.overlap,overlap);
@@ -559,4 +563,22 @@ test('a read-only pin rejection buys just one fresh comparison on an unchanged r
   assert.ok(result.verified && result.afterDecline && !result.second);
   assert.equal(placed[0].id,'b');
   assert.equal(p.secondOpening(s,3000),false);
+});
+
+test('save scarce slots for a meaningful gain in both panels and never pre-place a future owner',async()=>{
+  for (const [gain,check,left,recruited,ok] of [[1e-8,1e-8,3,true,false],[8,0.49,3,true,false],
+      [1.9,1.9,1,true,false],[8,8,1,true,true],[8,8,1,false,false]]) {
+    const {s,api,piece,placed}=scenario();
+    Object.assign(piece,{kind:'sticker',recruited});
+    s.collection.boards[1].sticker=left;
+    s.collection.boards.push({board:'speed',pin:0,sticker:2,placed:[]});
+    api.projectPin=async()=>({board:'critRate',gain,checkGain:check});
+    api.simulate=async(_,n,e,p)=>({epoch:1,damage:100+(p?(n===40?gain:check):0)});
+    const controller=new PinController();
+    controller.observe(s.collection);
+    const result=await controller.attempt(api,s,0,()=>false);
+    assert.equal(result.event,ok?'pin':'pin-deferred');
+    assert.equal(placed.length,Number(ok));
+    if (!ok) assert.equal(controller.nextPiece(api,{...s,endTick:200},600000),undefined);
+  }
 });
