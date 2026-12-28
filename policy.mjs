@@ -1,7 +1,7 @@
 import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets } from './rewards.mjs';
 import { worthSolo } from './solo-chance.mjs';
-import { firstClear } from './seals.mjs';
+import { battleSeal,firstClear } from './seals.mjs';
 import { matchSealPrediction } from './seal-audit.mjs';
 
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
@@ -81,6 +81,23 @@ export class Policy {
     const ratio = damage / forecast;
     if (Number.isFinite(ratio) && ratio > 0) this.ratios = [...this.ratios,ratio].slice(-12);
   }
+  // A direct launch can succeed even if the game never delivers its
+  // reply. Recover cooldowns only from the original renderer witness.
+  recoverLaunch(s,pid,now) {
+    const r=s.lastLaunch;
+    if (!r || !Number.isSafeInteger(pid) || pid<=0 || !Number.isSafeInteger(r.at) ||
+        !(r.at>this.lastSeal && now>=r.at && now-r.at<900000) ||
+        !Number.isSafeInteger(r.epoch) || s.epoch!==r.epoch || !Number.isSafeInteger(r.play) ||
+        !(s.play>=r.play && s.play-r.play<900) || !battleSeal(r.stage) ||
+        typeof r.advance!=='boolean' || (!r.advance && r.stage>10 && r.stage!==20) ||
+        !r.items || !(Number.isFinite(r.forecast) && r.forecast>0)) return;
+    this.lastSeal=r.at;
+    if (r.advance) this.lastAdvance=Math.max(this.lastAdvance,r.at);
+    this.miss=undefined;
+    const {epoch,play,items,forecast}=r;
+    return {time:new Date(r.at).toISOString(),event:'start',success:true,recovered:true,
+      target:r.stage,earlyRetry:r.earlyRetry,receipt:{pid,epoch,play,items,forecast}};
+  }
   // One earlier second attempt after a confirmed near miss. All three
   // records must describe the last automatic launch in this game.
   reviewMiss(events,pid) {
@@ -88,7 +105,7 @@ export class Policy {
     if (!Number.isFinite(this.lastAdvance) || this.lastAdvance!==this.lastSeal) return;
     const i=events.findLastIndex(e=>e.event==='start' && e.success);
     const start=events[i], stage=start?.target;
-    if (!start || start.earlyRetry || !(stage>=21 && stage<=45) || start.receipt?.pid!==pid ||
+    if (!start || start.recovered || start.earlyRetry || !(stage>=21 && stage<=45) || start.receipt?.pid!==pid ||
         !Number.isSafeInteger(start.receipt?.epoch) ||
         !(Math.abs(Date.parse(start.time)-this.lastAdvance)<2000)) return;
     const later=events.slice(i+1);

@@ -156,3 +156,21 @@ test('only report a recent reversal in the same game and control period after ma
     assert.ok(answer.slots.every(slot=>slot.reversedAfterMs===elapsed));
   }
 });
+
+test('a recovered direct launch observes only its exact live stage, including early seals',()=>{
+  const receipt={pid:7,epoch:2,play:5,items:{attack_up:6},forecast:3000};
+  const e={time:new Date(1000).toISOString(),event:'start',success:true,target:7,recovered:true,receipt};
+  for(const stage of [undefined,6,7]) {
+    const s={epoch:2,play:10,mode:'challenge',phase:'battle',battleStage:stage};
+    const tracker=new Evidence();
+    tracker.resume([e],7,s,6000);
+    assert.equal(tracker.pending.length,Number(stage===7));
+    if(stage!==7) continue;
+    const result={...s,phase:'result',items:{attack_up:16},
+      challengeResult:{stage:7,won:true,rewards:[{item:'attack_up',count:10}]}};
+    const [outcome]=tracker.update(result,33000);
+    assert.equal(outcome.resumed,true);
+    assert.equal(outcome.inventoryConfirmed,true);
+    assert.deepEqual(tracker.update(result,34000),[]);
+  }
+});

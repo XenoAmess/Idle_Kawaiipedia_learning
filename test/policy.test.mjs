@@ -110,3 +110,30 @@ test('expire solo probability evidence on a level, control, ticket or time chang
   p.soloAt.m=1000;
   assert.equal(p.decide(s,3000),undefined);
 });
+
+test('a lost launch reply cannot bypass a first-clear retry cooldown',()=>{
+  const at=2000000;
+  const launch={at,epoch:2,stage:24,advance:true,play:105938,items:{attack_up:6},forecast:3.4e16};
+  const state=normal({lastLaunch:launch,play:launch.play+140,nextSeal:24,nextHp:32e15,nextGenerated:true,
+    resultLeft:9,canChallenge:true,fever:{charge:1000},seals:Array.from({length:24},(_,i)=>i===23?[0,31e15]:[3,32e15])});
+  const before=()=>Object.assign(new Policy(),{lastAdvance:at-1133750,lastSeal:at-530581,
+    damage:Array(5).fill(1.3e16),forecast:3.4e16});
+  const p=before();
+  const now=at+140000;
+  assert.ok(p.readyToAdvance(state,now));
+  const record=p.recoverLaunch(state,66,now);
+  assert.equal(record.recovered,true);
+  assert.equal(record.receipt.pid,66);
+  assert.equal(Date.parse(record.time),at);
+  assert.equal(p.lastAdvance,at);
+  assert.equal(p.readyToAdvance(state,now),false);
+  assert.equal(p.readyToAdvance(state,at+899999),false);
+  assert.equal(p.readyToAdvance(state,at+900000),true);
+  assert.equal(p.recoverLaunch(state,66,now),undefined);
+  for(const change of [{epoch:3},{stage:11},{stage:46},{advance:false},{at:now+1},{play:state.play+1},
+      {forecast:Infinity},{items:undefined},{at:at-900000}]) {
+    const q=before(),seal=q.lastSeal;
+    assert.equal(q.recoverLaunch({...state,lastLaunch:{...launch,...change}},66,now),undefined);
+    assert.equal(q.lastSeal,seal);
+  }
+});

@@ -507,6 +507,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       canChallenge: available(element('#challenge-button')),
       nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20, supply20Extra,
       battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
+      lastLaunch:lock.lastLaunch?.epoch===lock.epoch ? lock.lastLaunch : undefined,
       challengeResult: state.challengeRun?.result ? {
         stage: state.challengeRun.result.stageId, won: state.challengeRun.result.defeated,
         damage: Math.round(state.challengeRun.result.totalDamage),
@@ -562,8 +563,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           ['levels','formation','progress','equipped','endTick'].some(k=>s[k]!==request.guard[k]) ||
           epoch!==lock.epoch || blocked()) return false;
       // Same onStart as the seal selector, with no intermediate dialog to leave open.
-      return startChallenge(value)===true && state.battleMode==='challenge' &&
-        state.challengeRun?.stage?.id===value;
+      const items={...s.items};
+      if (startChallenge(value)!==true || state.battleMode!=='challenge' ||
+          state.challengeRun?.stage?.id!==value) return false;
+      lock.lastLaunch={at:Date.now(),stage:value,advance:!!request.advance,earlyRetry:!!request.earlyRetry,
+        epoch,play:s.play,items,forecast:request.launchForecast};
+      return true;
     }
     if (action === 'solo') {
       if (!startSoloBattle || !soloReach || !satelliteProgress || view !== 'home' ||

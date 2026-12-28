@@ -1078,7 +1078,9 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
     return true;
   });
   const prediction={id:20,bundle:true,count:50,item:'attack_up',gain:.024};
-  const launch=directChallenge({action:'challenge',view:'home',epoch:0,value:20,prediction},api.snapshot());
+  f.state.totalPlayTimeSeconds=610;
+  const launch=directChallenge({action:'challenge',view:'home',epoch:0,value:20,prediction,
+    launchForecast:3.4e16},api.snapshot());
   assert.ok(api.snapshot().supply20);
   for(const diff of [{value:11},{value:21},{prediction:null},{prediction:{...prediction,gain:.009}},
     {prediction:{...prediction,bundle:false}},{epoch:1},{guard:{}},{advance:true}])
@@ -1094,8 +1096,20 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
   rewards[3].count--;
   assert.equal(api.click(launch),false);
   rewards[3].count++;
+  assert.equal(api.snapshot().lastLaunch,undefined);
   assert.equal(api.click(launch),true);
   assert.equal(f.state.challengeRun.stage.id,20);
+  const rebound=observe(...args);
+  items.attack_up=50;
+  const live=rebound.snapshot();
+  assert.equal(live.lastLaunch.items.attack_up,0);
+  assert.equal(live.lastLaunch.forecast,3.4e16);
+  const p=new Policy();
+  assert.equal(p.recoverLaunch(live,44,Date.now()).target,20);
+  assert.equal(p.lastAdvance,-Infinity);
+  assert.equal(p.lastSeal,live.lastLaunch.at);
+  assert.equal(p.recoverLaunch(live,44,Date.now()),undefined);
+  items.attack_up=0;
   f.state.battleMode='normal';
   f.state.challengeRun=null;
   items.speed_up=39;

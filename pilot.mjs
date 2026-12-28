@@ -87,6 +87,12 @@ async function run(expected,onReady) {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
+        const launch=policy.recoverLaunch(initial,attachedPid,Date.now());
+        if (launch) {
+          persistPolicy();
+          logEvent(launch);
+          history.push(launch);
+        }
         policy.reviewMiss(history,attachedPid);
         formations.resume(attachedPid,initial,Date.now(),logEvent);
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
@@ -289,6 +295,7 @@ async function run(expected,onReady) {
             }
             let replayData;
             if (req.action==='start' && req.view==='home') {
+              req.launchForecast=policy.estimate();
               try { replayData=await sealSnapshot(api,s,req); }
               catch { logEvent({event:'seal-snapshot-error',step:'read'}); }
               if (fs.existsSync(stop)) break;
