@@ -531,3 +531,26 @@ test('a fresh small drop yields once to an already waiting adjacent power batch'
   state.items.attack_up++;
   assert.equal(d.pick(state,now),'crit_rate_up');
 });
+
+test('an isolated post-receipt refill can use the first complete set of fresh samples',()=>{
+  const now=900000,item='crit_rate_up';
+  const stock=n=>({attack_up:0,crit_mult_up:0,crit_rate_up:n,speed_up:0});
+  const state={...s,items:stock(2)};
+  const d=ready();
+  d.saved={last:now-55000,recent:{item,amount:6,after:{stock:0}},
+    flow:{since:now-600000,last:now-40000,epoch:state.epoch,stock:stock(2),
+      changes:[{at:now-120000,item,count:6},{at:now-55000,item,count:-6},{at:now-40000,item,count:2}]}};
+  assert.equal(d.pick(state,now),item);
+  assert.equal(d.allowDuringCollection(state,now,{missing:3,remaining:0},0),false);
+  for (const diff of [{epoch:9},{items:stock(1)},{items:{...stock(2),attack_up:1}},{focused:true}])
+    assert.equal(d.pick({...state,...diff},now),undefined);
+  for (const extra of [{quickDoses:2},{study:{}},{pending:{}},{recent:{...d.saved.recent,amount:4}},
+    {flow:{...d.saved.flow,changes:d.saved.flow.changes.slice(1)}},
+    {flow:{...d.saved.flow,changes:d.saved.flow.changes.slice(0,2)}}]) {
+    const trial=ready();
+    trial.saved={...d.saved,...extra};
+    assert.equal(trial.pick(state,now),undefined);
+  }
+  d.rounds.pop();
+  assert.equal(d.pick(state,now),undefined);
+});
