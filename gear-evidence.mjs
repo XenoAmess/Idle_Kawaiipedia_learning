@@ -7,10 +7,13 @@ import {withReplayWorkers} from './replay-worker.mjs';
 import {pairedDamage} from './rounds.mjs';
 import {isDeepStrictEqual} from 'node:util';
 
+// Damage is an estimate, not an inventory count. A 1% threshold is
+// vastly larger than rounding error above 2^53. Bound the sums as well.
+const damage=n=>Number.isInteger(n) && n>0 && Number.isFinite(n*160*2);
 function build(snapshot) {
   const w=snapshot.world;
   // Ordinary level-ups are priced again on the live roster before any change.
-  return {units:Object.values(w.units).map(u=>[u.id,u.position,u.element,u.permanentItemUses,
+  return {units:Object.values(w.units).map(u=>[u.id,u.position,u.element,u.baseAttack??null,u.trait?.value??null,u.permanentItemUses,
     w.equipment.byUnit[u.id]?.equipped??null,w.stars.byUnit[u.id]?.count??0,
     w.satellite.byUnit[u.id]?.equipped??0]),board:w.pinboard.placed,
     relics:w.relics.revision,sacraments:w.sacraments.revision,
@@ -21,7 +24,7 @@ export function gearEvidence(data) {
   const {panels,pairs}=data??{};
   if (!Array.isArray(panels) || panels.length!==3 || !Array.isArray(pairs) || pairs.length!==2 ||
       panels.some(p=>!Array.isArray(p) || p.length!==2 ||
-      !p.every(n=>Number.isSafeInteger(n) && n>0))) throw new Error('Incomplete equipment panels');
+      !p.every(damage))) throw new Error('Incomplete equipment panels');
   const native=panels.map(([a,b])=>b/a-1);
   let end=256;
   const blocks=pairs.map(pair=>{
@@ -53,7 +56,7 @@ export async function priceGear(snapshot,change,control,workers=withReplayWorker
       ...[30,10].map(async seconds=>{
         const [before,after]=await Promise.all([null,change].map(async gear=>
           (await send({gear,seconds,samples:160})).damage));
-        if (![before,after].every(n=>Number.isSafeInteger(n) && n>0) || after<before*1.01)
+        if (![before,after].every(damage) || after<before*1.01)
           throw new Error('Insufficient current gear gain');
         return {seconds,before,after};
       }),

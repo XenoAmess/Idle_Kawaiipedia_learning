@@ -129,3 +129,33 @@ test('a slow worker cannot hold the pilot lock past its settlement budget',async
   assert.equal(closed,true);
   await assert.rejects(priceGear(s,d.change,()=>assert.fail(),workers,0),/timed out/);
 });
+
+test('post-30 damage scale supports same-quality verification and still rejects overflow',async()=>{
+  const s=sample(),report=await review(s);
+  report.panels=report.panels.map(row=>row.map(n=>n*1e16));
+  assert.equal(gearEvidence(report).eligible,true);
+  report.panels[1][1]=Number.MAX_VALUE;
+  assert.throws(()=>gearEvidence(report));
+});
+
+test('direct support is kept in the gear shortlist even with negligible personal damage',async()=>{
+  const {gearFocus}=await import('../gear-scout.mjs');
+  const {nominateGear,GearWatch}=await import('../gear-watch.mjs');
+  const s=sample();
+  for(const id of ['a','b']){
+    s.world.units[id]={id};
+    s.pool[id]=[];
+    s.reference.dps[id]=0;
+  }
+  assert.deepEqual(Object.keys(gearFocus(s,u=>u.id==='a').pool),['x','a']);
+  const change={name:'support'};
+  const gains={'10s80':.018,'30s80':.02,'10s160':.023,'30s160':.025,'60s160':.026};
+  assert.equal(nominateGear([{change,gains}]),change);
+  gains['60s160']=-.01;
+  assert.equal(nominateGear([{change,gains}]),undefined);
+  const watcher=new GearWatch();
+  watcher.ready={time:s.time,epoch:1};
+  const live={epoch:2,mode:'normal',view:'home',invites:[],fever:{},phase:'result'};
+  await watcher.poll({canWear:true},live,Date.now(),null,null,null,()=>false);
+  assert.equal(watcher.ready,undefined);
+});

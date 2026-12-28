@@ -9,7 +9,7 @@ import {local} from './game.mjs';
 import {autoRows} from './row-trial.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
-import {supportPlans,extraSupports} from './support.mjs';
+import {supportPlans,extraSupports,indirectSpeedPlans,equippedReach} from './support.mjs';
 import {loadEstimator} from './replay.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {ReplayGate,withReplayWorkers} from './replay-worker.mjs';
@@ -37,7 +37,15 @@ export function reviewPlans(data,partners=[],engine) {
   const recent=p=>p.swaps[0].some(id=>line(data.world.units[id])>=last-1);
   const basic=supportPlans(all,dps,fixed);
   const support=basic.filter(recent);
-  const equipped=engine ? extraSupports(data,engine,fixed,basic).filter(recent) : [];
+  const equipped=engine ? extraSupports(data,engine,fixed,basic) : [];
+  if (engine && all.length>=250) {
+    const known=new Set([...support,...equipped].map(arrangement));
+    // Include secondary buffers that accelerate casts on the lead row.
+    const extra=indirectSpeedPlans(all,dps,equippedReach(data,engine))
+      .filter(p=>p.swaps.flat().every(id=>!fixed.includes(id)) && !known.has(arrangement(p)))
+      .sort((a,b)=>b.helps.length-a.helps.length);
+    equipped.push(...extra.slice(0,24));
+  }
   const choices=rowChoices(all).filter(p=>!p.before).map(p=>({...p,swaps:[],positions:{},rows:data.rows.length+1}));
   const frozen=new Set([...core,...all.filter(u=>front.some(a=>Math.abs(line(a)-line(u))<=1)).map(u=>u.id)]);
   // An incomplete last row cannot itself activate a bonus. Its members

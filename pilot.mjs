@@ -26,6 +26,7 @@ import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
+import { GearWatch } from './gear-watch.mjs';
 import { Zenith } from './zenith.mjs';
 import { FormationWatch } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
@@ -49,7 +50,7 @@ async function run(expected,onReady,progress) {
   const stars=new StarFocus(fs.existsSync(starFile) ? JSON.parse(fs.readFileSync(starFile)) : null,state=>{
     writeState(starFile,state);
   });
-  const trial = readTrial();
+  let trial = readTrial();
   const speedFile=file('speed-batch.json');
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
@@ -84,6 +85,7 @@ async function run(expected,onReady,progress) {
       const scout=new SpeedScout();
       const speedReview=new SpeedReview();
       const formations=new FormationWatch();
+      const gearWatch=new GearWatch();
       const zfile=file('zenith.json');
       const zenith=new Zenith(fs.existsSync(zfile)?JSON.parse(fs.readFileSync(zfile,'utf8')):null,
         state=>writeState(zfile,state,{flush:true}));
@@ -449,6 +451,14 @@ async function run(expected,onReady,progress) {
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
               !speedReview.child && !zenith.child && trial?.status!=='active' && performance.now()-started<300)
             reviewed=!!await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop));
+          if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
+              !scout.child && !speedReview.child && !formations.child && !zenith.child && !batch &&
+              !speedSlot.reserved && performance.now()-started<300) {
+            try {
+              reviewed=!!await gearWatch.poll(api,s,now,trial,r=>{saveTrial(r);trial=r;},
+                logEvent,()=>fs.existsSync(stop));
+            } catch (error) { logEvent({event:'gear-scan-error',message:error.message.slice(0,120)}); }
+          }
           if (idle && !reviewed && performance.now()-started<300) {
             const screen=await dosing.prepare(api,s,now,()=>fs.existsSync(stop),!!batch,policy);
             if (screen) {
@@ -496,6 +506,7 @@ async function run(expected,onReady,progress) {
         policy.job = null;
         speedReview.close();
         scout.close();
+        gearWatch.close();
         zenith.close();
         formations.close();
         projection.close();
