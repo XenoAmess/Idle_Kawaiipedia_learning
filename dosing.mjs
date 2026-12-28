@@ -9,7 +9,7 @@ import { CriticalWindow } from './crit-window.mjs';
 import { kinds as rotation,observeSupply,recordSpend,supplyRates } from './elixir-flow.mjs';
 // One successful dose invalidates all earlier samples. Three fresh normal
 // results still take about a minute. Leave a regular opening for gear,
-// farming and collection work after two accelerated intervals.
+// farming and collection work between accelerated bursts.
 function backlog(s,saved,now,collecting=false) {
   const rates=supplyRates(saved.flow,now)?.items;
   const last=saved.recent;
@@ -22,6 +22,13 @@ function backlog(s,saved,now,collecting=false) {
   if (debit && now>=saved.last && now-saved.last<300000 && rotation.some(k=>
       k!==item && k!=='speed_up' && s.items[k]>=2 && flow.stock[k]===s.items[k] &&
       !flow.changes.some(e=>e.item===k && e.at>=saved.last))) return true;
+  // The first small drop of a different type can arrive during the
+  // previous study. Require the entire new stack to be accounted for.
+  if (debit && last.after?.stock===0 && rotation.some(k=>k!==item && k!=='speed_up' &&
+      s.items[k]>=2 && s.items[k]<=4 && flow.stock[k]===s.items[k] &&
+      rotation.every(other=>other===k || !s.items[other]) &&
+      flow.changes.filter(e=>e.item===k && e.at>saved.last && e.at<=now && e.at-saved.last<=60000)
+        .reduce((n,e)=>n+e.count,0)===s.items[k])) return true;
   // An isolated refill of the same item needs evidence of new loot.
   if (debit && item!=='speed_up' && last.after?.stock===0 &&
       s.items[item]>=2 && s.items[item]<=3 && rates?.[item]?.rate>=1 &&

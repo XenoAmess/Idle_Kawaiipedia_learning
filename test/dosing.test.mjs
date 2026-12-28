@@ -676,3 +676,32 @@ test('only sustained concurrent arrivals with a measured review extend the burst
   d.track(high,8,now+3000);
   assert.equal(d.burstLimit(high,now+3000),2);
 });
+
+test('another type arriving during a verified study can be compared on the third settlement',()=>{
+  const last=900000,now=last+57190;
+  const stock=(n=0,item='attack_up')=>({attack_up:0,crit_mult_up:0,crit_rate_up:0,speed_up:0,[item]:n});
+  const check=(n=2,item='attack_up',count=n,delay=17130)=>{
+    const d=ready();
+    const state={...s,items:stock(n,item)};
+    d.saved={last,recent:{item:'crit_mult_up',amount:2,after:{stock:0}},
+      flow:{since:last-400000,last:last+delay,epoch:s.epoch,stock:state.items,
+        changes:[{at:last,item:'crit_mult_up',count:-2},{at:last+delay,item,count}]}};
+    return {d,state};
+  };
+  for (const [n,item] of [[2,'attack_up'],[3,'crit_rate_up'],[4,'attack_up']]) {
+    const {d,state}=check(n,item);
+    assert.equal(d.pick(state,now),item);
+    assert.equal(d.allowDuringCollection(state,now,{missing:3,remaining:0},0),false);
+    for (const extra of [{epoch:3},{items:{...state.items,speed_up:1}},{paused:true},{fever:{running:true}}])
+      assert.equal(d.pick({...state,...extra},now),undefined);
+    d.saved.study={};
+    assert.equal(d.pick(state,now),undefined);
+    delete d.saved.study;
+    d.rounds.pop();
+    assert.equal(d.pick(state,now),undefined);
+  }
+  for (const args of [[1],[2,'attack_up',1],[2,'speed_up'],[2,'attack_up',2,60001]]) {
+    const {d,state}=check(...args);
+    assert.equal(d.pick(state,last+70000),undefined);
+  }
+});
