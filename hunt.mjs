@@ -13,20 +13,23 @@ const free=s=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='norm
   s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<1750 &&
   !s.fever.running && !nearRecruit(s);
 
-// Insist on the same winner at all three overkill levels. Retain the
-// player's ordering among survivors. A natural first drop triggers a
-// fresh comparison, never a repeat purchase or automatic deletion.
+// Filling unlocked slots takes priority over score thresholds. Use the
+// central damage estimate for a vacancy. Once full, require consensus
+// and material improvement before replacing an existing lineup.
 export function huntPlan(reviews,ids,search) {
   if (!Array.isArray(reviews) || reviews.length!==3) return;
-  const {best}=reviews[1];
+  const {best,required,capacity}=reviews[1];
+  if (!Number.isSafeInteger(required) || required<1 || required>capacity || ids.length>required ||
+      !reviews.every(r=>same(r.current.ids,ids) && r.capacity===capacity && r.required===required &&
+        r.best.ids.length===required && new Set(r.best.ids).size===required &&
+        Number.isFinite(r.best.score) && Number.isFinite(r.current.score))) return;
   const retained=ids.filter(id=>best.ids.includes(id));
   const next=[...retained,...best.ids.filter(id=>!ids.includes(id))];
   const goal=best.search || (next.includes(search?.id)?search:null);
   const threshold=same(ids,next) && !search ? 1 : 1.03;
   if (same(ids,next) && same(goal,search)) return;
-  if (!next.length || !reviews.every(r=>same(r.current.ids,ids) && same(r.best.ids,best.ids) &&
-      same(r.best.search,best.search) && Number.isFinite(r.best.score) &&
-      r.current.score>=0 && r.best.score>r.current.score*threshold)) return;
+  if (ids.length===required && !reviews.every(r=>same(r.best.ids,best.ids) &&
+      same(r.best.search,best.search) && r.current.score>=0 && r.best.score>r.current.score*threshold)) return;
   return {next,goal};
 }
 
@@ -44,20 +47,30 @@ export class HuntController {
     this.child?.kill();
     this.child=this.ready=undefined;
   }
-  observe(c,now=Date.now()) {
-    if (!c?.huntIds || !c.copies) return;
-    const ids=c.huntIds,search=target(c),prev=this.saved;
-    if (!prev) return this.record({ids,search});
-    if (prev.pending || (same(ids,prev.ids) && same(search,prev.search))) return;
+  observe(c,now=Date.now(),roster) {
+    if (!c?.huntIds || !c.copies || !Number.isSafeInteger(c.huntLimit) || c.huntLimit<1) return;
+    const ids=c.huntIds,search=target(c),prev=this.saved,capacity=c.huntLimit;
+    if (!prev) return this.record({ids,search,capacity,roster});
+    if (prev.pending) return;
+    if (same(ids,prev.ids) && same(search,prev.search)) {
+      if (prev.capacity===capacity && (ids.length===capacity || prev.roster===roster)) return;
+      this.close();
+      // Expire a shorter lineup's review timer on unlock or migration.
+      // A manual edit still owns its grace period across restarts.
+      if (ids.length<capacity) this.next=prev.manualUntil>now?prev.manualUntil:0;
+      this.record({...prev,capacity,roster,next:this.next});
+      return {event:'hunt-capacity',capacity,used:ids.length,next:this.next};
+    }
     const earned=!!(same(ids,prev.ids) && prev.search && !search &&
       c.copies[prev.search.id]?.[prev.search.kind]>0);
     this.close();
     this.next=earned?0:now+900000;
-    this.record({ids,search,next:this.next});
+    this.record({ids,search,capacity,roster,next:this.next,manualUntil:this.next});
     return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
   async poll(api,s,now,log,stopped) {
-    if (!this.saved || this.saved.pending || this.child || !free(s) || now<this.next || stopped()) return;
+    if (!this.saved || this.saved.pending || this.child || !free(s) || now<this.next || stopped() ||
+        !Number.isSafeInteger(s.collection.huntLimit) || this.saved.capacity!==s.collection.huntLimit) return;
     if (this.ready) {
       if (this.ready.key!==key(s) || now-this.ready.at>600000) {
         this.ready=undefined;
@@ -124,7 +137,7 @@ export class HuntController {
     const verified=result?.verified===true && same(next,last?.huntIds) && same(goal,target(last));
     if (verified) {
       this.next=now+1800000;
-      this.record({ids:next,search:goal,next:this.next});
+      this.record({ids:next,search:goal,next:this.next,capacity:c.huntLimit,roster:s.roster});
     }
     return {event:'hunt-selected',previous:c.hunt,targets:last?.hunt,search:last?.search,
       verified,slots:next.length,capacity:c.huntLimit};

@@ -104,7 +104,7 @@ test('lost save response quarantines the request, verified append is adopted onc
 });
 
 test('replace a target and its guarantee via native callbacks, only after identical rehearsal',async()=>{
-  for (const failure of ['none','manual','owned','rehearsal','save']) {
+  for (const failure of ['none','manual','owned','rehearsal','save','short']) {
     const {state,s,req}=fixture();
     const calls=[];
     const targets=w=>[w.equipment.targetUnitId,...w.equipment.extraTargetUnitIds];
@@ -123,13 +123,13 @@ test('replace a target and its guarantee via native callbacks, only after identi
     const r=await manageHunt.call({snapshot:()=>s},state,
       (k,v)=>{calls.push('add');return add(state,k,v);},()=>calls.push('change'),
       async()=>{calls.push('save');return failure!=='save';},
-      {...req,action:'optimize',id:'a',next:['a','c'],goal:{id:'c',kind:'star'}},
+      {...req,action:'optimize',id:'a',next:failure==='short'?['a','c']:['a','c','d'],goal:{id:'c',kind:'star'}},
       ()=>3,()=>failure==='owned'?[]:['star'],targets,()=>false,
       k=>{calls.push('drop');return drop(state,k);},add,drop);
     if (failure==='none' || failure==='save') {
       assert.equal(r.verified,failure==='none');
-      assert.deepEqual(calls,['drop','add','add','change','save']);
-      assert.deepEqual(targets(state),['a','c']);
+      assert.deepEqual(calls,['drop','add','add','add','change','save']);
+      assert.deepEqual(targets(state),['a','c','d']);
       assert.deepEqual(state.collectionSearch.target,{unitId:'c',kind:'star'});
     } else {
       assert.equal(r,null);
@@ -141,8 +141,35 @@ test('replace a target and its guarantee via native callbacks, only after identi
 
 test('require consensus and material improvement, preserve the order of survivors',()=>{
   const ids=['a','b','c'],search={id:'b',kind:'star'},goal={id:'c',kind:'pin'};
-  const r={current:{ids,score:100},best:{ids:['c','a'],score:105,search:goal}};
-  assert.deepEqual(huntPlan([r,r,r],ids,search),{next:['a','c'],goal});
+  const r={capacity:3,required:3,current:{ids,score:100},best:{ids:['c','d','a'],score:105,search:goal}};
+  assert.deepEqual(huntPlan([r,r,r],ids,search),{next:['a','c','d'],goal});
   for (const diff of [{score:102},{score:NaN},{ids:['a','b']},{search}])
     assert.equal(huntPlan([r,r,{...r,best:{...r.best,...diff}}],ids,search),undefined);
+});
+
+test('a vacancy bypasses dilution and disagreement, never accepts a short or stale list',()=>{
+  const ids=['a','b'],search={id:'a',kind:'star'};
+  const r={capacity:3,required:3,current:{ids,score:100},best:{ids:['b','a','c'],score:95,search}};
+  const other={...r,best:{...r.best,ids:['b','a','d']}};
+  assert.deepEqual(huntPlan([r,r,other],ids,search),{next:['a','b','c'],goal:search});
+  for (const diff of [{capacity:4},{required:2},{best:{...r.best,ids}},
+    {best:{...r.best,ids:['a','b','b']}},{current:{ids:['z'],score:100}}])
+    assert.equal(huntPlan([r,{...r,...diff},r],ids,search),undefined);
+});
+
+test('unlock and old short-list cooldowns reprice immediately without breaking manual grace',()=>{
+  const {c}=fixture();
+  const saved={ids:c.huntIds,search:{id:'b',kind:'star'},next:1800000};
+  for (const before of [saved,{...saved,capacity:2,roster:4}]) {
+    const h=new HuntController(before,()=>{});
+    h.observe(c,500,4);
+    assert.equal(h.next,0);
+    assert.equal(h.saved.capacity,3);
+    h.next=65000;
+    h.observe(c,1000,4);
+    assert.equal(h.next,65000);
+  }
+  const manual=new HuntController({...saved,capacity:2,manualUntil:900000},()=>{});
+  manual.observe(c,500,4);
+  assert.equal(manual.next,900000);
 });

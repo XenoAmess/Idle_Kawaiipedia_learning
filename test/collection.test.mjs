@@ -374,7 +374,8 @@ test('compare a second equipment target without changing the first, star or coll
   const live={mode:'normal',view:'home',collection:{search}};
   const original=structuredClone(state);
   const calls=[];
-  const read=()=>encounterProfile.call({snapshot:()=>live},state,{},()=>['a'],u=>u,()=>false,
+  const read=()=>encounterProfile.call({snapshot:()=>({...live,collection:{...live.collection,
+    huntLimit:state.challengeProgress.stages[10].cleared?2:1}})},state,{},()=>['a'],u=>u,()=>false,
     ()=>'a',()=>({id:'c'}),()=>[],(_pool,_weights,ids,star,cd)=>{
       calls.push([ids,star,cd.id]);
       return ids.length===1?[.5,.1,.4]:[.25,.5,.25];

@@ -14,3 +14,9 @@ test('never present a simulated improvement as a confirmed selection',()=>{
   events.push({...events[0],plan:undefined});
   assert.match(huntReport(events),/保持原组合/);
 });
+
+test('show the live slot counter even before a new review has arrived',()=>{
+  const report=huntReport([],{huntIds:['a','b'],hunt:['A','B'],huntLimit:4});
+  assert.match(report,/2\/4 A、B/);
+  assert.match(report,/尚有空位/);
+});

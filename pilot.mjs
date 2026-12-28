@@ -125,7 +125,7 @@ async function run(expected,onReady,progress) {
           const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
           progress?.();
           pins.observe(s.collection);
-          const huntChange=hunts.observe(s.collection);
+          const huntChange=hunts.observe(s.collection,Date.now(),s.roster);
           if (huntChange) logEvent(huntChange);
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);

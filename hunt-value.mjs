@@ -117,11 +117,14 @@ const sameGoal=(a,b)=>a?.id===b?.id && a?.kind===b?.kind;
 // For each group composition native odds are constant within each
 // on/off group. Taking the top k marginal values is exact, including
 // when one named target must be retained for a first-copy guarantee.
-export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,lock=false}) {
-  if (!Number.isInteger(capacity) || capacity<1 || capacity>3 || ids.length>capacity ||
+export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
+  if (!Number.isSafeInteger(capacity) || capacity<1 || ids.length>capacity ||
       !rows.length || new Set(rows.map(r=>r.id)).size!==rows.length) throw Error('Invalid hunt dimensions');
   const all=rows.map((u,i)=>({...u,i}));
-  const groups=[...Map.groupBy(all.filter(u=>u.eligible),u=>
+  const eligible=all.filter(u=>u.eligible);
+  const required=Math.min(capacity,eligible.length);
+  if (!required || ids.length>required) throw Error('Missing eligible hunt targets');
+  const groups=[...Map.groupBy(eligible,u=>
     u.id===star || u.id===cd ? "id/"+u.id : "rare/"+u.rare).values()];
   const checked=list=>{
     const a=odds(list);
@@ -142,7 +145,7 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,lock=false}
     return {ids:list,search:goal?{id:goal.id,kind:goal.kind}:null,score,targets};
   };
   const current=price(ids,search);
-  let best=current,patterns=0,combinations=0;
+  let patterns=0,combinations=0;
   const bySize={};
   function evaluate(parts,size) {
     const selected=parts.flatMap(({group,n})=>group.slice(0,n).map(u=>u.id));
@@ -173,19 +176,20 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,lock=false}
     const list=parts.flatMap(({ranked,n})=>ranked.slice(0,n).map(x=>x.u.id));
     if (replace) list[list.indexOf(replace[0])]=replace[1];
     const candidate=price(list,goal);
-    if (candidate.score>best.score) best=candidate;
     if (!bySize[size] || candidate.score>bySize[size].score) bySize[size]=candidate;
   }
   function enumerate(start,parts,size) {
     if (size) evaluate(parts,size);
-    for (let i=start;i<groups.length && size<capacity;i++) {
+    for (let i=start;i<groups.length && size<required;i++) {
       const group=groups[i];
-      for (let n=1;n<=Math.min(group.length,capacity-size);n++)
+      for (let n=1;n<=Math.min(group.length,required-size);n++)
         enumerate(i+1,[...parts,{group,n}],size+n);
     }
   }
-  if (!lock) enumerate(0,[],0);
-  return {current,best,bySize,patterns,combinations};
+  enumerate(0,[],0);
+  // Shorter lists are diagnostics only, even if they score higher.
+  const best=bySize[required];
+  return {current,best,bySize,patterns,combinations,capacity,required};
 }
 
 export function compareHunts(e,p,values,damage) {

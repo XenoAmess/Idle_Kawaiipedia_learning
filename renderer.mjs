@@ -16,7 +16,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -279,7 +279,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function collection() {
     const p = state.pinboard;
     if (!p?.boards || !p.placed) return null;
-    const targets = [state.equipment.targetUnitId,...(state.equipment.extraTargetUnitIds || [])].filter(Boolean);
+    const targets = nativeHuntIds?.(state) ?? [state.equipment.targetUnitId,...(state.equipment.extraTargetUnitIds || [])].filter(Boolean);
     const t = state.collectionSearch?.target;
     const search = t ? {
       id:t.unitId, name:state.units[t.unitId]?.name, kind:t.kind,
@@ -310,7 +310,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       pin:p.pins?.[id] || 0,sticker:p.stickers?.[id] || 0,
       ...Object.fromEntries(['cd','plate','lamp'].map(k=>[k,Number(!!state.room?.[k+'s']?.[id])]))
     }]));
-    const huntLimit=1+[10,20].filter(i=>state.challengeProgress?.stages?.[i]?.cleared===true).length;
+    // Use the same live functions as the equipment inventory counter.
+    const huntLimit=nativeHuntLimit?.(state);
     return {search,huntIds:targets,huntLimit,copies,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
@@ -1247,7 +1248,8 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
   }
   const unlocked=state.unlockedRares;
   if (['slots','hunt','economy'].includes(compareStars)) {
-    const capacity=nativeLimit?.(state) ?? 1+[10,20].filter(i=>state.challengeProgress?.stages?.[i]?.cleared===true).length;
+    const capacity=nativeLimit?.(state) ?? s.collection?.huntLimit;
+    if (!Number.isSafeInteger(capacity) || capacity<1) return null;
     const raw=[state.equipment?.targetUnitId,...(state.equipment?.extraTargetUnitIds || [])].filter(Boolean);
     if (JSON.stringify(hunted)!==JSON.stringify(raw) || new Set(raw).size!==raw.length ||
         hunted.length>capacity || (compareStars==='slots' && hunted.length===capacity) ||
@@ -1382,8 +1384,10 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
       star!==state.stars.selectedUnitId || !(unit?.constellation>0) || isAngel(id)) return null;
   if (action==='optimize') {
     const {next,goal,boardRevision,starRevision}=req;
+    const eligible=Object.values(state.units).filter(u=>u.constellation>0 && !isAngel(u.id) &&
+      state.unlockedRares.includes(u.rare)).length;
     if (s.collection.revision!==boardRevision || s.collection.starRevision!==starRevision ||
-        !Array.isArray(next) || next.length<1 || next.length>capacity || next[0]!==id ||
+        !Array.isArray(next) || next.length!==Math.min(capacity,eligible) || next[0]!==id ||
         new Set(next).size!==next.length || !same(next,[...ids.filter(k=>next.includes(k)),
           ...next.filter(k=>!ids.includes(k))]) ||
         next.some(k=>!(state.units[k]?.constellation>0) || isAngel(k) ||
@@ -1659,9 +1663,13 @@ export async function bind(cdp) {
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const history=vars.find(p=>p.name==='damageLogState')?.value?.objectId;
   args.push(history?{objectId:history}:{value:null});
+  for (const name of ['huntSlotLimit','huntSlotIds']) {
+    const objectId=[...huntScope,...vars].find(p=>p.name===name && p.value?.type==='function')?.value.objectId;
+    args.push(objectId?{objectId}:{value:null});
+  }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()});}`
+    functionDeclaration: `function(...args){const ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids);}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {

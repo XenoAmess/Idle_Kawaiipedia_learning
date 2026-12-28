@@ -30,6 +30,18 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
     }
     assert.equal(combinations,129);
     for (const n of [1,2,3]) assert.ok(Math.abs(exhaustive[n]-bySize[n].score)<1e-12);
-    assert.ok(Math.abs(best.score-Math.max(...exhaustive))<1e-12);
+    assert.ok(Math.abs(best.score-exhaustive[3])<1e-12);
+  }
+});
+
+test('the native limit wins even when fewer targets earn more, including future slot counts',()=>{
+  const rows=Array.from({length:5},(_,i)=>({id:i+1,rare:1,name:String(i),eligible:i<4,
+    on:i===0?100:5-i,off:0,searches:[]}));
+  const odds=ids=>rows.map(u=>ids.includes(u.id)?1/ids.length:0);
+  for (const capacity of [1,2,3,4,5]) {
+    const {best,required,bySize}=optimizeHunts(rows,capacity,odds,{ids:[1]});
+    assert.equal(required,Math.min(capacity,4));
+    assert.deepEqual(best.ids,[1,2,3,4].slice(0,required));
+    if (capacity>1) assert.ok(best.score<bySize[1].score);
   }
 });
