@@ -5,6 +5,10 @@ import {pathToFileURL} from 'node:url';
 import os from 'node:os';
 
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const roundsPerTurn=6;
+const goalOf=x=>x?{id:x.id,kind:x.kind}:null;
+const selected=(queue,goal)=>queue.findIndex(x=>x.id===goal?.id && x.kind===goal?.kind);
+const sameQueue=(a,b)=>same(a?.map(goalOf),b?.map(goalOf));
 const target=c=>c.search ? {id:c.search.id,kind:c.search.kind} : null;
 const key=s=>JSON.stringify([s.epoch,s.formation,s.equipped,s.roster,s.zenith?.raised,
   s.collection.huntIds,s.collection.huntLimit,s.collection.starId,s.collection.starRevision,
@@ -33,11 +37,25 @@ export function huntPlan(reviews,ids,search) {
   return {next,goal};
 }
 
+// A roster may be retained by the replacement threshold. Its own
+// assignments must still run, including zero-damage room collectibles.
+export function searchPlan(reviews,state) {
+  const change=huntPlan(reviews,state.ids,state.search);
+  const {current,best,required}=reviews[1];
+  const next=change?.next || state.ids;
+  if (next.length!==required) return;
+  const queue=(change?best:current).queue;
+  if (!queue?.length) return change;
+  const keep=sameQueue(queue,state.queue) && selected(queue,state.search)>=0;
+  const goal=keep?state.search:goalOf(queue[0]);
+  return {next,goal,queue};
+}
+
 export class HuntController {
   constructor(saved,persist) {
     this.saved=saved;
     this.persist=persist;
-    this.next=saved?.next || 0;
+    this.next=saved?.queue || saved?.manualUntil ? (saved.next || 0) : 0;
   }
   record(state) {
     this.persist(state);
@@ -47,18 +65,34 @@ export class HuntController {
     this.child?.kill();
     this.child=this.ready=undefined;
   }
-  observe(c,now=Date.now(),roster) {
+  observe(c,now=Date.now(),roster,s) {
     if (!c?.huntIds || !c.copies || !Number.isSafeInteger(c.huntLimit) || c.huntLimit<1) return;
     const ids=c.huntIds,search=target(c),prev=this.saved,capacity=c.huntLimit;
     if (!prev) return this.record({ids,search,capacity,roster});
     if (prev.pending) return;
     if (same(ids,prev.ids) && same(search,prev.search)) {
-      if (prev.capacity===capacity && (ids.length===capacity || prev.roster===roster)) return;
+      if (prev.capacity===capacity && (ids.length===capacity || prev.roster===roster)) {
+        if (!prev.queue && !prev.manualUntil && prev.next>now && !this.next) {
+          this.record({...prev,next:0});
+          return {event:'hunt-reprice',reason:'missing per-target schedule'};
+        }
+        if (prev.queue?.some(x=>c.copies[x.id]?.[x.kind]>0)) {
+          this.close();
+          this.next=0;
+          this.record({ids,search,capacity,roster,next:0});
+          return {event:'hunt-reprice',reason:'queued item acquired'};
+        }
+        if (prev.queue?.length>1 && prev.remaining>0 && s?.mode==='normal' && s.view==='home' &&
+            s.phase==='result' && !s.fever.running && !s.focused && !s.paused &&
+            Number.isSafeInteger(s.endTick) && s.endTick!==prev.lastTick)
+          this.record({...prev,lastTick:s.endTick,remaining:prev.remaining-1});
+        return;
+      }
       this.close();
       // Expire a shorter lineup's review timer on unlock or migration.
       // A manual edit still owns its grace period across restarts.
       if (ids.length<capacity) this.next=prev.manualUntil>now?prev.manualUntil:0;
-      this.record({...prev,capacity,roster,next:this.next});
+      this.record({ids,search,capacity,roster,next:this.next,manualUntil:prev.manualUntil});
       return {event:'hunt-capacity',capacity,used:ids.length,next:this.next};
     }
     const earned=!!(same(ids,prev.ids) && prev.search && !search &&
@@ -69,8 +103,22 @@ export class HuntController {
     return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
   async poll(api,s,now,log,stopped) {
-    if (!this.saved || this.saved.pending || this.child || !free(s) || now<this.next || stopped() ||
+    if (!this.saved || this.saved.pending || this.child || !free(s) || stopped() ||
         !Number.isSafeInteger(s.collection.huntLimit) || this.saved.capacity!==s.collection.huntLimit) return;
+    const state=this.saved;
+    if (!same(state.ids,s.collection.huntIds) || !same(state.search,target(s.collection))) return;
+    if (now<this.next) {
+      const {queue,remaining}=state;
+      if (queue?.length>1 && remaining===0 && state.ids.length===state.capacity &&
+          now>=(this.retryAt || 0) && s.phase==='result' && s.resultLeft>=3) {
+        const i=selected(queue,state.search);
+        if (i<0) return;
+        const goal=goalOf(queue[(i+1)%queue.length]);
+        log(await this.apply(api,s,now,{next:state.ids,goal,queue,rotate:true}));
+        return true;
+      }
+      return;
+    }
     if (this.ready) {
       if (this.ready.key!==key(s) || now-this.ready.at>600000) {
         this.ready=undefined;
@@ -105,15 +153,16 @@ export class HuntController {
         return;
       }
       const {reviews,tiers}=report;
-      const plan=huntPlan(reviews,this.saved.ids,this.saved.search);
-      log({event:'hunt-review',...reviews[1],tiers,plan,elapsed:at-now,
+      const plan=searchPlan(reviews,this.saved);
+      const change=plan && (!same(plan.next,this.saved.ids) || !same(plan.goal,this.saved.search));
+      log({event:'hunt-review',...reviews[1],tiers,plan:change?plan:undefined,elapsed:at-now,
         margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)});
       if (plan) {
         this.ready={key:key(s),at:now,plan};
         this.next=0;
       } else {
         this.next=at+1800000;
-        this.record({...this.saved,next:this.next});
+        this.record({...this.saved,next:this.next,queue:[]});
       }
     });
     child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));
@@ -122,24 +171,36 @@ export class HuntController {
     return true;
   }
   async apply(api,s,now,plan) {
-    const {next,goal}=plan,c=s.collection,state=this.saved;
+    const {next,goal,queue,rotate}=plan,c=s.collection,state=this.saved;
     this.ready=undefined;
+    const nextReview=rotate?state.next:now+1800000;
+    const active=queue?.find(x=>x.id===goal?.id && x.kind===goal?.kind);
+    const updated={ids:next,search:goal,next:nextReview,capacity:c.huntLimit,roster:s.roster,
+      ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
+    if (same(next,state.ids) && same(goal,state.search)) {
+      if (active && sameQueue(queue,state.queue) && Number.isSafeInteger(state.remaining))
+        updated.remaining=Math.min(updated.remaining,state.remaining);
+      this.next=nextReview;
+      this.record(updated);
+      return {event:'hunt-schedule',targets:c.hunt,queue};
+    }
     this.next=now+60000;
     this.record({...state,pending:{next,goal,now}});
     const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,
       ids:state.ids,search:c.search,star:c.starId,capacity:c.huntLimit,epoch:s.epoch,endTick:s.endTick,
       boardRevision:c.revision,starRevision:c.starRevision});
     if (result===null) {
+      this.retryAt=now+15000;
       this.record(state);
       return {event:'hunt-deferred',reason:'changed'};
     }
     const last=(await api.read()).collection;
     const verified=result?.verified===true && same(next,last?.huntIds) && same(goal,target(last));
     if (verified) {
-      this.next=now+1800000;
-      this.record({ids:next,search:goal,next:this.next,capacity:c.huntLimit,roster:s.roster});
+      this.next=nextReview;
+      this.record(updated);
     }
-    return {event:'hunt-selected',previous:c.hunt,targets:last?.hunt,search:last?.search,
+    return {event:'hunt-selected',previous:c.hunt,targets:last?.hunt,search:last?.search,rotate,queue,
       verified,slots:next.length,capacity:c.huntLimit};
   }
 }

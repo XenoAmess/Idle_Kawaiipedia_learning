@@ -7,7 +7,7 @@ const pct=v=>Number.isFinite(v)?(100*v).toFixed(2)+'%':'—';
 const time=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 
 // Read only the journal. No renderer connection or ongoing model work.
-export function huntReport(events,collection) {
+export function huntReport(events,collection,saved) {
   const index=events.findLastIndex(e=>e.event==='hunt-review');
   const latest=events.findLast(e=>e.event.startsWith('hunt-'));
   const lines=[];
@@ -15,6 +15,17 @@ export function huntReport(events,collection) {
     const {hunt,huntIds,huntLimit}=collection;
     lines.push('当前收集目标 '+huntIds.length+'/'+huntLimit+' '+hunt.join('、'));
     if (huntIds.length<huntLimit) lines.push('尚有空位，等待安全评估及保存。');
+    const active=collection.search;
+    lines.push('游戏当前保底 '+(active?active.name+' '+(kinds[active.kind] || active.kind)+
+      ' '+active.wins+'/600':'无'));
+    if (saved?.queue && !saved.pending && JSON.stringify(saved.ids)===JSON.stringify(huntIds)) {
+      const assignments=huntIds.map((id,i)=>{
+        const q=saved.queue.find(x=>x.id===id);
+        return hunt[i]+' '+(q?kinds[q.kind] || q.kind:'无可选首件');
+      });
+      lines.push('非装备轮换安排 '+assignments.join('、'));
+      if (saved.queue.length>1) lines.push('本轮剩余普通结算 '+saved.remaining);
+    }
   }
   if (latest) lines.push('最近记录 '+time(latest.time)+' '+latest.event+' '+(latest.reason || latest.message || ''));
   const r=events[index];
@@ -27,7 +38,7 @@ export function huntReport(events,collection) {
     current.score>0?pct(x.score/current.score-1):'—'].join(' | ');
   lines.push(time(r.time)+'  共 '+r.combinations+' 种组合，按 '+r.patterns+' 种遇敌概率分组。',
     '估值为每场普通战斗预期全队伤害对数增量乘以 10000，仅供同次比较。',
-    '方案 | 目标与遇敌率 | 首件保底 | 估值 | 相对原组合',row('原组合',current));
+    '方案 | 目标与遇敌率 | 优先保底 | 估值 | 相对原组合',row('原组合',current));
   for (const [n,v] of Object.entries(r.bySize)) lines.push(row(n+' 位',v));
   const capacity=r.capacity;
   if (!capacity) lines.push('以下为旧策略记录，不再按短名单执行。');
@@ -44,10 +55,11 @@ export function huntReport(events,collection) {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const {readFileSync}=await import('node:fs');
   const {join}=await import('node:path');
-  let collection;
+  let collection,saved;
   try {
     const s=JSON.parse(readFileSync(join(local,'status.json'),'utf8'));
     if (Date.now()-Date.parse(s.time)<30000) collection=s.collection;
+    saved=JSON.parse(readFileSync(join(local,'hunts.json'),'utf8'));
   } catch {}
-  console.log(huntReport(recentEvents(local),collection));
+  console.log(huntReport(recentEvents(local),collection,saved));
 }

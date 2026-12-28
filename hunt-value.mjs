@@ -102,49 +102,65 @@ export function dropValues(e,p,values,damage) {
     }
     const off=rates(1),on=rates(p.targetMultiplier);
     const price=r=>overkill>=1?Object.keys(r).reduce((sum,k)=>sum+(v[k] || 0)*r[k],0):0;
-    const searches=u.missing.flatMap(({kind,wins})=>{
-      if (!(v[kind]>0) || !(overkill>=1) || !Object.hasOwn(on,kind)) return [];
-      const bonus=v[kind]*pityBonus(on[kind],Math.max(1,600-wins));
-      return [{id:u.id,kind,wins,bonus}];
+    // Native availability, not estimated damage, determines whether a
+    // non-gear search can run. Keep room objects and full boards eligible.
+    const searches=u.missing.map(({kind,wins})=>{
+      const bonus=v[kind]>0 && overkill>=1 && Object.hasOwn(on,kind) ?
+        v[kind]*pityBonus(on[kind],Math.max(1,600-wins)) : 0;
+      return {id:u.id,kind,wins,bonus};
     });
     return {...u,off:price(off),on:price(on),searches,rates:on};
   });
 }
 
 const sameGoal=(a,b)=>a?.id===b?.id && a?.kind===b?.kind;
+const extraTurns=3;
 
-// Only rarity, active star and room CD distinguish encounter weights.
-// For each group composition native odds are constant within each
-// on/off group. Taking the top k marginal values is exact, including
-// when one named target must be retained for a first-copy guarantee.
+// Give every incomplete target one block. Spend the remaining blocks
+// on the highest incremental return per ordinary encounter.
+function queueFor(all,list,a) {
+  const queue=all.filter(u=>u.pick && list.includes(u.id)).map(u=>({
+    ...u.pick,name:u.name,rate:a[u.i]*u.pick.bonus
+  })).sort((x,y)=>y.rate-x.rate || y.wins-x.wins || list.indexOf(x.id)-list.indexOf(y.id));
+  return queue.map(({id,name,kind,wins,rate},i)=>({id,name,kind,wins,rate,
+    turns:1+(i===0 && rate>0?extraTurns:0)}));
+}
+
+// Also split groups by whether they need a search block. A fixed
+// composition fixes the denominator of the time shares and the native
+// encounter probabilities. Select the top k margins, then allow a
+// single substitution for the target that earns extra turns.
 export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
   if (!Number.isSafeInteger(capacity) || capacity<1 || ids.length>capacity ||
       !rows.length || new Set(rows.map(r=>r.id)).size!==rows.length) throw Error('Invalid hunt dimensions');
-  const all=rows.map((u,i)=>({...u,i}));
+  const all=rows.map((u,i)=>({...u,i,pick:u.searches.toSorted((a,b)=>b.bonus-a.bonus ||
+    b.wins-a.wins || Number(sameGoal(b,search))-Number(sameGoal(a,search)))[0]}));
   const eligible=all.filter(u=>u.eligible);
   const required=Math.min(capacity,eligible.length);
   if (!required || ids.length>required) throw Error('Missing eligible hunt targets');
   const groups=[...Map.groupBy(eligible,u=>
-    u.id===star || u.id===cd ? "id/"+u.id : "rare/"+u.rare).values()];
+    u.id===star || u.id===cd ? 'id/'+u.id : 'rare/'+u.rare+'/'+!!u.pick).values()];
   const checked=list=>{
     const a=odds(list);
     if (a.length!==rows.length || a.some(x=>!(x>=0 && x<=1)) ||
         Math.abs(a.reduce((x,y)=>x+y,0)-1)>1e-9) throw Error('Invalid encounter odds');
     return a;
   };
-  const price=(list,goal)=>{
-    const a=checked(list);
-    const targets=[];
+  const price=list=>{
+    const a=checked(list),queue=queueFor(all,list,a);
+    const total=queue.reduce((sum,x)=>sum+x.turns,0);
+    const goal=queue[0],targets=[];
     let score=0;
     for (const u of all) {
       const active=list.includes(u.id);
-      const bonus=active?u.searches.find(x=>sameGoal(x,goal))?.bonus || 0:0;
+      const choice=active && queue.find(x=>x.id===u.id);
+      const bonus=choice?u.pick.bonus*choice.turns/total:0;
       score+=a[u.i]*((active?u.on:u.off)+bonus);
       if (active) targets.push({id:u.id,name:u.name,chance:a[u.i],yield:a[u.i]*(u.on+bonus)});
     }
-    return {ids:list,search:goal?{id:goal.id,kind:goal.kind}:null,score,targets};
+    return {ids:list,search:goal?{id:goal.id,kind:goal.kind}:null,score,targets,queue};
   };
-  const current=price(ids,search);
+  const current=price(ids);
   let patterns=0,combinations=0;
   const bySize={};
   function evaluate(parts,size) {
@@ -152,30 +168,31 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
     const a=checked(selected);
     patterns++;
     let ways=1;
+    const blocks=extraTurns+parts.reduce((sum,{group,n})=>sum+(group[0].pick?n:0),0);
     for (const part of parts) {
       const {group,n}=part;
       for (let i=1;i<=n;i++) ways=ways*(group.length-i+1)/i;
       const on=a[group[0].i],off=n<group.length?a[group[n].i]:0;
-      const ranked=group.map(u=>({u,margin:on*u.on-off*u.off})).sort((x,y)=>y.margin-x.margin ||
-        Number(ids.includes(y.u.id))-Number(ids.includes(x.u.id)));
-      for (const x of ranked) x.bonus=x.u.searches.map(g=>({...g,extra:g.bonus*on}));
+      const ranked=group.map(u=>{
+        const share=(u.pick?.bonus || 0)*on/blocks;
+        return {u,margin:on*u.on-off*u.off+share,extra:share*extraTurns};
+      }).sort((x,y)=>y.margin-x.margin || Number(ids.includes(y.u.id))-Number(ids.includes(x.u.id)));
       part.ranked=ranked;
     }
     combinations+=Math.round(ways);
-    let gain=0,goal=null,replace;
+    let gain=0,replace;
     for (const {ranked,n} of parts) {
-      for (let i=0;i<ranked.length;i++) for (const g of ranked[i].bonus) {
-        const extra=g.extra+(i<n?0:ranked[i].margin-ranked[n-1].margin);
+      for (const [i,x] of ranked.entries()) {
+        const extra=x.extra+(i<n?0:x.margin-ranked[n-1].margin);
         if (extra>gain) {
           gain=extra;
-          goal=g;
-          replace=i<n?null:[ranked[n-1].u.id,g.id];
+          replace=i<n?null:[ranked[n-1].u.id,x.u.id];
         }
       }
     }
     const list=parts.flatMap(({ranked,n})=>ranked.slice(0,n).map(x=>x.u.id));
     if (replace) list[list.indexOf(replace[0])]=replace[1];
-    const candidate=price(list,goal);
+    const candidate=price(list);
     if (!bySize[size] || candidate.score>bySize[size].score) bySize[size]=candidate;
   }
   function enumerate(start,parts,size) {

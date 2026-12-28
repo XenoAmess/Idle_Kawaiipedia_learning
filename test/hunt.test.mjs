@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {encounterProfile,manageHunt} from '../renderer.mjs';
-import {huntPlan,HuntController} from '../hunt.mjs';
+import {huntPlan,HuntController,searchPlan} from '../hunt.mjs';
 
 function fixture() {
   const ids=['a','b'];
@@ -172,4 +172,53 @@ test('unlock and old short-list cooldowns reprice immediately without breaking m
   const manual=new HuntController({...saved,capacity:2,manualUntil:900000},()=>{});
   manual.observe(c,500,4);
   assert.equal(manual.next,900000);
+});
+
+test('a retained lineup uses its own non-gear queue even when a score threshold blocks a swap',()=>{
+  const ids=['a','b'],queue=[{id:'a',kind:'lamp',turns:1},{id:'b',kind:'cd',turns:1}];
+  const review={capacity:2,required:2,current:{ids,score:100,queue},
+    best:{ids:['c','b'],score:101,search:{id:'c',kind:'star'},queue:[]}};
+  const plan=searchPlan([review,review,review],{ids,search:null});
+  assert.deepEqual(plan,{next:ids,goal:{id:'a',kind:'lamp'},queue});
+});
+
+test('rotate only the shared search, count safe results once, survive restart and retire earned items',async()=>{
+  const f=fixture(),s=f.s,c=f.c;
+  c.huntLimit=2;
+  c.copies.a={plate:0};
+  const schedule=[{id:'b',kind:'star',turns:4},{id:'a',kind:'plate',turns:1}];
+  let h=new HuntController(null,()=>{});
+  h.observe(c,500,2);
+  let calls=0;
+  const api={read:async()=>s,selectSearch:async req=>{
+    calls++;
+    assert.deepEqual(req.next,['a','b']);
+    c.search={...req.goal,wins:0};
+    return {verified:true};
+  }};
+  await h.apply(api,s,1000,{next:c.huntIds,goal:h.saved.search,queue:schedule});
+  assert.equal(h.saved.remaining,24);
+  for (const diff of [{focused:true},{paused:true},{phase:'battle'},{fever:{running:true}}])
+    h.observe(c,1200,2,{...s,endTick:21,...diff});
+  for(let i=1;i<=24;i++) {
+    s.endTick=20+i;
+    if (i===10) h=new HuntController(h.saved,()=>{});
+    h.observe(c,1000+i,2,s);
+    h.observe(c,1000+i,2,s);
+    assert.equal(h.saved.remaining,24-i);
+  }
+  await h.poll(api,{...s,focused:true},40000,()=>{},()=>false);
+  assert.equal(calls,0);
+  const events=[];
+  await h.poll(api,s,50000,e=>events.push(e),()=>false);
+  assert.equal(events[0].verified,true);
+  assert.equal(events[0].rotate,true);
+  assert.equal(calls,1);
+  assert.equal(h.saved.search.kind,'plate');
+  assert.equal(h.saved.remaining,6);
+  assert.equal(h.next,1801000);
+  c.copies.b.star=1;
+  assert.equal(h.observe(c,51000,2,s).event,'hunt-reprice');
+  assert.equal(h.next,0);
+  assert.equal(h.saved.queue,undefined);
 });

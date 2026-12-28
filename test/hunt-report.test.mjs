@@ -20,3 +20,13 @@ test('show the live slot counter even before a new review has arrived',()=>{
   assert.match(report,/2\/4 A、B/);
   assert.match(report,/尚有空位/);
 });
+
+test('differentiate the actual single guarantee from the per-character plan',()=>{
+  const ids=['a','b','c'];
+  const text=huntReport([],{hunt:['A','B','C'],huntIds:ids,huntLimit:3,
+    search:{id:'b',name:'B',kind:'lamp',wins:223}},{ids,queue:[
+      {id:'b',kind:'lamp'},{id:'c',kind:'star'}],remaining:4});
+  assert.match(text,/游戏当前保底 B 灯 223\/600/);
+  assert.match(text,/A 无可选首件、B 灯、C 星星/);
+  assert.match(text,/剩余普通结算 4/);
+});
