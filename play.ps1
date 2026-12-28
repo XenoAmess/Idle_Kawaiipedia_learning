@@ -25,13 +25,16 @@ try {
     }
     # On a confirmed handoff the worker itself verifies the game and CDP endpoint.
     $err = Join-Path $PSScriptRoot '.local/worker.err'
-    $worker = Start-Process -FilePath $node -ArgumentList @('pilot.mjs','run') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardError $err -PassThru
+    $arguments = @('pilot.mjs','watch')
+    if ($Reload) { $arguments += '--reload' }
+    $worker = Start-Process -FilePath $node -ArgumentList $arguments -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardError $err -PassThru
     for ($i = 0; $i -lt 150; $i++) {
         Start-Sleep -Milliseconds 250
         if ($worker.HasExited) { throw "Pilot exited. Check $err" }
         $file = Join-Path $PSScriptRoot '.local/status.json'
         if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).LastWriteTime -gt $worker.StartTime) {
-            Write-Output "Pilot running (PID $($worker.Id))"
+            $pilotId = Get-Content -LiteralPath '.local/worker.pid' -Raw
+            Write-Output "Pilot running (PID $pilotId, monitor $($worker.Id))"
             return
         }
     }

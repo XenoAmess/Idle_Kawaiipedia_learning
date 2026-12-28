@@ -119,3 +119,14 @@ test('transport loss releases outstanding CDP requests and rejects further write
   await assert.rejects(cdp.send('Runtime.evaluate'),ConnectionLost);
   assert.equal(sent,2);
 });
+
+test('a recovery child never binds a replacement browser even if the PID matches',async()=>{
+  for(const expected of [{pid:56,browser:'original'},{pid:42,browser:'different'}]) {
+    const f=fixture();
+    f.expected=expected;
+    await superviseConnection(f,()=>assert.fail());
+    assert.equal(f.reads,0);
+    assert.equal(f.closes,1);
+    assert.equal(f.events[0].event,'game-changed');
+  }
+});

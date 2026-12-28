@@ -5,6 +5,7 @@ import { attach, local, profile, ended } from './game.mjs';
 import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilotLock } from './worker-lock.mjs';
 import { bind } from './renderer.mjs';
 import { superviseConnection } from './connection.mjs';
+import { watchPilot,managedPilot,supervising,waitForMonitor } from './supervisor.mjs';
 import { Policy, rankRecruits, directChallenge } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
@@ -40,7 +41,7 @@ function logEvent(event) {
   fs.appendFileSync(log, JSON.stringify({ time: new Date().toISOString(), ...event }) + '\n');
 }
 
-async function run() {
+async function run(expected,onReady) {
   const policy = new Policy();
   const updateMap=boardMapWriter(logEvent);
   const boardFile=file('pins.json');
@@ -80,7 +81,7 @@ async function run() {
   }
   let lastLog = 0, lastState, statusBlocked=false;
   try {
-    const connection={attach,bind,ended,log:logEvent,stopped:()=>fs.existsSync(stop)};
+    const connection={attach,bind,ended,expected,onReady,log:logEvent,stopped:()=>fs.existsSync(stop)};
     await superviseConnection(connection,async (api,initial,attachedPid,healthy)=>{
       const scout=new SpeedScout();
       const speedReview=new SpeedReview();
@@ -485,15 +486,25 @@ async function run() {
 }
 
 if (mode === 'stop') {
-  if (running(local)) fs.writeFileSync(stop, '');
+  if (running(local) || supervising(local)) fs.writeFileSync(stop, '');
   console.log('Stop requested. Game left open.');
-} else if (mode === 'drain') await requestMaintenance(local,process.argv[3]==='--reload');
-else if (mode === 'run') await withPilotLock(local,profile,run);
+} else if (mode === 'drain') {
+  await requestMaintenance(local,process.argv[3]==='--reload');
+  await waitForMonitor(local);
+} else if (mode==='watch') {
+  await watchPilot(local,profile,import.meta.filename,logEvent,{reload:process.argv[3]==='--reload'});
+} else if (mode==='managed') {
+  try { await managedPilot(local,profile,run); }
+  catch (err) {
+    console.error(err);
+    process.exitCode=70;
+  }
+} else if (mode === 'run') await withPilotLock(local,profile,run);
 else if (mode === 'status') {
   const { cdp, pid, port } = await attach();
   try {
     const api = await bind(cdp);
     const state = publicStatus(await api.read());
-    console.log(JSON.stringify({ running: running(local), pid, port, ...state }, null, 2));
+    console.log(JSON.stringify({ running: running(local) || supervising(local), supervised:supervising(local), pid, port, ...state }, null, 2));
   } finally { cdp.close(); }
-} else throw new Error('Use status, run, drain or stop');
+} else throw new Error('Use status, watch, run, drain or stop');

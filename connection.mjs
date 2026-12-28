@@ -9,8 +9,8 @@ function alive(pid) {
 // Retry only the transport for an already observed game. Never relaunch,
 // follow a replacement process, replay an action or ignore a stop request.
 export async function superviseConnection({attach,bind,ended,stopped,log,
-  isAlive=alive,delay=sleep,clock=Date.now},run) {
-  let session,firstFailure,failures=0,errors=0;
+  isAlive=alive,delay=sleep,clock=Date.now,expected,onReady},run) {
+  let session=expected,firstFailure,failures=0,errors=0;
   const closed=()=>session && (ended(session.pid) || !isAlive(session.pid));
   while (!stopped()) {
     if (closed()) return log({event:'game-closed'});
@@ -25,6 +25,7 @@ export async function superviseConnection({attach,bind,ended,stopped,log,
       if (stopped()) return;
       if (closed()) return log({event:'game-closed'});
       session??={pid:client.pid,browser:client.browser};
+      onReady?.(session);
       // Reset the counter only after a complete iteration. A connection
       // which repeatedly dies just after the first read is not healthy.
       const healthy=()=>{

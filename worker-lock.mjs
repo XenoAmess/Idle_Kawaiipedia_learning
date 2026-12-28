@@ -73,7 +73,7 @@ export async function requestMaintenance(directory,reload=false) {
 
 // Serialize stale PID recovery and all actions for the same game profile across checkouts.
 // The OS releases this pipe on exit. It accepts no commands and sends no data.
-export async function withPilotLock(directory,profile,run) {
+export async function withPilotLock(directory,profile,run,{preserveStop=false}={}) {
   const key=createHash('sha256').update(path.resolve(profile).toLowerCase()).digest('hex').slice(0,32);
   const pipe=process.platform==='win32' ? '\\\\.\\pipe\\kawaiipedia-'+key : '\0kawaiipedia-'+key;
   const server=net.createServer(socket=>socket.destroy());
@@ -86,7 +86,9 @@ export async function withPilotLock(directory,profile,run) {
   const pid=String(process.pid);
   try {
     if (running(directory)) throw new Error('Pilot already running');
-    fs.rmSync(path.join(directory,'stop'),{force:true});
+    const stop=path.join(directory,'stop');
+    if (preserveStop && fs.existsSync(stop)) return;
+    if (!preserveStop) fs.rmSync(stop,{force:true});
     const temp=lock+'.tmp';
     fs.writeFileSync(temp,pid);
     fs.renameSync(temp,lock);
