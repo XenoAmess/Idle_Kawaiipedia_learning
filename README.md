@@ -1,6 +1,6 @@
 # Idle Kawaiipedia 自动游玩
 
-在 Windows 上通过 Chrome DevTools Protocol（CDP）操作 Steam 的 Starlit Archive: Idle Collector（4433840）。使用游戏自身的按钮招募、开启 FEVER、换装、挑战和继续离线结算。策略由本地 Node.js 进程执行，不需要每步调用模型。
+在 Windows 上通过 Chrome DevTools Protocol（CDP）操作 Steam 的 Starlit Archive: Idle Collector（4433840）。使用游戏自身的按钮招募、开启 FEVER、换装、挑战和继续离线结算。策略、模拟、故障恢复和健康检查由本地 Node.js 进程执行，无需大模型或定时对话。
 
 ## 启动和停止
 
