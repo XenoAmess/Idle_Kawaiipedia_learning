@@ -130,6 +130,7 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,sc
     for(const i of [1,2,3,4]) d.record({...s,phase:'battle',battleLeft:10-2*i,rateWindow:{[id]:[i*(id==='a'?200:2),delta,curve]}});
     d.record({...s,rateCurves:{[id]:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];
+    if (hints.length) d.resumeSpeed(s,now,job);
     let e=await d.attempt(api,s,now,()=>false,hints);
     if(e?.event==='elixir-deferred' && e.item==='speed_up'){
       if (e.reason==='no current frame-confirmed speed nominee') stalls++;

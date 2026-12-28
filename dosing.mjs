@@ -365,6 +365,18 @@ export class Dosing {
     if (eligible('attack_up') && (!other.length || (this.saved.attackStreak || 0) < 3)) return 'attack_up';
     return other[0];
   }
+  resumeSpeed(s,now,proof) {
+    // Only release the missing-nomination timer. A rejected price, a
+    // failed write or another waiting item keeps its own turn.
+    if (!(this.missingSpeedUntil>now) || this.hold.speed_up!==this.missingSpeedUntil ||
+        s.focused || s.paused || this.saved.pending || s.invites?.length ||
+        s.waiting?.some(([,sec])=>sec<=30) || rotation.some(k=>k!=='speed_up' && s.items[k]>0) ||
+        !matchesSpeedProof(proof,s,now) || this.saved.usedAt?.speed_up>=proof.captured) return;
+    const remaining=this.missingSpeedUntil-now;
+    delete this.hold.speed_up;
+    delete this.missingSpeedUntil;
+    return {event:'speed-audit-ready',amount:proof.amount,remaining};
+  }
   pick(s, now) {
     if (this.rounds.length < 3 || s.resultLeft < 6) return;
     return this.due(s,now);
@@ -460,7 +472,7 @@ export class Dosing {
       }
     }
     if (item==='speed_up' && !speedHints.length) {
-      this.hold[item]=now+60000;
+      this.missingSpeedUntil=this.hold[item]=now+60000;
       return {event:'elixir-deferred',item,reason:'no current frame-confirmed speed nominee'};
     }
     this.next = now + 12000;

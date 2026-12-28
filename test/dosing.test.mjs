@@ -421,6 +421,20 @@ test('speed proof requires two fresh distinct blocks and a live comparison befor
     const result=await d.attempt({canDose:true,read:()=>assert.fail()},team,now,()=>false,[{...proof,...diff}]);
     assert.equal(result.event,'elixir-deferred');
   }
+  const asleep=ready();
+  const wait=await asleep.attempt({canDose:true},team,now-26000);
+  assert.equal(wait.reason,'no current frame-confirmed speed nominee');
+  assert.equal(asleep.pick(team,now),undefined);
+  for (const change of [{focused:true},{paused:true},{waiting:[[5,30]]},{invites:[5]},
+      {epoch:4},{collection:{...team.collection,revision:3}},{items:{...team.items,attack_up:1}}])
+    assert.equal(asleep.resumeSpeed({...team,...change},now,proof),undefined);
+  assert.equal(asleep.resumeSpeed(team,now,{...proof,blocks:[]}),undefined);
+  asleep.saved.usedAt={speed_up:proof.captured};
+  assert.equal(asleep.resumeSpeed(team,now,proof),undefined);
+  delete asleep.saved.usedAt;
+  assert.equal(asleep.resumeSpeed(team,now,proof).remaining,34000);
+  assert.equal(asleep.pick(team,now),'speed_up');
+  assert.equal(asleep.resumeSpeed(team,now,proof),undefined);
   for(const gain of [1,30]){
     const d=ready();
     const next={...team,items:{...team.items,attack_up:6}};
@@ -433,6 +447,8 @@ test('speed proof requires two fresh distinct blocks and a live comparison befor
     if (gain===1) {
       assert.equal(event.reason,'speed live gain below 1%');
       assert.equal(event.gainPercent,.1);
+      assert.equal(d.resumeSpeed(team,now+1,proof),undefined);
+      assert.equal(d.hold.speed_up,now+300000);
       assert.equal(event.amount,20);
       assert.equal(d.saved.pending,undefined);
     }

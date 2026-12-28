@@ -206,6 +206,8 @@ async function run() {
           }
           const supply=dosing.track(s,attachedPid,now);
           const advance=policy.advanceWindow(s,now);
+          const ready=batch && dosing.resumeSpeed(s,now,batch);
+          if (ready) logEvent(ready);
           const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy);
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
