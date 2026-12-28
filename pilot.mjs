@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { attach, local, profile, ended } from './game.mjs';
 import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilotLock } from './worker-lock.mjs';
 import { bind } from './renderer.mjs';
+import { superviseConnection } from './connection.mjs';
 import { Policy, rankRecruits, directChallenge } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
@@ -53,11 +54,7 @@ async function run() {
     fs.renameSync(starFile+'.tmp',starFile);
   });
   const trial = readTrial();
-  const scout = new SpeedScout();
-  const speedReview=new SpeedReview();
   const speedFile=file('speed-batch.json');
-  const formations = new FormationWatch();
-  const projection = new SealProjection();
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
@@ -81,14 +78,15 @@ async function run() {
     fs.writeFileSync(checkpoint+'.tmp',JSON.stringify({ lastGear, lastSeal, lastAdvance, gearId, lastSolo, soloAt, ratios }));
     fs.renameSync(checkpoint+'.tmp',checkpoint);
   }
-  let lastLog = 0, lastState, failures = 0, attachedPid, statusBlocked=false;
+  let lastLog = 0, lastState, statusBlocked=false;
   try {
-    while (!fs.existsSync(stop)) {
-      let client;
+    const connection={attach,bind,ended,log:logEvent,stopped:()=>fs.existsSync(stop)};
+    await superviseConnection(connection,async (api,initial,attachedPid,healthy)=>{
+      const scout=new SpeedScout();
+      const speedReview=new SpeedReview();
+      const formations=new FormationWatch();
+      const projection=new SealProjection();
       try {
-        client = await attach();
-        attachedPid = client.pid;
-        const api = await bind(client.cdp);
         const evidence = new Evidence();
         let forecastAt = 0;
         let lastFormation;
@@ -96,16 +94,17 @@ async function run() {
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
         policy.reviewMiss(history,attachedPid);
-        const initial=await api.read();
         formations.resume(attachedPid,initial,Date.now(),logEvent);
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
         let plateTick;
         evidence.resume(history,attachedPid,initial,Date.now());
         dosing.rounds = [];
+        dosing.prepared=dosing.followup=dosing.speedProof=undefined;
+        policy.candidates=[];
         policy.damage = [];
         policy.forecast = null;
         policy.review = null;
-        logEvent({ event: 'attached', pid: client.pid });
+        logEvent({ event: 'attached', pid: attachedPid });
         while (!fs.existsSync(stop)) {
           const started=performance.now();
           const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
@@ -113,7 +112,6 @@ async function run() {
           pins.observe(s.collection);
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);
-          failures = 0;
           const now = Date.now();
           updateMap(s.collection,pins.saved,now);
           if (recheck) {
@@ -467,27 +465,19 @@ async function run() {
           if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes,queue());
+          healthy();
           const delay=pollDelay(publicState,performance.now()-started,!!policy.job,nextDose);
           if (wantsSpeed && !available) await formations.waitForSpeed(delay);
           else await sleep(delay);
         }
-      } catch (err) {
-        policy.job = null;
-        if (attachedPid && ended(attachedPid)) {
-          logEvent({ event: 'game-closed' });
-          break;
-        }
-        logEvent({ event: 'disconnected', message: err.message.slice(0,240) });
-        if (++failures >= 4) throw err;
-        await sleep(3500);
       } finally {
+        policy.job = null;
         speedReview.close();
         scout.close();
         formations.close();
         projection.close();
-        client?.cdp.close();
       }
-    }
+    });
   } finally {
     logEvent({ event: 'stopped' });
     journal.stop();

@@ -10,6 +10,8 @@ export async function until(read, ms = 15000) {
   throw new Error('Timed out waiting for the game');
 }
 
+export class ConnectionLost extends Error {}
+
 export async function connect(url) {
   if (!/^ws:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error('Loopback only');
   const ws = new WebSocket(url);
@@ -20,31 +22,45 @@ export async function connect(url) {
     if (!req) return;
     pending.delete(id);
     clearTimeout(req.timer);
-    if (error) req.reject(new Error(error.message));
+    if (error) req.reject(error instanceof ConnectionLost ? error : new Error(error.message));
     else req.resolve(result);
   }
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
     finish(msg.id ?? msg.method, msg.result ?? msg.params, msg.error);
   };
-  ws.onclose = () => {
-    for (const id of pending.keys()) finish(id, null, new Error('CDP disconnected'));
+  const lost=()=>{
+    for (const id of pending.keys()) finish(id,null,new ConnectionLost('CDP disconnected'));
   };
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error('CDP connection failed'));
-    AbortSignal.timeout(5000).onabort = () => reject(new Error('CDP connection timeout'));
+  await new Promise((resolve,reject)=>{
+    const failed=()=>{
+      clearTimeout(timer);
+      reject(new ConnectionLost('CDP connection failed'));
+    };
+    const timer=setTimeout(()=>{
+      reject(new ConnectionLost('CDP connection timeout'));
+      ws.close();
+    },5000);
+    ws.onerror=ws.onclose=failed;
+    ws.onopen=()=>{
+      clearTimeout(timer);
+      ws.onerror=ws.onclose=lost;
+      resolve();
+    };
   });
   function wait(id, ms) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => finish(id, null, new Error('No CDP reply for ' + id)), ms);
+      const timer = setTimeout(() => finish(id, null, new ConnectionLost('No CDP reply for ' + id)), ms);
       pending.set(id, { resolve, reject, timer });
     });
   }
   function send(method, params = {}) {
+    if (ws.readyState!==WebSocket.OPEN) return Promise.reject(new ConnectionLost('CDP disconnected'));
     const id = ++serial;
+    const message=JSON.stringify({id,method,params});
     const reply = wait(id, 8000);
-    ws.send(JSON.stringify({ id, method, params }));
+    try { ws.send(message); }
+    catch { finish(id,null,new ConnectionLost('CDP send failed')); }
     return reply;
   }
   async function evaluate(expression, frame) {
