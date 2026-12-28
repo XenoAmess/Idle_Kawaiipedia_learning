@@ -10,7 +10,7 @@ const models=['decision','baseline','base50','withCarry','carry50','withSurge','
 const positive=n=>Number.isFinite(n) && n>0;
 const time=e=>Date.parse(e.time);
 
-function pair(window) {
+export function matchSealPrediction(window) {
   const round=window[0],outcome=window.at(-1);
   const starts=window.filter(e=>e.event==='start');
   const predictions=window.filter(e=>e.event==='seal-projection');
@@ -50,7 +50,7 @@ export function auditSeals(events) {
     if (e.event==='round') window=[e];
     else if (window.length) window.push(e);
     if (e.event!=='outcome' || e.action!=='start') continue;
-    const match=pair(window);
+    const match=matchSealPrediction(window);
     const key=window[0]?.time+'/'+match?.endTick;
     if (match && !seen.has(key)) {
       seen.add(key);

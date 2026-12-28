@@ -426,22 +426,30 @@ test('one earlier generated seal retry needs matching live evidence and five fre
   const state={...s,nextSeal:22,nextGenerated:true,nextHp:8e15,seals:[...Array(21).fill([1,0]),[0,7.44e15]]};
   const launch={event:'start',time:new Date(1000).toISOString(),target:22,success:true,
     receipt:{pid:7,epoch:1,forecast:9.96e15}};
-  const frame={event:'seal-projection',stage:22,time:new Date(3500).toISOString(),
-    model:{frameHp:8e15,frameSamples:24,frameClears:14}};
-  const outcome={event:'outcome',stage:22,action:'start',result:'observed',time:new Date(32000).toISOString(),
+  const round={event:'round',endTick:300,time:new Date(500).toISOString(),damage:3e15};
+  const frame={event:'seal-projection',stage:22,time:new Date(3500).toISOString(),endTick:300,remaining:27.5,
+    model:{baseline:10e15,base50:10e15,withCarry:9e15,carry50:9e15,withSurge:9e15,surge50:9e15,
+      frame:8.5e15,frame50:8.4e15,frameHp:8e15,frameSamples:24,frameClears:14}};
+  const outcome={event:'outcome',stage:22,target:22,action:'start',result:'observed',time:new Date(32000).toISOString(),
     won:false,forecast:9.96e15,damage:7.44e15};
   const p=Object.assign(new Policy(),{damage:Array(5).fill(3e15),forecast:9.7e15,lastSeal:1000,lastAdvance:1000});
   const all=[launch,frame,outcome];
   for(const events of [[],[frame,outcome],[launch,outcome],all.concat(outcome),all.concat({event:'control-change'}),
       all.with(0,{...launch,earlyRetry:true}),all.with(2,{...outcome,won:true}),
       all.with(1,{...frame,model:{...frame.model,frameClears:11}}),
-      all.with(2,{...outcome,result:'unconfirmed'}),all.with(2,{...outcome,damage:7e15})]){
-    p.reviewMiss(events,7);
+      all.with(2,{...outcome,result:'unconfirmed'}),all.with(2,{...outcome,damage:7e15}),
+      all.with(2,{...outcome,target:21}),all.with(2,{...outcome,resumed:true}),
+      all.with(1,{...frame,endTick:301}),all.with(1,{...frame,remaining:1}),
+      all.toSpliced(1,0,{event:'gear-change',time:frame.time})]){
+    p.reviewMiss([round,...events],7);
+    assert.equal(p.miss,undefined);
     assert.equal(p.readyToAdvance(state,181000),false);
   }
-  p.reviewMiss(all,8);
-  assert.equal(p.readyToAdvance(state,181000),false);
   p.reviewMiss(all,7);
+  assert.equal(p.miss,undefined);
+  p.reviewMiss([round,...all],8);
+  assert.equal(p.readyToAdvance(state,181000),false);
+  p.reviewMiss([round,...all],7);
   assert.equal(p.damage.length,0);
   p.damage=Array(5).fill(3e15);
   assert.equal(p.readyToAdvance(state,180999),false);

@@ -2,6 +2,7 @@ import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets } from './rewards.mjs';
 import { worthSolo } from './solo-chance.mjs';
 import { firstClear } from './seals.mjs';
+import { matchSealPrediction } from './seal-audit.mjs';
 
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
 export const attackReserve=12;
@@ -93,12 +94,14 @@ export class Policy {
     const runs=later.filter(e=>e.event==='outcome' && e.action==='start');
     const frames=later.filter(e=>e.event==='seal-projection' && e.stage===stage);
     const r=runs[0],m=frames[0]?.model,hp=m?.frameHp;
-    if (runs.length!==1 || frames.length!==1 || r.stage!==stage || r.result!=='observed' ||
+    // A reconstructed outcome, a different settlement or an interrupted
+    // launch cannot justify shortening a replay cooldown.
+    const opening=events.slice(0,i).findLastIndex(e=>e.event==='round');
+    if (runs.length!==1 || frames.length!==1 || opening<0 ||
+        !matchSealPrediction(events.slice(opening,events.indexOf(r,i+1)+1)) ||
         r.won!==false || !(r.damage>=hp*.90 && r.damage<hp && r.forecast>=hp*1.1) ||
-        r.forecast!==start.receipt.forecast || m.frameSamples!==24 ||
-        !Number.isInteger(m.frameClears) || m.frameClears<12 || m.frameClears>24 ||
-        !(Date.parse(frames[0].time)>=Date.parse(start.time) &&
-          Date.parse(frames[0].time)<=Date.parse(r.time))) return;
+        !Number.isInteger(hp) || hp<=0 || m.frameSamples!==24 ||
+        !Number.isInteger(m.frameClears) || m.frameClears<12 || m.frameClears>24) return;
     this.miss={stage,hp,damage:r.damage,epoch:start.receipt.epoch,at:this.lastAdvance};
     this.damage=[];
   }
