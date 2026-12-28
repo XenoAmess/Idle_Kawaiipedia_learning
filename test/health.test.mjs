@@ -96,3 +96,25 @@ test('after two rotations only a matching retained session can earn and keep a d
   assert.equal(saved.twoHours.session.seconds,86400);
   assert.equal(saved.day.session.from,stamp(120));
 });
+
+test('25-hour replay rejects unconfirmed local actions and recovers only after verified receipts',async t=>{
+  const {pendingActions}=await import('../health.mjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'active-health-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const set=(key,data)=>fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify(data));
+  const events=[e(0,'attached'),...rounds(0,90000)];
+  const run=()=>report(events,90000,{unresolved:pendingActions(dir)});
+  set('row-trial-16',{pending:{action:'apply'}});
+  set('zenith',{pending:true});
+  set('gear-trial',{status:'pending'});
+  const bad=run();
+  assert.deepEqual(bad.issues.sort(),['unconfirmed-gear','unconfirmed-rows','unconfirmed-zenith']);
+  assert.equal(bad.session.day,false);
+  set('gear-trial',{status:'active'});
+  set('zenith',{pending:false,receipt:{verified:true}});
+  set('row-trial-16',{apply:{verified:true}});
+  assert.equal(run().session.day,true);
+  assert.equal(run().session.settlements,4500);
+  fs.writeFileSync(path.join(dir,'zenith.json'),'{');
+  assert.deepEqual(run().issues,['unreadable-zenith']);
+});

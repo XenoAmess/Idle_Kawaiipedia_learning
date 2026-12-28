@@ -18,7 +18,7 @@ const seconds=ms=>Math.max(0,Math.floor(ms/1000));
 // A process liveness check alone cannot distinguish a working pilot from a
 // frozen game. Bound evidence by actual settlement events and the last read.
 // Breaks are never bridged with uptime from an earlier process or takeover.
-export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Date.now()}) {
+export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Date.now(),unresolved=[]}) {
   const end=Date.parse(snapshot.time);
   if (!Number.isFinite(end)) throw new Error('Missing status time');
   let attached=false,from,reason='no-attachment',last,lastRound,largest=0,count=0;
@@ -84,6 +84,7 @@ export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Dat
   if (now<end || now-end>30000) issues.push('stale-status');
   if (snapshot.focused || snapshot.paused) issues.push('paused');
   if (ledger.pending) issues.push('unconfirmed-dose');
+  issues.push(...unresolved);
   if (end-last>90000) issues.push('missing-heartbeat');
   if (end-lastRound>120000 || (reason==='observation-gap' && !count)) issues.push('missing-settlement');
   const observed=Number.isFinite(from) && end>=from;
@@ -101,13 +102,30 @@ export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Dat
     retainedEvents:{disconnects,restores,crashes,restarts}};
 }
 
+// A live process cannot prove that an irreversible application completed.
+// Check only local receipts. Never turn an uncertain write into a retry.
+export function pendingActions(directory) {
+  const issues=new Set();
+  for (const name of fs.readdirSync(directory)) {
+    const type=name==='zenith.json'?'zenith':name==='gear-trial.json'?'gear':
+      /^row-trial(?:-\d+)?\.json$/.test(name)?'rows':null;
+    if (!type) continue;
+    try {
+      const entry=JSON.parse(fs.readFileSync(path.join(directory,name),'utf8'));
+      if (entry.pending || entry.status==='pending' || (type==='rows' && entry.apply?.verified!==true))
+        issues.add('unconfirmed-'+type);
+    } catch { issues.add('unreadable-'+type); }
+  }
+  return [...issues];
+}
+
 export function localHealth(directory=local) {
   const file=name=>path.join(directory,name);
   const read=name=>fs.readFileSync(file(name),'utf8');
   const snapshot=JSON.parse(read('status.json'));
   const ledger=fs.existsSync(file('doses.json'))?JSON.parse(read('doses.json')):{};
   return health(readEvents(directory),snapshot,ledger,{worker:running(directory),monitor:supervising(directory),
-    stop:fs.existsSync(file('stop'))});
+    stop:fs.existsSync(file('stop')),unresolved:pendingActions(directory)});
 }
 
 // The monitor is the only writer. Never carry elapsed time across a gap.
