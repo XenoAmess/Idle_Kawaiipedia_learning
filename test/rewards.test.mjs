@@ -384,3 +384,17 @@ test('the last two samples can be protected by the guaranteed median at a fixed 
     assert.ok(p.readyToAdvance(state,now));
   }
 });
+
+test('generated first clears follow the two growth breakpoints and stop before stage 46',()=>{
+  const last=2e15;
+  for(let id=21;id<=46;id++){
+    const hp=id<=30?last*2**(id-20):id<=40?2.048e18*10**(id-30):2.048e28*15000**(id-40);
+    const state={...s,seals:Array.from({length:id},(_,i)=>[i<id-1?1:0,0]),
+      nextSeal:id,nextHp:hp,nextGenerated:true,repeat:[]};
+    const p=Object.assign(new Policy(),{damage:Array(5).fill(hp/3),forecast:hp,gearId:1});
+    assert.equal(p.decide(state,900000)?.advance,id<46?true:undefined,'stage '+id);
+    for (const diff of [{nextGenerated:false},{nextHp:hp*1.01},
+      {seals:state.seals.with(19,[0,0])},{seals:state.seals.with(id-1,[1,hp])}])
+      assert.equal(p.decide({...state,...diff},900000)?.advance,undefined);
+  }
+});

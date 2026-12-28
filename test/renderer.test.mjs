@@ -1020,3 +1020,33 @@ test('count critical overflow without letting temporary buffs or stale gear set 
   assert.ok(await room()>=9);
   assert.equal(calls,1);
 });
+
+test('only the next generated first clear with the native reward set may start',t=>{
+  const f=setup(t);
+  const stages=Array.from({length:21},(_,i)=>({clearCount:i<20?1:0,bestDamage:0}));
+  Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages},
+    fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
+  f.button('#challenge-button');
+  const rewards=amounts=>Object.entries(amounts).map(([itemId,count])=>({itemId,count}));
+  const stage={id:21,hp:4e15,generated:true,
+    rewards:rewards({attack_up:50,crit_rate_up:50,crit_mult_up:50,speed_up:13}),
+    firstClearRewards:rewards({attack_up:100,crit_mult_up:100,speed_up:100})};
+  let changed={},calls=0;
+  const args=[f.state,()=>[],null,()=>false,id=>id===21?{...stage,...changed}:null,()=>21];
+  args.length=26;
+  const api=observe(...args,id=>{
+    calls++;
+    Object.assign(f.state,{battleMode:'challenge',challengeRun:{stage:{id}}});
+    return true;
+  });
+  const request=directChallenge({action:'challenge',view:'home',epoch:0,value:21,advance:true},api.snapshot());
+  for (const diff of [{id:22},{generated:false},{hp:2e15},{firstClearRewards:[]},
+    {rewards:stage.rewards.with(3,{itemId:'speed_up',count:12})}]) {
+    changed=diff;
+    assert.equal(api.click(request),false);
+  }
+  changed={};
+  assert.equal(api.click({...request,advance:false}),false);
+  assert.equal(api.click(request),true);
+  assert.equal(calls,1);
+});

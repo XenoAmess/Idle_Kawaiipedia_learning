@@ -326,6 +326,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const share=unlock?.unlock.share;
     const gauge=state.unlockGauge;
     const next = unlocked(state.challengeProgress);
+    const nextStage=challenge(next);
+    const inherited=(list,expected)=>Array.isArray(list) && list.length===expected.length &&
+      expected.every(([item,count],i)=>list[i]?.itemId===item && list[i].count===count);
+    const nextGenerated=next>20 && nextStage?.id===next && nextStage.generated===true &&
+      inherited(nextStage.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
+      inherited(nextStage.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]);
     const owned = Object.values(state.units).filter(u => u.constellation > 0);
     // A battle drop is automatically worn only when that slot was empty.
     const drops=state.lastBattleDrops;
@@ -451,7 +457,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
       ownSelector: ownsSelector(),
       canChallenge: available(element('#challenge-button')),
-      nextSeal: next, nextHp: challenge(next)?.hp,
+      nextSeal: next, nextHp: nextStage?.hp, nextGenerated,
       battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
       challengeResult: state.challengeRun?.result ? {
         stage: state.challengeRun.result.stageId, won: state.challengeRun.result.defeated,
