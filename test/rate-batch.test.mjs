@@ -424,3 +424,27 @@ test('price equal secondary stacks once, reject noise and recheck the winner in 
     {curve:{...request.curve,trials:trials.map(t=>t.id==='b'?{...t,screen:2400,gain:2400}:t)}},
     {curve:{...request.curve,trials:trials.slice(1)}}]) assert.equal(guard({...request,...change}),false);
 });
+
+test('a new contributor with no prior doses can compete against thin residual damage after Zenith',async()=>{
+  for (const leader of [8900,9520]) {
+    const d=new Dosing(),s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},
+      epoch:8,endTick:100,levels:10,items:{crit_rate_up:343},rateCapped:'a'};
+    const byUnit={a:99990000,b:leader,c:230,d:38,e:22,f:3};
+    const units=Object.entries(byUnit).map(([id,dps],i)=>({id,dps,
+      rateRoom:[0,250,19,2000,3500,500][i],base:{critRate:40,critMult:5},uses:{crit_rate_up:0}}));
+    const curve=[.003,.006,.012,.024,.048,.096,.192];
+    d.rounds=[1,2,3].map(()=>({byUnit,damage:1e8,rateCapped:'a',rateCurves:{b:curve},
+      settledRates:{d:{primary:curve},e:curve,f:curve}}));
+    const calls=[];
+    const api={canDose:true,read:async()=>s,simulate:async()=>({epoch:8,damage:3e9,units}),
+      elixirPanels:async p=>{
+        calls.push([p.id,p.amount]);
+        const damage=3e9+Math.round(byUnit[p.id]*30*.19);
+        return {epoch:8,damage,screen:damage};
+      },dose:async p=>({verified:confirmedRateBatch(p)})};
+    const result=await d.attempt(api,s,Date.now());
+    assert.equal(result.id,'b');
+    assert.equal(result.verified,true);
+    assert.deepEqual(calls,[['b',192],['d',192],['e',192]]);
+  }
+});

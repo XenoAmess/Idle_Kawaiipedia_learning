@@ -112,8 +112,10 @@ export async function screenPower(api,s,item,stopped) {
 function splitTrials(baseline,rounds,carry,stock) {
   const recent=rounds.slice(-3);
   const residual=baseline.damage-carry.dps*30;
-  const ranked=baseline.units.filter(u=>u!==carry && u.dps*30<residual*.9 && u.dps*30>=residual*.005 &&
-    rounds.every(r=>r.byUnit[u.id]>=(r.damage-r.byUnit[carry.id])*.005));
+  // A new Zenith unit can take over nearly all remaining damage at
+  // zero prior doses. Do not exclude it or require a prior small dose.
+  const ranked=baseline.units.filter(u=>u!==carry && u.dps*30>=residual*.0005 &&
+    rounds.every(r=>r.byUnit[u.id]>=(r.damage-r.byUnit[carry.id])*.0005));
   for (const amount of [192,96,48]) {
     if (amount>stock) continue;
     const index=Math.log2(amount/3);

@@ -202,7 +202,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   function rateCurve(u,damage,total,refill,split) {
     const stock=state.itemInventory?.crit_rate_up??0;
-    if (!(total>0 && damage>=total*0.005 && Number.isSafeInteger(stock) && stock>=0) || !getBaseStats) return;
+    // Split trials can use a wider pool at settlement without increasing
+    // the number of in-battle samples or expanding the carry curves.
+    if (!(total>0 && damage>=total*(split ? .0005 : .005) && Number.isSafeInteger(stock) && stock>=0) || !getBaseStats) return;
     // Sample the next doubling tier on the dominant unit before more drops
     // arrive. Only hypothetical stat copies use this horizon. The live panel
     // and final receipt still require the actual, unchanged inventory.

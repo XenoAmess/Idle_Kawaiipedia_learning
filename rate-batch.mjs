@@ -16,7 +16,7 @@ export function confirmedRateBatch(plan) {
   if (capped!=null) {
     const eligible=row=>Array.isArray(row) && row.length===3 && row.every(Number.isFinite) &&
       row[0]>0 && row[1]>=(comparison!=null || trials ? .99 : .9)*row[0] && row[1]<row[0] &&
-      row[2]>=(trials ? .005 : comparison!=null ? .1 : .9)*(row[0]-row[1]) && row[2]<=row[0]-row[1];
+      row[2]>=(trials ? .0005 : comparison!=null ? .1 : .9)*(row[0]-row[1]) && row[2]<=row[0]-row[1];
     if (item!=='crit_rate_up' || typeof capped.id!=='string' || !capped.id || capped.id===plan.id ||
         !Number.isFinite(capped.rate) || capped.rate<0 || (capped.rate<100 && capped.room!==0) ||
         !eligible(capped.native) || share!==capped.native[2]/capped.native[0] ||
