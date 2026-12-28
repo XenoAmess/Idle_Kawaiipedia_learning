@@ -202,7 +202,7 @@ test('one declined startup stack gets a fresh half-size review only on the same 
 });
 
 test('reject a sub-percent nomination at the first mandatory horizon, before any frame blocks',async()=>{
-  for (const [seconds,expected,priced] of [[10,'fast',5],[30,'full',6],[60,'extended',7]]) {
+  for (const [seconds,expected,priced] of [[10,'fast',2],[30,'full',6],[60,'extended',7]]) {
     const {start,child}=fixture();
     await start();
     const {data,name,seeds}=child.message;
@@ -378,4 +378,28 @@ test('small rejected lots idle for ten minutes, with release on stock, control o
   assert.equal(r.eligible(state,600100),true);
   for(const change of [{items:{speed_up:6}},{epoch:9},{progress:'new'},{ranks:{a:613}}])
     assert.equal(r.eligible({...state,...change},120100),true);
+});
+
+test('a small high-speed stack cannot bypass later screens after passing its early horizon',async()=>{
+  for (const reject of ['preview','long','none']) {
+    const {start,child}=fixture();
+    await start();
+    const {data,name,seeds}=child.message;
+    data.stats.a.speed=3700;
+    const calls=[];
+    const {proof}=await evaluateSpeedBatch(data,name,26,seeds,async(_,run)=>run(o=>{
+      if (!o.frames) {
+        if (!o.speedId) return data.reference;
+        calls.push([o.seconds,o.samples]);
+        return {damage:(reject==='preview' && o.samples===8) ||
+          (reject==='long' && o.seconds===60 && o.samples===24) ? 30000:31000};
+      }
+      assert.equal(reject,'none');
+      const hits=Array(160).fill(o.speedId?110:100);
+      return {seedStart:o.seedStart,firstTen:hits,results:hits};
+    }));
+    assert.deepEqual(calls.slice(0,2),[[10,24],[10,160]]);
+    assert.equal(calls.length,{preview:3,long:5,none:7}[reject]);
+    assert.equal(!!proof,reject==='none');
+  }
 });

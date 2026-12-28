@@ -34,14 +34,22 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
     seconds===30 && samples===referenceSamples ? reference : send({seconds,samples}),
     ...active.map(({speedId,amount})=>send({speedId,amount,seconds,samples}))
   ]);
+  // Tiny high-speed lots usually miss the mandatory 10-second horizon.
+  // Run its prefix first. A pass still needs every original comparison.
+  const small=nomination && screen && strict && rows.length===1 &&
+    rows[0].amount<=Math.ceil(snapshot.stats?.[rows[0].speedId]?.speed/50);
+  const order=small ? ['short','fast','preview','check','long','full','extended'] :
+    ['preview','check','short','long','fast','full','extended'];
+  const stages={preview:[30,8],check:[30,40],short:[10,24],long:[60,24],
+    fast:[10,160],full:[30,160],extended:[60,160]};
   let horizons;
-  for (const [key,seconds,samples] of [['preview',30,8],['check',30,40],['short',10,24],
-      ['long',60,24],['fast',10,160],['full',30,160],['extended',60,160]]) {
+  for (const key of order) {
+    const [seconds,samples]=stages[key];
     if (!active.length) break;
     // After all short screens pass for one strong candidate, give the
     // longest job a head start. The same four lanes process 10s then 30s
     // alongside 60s. Apply the original gates in order before frame work.
-    if (key==='fast' && screen && strict && active.length===1 && active[0].amount>=20 &&
+    if (!small && key==='fast' && screen && strict && active.length===1 && active[0].amount>=20 &&
         Object.values(active[0].gains).every(g=>g>=.02)) {
       const [extended,fast,full]=await Promise.all([pair(60,160),pair(10,160),pair(30,160)]);
       horizons={fast,full,extended};

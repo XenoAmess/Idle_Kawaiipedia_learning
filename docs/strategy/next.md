@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-28 23:45 收集改为整组优化，待重载核对 hunt-review、hunt-selected、旧进度和 .local/hunts.json，无需模型轮询。El 暴击率药两次 192 和 48 均有真实回执。
+2026-12-28 23:46 组合定向、速度审核已验证，待热重载，关注 hunt-review、hunt-selected、elixir 和 speed-audit，本地进程仍在运行。
 
 ## 实时核对
 
