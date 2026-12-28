@@ -10,13 +10,13 @@ test('read the first eight samples and all forty in order from one hypothetical 
   const units={x:{id:'x',position:0,constellation:1,permanentItemUses:{attack_up:9}}};
   const s={starterSelectionDone:true,endingState:{},battleMode:'normal',fever:{},itemInventory:{attack_up:48},units};
   const before=structuredClone(s);
-  let count=0;
+  let count=0,scale=1;
   const factory=(world,seconds,helpers)=>(positions,n,dealt)=>{
     assert.equal(helpers.getBaseStats(world.units.x).attack_up,57);
     assert.equal(n,40);
     return {*steps(i) {
       assert.equal(i,count++);
-      dealt.set('x',(dealt.get('x')||0)+seconds*(100+i));
+      dealt.set('x',(dealt.get('x')||0)+seconds*(100+i)*scale);
       yield;
     }};
   };
@@ -29,6 +29,9 @@ test('read the first eight samples and all forty in order from one hypothetical 
   assert.equal(count,40);
   assert.equal(panels.screen,3105);
   assert.equal(panels.damage,3585);
+  count=0;
+  scale=2**50;
+  assert.deepEqual(await price(48),{epoch:panels.epoch,screen:3105*scale,damage:3585*scale});
   assert.deepEqual(s,before);
   document.hasFocus=()=>true;
   assert.equal(await price(48),null);
@@ -49,8 +52,20 @@ test('paired panels match independent checks and refuse interrupted comparisons'
   };
   assert.deepEqual(await run(),expected);
   assert.equal(paired,6);
-  for(const bad of [null,{epoch:2,screen:1,damage:1},{epoch:1,screen:NaN,damage:1}]){
+  for(const bad of [null,{epoch:2,screen:1,damage:1},{epoch:1,screen:NaN,damage:1},
+    {epoch:1,screen:1,damage:1.5},{epoch:1,screen:1,damage:Number.MAX_VALUE}]){
     api.elixirPanels=async()=>bad;
     await assert.rejects(run(),/interrupted/);
   }
+});
+
+test('do not credit a one-step floating-point change in a large team total',async()=>{
+  const s={epoch:1,items:{attack_up:3},mode:'normal',phase:'result',resultLeft:9,view:'home',fever:{}};
+  const base=2**60;
+  const units=[{id:'a',dps:base/30,rawAttack:100,base:{},uses:{attack_up:200}}];
+  const api={read:async()=>s,simulate:async()=>({units,epoch:1,damage:base}),
+    elixirPanels:async()=>({epoch:1,screen:base+256,damage:base+256})};
+  const {finalists:[p]}=await compareElixirs(api,'attack_up',3);
+  assert.equal(p.screen,0);
+  assert.equal(p.gain,0);
 });

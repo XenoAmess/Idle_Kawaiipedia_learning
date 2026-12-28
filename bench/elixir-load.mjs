@@ -13,7 +13,7 @@ import {speedBatchReady} from '../speed-batch.mjs';
 const fill=n=>Object.fromEntries(kinds.map(k=>[k,n]));
 const stats={samples:160,wins:120,gain:.06,standardError:.01,halves:[.05,.07]};
 const ticks=180;
-async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false) {
+async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,scale=1) {
   let now=900000,stock=fill(256),used=fill(100),income=0,job,stalls=0;
   if (nearCap) used.crit_rate_up=4488;
   const uses={a:used,b:fill(fresh?0:100),c:fill(100)};
@@ -32,10 +32,10 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false) {
   const s={view:'home',mode:'normal',phase:'result',resultLeft:9,epoch:3,items:stock,invites:[],fever:{},
     endTick:0,play:0,formation:'1:water',equipped:'e',positions:{a:1},worn:{a:{}},ranks:{a:5},
     progress:1,collection:{revision:2,starRevision:2},contributions:{a:990,b:9,c:1},critReturns:{a:.0002,b:1/2700,c:1/3000}};
-  const price=p=>3000000+(p?.amount||0)*(p?.id==='a'?(p.item==='speed_up'?12000:600):p?.id==='b'?10:1);
+  const price=p=>scale*(3000000+(p?.amount||0)*(p?.id==='a'?(p.item==='speed_up'?12000:600):p?.id==='b'?10:1));
   const api={canDose:true,read:async()=>s,
     simulate:async(_,n,p)=>({epoch:3,damage:price(p),units:Object.keys(uses).map((id,i)=>({
-      id,pos:i+1,dps:s.contributions[id]*100,uses:uses[id],rawAttack:100,
+      id,pos:i+1,dps:s.contributions[id]*100*scale,uses:uses[id],rawAttack:100,
       base:{critRate:10+uses[id].crit_rate_up/50,critMult:5,speed:210+uses[id].speed_up}
     }))}),
     elixirPanels:async p=>({epoch:3,screen:price(p),damage:price(p)}),
@@ -202,4 +202,10 @@ test('a fresh second recipient grows from three bottles to a measured batch afte
   assert.ok(r.atHour.crit_rate_up<=8);
   assert.ok(r.mean.crit_rate_up<=336);
   assert.equal(r.stock.crit_rate_up,0);
+});
+
+test('rounded late-game damage leaves the entire interrupted rotation unchanged',async t=>{
+  const normal=await run(t,48,60000,true);
+  const large=await run(t,48,60000,true,false,false,2**40);
+  assert.deepEqual(large,normal);
 });

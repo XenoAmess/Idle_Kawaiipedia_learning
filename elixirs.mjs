@@ -6,6 +6,16 @@ import { bind } from './renderer.mjs';
 
 const items = ['attack_up','crit_rate_up','crit_mult_up','speed_up'];
 
+// Damage is a rounded estimate. At late-game magnitudes a few low bits
+// may be lost summing forty runs and a full roster on each side. Never
+// turn that noise into a positive return. Bottle counts remain exact.
+function measuredGain(value,base,units) {
+  const delta=value-base;
+  if (delta>0 && value>Number.MAX_SAFE_INTEGER &&
+      delta<=2*(units.length+40)*Number.EPSILON*value) return 0;
+  return delta;
+}
+
 // First-order screening only. Gear, attack thresholds and teammate interactions require simulation.
 export function priority(u,item) {
   const { critRate,critMult,speed } = u.base;
@@ -111,7 +121,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   async function sample(n, plan, seconds=30) {
     await sleep(6);
     const result = await api.simulate([],n,plan,null,seconds,null,first.favoriteTimes,resultTick);
-    if (!result || result.epoch !== first.epoch) throw new Error('Simulation interrupted');
+    if (!result || result.epoch !== first.epoch || !Number.isFinite(result.damage*8*5000) ||
+        !(result.damage>0)) throw new Error('Simulation interrupted');
     return result;
   }
   async function panels(plan) {
@@ -120,8 +131,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       return {screen,damage:(await sample(40,plan)).damage};
     }
     const result=await api.elixirPanels(plan,first.favoriteTimes,resultTick);
-    if (!result || result.epoch!==first.epoch || !Number.isSafeInteger(result.screen) ||
-        result.screen<=0 || !Number.isSafeInteger(result.damage) || result.damage<=0)
+    if (!result || result.epoch!==first.epoch || !Number.isInteger(result.screen) ||
+        result.screen<=0 || !Number.isInteger(result.damage) || result.damage<=0 ||
+        !Number.isFinite(Math.max(result.screen,result.damage)*8*5000))
       throw new Error('Paired simulation interrupted');
     return result;
   }
@@ -129,6 +141,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const stock = first.items[item];
   const rate = item === 'crit_rate_up';
   const units = rate ? measuredCritical(start.units,rounds) : start.units;
+  const gainOver=(value,base)=>measuredGain(value,base,units);
   let plans = previewPlans(units,Math.min(limit,stock),item,hints);
   let prescreen;
   if (prepared?.item===item && limit===3 && prepared.stock===stock &&
@@ -145,7 +158,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // by the eight-sample screen. Avoid pricing rows we always discard.
   const paired=api.elixirPanels && (rate || plans.length<=3);
   if (!paired) for (const p of (rate ? plans.slice(0,3) : plans))
-    p.screen = (await sample(8,p)).damage - start.damage;
+    p.screen = gainOver((await sample(8,p)).damage,start.damage);
   // For tiny critical-rate increments retain the highest expected values even with zero changed rolls.
   const finalists = (rate || paired ? plans : plans.sort((a,b)=>b.screen-a.screen)).slice(0,3);
   const baseline = await sample(40);
@@ -155,9 +168,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     plan.used = unit.uses[item] || 0;
     plan.share = unit.dps*30/base;
     const sim = paired ? await panels(plan) : await sample(40,plan);
-    if (paired) plan.screen=sim.screen-start.damage;
+    if (paired) plan.screen=gainOver(sim.screen,start.damage);
     plan.damage = sim.damage;
-    plan.gain = sim.damage - base;
+    plan.gain = gainOver(sim.damage,base);
     plan.gainPercent = +(plan.gain/base*100).toFixed(3);
     if (rate) {
       const marginal = units.find(u=>u.id===plan.id).critMarginal;
@@ -259,8 +272,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         }
         const plan={id:leader.id,item,amount:n};
         const result=await panels(plan);
-        screen.push(result.screen-start.damage);
-        gain.push(result.damage-base);
+        screen.push(gainOver(result.screen,start.damage));
+        gain.push(gainOver(result.damage,base));
       }
       const price={stock,amount,supply,screen:screen[2],gain:gain[2],damage:base+gain[2],
         gainPercent:+(gain[2]/base*100).toFixed(3),rivalGain};
@@ -294,15 +307,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     if (best.used>=9 && best.gain>0 && best.screen>0 && (!rate || ['tested','stable trial'].includes(best.rateReview.reason))) {
       const extra = {...best,amount:6};
       const {screen:raw,damage}=await panels(extra);
-      const screen=raw-start.damage;
-      best.expansion={amount:6,screen,damage,gain:damage-base,gainPercent:+((damage/base-1)*100).toFixed(3)};
+      const screen=gainOver(raw,start.damage);
+      best.expansion={amount:6,screen,damage,gain:gainOver(damage,base),gainPercent:+((damage/base-1)*100).toFixed(3)};
       if (allowPower && !rate && stock>=48 && best.used>=48 && best.share>=0.8 &&
           best.share<=1 && best.amount===3 && finalists.length>=2 &&
           best.expansion.gain-best.gain>=best.gain*0.9) {
         const full={...extra,amount:12};
         const {screen:raw12,damage:damage12}=await panels(full);
-        const screen12=raw12-start.damage;
-        best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:damage12-base,
+        const screen12=gainOver(raw12,start.damage);
+        best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:gainOver(damage12,base),
           gainPercent:+((damage12/base-1)*100).toFixed(3)};
       }
       if (rate) {
@@ -315,8 +328,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
             baseline.units.find(u=>u.id===best.id).base.critRate<=99.76) {
           const full={...extra,amount:12};
           const {screen:raw12,damage:damage12}=await panels(full);
-          const screen12=raw12-start.damage;
-          best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:damage12-base,
+          const screen12=gainOver(raw12,start.damage);
+          best.dozen={stock,amount:12,screen:screen12,damage:damage12,gain:gainOver(damage12,base),
             gainPercent:+((damage12/base-1)*100).toFixed(3),expectedGain:best.expectedGain*4,
             expectedPercent:+(best.expectedGain*4/base*100).toFixed(4)};
         }
@@ -330,7 +343,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       if (!positive.length) break;
       const control = await sample(24,null,seconds);
       for (const p of positive) {
-        const delta = (await sample(24,p,seconds)).damage - control.damage;
+        const delta = gainOver((await sample(24,p,seconds)).damage,control.damage);
         (p.horizons ??= {})[seconds] = delta / control.damage;
       }
     }

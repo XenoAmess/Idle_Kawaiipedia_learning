@@ -618,7 +618,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         if (!state.challengeProgress.stages[elixir.rewardStage]?.clearCount ||
             reward?.itemId !== item || reward?.count !== amount) return null;
       } else if (!(state.itemInventory[item] >= amount)) return null;
-      const uses = { ...u.permanentItemUses, [item]:(u.permanentItemUses[item] || 0) + amount };
+      const used=u.permanentItemUses[item] ?? 0;
+      if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return null;
+      const uses = { ...u.permanentItemUses, [item]:used+amount };
       if (item === 'crit_rate_up' && uses[item] > Math.ceil((100-u.baseCritRate)*50)) return null;
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
@@ -683,7 +685,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         if (i===7 || i===39) {
           const dps=[...dealt.values()].reduce((sum,v)=>sum+v/(i+1)/seconds,0);
           const total=Math.round(dps*seconds);
-          if (!Number.isSafeInteger(total) || total<=0) return null;
+          if (!Number.isInteger(total) || total<=0) return null;
           if (i===7) prefix=total;
           else damage=total;
         }
@@ -731,7 +733,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         !Number.isSafeInteger(amount) || amount < 1 ||
         (amount > (item === 'speed_up' ? 1 : 3) && !expanded && !rateCheck(plan) && !powerCheck(plan) && !speedReady(plan)) ||
         !Number.isSafeInteger(stock) || stock < amount || state.itemInventory[item] !== stock ||
-        !Object.hasOwn(state.units,id) || !Number.isSafeInteger(used)) return null;
+        !Object.hasOwn(state.units,id) || !Number.isSafeInteger(used) || used<0 ||
+        !Number.isSafeInteger(used+amount)) return null;
     const u = state.units[id];
     if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used ||
         (item === 'crit_rate_up' && used + amount > Math.ceil((100-u.baseCritRate)*50))) return null;

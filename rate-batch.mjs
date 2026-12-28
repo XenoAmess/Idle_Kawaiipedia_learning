@@ -1,6 +1,9 @@
 // Passed to the renderer as well. Require near-linear response in each
 // comparison, so a rare critical roll alone cannot authorize twelve bottles.
 export function confirmedRateBatch(plan) {
+  // These are rounded damage estimates. Leave headroom for the largest
+  // multiplier in the marginal comparison across 5000 bottles.
+  const damage=n=>Number.isInteger(n) && Number.isFinite(n*8*5000);
   const {item,amount,stock,used,share,observedShare,expectedGain,rivalGain,curve}=plan;
   // Recompute eligibility from absolute contributions. A temporary buff,
   // a missing round or a different capped carry cannot qualify a successor.
@@ -14,7 +17,7 @@ export function confirmedRateBatch(plan) {
         !Number.isFinite(capped.rate) || capped.rate<100 ||
         !eligible(capped.native) || share!==capped.native[2]/capped.native[0] ||
         !Array.isArray(capped.rounds) || capped.rounds.length<3 || capped.rounds.length>6 ||
-        !capped.rounds.every(row=>eligible(row) && row.every(Number.isSafeInteger))) return false;
+        !capped.rounds.every(row=>eligible(row) && row.every(damage))) return false;
     const sum=i=>capped.rounds.reduce((n,row)=>n+row[i],0);
     dominantRate=observedShare===sum(2)/sum(0);
   }
@@ -24,7 +27,7 @@ export function confirmedRateBatch(plan) {
         (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) ||
         stock!==amount || curve.step!==step || !Number.isSafeInteger(used) || used<72 ||
         !dominantRate ||
-        !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
+        !damage(rivalGain) || rivalGain<=0 || !damage(expectedGain) ||
         expectedGain<8*(amount/3)*rivalGain || curve.midpoints!=null || curve.quarters!=null ||
         !Array.isArray(curve.intervals) || curve.intervals.length!==3 ||
         !curve.intervals.every(row=>Array.isArray(row) && row.length===3 &&
@@ -35,7 +38,7 @@ export function confirmedRateBatch(plan) {
     const expected=expectedGain/amount;
     for (const panel of [curve.screen,curve.gain]) {
       if (!Array.isArray(panel) || panel.length!==3 ||
-          !panel.every(v=>Number.isSafeInteger(v) && v>0)) return false;
+          !panel.every(v=>damage(v) && v>0)) return false;
       const [a,b,c]=panel;
       if (![a/step,(b-a)/step,(c-b)/(amount-2*step)]
         .every(v=>v>=expected*.5 && v<=expected*2)) return false;
@@ -58,7 +61,7 @@ export function confirmedRateBatch(plan) {
     const minimum=learning && measuredDozen ? 12 : learning && amount===24 ? 24 : 72;
     if (!Number.isSafeInteger(stock) || stock<amount || !Number.isSafeInteger(used) || used<minimum ||
         !dominantRate ||
-        !Number.isSafeInteger(rivalGain) || rivalGain<=0 || !Number.isSafeInteger(expectedGain) ||
+        !damage(rivalGain) || rivalGain<=0 || !damage(expectedGain) ||
         expectedGain<8*(amount/3)*rivalGain || !Array.isArray(curve?.intervals) || curve.intervals.length!==3 ||
         !curve.intervals.every(row=>Array.isArray(row) && row.length===last+1 &&
           row.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
@@ -76,7 +79,7 @@ export function confirmedRateBatch(plan) {
     }
     for (const panel of [curve.screen,curve.gain]) {
       if (!Array.isArray(panel) || panel.length!==3 ||
-          !panel.every(n=>Number.isSafeInteger(n) && n>0)) return false;
+          !panel.every(n=>damage(n) && n>0)) return false;
       const [a,b,c]=panel;
       if (c<0.5*expectedGain || c>2*expectedGain ||
           Math.min(a,b-a,(c-b)/2)<Math.max(expectedGain/16,(amount/3)*rivalGain)) return false;
@@ -115,10 +118,10 @@ export function confirmedRateBatch(plan) {
   // halves, with matching gains on the small and larger simulation panels.
   if (item==='crit_rate_up' && amount===6) {
     if (!(stock>=72 && used>=24 && share>=0.3 && share<=1 && observedShare>=0.3 && observedShare<=1) ||
-        !Number.isSafeInteger(rivalGain) || rivalGain<=0 ||
-        !Number.isSafeInteger(expectedGain) || expectedGain<2*rivalGain) return false;
+        !damage(rivalGain) || rivalGain<=0 ||
+        !damage(expectedGain) || expectedGain<2*rivalGain) return false;
     for (const pair of [curve?.screen,curve?.gain]) {
-      if (!Array.isArray(pair) || pair.length!==2 || !pair.every(n=>Number.isSafeInteger(n) && n>0) ||
+      if (!Array.isArray(pair) || pair.length!==2 || !pair.every(n=>damage(n) && n>0) ||
           Math.abs(pair[1]-2*pair[0])>pair[0]*0.05) return false;
     }
     const [first,total]=curve.gain;
@@ -130,10 +133,10 @@ export function confirmedRateBatch(plan) {
   if (item!=='crit_rate_up' || amount!==12 || !Number.isSafeInteger(stock) ||
       !((stock>=36 && used>=24) || dominant) ||
       !(share>=0.5 && share<=1 && observedShare>=0.5 && observedShare<=1) ||
-      !Number.isSafeInteger(rivalGain) || rivalGain<0 || !Number.isSafeInteger(expectedGain) ||
+      !damage(rivalGain) || rivalGain<0 || !damage(expectedGain) ||
       !(expectedGain>0 && expectedGain>=8*rivalGain)) return false;
   const linear=group=>{
-    if (!Array.isArray(group) || group.length!==3 || !group.every(v=>Number.isSafeInteger(v) && v>0)) return false;
+    if (!Array.isArray(group) || group.length!==3 || !group.every(v=>damage(v) && v>0)) return false;
     const [three,six,twelve]=group;
     return Math.abs(six-2*three)<=three*0.05 && Math.abs(twelve-2*six)<=six*0.05;
   };
@@ -149,7 +152,7 @@ export function confirmedRateBatch(plan) {
     const tails=[];
     for (const group of [curve.screen,curve.gain]) {
       if (!Array.isArray(group) || group.length!==3 ||
-          !group.every(v=>Number.isSafeInteger(v) && v>0)) return false;
+          !group.every(v=>damage(v) && v>0)) return false;
       const [first,six,full]=group,second=six-first,last=full-six;
       if (!(first>=1.25*second && second>0 && second>=2*rivalGain &&
           last>=4*rivalGain && Math.abs(last-2*second)<=second*0.05)) return false;

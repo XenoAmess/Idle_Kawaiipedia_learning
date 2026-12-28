@@ -13,10 +13,10 @@ export function confirmedPowerBatch(p) {
   if (!['attack_up','crit_mult_up'].includes(item) || (!large && amount!==12) ||
       !Number.isSafeInteger(stock) || (!large && stock<48) || !Number.isSafeInteger(used) || used<48 ||
       !(share>=0.8 && share<=1 && observedShare>=0.8 && observedShare<=1) ||
-      !Number.isSafeInteger(rivalGain) || rivalGain<=0) return false;
+      !Number.isInteger(rivalGain) || rivalGain<=0) return false;
   for (const group of [curve?.screen,curve?.gain]) {
     if (!Array.isArray(group) || group.length!==3 ||
-        !group.every(n=>Number.isSafeInteger(n) && n>0)) return false;
+        !group.every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*4))) return false;
     const [a,b,c]=group;
     const parts=[a/step,(b-a)/step,(c-b)/(amount-2*step)];
     if (Math.min(...parts)<Math.max(...parts)*0.9) return false;

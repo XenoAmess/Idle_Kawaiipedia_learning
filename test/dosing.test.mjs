@@ -232,6 +232,10 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
       critRate:u.baseCritRate+u.permanentItemUses.crit_rate_up/50}),null,null,null,null,null,null,
     (id,item,n)=>{calls++; state.itemInventory[item]-=n; a.permanentItemUses[item]+=n; return true;});
   window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  a.permanentItemUses.attack_up=Number.MAX_SAFE_INTEGER;
+  assert.equal(api.dose({...api.snapshot(),id:'a',item:'attack_up',amount:1,stock:7,used:Number.MAX_SAFE_INTEGER}),null);
+  assert.equal(calls,0);
+  a.permanentItemUses.attack_up=0;
   const plan={...api.snapshot(),id:'a',item:'attack_up',amount:3,stock:7,used:0};
   for (const change of [{amount:0},{amount:4},{stock:8},{used:1},{epoch:1},{endTick:200},
     {equipped:'x'},{progress:'new'},{item:'crit_rate_up'},{item:'unknown'}]) assert.equal(api.dose({...plan,...change}),null);
