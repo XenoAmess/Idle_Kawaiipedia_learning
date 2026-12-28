@@ -431,8 +431,7 @@ async function run(expected,onReady,progress) {
                 outcomes.push({...pin,action:'pin',result:pin.verified?'observed':'unconfirmed'});
               if (!pin && !s.platePlan) {
                 try {
-                  const choice=await hunts.attempt(api,s,now,()=>fs.existsSync(stop)) ??
-                    await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);
+                  const choice=await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);
                   if (choice) logEvent(choice);
                 } catch (error) { logEvent({event:'collection-error',message:error.message.slice(0,120)}); }
               }
@@ -466,6 +465,11 @@ async function run(expected,onReady,progress) {
               !formations.child && !speedReview.child && performance.now()-started<300) {
             try { reviewed=!!await zenith.poll(api,s,now,logEvent,()=>fs.existsSync(stop)); }
             catch (error) { logEvent({event:'zenith-error',message:error.message.slice(0,120)}); }
+          }
+          if (idle && !reviewed && !dosing.saved.pending && !advance && !zenith.child &&
+              !formations.child && !speedReview.child && performance.now()-started<300) {
+            try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop)); }
+            catch (error) { logEvent({event:'hunt-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
               !speedReview.child && !zenith.child && trial?.status!=='active' && performance.now()-started<300)
@@ -526,6 +530,7 @@ async function run(expected,onReady,progress) {
         speedReview.close();
         scout.close();
         gearWatch.close();
+        hunts.close();
         zenith.close();
         formations.close();
         projection.close();

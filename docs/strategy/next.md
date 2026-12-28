@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-28 23:33 收集与暴击率方案就绪。切换时检查 hunt-selected、collection-error、crit_rate_up 同量试算与真实库存回执。第 31 关已过，首份 Zenith 已用于 El。不要开启第二个实例。
+2026-12-28 23:45 收集改为整组优化，待重载核对 hunt-review、hunt-selected、旧进度和 .local/hunts.json，无需模型轮询。El 暴击率药两次 192 和 48 均有真实回执。
 
 ## 实时核对
 

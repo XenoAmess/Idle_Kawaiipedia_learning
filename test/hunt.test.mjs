@@ -32,8 +32,8 @@ function fixture() {
 test('second extra slot uses an eligible tier, preserving both targets and the active guarantee',async()=>{
   const f=fixture(),p=f.profile();
   assert.deepEqual(p.options.map(u=>u.id),['c','d']);
-  assert.equal(huntPlan(p,f.sim).id,'c');
-  assert.equal(huntPlan({...p,options:p.options.map(u=>({...u,searchChance:.05}))},f.sim),undefined);
+  assert.equal(p.options[0].tier,'c');
+  assert.equal(p.options[0].tierAfter,.3);
   assert.equal((await f.commit(f.req)).verified,true);
   assert.deepEqual(f.state.equipment.extraTargetUnitIds,['b','c']);
   assert.deepEqual(f.state.collectionSearch,{progress:{'star:b':25},target:{unitId:'b',kind:'star'}});
@@ -57,8 +57,8 @@ test('renew only one available first copy after a drop, including previously acc
   const f=fixture();
   f.c.search=null;
   f.state.collectionSearch.target=null;
-  const plan=huntPlan(f.profile(),f.sim,false);
-  assert.equal(plan.id,'b');
+  const {id,missing}=f.profile().active[1];
+  const plan={action:'search',id,...missing[0]};
   assert.equal(plan.kind,'star');
   assert.equal(plan.wins,25);
   const req={...f.req,...plan,search:null};
@@ -68,16 +68,17 @@ test('renew only one available first copy after a drop, including previously acc
   assert.deepEqual(f.state.equipment.extraTargetUnitIds,['b']);
 });
 
-test('manual removal and cancellation survive restart, earned drops permit renewal',()=>{
+test('manual edits get a persistent grace period and earned drops reopen pricing',()=>{
   for (const earned of [false,true]) {
     const f=fixture(),h=new HuntController(null,()=>{});
     h.observe(f.c);
     f.c.copies.b.star=Number(earned);
-    h.observe({...f.c,search:null});
-    assert.equal(h.saved.holdSearch,!earned);
+    h.observe({...f.c,search:null},100);
+    assert.equal(h.saved.next,earned?0:900100);
     const next=new HuntController(h.saved,()=>{});
-    next.observe({...f.c,search:null,huntIds:['a']});
-    assert.equal(next.saved.holdSlots,true);
+    assert.equal(next.next,h.saved.next);
+    next.observe({...f.c,search:null,huntIds:['a']},200);
+    assert.equal(next.saved.next,900200);
   }
 });
 
@@ -86,18 +87,62 @@ test('lost save response quarantines the request, verified append is adopted onc
     const f=fixture(),h=new HuntController(null,()=>{});
     h.observe(f.c);
     const api={encounters:f.profile,simulate:()=>f.sim,read:()=>f.s,selectSearch:async req=>{
-      const result=await f.commit(req);
+      const result=await f.commit(f.req);
       f.c.huntIds=['a','b','c'];
       if (broken) throw Error('timeout');
       return result;
     }};
-    const first=h.attempt(api,f.s,1000,()=>false);
+    const first=h.apply(api,f.s,1000,{next:['a','b','c'],goal:h.saved.search});
     if (broken) await assert.rejects(first,/timeout/);
     else assert.equal((await first).verified,true);
     assert.equal(!!h.saved.pending,broken);
     const restart=new HuntController(h.saved,()=>{});
     restart.observe(f.c);
-    await restart.attempt(api,f.s,60000,()=>false);
+    await restart.poll(api,f.s,60000,()=>assert.fail(),()=>false);
     assert.equal(f.calls(),1);
   }
+});
+
+test('replace a target and its guarantee via native callbacks, only after identical rehearsal',async()=>{
+  for (const failure of ['none','manual','owned','rehearsal','save']) {
+    const {state,s,req}=fixture();
+    const calls=[];
+    const targets=w=>[w.equipment.targetUnitId,...w.equipment.extraTargetUnitIds];
+    const drop=(w,k)=>{
+      if (failure==='rehearsal') return false;
+      w.equipment.extraTargetUnitIds=w.equipment.extraTargetUnitIds.filter(x=>x!==k);
+      if (w.collectionSearch.target?.unitId===k) w.collectionSearch.target=null;
+      return true;
+    };
+    const add=(w,k,kind)=>{
+      if (!targets(w).includes(k)) w.equipment.extraTargetUnitIds.push(k);
+      if (kind) w.collectionSearch.target={unitId:k,kind};
+      return true;
+    };
+    if (failure==='manual') s.collection.search={...s.collection.search,wins:26};
+    const r=await manageHunt.call({snapshot:()=>s},state,
+      (k,v)=>{calls.push('add');return add(state,k,v);},()=>calls.push('change'),
+      async()=>{calls.push('save');return failure!=='save';},
+      {...req,action:'optimize',id:'a',next:['a','c'],goal:{id:'c',kind:'star'}},
+      ()=>3,()=>failure==='owned'?[]:['star'],targets,()=>false,
+      k=>{calls.push('drop');return drop(state,k);},add,drop);
+    if (failure==='none' || failure==='save') {
+      assert.equal(r.verified,failure==='none');
+      assert.deepEqual(calls,['drop','add','add','change','save']);
+      assert.deepEqual(targets(state),['a','c']);
+      assert.deepEqual(state.collectionSearch.target,{unitId:'c',kind:'star'});
+    } else {
+      assert.equal(r,null);
+      assert.deepEqual(calls,[]);
+    }
+    assert.deepEqual(state.collectionSearch.progress,{'star:b':25});
+  }
+});
+
+test('require consensus and material improvement, preserve the order of survivors',()=>{
+  const ids=['a','b','c'],search={id:'b',kind:'star'},goal={id:'c',kind:'pin'};
+  const r={current:{ids,score:100},best:{ids:['c','a'],score:105,search:goal}};
+  assert.deepEqual(huntPlan([r,r,r],ids,search),{next:['a','c'],goal});
+  for (const diff of [{score:102},{score:NaN},{ids:['a','b']},{search}])
+    assert.equal(huntPlan([r,r,{...r,best:{...r.best,...diff}}],ids,search),undefined);
 });

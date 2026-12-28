@@ -1,0 +1,198 @@
+import {replay,sameForecast} from './replay.mjs';
+import {scenario} from './growth.mjs';
+import {stickerFloor} from './board-layout.mjs';
+
+function extra(m,id,key) {
+  const old=m.world[key],row=old.byUnit[id];
+  const byUnit={...old.byUnit,[id]:{...row,count:(row?.count || 0)+1}};
+  return {...m,world:{...m.world,[key]:{...old,byUnit,revision:old.revision+1}}};
+}
+
+function mounted(m,id,board,kind) {
+  const old=m.world.pinboard,placed=[...old.placed,{board,kind,unitId:id}];
+  return {...m,world:{...m.world,pinboard:{...old,placed,revision:old.revision+1}}};
+}
+
+// Marginal log team damage on private combat snapshots. Screen every
+// first or repeat star, including support traits with negligible own DPS.
+export async function measureValues(engine,m,p) {
+  const base=new Map(),values={},tiers={};
+  const measure=(snapshot,samples)=>replay(engine.estimate,snapshot,{samples});
+  for (const n of [2,8,40]) base.set(n,await measure(m,n));
+  if (!sameForecast(m.reference,base.get(8))) throw Error('Hunt replay mismatch');
+  const delta=async (v,n)=>Math.log((await measure(v,n)).damage/base.get(n).damage);
+  const confirmed=async v=>Math.min(await delta(v,8),await delta(v,40));
+  const groups=Map.groupBy(p.listed.filter(u=>m.world.units[u.id]),u=>u.rare);
+  for (const group of groups.values()) {
+    const first=group[0].id;
+    const relic=await confirmed(extra(m,first,'relics'));
+    const sacrament=await confirmed(extra(m,first,'sacraments'));
+    const upgrades=[];
+    for (const {id,tier,raised} of group) {
+      const star=await delta(extra(m,id,'stars'),2);
+      values[id]={star,relic,sacrament};
+      if (tier && !raised && engine.zenithTable[id]) {
+        const trial=scenario(m,id,{zenith:engine.zenithTable[id]});
+        upgrades.push({id,tier,gain:await delta(trial,2)});
+      }
+    }
+    for (const {id,tier} of upgrades.sort((a,b)=>b.gain-a.gain).slice(0,3)) {
+      const trial=scenario(m,id,{zenith:engine.zenithTable[id]});
+      const gain=await delta(trial,8);
+      if (gain<=(tiers[tier]?.gain || 0)) continue;
+      const verified=Math.min(gain,await delta(trial,40));
+      if (verified>(tiers[tier]?.gain || 0)) tiers[tier]={id,gain:verified};
+    }
+    const top=fn=>group.toSorted((a,b)=>fn(b.id)-fn(a.id)).slice(0,4).map(u=>u.id);
+    const chosen=new Set([...top(id=>values[id].star),...top(id=>m.reference.dps[id]),
+      ...group.filter(u=>p.hunted.includes(u.id) || u.id===p.star).map(u=>u.id)]);
+    for (const {id} of group) if (!chosen.has(id)) {
+      // A two-sample outlier alone cannot earn a personal bonus.
+      const count=m.world.stars.byUnit[id]?.count || 0;
+      const global=engine.stars.starGlobalAttack;
+      const attack=engine.sacraments.collectionBonuses(m.world).attack;
+      const floor=Math.log1p((global(count+1)-global(count))/(1+attack));
+      values[id].star=Math.min(floor,values[id].star);
+    }
+    for (const id of chosen) {
+      const copy=extra(m,id,'stars');
+      const screen=await delta(copy,8);
+      values[id].star=screen>.003 || p.hunted.includes(id) || p.star===id ?
+        Math.min(screen,await delta(copy,40)) : screen;
+      for (const kind of ['sticker','pin']) {
+        let best=0;
+        for (const b of p.boards) if (b[kind]>0) {
+          const trial=mounted(m,id,b.board,kind),floor=Math.log1p(stickerFloor(p.boards,b.board,kind));
+          const screen=await delta(trial,8);
+          if (screen<=best || screen<floor) continue;
+          const v=Math.min(screen,await delta(trial,40));
+          if (v>=floor) best=Math.max(best,v);
+        }
+        values[id][kind]=best;
+      }
+    }
+  }
+  for (const u of p.listed) if (values[u.id]) values[u.id].zenith=tiers[u.tier]?.gain || 0;
+  return {values,tiers};
+}
+
+// The guarantee truncates a geometric wait at N remaining wins.
+// 1/E[min(T,N)] - p is the increment above natural repeated drops.
+export function pityBonus(p,n) {
+  if (p===0) return 1/n;
+  return p/(-Math.expm1(n*Math.log1p(-p)))-p;
+}
+
+export function dropValues(e,p,values,damage) {
+  if (!(Number.isFinite(damage) && damage>0 && Number.isFinite(p.quality) && p.targetMultiplier>=1))
+    throw Error('Invalid hunt inputs');
+  return p.listed.map(u=>{
+    const v=values[u.id] || {};
+    const matches=u.id===p.star,qualityBonus=e.stars.starQualityBonus(p.quality,matches);
+    const overkill=damage/u.hp;
+    function rates(acquisition) {
+      const common={overkill,acquisition,qualityBonus,matches};
+      const star=e.stars.starFinalDropRate(common);
+      const adjust=rate=>e.stars.starAdjustedDropRate(rate(overkill,acquisition,qualityBonus),matches);
+      const rates={star,relic:adjust(e.relics.relicDropRate),sacrament:adjust(e.sacraments.sacramentDropRate),
+        pin:e.pinboard.pinDropChance(star),sticker:e.pinboard.stickerDropChance(common),
+        zenith:u.tier?e.zenith.zenithDropChance({overkill,acquisition:1,qualityBonus,boost:acquisition}):0};
+      if (!Object.values(rates).every(n=>Number.isFinite(n) && n>=0 && n<=1)) throw Error('Invalid drop odds');
+      return rates;
+    }
+    const off=rates(1),on=rates(p.targetMultiplier);
+    const price=r=>overkill>=1?Object.keys(r).reduce((sum,k)=>sum+(v[k] || 0)*r[k],0):0;
+    const searches=u.missing.flatMap(({kind,wins})=>{
+      if (!(v[kind]>0) || !(overkill>=1) || !Object.hasOwn(on,kind)) return [];
+      const bonus=v[kind]*pityBonus(on[kind],Math.max(1,600-wins));
+      return [{id:u.id,kind,wins,bonus}];
+    });
+    return {...u,off:price(off),on:price(on),searches,rates:on};
+  });
+}
+
+const sameGoal=(a,b)=>a?.id===b?.id && a?.kind===b?.kind;
+
+// Only rarity, active star and room CD distinguish encounter weights.
+// For each group composition native odds are constant within each
+// on/off group. Taking the top k marginal values is exact, including
+// when one named target must be retained for a first-copy guarantee.
+export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,lock=false}) {
+  if (!Number.isInteger(capacity) || capacity<1 || capacity>3 || ids.length>capacity ||
+      !rows.length || new Set(rows.map(r=>r.id)).size!==rows.length) throw Error('Invalid hunt dimensions');
+  const all=rows.map((u,i)=>({...u,i}));
+  const groups=[...Map.groupBy(all.filter(u=>u.eligible),u=>
+    u.id===star || u.id===cd ? "id/"+u.id : "rare/"+u.rare).values()];
+  const checked=list=>{
+    const a=odds(list);
+    if (a.length!==rows.length || a.some(x=>!(x>=0 && x<=1)) ||
+        Math.abs(a.reduce((x,y)=>x+y,0)-1)>1e-9) throw Error('Invalid encounter odds');
+    return a;
+  };
+  const price=(list,goal)=>{
+    const a=checked(list);
+    const targets=[];
+    let score=0;
+    for (const u of all) {
+      const active=list.includes(u.id);
+      const bonus=active?u.searches.find(x=>sameGoal(x,goal))?.bonus || 0:0;
+      score+=a[u.i]*((active?u.on:u.off)+bonus);
+      if (active) targets.push({id:u.id,name:u.name,chance:a[u.i],yield:a[u.i]*(u.on+bonus)});
+    }
+    return {ids:list,search:goal?{id:goal.id,kind:goal.kind}:null,score,targets};
+  };
+  const current=price(ids,search);
+  let best=current,patterns=0,combinations=0;
+  const bySize={};
+  function evaluate(parts,size) {
+    const selected=parts.flatMap(({group,n})=>group.slice(0,n).map(u=>u.id));
+    const a=checked(selected);
+    patterns++;
+    let ways=1;
+    for (const part of parts) {
+      const {group,n}=part;
+      for (let i=1;i<=n;i++) ways=ways*(group.length-i+1)/i;
+      const on=a[group[0].i],off=n<group.length?a[group[n].i]:0;
+      const ranked=group.map(u=>({u,margin:on*u.on-off*u.off})).sort((x,y)=>y.margin-x.margin ||
+        Number(ids.includes(y.u.id))-Number(ids.includes(x.u.id)));
+      for (const x of ranked) x.bonus=x.u.searches.map(g=>({...g,extra:g.bonus*on}));
+      part.ranked=ranked;
+    }
+    combinations+=Math.round(ways);
+    let gain=0,goal=null,replace;
+    for (const {ranked,n} of parts) {
+      for (let i=0;i<ranked.length;i++) for (const g of ranked[i].bonus) {
+        const extra=g.extra+(i<n?0:ranked[i].margin-ranked[n-1].margin);
+        if (extra>gain) {
+          gain=extra;
+          goal=g;
+          replace=i<n?null:[ranked[n-1].u.id,g.id];
+        }
+      }
+    }
+    const list=parts.flatMap(({ranked,n})=>ranked.slice(0,n).map(x=>x.u.id));
+    if (replace) list[list.indexOf(replace[0])]=replace[1];
+    const candidate=price(list,goal);
+    if (candidate.score>best.score) best=candidate;
+    if (!bySize[size] || candidate.score>bySize[size].score) bySize[size]=candidate;
+  }
+  function enumerate(start,parts,size) {
+    if (size) evaluate(parts,size);
+    for (let i=start;i<groups.length && size<capacity;i++) {
+      const group=groups[i];
+      for (let n=1;n<=Math.min(group.length,capacity-size);n++)
+        enumerate(i+1,[...parts,{group,n}],size+n);
+    }
+  }
+  if (!lock) enumerate(0,[],0);
+  return {current,best,bySize,patterns,combinations};
+}
+
+export function compareHunts(e,p,values,damage) {
+  const odds=ids=>e.stars.starEncounterProbabilities(p.listed,p.weights,ids,p.star,p.cd);
+  const native=odds(p.hunted);
+  if (native.length!==p.baseline.length || native.some((n,i)=>Math.abs(n-p.baseline[i])>1e-12))
+    throw Error('Live encounter mismatch');
+  return [.65,1,1.35].map(k=>optimizeHunts(dropValues(e,p,values,k*damage),p.capacity,odds,
+    {ids:p.hunted,search:p.search,star:p.star,cd:p.cd?.id}));
+}

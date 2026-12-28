@@ -24,7 +24,7 @@ export function frameSource(source) {
   return source.replace(step,'$1($3)/60;');
 }
 
-export async function loadEstimator({combat=false,solo=false,recruit=false,frames=false}={}) {
+export async function loadEstimator({combat=false,solo=false,recruit=false,frames=false,collection=false}={}) {
   if (frames && (!combat || solo || recruit)) throw new Error('Frame engine is combat only');
   if (!vm.SourceTextModule) throw new Error('Use node --experimental-vm-modules replay.mjs');
   const a=archive();
@@ -61,6 +61,9 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     system('satellite').configureSatellites(data('satellite-angels'));
+    if (collection) return {estimate:root.namespace.estimateDpsByUnit,
+      ...Object.fromEntries(['stars','relics','sacraments','zenith','pinboard'].map(k=>[k,system(k)])),
+      zenithTable:data('zenith').units};
     if (combat && !frames) {
       // Only scale the offline clock step. Equipment can also add an
       // instant rush to the same gauge, even during another unit's turn.

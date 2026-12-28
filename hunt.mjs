@@ -1,97 +1,143 @@
 import {nearRecruit} from './rounds.mjs';
+import {analysisChild} from './analysis-child.mjs';
+import {fork} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import os from 'node:os';
 
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const target=c=>c.search ? {id:c.search.id,kind:c.search.kind} : null;
+const key=s=>JSON.stringify([s.epoch,s.formation,s.equipped,s.roster,s.zenith?.raised,
+  s.collection.huntIds,s.collection.huntLimit,s.collection.starId,s.collection.starRevision,
+  s.collection.revision,target(s.collection)]);
+const free=s=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='normal' &&
+  s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<1750 &&
+  !s.fever.running && !nearRecruit(s);
 
-// Only count a Zenith opportunity when the game currently permits that
-// tier to drop. Among comparable encounters prefer marginal star damage.
-export function huntPlan(profile,sim,allowAppend=true) {
-  if (!profile || !(sim?.damage>0)) return;
-  const {hunted,capacity,options,search,active}=profile;
-  const dps=new Map(sim.units.map(u=>[u.id,u.dps]));
-  const share=id=>(dps.get(id) || 0)*30/sim.damage;
-  if (allowAppend && hunted.length<capacity) {
-    const candidates=options.filter(u=>!hunted.includes(u.id) && u.after>u.before &&
-      (!search || u.searchChance>=.8*profile.searchChance)).map(u=>({
-        ...u,opportunity:u.tierAfter-u.tierBefore,
-        personal:u.stars<200?(u.after-u.before)*share(u.id)/(20+u.stars):0
-      }));
-    candidates.sort((a,b)=>Math.round((b.opportunity-a.opportunity)*1e9) ||
-      b.personal-a.personal || b.after-a.after || a.id.localeCompare(b.id));
-    const choice=candidates[0];
-    if (choice && (choice.personal>0 || choice.opportunity>0))
-      return {...choice,kind:'',action:'append'};
-  }
-  if (search) return;
-  // One first-copy guarantee across all equipped targets. Leave repeated
-  // copies to normal drops. Carry over partially completed guarantees.
-  const priority=['star','sacrament','relic','sticker','pin','plate','lamp','cd'];
-  const queue=active.flatMap(({id,name,chance,missing})=>missing
-    .filter(({kind,wins})=>priority.includes(kind) && Number.isInteger(wins) && wins>=0 && wins<=600)
-    .map(({kind,wins})=>({id,name,chance,kind,wins,action:'search'})));
-  return queue.sort((a,b)=>priority.indexOf(a.kind)-priority.indexOf(b.kind) ||
-    b.wins-a.wins || share(b.id)-share(a.id) || b.chance-a.chance)[0];
+// Insist on the same winner at all three overkill levels. Retain the
+// player's ordering among survivors. A natural first drop triggers a
+// fresh comparison, never a repeat purchase or automatic deletion.
+export function huntPlan(reviews,ids,search) {
+  if (!Array.isArray(reviews) || reviews.length!==3) return;
+  const {best}=reviews[1];
+  const retained=ids.filter(id=>best.ids.includes(id));
+  const next=[...retained,...best.ids.filter(id=>!ids.includes(id))];
+  const goal=best.search || (next.includes(search?.id)?search:null);
+  const threshold=same(ids,next) && !search ? 1 : 1.03;
+  if (same(ids,next) && same(goal,search)) return;
+  if (!next.length || !reviews.every(r=>same(r.current.ids,ids) && same(r.best.ids,best.ids) &&
+      same(r.best.search,best.search) && Number.isFinite(r.best.score) &&
+      r.current.score>=0 && r.best.score>r.current.score*threshold)) return;
+  return {next,goal};
 }
 
 export class HuntController {
   constructor(saved,persist) {
     this.saved=saved;
     this.persist=persist;
-    this.next=0;
+    this.next=saved?.next || 0;
   }
   record(state) {
     this.persist(state);
     this.saved=state;
   }
-  observe(c) {
+  close() {
+    this.child?.kill();
+    this.child=this.ready=undefined;
+  }
+  observe(c,now=Date.now()) {
     if (!c?.huntIds || !c.copies) return;
     const ids=c.huntIds,search=target(c),prev=this.saved;
     if (!prev) return this.record({ids,search});
     if (prev.pending || (same(ids,prev.ids) && same(search,prev.search))) return;
-    const removed=prev.ids.some(id=>!ids.includes(id));
-    const cancelled=prev.search && !search && !(c.copies[prev.search.id]?.[prev.search.kind]>0);
-    this.record({ids,search,holdSlots:prev.holdSlots || removed,
-      holdSearch:!search && !!(prev.holdSearch || cancelled)});
-    this.next=0;
-    return {event:'hunt-observed',ids,search,removed,cancelled:!!cancelled};
+    const earned=!!(same(ids,prev.ids) && prev.search && !search &&
+      c.copies[prev.search.id]?.[prev.search.kind]>0);
+    this.close();
+    this.next=earned?0:now+900000;
+    this.record({ids,search,next:this.next});
+    return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
-  async attempt(api,s,now,stopped) {
-    const c=s.collection,state=this.saved;
-    if (!state || state.pending || !c || !same(state.ids,c.huntIds) || !same(state.search,target(c)) ||
-        now<this.next || s.focused || s.paused || s.mode!=='normal' || s.view!=='home' ||
-        s.phase!=='result' || !(s.resultLeft>=3) || s.skillActive || s.fever.ready ||
-        s.fever.charge>=1750 || s.fever.running || nearRecruit(s) || stopped()) return;
-    const append=!state.holdSlots && state.ids.length<c.huntLimit;
-    if (!append && (state.holdSearch || c.search || !state.ids.length)) return;
-    this.next=now+15000;
-    const profile=await api.encounters('hunt');
-    if (!profile || !same(profile.hunted,state.ids) || profile.capacity!==c.huntLimit ||
-        !same(profile.search,c.search) || stopped()) return;
-    if (!append && !profile.active.some(u=>u.missing.length)) {
-      this.next=now+900000;
-      return;
+  async poll(api,s,now,log,stopped) {
+    if (!this.saved || this.saved.pending || this.child || !free(s) || now<this.next || stopped()) return;
+    if (this.ready) {
+      if (this.ready.key!==key(s) || now-this.ready.at>600000) {
+        this.ready=undefined;
+        this.next=now+60000;
+        log({event:'hunt-deferred',reason:'build or control changed'});
+        return;
+      }
+      if (s.phase!=='result' || !(s.resultLeft>=3)) return;
+      log(await this.apply(api,s,now,this.ready.plan));
+      return true;
     }
-    const sim=await api.simulate([],8);
-    if (sim?.epoch!==s.epoch || stopped()) return;
-    const plan=huntPlan(profile,sim,append);
-    if (!plan || (plan.action==='search' && state.holdSearch)) {
-      this.next=now+900000;
-      return;
-    }
-    const {id,kind,action}=plan;
-    this.record({...state,pending:{id,kind,action,now}});
-    const result=await api.selectSearch({action,id,kind,ids:state.ids,search:c.search,
-      star:c.starId,capacity:c.huntLimit,epoch:s.epoch,endTick:s.endTick});
+    if (s.phase!=='battle' || !(s.battleLeft>=5)) return;
+    this.next=now+60000;
+    const p=await api.encounters('economy');
+    if (!p || !same(p.hunted,this.saved.ids) || !same(target(p),this.saved.search) ||
+        p.capacity!==s.collection.huntLimit || stopped()) return;
+    const m=await api.capture();
+    if (!m || stopped()) return;
+    const r=await api.simulate([],8),end=await api.read();
+    if (!r || r.epoch!==s.epoch || !free(end) || end.progress!==s.progress ||
+        key(end)!==key(s) || end.levels!==s.levels || end.endTick!==s.endTick || stopped()) return;
+    m.reference={damage:r.damage,dps:Object.fromEntries(r.units.map(u=>[u.id,u.dps]))};
+    const child=this.child=fork(import.meta.filename,[],{windowsHide:true,
+      execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
+    log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length});
+    child.once('message',report=>{
+      if (this.child!==child) return;
+      const at=Date.now();
+      if (report.error) {
+        this.next=at+300000;
+        log({event:'hunt-error',message:report.error.slice(0,120)});
+        return;
+      }
+      const {reviews,tiers}=report;
+      const plan=huntPlan(reviews,this.saved.ids,this.saved.search);
+      log({event:'hunt-review',...reviews[1],tiers,plan,elapsed:at-now,
+        margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)});
+      if (plan) {
+        this.ready={key:key(s),at:now,plan};
+        this.next=0;
+      } else {
+        this.next=at+1800000;
+        this.record({...this.saved,next:this.next});
+      }
+    });
+    child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));
+    child.once('exit',()=>{if (this.child===child) this.child=undefined;});
+    child.send({p,m});
+    return true;
+  }
+  async apply(api,s,now,plan) {
+    const {next,goal}=plan,c=s.collection,state=this.saved;
+    this.ready=undefined;
+    this.next=now+60000;
+    this.record({...state,pending:{next,goal,now}});
+    const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,
+      ids:state.ids,search:c.search,star:c.starId,capacity:c.huntLimit,epoch:s.epoch,endTick:s.endTick,
+      boardRevision:c.revision,starRevision:c.starRevision});
     if (result===null) {
       this.record(state);
       return {event:'hunt-deferred',reason:'changed'};
     }
-    const ids=action==='append'?[...state.ids,id]:state.ids;
-    const search=action==='search'?{id,kind}:state.search;
     const last=(await api.read()).collection;
-    const verified=result?.verified===true && same(ids,last?.huntIds) && same(search,target(last));
-    if (verified) this.record({...state,ids,search});
-    return {event:'hunt-selected',...plan,verified,slots:ids.length,capacity:c.huntLimit,
-      oldSearchChance:profile.searchChance,oldFirst:profile.first};
+    const verified=result?.verified===true && same(next,last?.huntIds) && same(goal,target(last));
+    if (verified) {
+      this.next=now+1800000;
+      this.record({ids:next,search:goal,next:this.next});
+    }
+    return {event:'hunt-selected',previous:c.hunt,targets:last?.hunt,search:last?.search,
+      verified,slots:next.length,capacity:c.huntLimit};
   }
+}
+
+if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  analysisChild(async ({p,m})=>{
+    const {loadEstimator}=await import('./replay.mjs');
+    const {measureValues,compareHunts}=await import('./hunt-value.mjs');
+    const engine=await loadEstimator({collection:true});
+    const {values,tiers}=await measureValues(engine,m,p);
+    return {reviews:compareHunts(engine,p,values,m.reference.damage/3),tiers};
+  });
 }
