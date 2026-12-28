@@ -146,6 +146,8 @@ export class Policy {
     const enabled={...s,canChallenge:true};
     if (this.advanceWindow(enabled,now)?.collect) return 'advance';
     if (mayRefill && this.refillWindow(enabled,now,ledger)) return 'refill';
+    if (s.supply20 && !ledger?.pending && !ledger?.study && !nearRecruit(s,55) &&
+        this.pricing(enabled,now).some(t=>t.bundle)) return 'supply';
   }
   // Only a completed ordinary round may start this short wait. A slow UI
   // refresh can span the first read, but never extend the wait indefinitely.
@@ -179,9 +181,12 @@ export class Policy {
         !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
         s.invites.length || now-this.lastSeal < 180000 ||
         this.review?.endTick === s.endTick || this.advanceWindow(s,now)) return [];
-    if ((now-this.lastSeal < 900000 || this.deferForStock(s,this.review?.values?.[0])) &&
-        (this.review?.at ?? -Infinity) > now-120000) return [];
     const targets = this.repeats(s);
+    // A one-round quote for the small seals cannot have priced the
+    // four-item supply. Give it one comparison once three rounds exist.
+    const freshBundle=this.review?.bundleChecked===false && targets.some(t=>t.bundle);
+    if (!freshBundle && (now-this.lastSeal < 900000 || this.deferForStock(s,this.review?.values?.[0])) &&
+        (this.review?.at ?? -Infinity) > now-120000) return [];
     if (now-this.lastSeal < 900000 && !targets.some(t=>s.items[t.item] <= 6)) return [];
     return targets;
   }
@@ -286,7 +291,13 @@ export class Policy {
     if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true,
       ...(now-this.lastAdvance<900000?{earlyRetry:true}:{}) };
     if ((reserveDose && !refill) || this.advanceWindow(s,now)?.collect) return;
-    if (gearDue) return act('gear');
+    if (gearDue) {
+      // A bulk change would discard all three results and the fresh price.
+      const supply=s.supply20 && !nearRecruit(s,55) && s.canChallenge;
+      if (supply && this.pricing(s,now).some(t=>t.bundle)) return;
+      if (!supply || this.review?.endTick!==s.endTick || !this.review?.values?.[0]?.bundle)
+        return act('gear');
+    }
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
     if (!holdBuild && !refill && this.forecast && !s.fever.running && s.fever.charge <= 1750 && !s.skillActive &&
         s.phase === 'result' && s.resultLeft >= 1.5 && now - this.lastSolo >= 240000) {

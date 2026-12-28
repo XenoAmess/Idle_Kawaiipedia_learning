@@ -250,7 +250,8 @@ async function run() {
             const targets = policy.pricing(s, now);
             if (targets.length) {
               const values = await valueRewards(api,s,targets);
-              policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now};
+              policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now,
+                bundleChecked:targets.some(t=>t.bundle)};
               const studyInvite=policy.studyInvite(s,values[0],holdBuild,refill);
               logEvent({event:'seal-prices',values,forecast:policy.estimate(),...(refill?{refill:true}:{}),
                 ...(studyInvite?{studyInvite}:{}),

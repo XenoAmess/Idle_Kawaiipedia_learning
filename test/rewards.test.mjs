@@ -489,3 +489,28 @@ test('price only the attack portion of a proven stage 20 repeat when all queues 
   p.ratios.shift();
   assert.equal(p.decide(state,now),undefined);
 });
+
+test('an early single-item review and a pending gear swap leave one supply quote after three rounds',()=>{
+  const state={...s,supply20:true,nextSeal:22,nextHp:8e15,nextGenerated:true,
+    items:{attack_up:0,crit_mult_up:0,crit_rate_up:0,speed_up:0},
+    seals:Array.from({length:22},(_,i)=>i<21?[5,2.7e15]:[0,7.44e15])};
+  const p=Object.assign(new Policy(),{damage:[1369286159074163],forecast:9864794180468320,
+    ratios:Array(12).fill(.54),lastSeal:0,lastAdvance:0,gearId:0});
+  const now=250000,button={...state,canChallenge:false};
+  const first=p.pricing({...state,endTick:300},now-39000);
+  assert.ok(first.length && !first.some(t=>t.bundle));
+  p.review={at:now-39000,endTick:300,values:[],bundleChecked:false};
+  p.damage.push(3045190229474867,1594582296026324);
+  assert.equal(p.challengeRecheck(button,now,{},false),'supply');
+  assert.equal(p.challengeRecheck({...button,focused:true},now,{},false),undefined);
+  assert.equal(p.challengeRecheck(button,now,{pending:{}},false),undefined);
+  assert.equal(p.decide(state,now),undefined);
+  const bundle=p.pricing(state,now).find(t=>t.bundle);
+  assert.equal(bundle.id,20);
+  p.review={at:now,endTick:500,epoch:1,levels:state.levels,values:[],bundleChecked:true};
+  assert.equal(p.decide(state,now).action,'gear');
+  p.review.values=[{...bundle,gain:.024}];
+  assert.equal(p.decide(state,now).value,20);
+  assert.deepEqual(p.pricing({...state,endTick:600},now+20000),[]);
+  assert.equal(p.challengeRecheck({...button,endTick:600},now+20000,{},false),undefined);
+});
