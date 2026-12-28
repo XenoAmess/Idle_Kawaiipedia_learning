@@ -18,6 +18,10 @@ test('separate enough raw damage for common enemies from the actual enemy thresh
   assert.deepEqual(overkillAudit(hits.slice(0,2)).best,
     {rare:1,damage:7109961016,feverRound:4,hp:100,multiple:71099610.16,remaining:2890038984});
   assert.equal(overkillAudit([{rare:0,damage:1e10},{damage:5e9}]).best,null);
+  const late=overkillAudit([1.6e16,2**53,3.5,NaN,Infinity,-1].map(damage=>({rare:5,damage})));
+  assert.equal(late.known,2);
+  assert.equal(late.above,2);
+  assert.equal(late.best.damage,1.6e16);
 });
 
 test('only attribute overkill to complete boosted rounds, including their build changes',()=>{

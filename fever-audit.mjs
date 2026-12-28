@@ -10,7 +10,7 @@ const hpByRarity=[0,100,300,1500,24000,2000000];
 export function overkillAudit(rounds) {
   let best=null,known=0,common=0,enoughForCommon=0,above=0,boundary=0;
   for (const {rare,damage,feverRound} of rounds) {
-    if (!Number.isSafeInteger(damage) || damage<=0) continue;
+    if (!Number.isInteger(damage) || damage<=0) continue;
     if (damage>hpByRarity[1]*1e8) enoughForCommon++;
     const hp=hpByRarity[rare];
     if (!Number.isInteger(rare) || !(hp>0)) continue;

@@ -17,7 +17,9 @@ export async function sealSnapshot(api,s,request) {
   if (!data || data.epoch!==s.epoch || data.endTick!==s.endTick || data.last!==s.lastDamage ||
       !Number.isFinite(data.surgeReadyAt)) return;
   return {...data,stage:request.value,...(request.advance && s.nextSeal===request.value &&
-    Number.isSafeInteger(s.nextHp) && s.nextHp>0?{hp:s.nextHp}:{})};
+    // Generated stage 23 already exceeds 2^53. Compare the same Number
+    // as the game's damage >= hp check, without rounding or conversion.
+    Number.isInteger(s.nextHp) && s.nextHp>0?{hp:s.nextHp}:{})};
 }
 
 // Keep a bounded local history without touching manually recorded warm-<time> files.
@@ -236,7 +238,7 @@ export async function compareCarry(engine,data,seconds,samples=24,frames=false,f
   const result={...model,frame:frame.mean,base50:control.median,carry50:live.median,
     surge50:timed.median,frame50:frame.median};
   if (data.hp!==undefined) {
-    if (!Number.isSafeInteger(data.hp) || data.hp<=0 || frame.results?.length!==samples)
+    if (!Number.isInteger(data.hp) || data.hp<=0 || frame.results?.length!==samples)
       throw new Error('Invalid seal threshold or frame samples');
     result.frameClears=frame.results.filter(n=>n>=data.hp).length;
     result.frameSamples=samples;
