@@ -1,0 +1,37 @@
+import {pathToFileURL} from 'node:url';
+import {local} from './game.mjs';
+import {recentEvents} from './event-log.mjs';
+
+const kinds={star:'星星',sticker:'贴纸',pin:'徽章',sacrament:'圣物',relic:'遗物',cd:'CD',plate:'盘',lamp:'灯'};
+const pct=v=>Number.isFinite(v)?(100*v).toFixed(2)+'%':'—';
+const time=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+
+// Read only the journal. No renderer connection or ongoing model work.
+export function huntReport(events) {
+  const index=events.findLastIndex(e=>e.event==='hunt-review');
+  const latest=events.findLast(e=>e.event.startsWith('hunt-'));
+  const lines=[];
+  if (latest) lines.push('最近记录 '+time(latest.time)+' '+latest.event+' '+(latest.reason || latest.message || ''));
+  const r=events[index];
+  if (!r) return [...lines,'还没有完整的组合评估。'].join('\n');
+  const {current,best}=r;
+  const label=x=>x.targets.map(t=>t.name+' '+pct(t.chance)).join('、') || '无';
+  const goal=x=>x.search ? (x.targets.find(t=>t.id===x.search.id)?.name || x.search.id)+
+    ' '+(kinds[x.search.kind] || x.search.kind) : '无';
+  const row=(name,x)=>[name,label(x),goal(x),(x.score*10000).toFixed(4),
+    current.score>0?pct(x.score/current.score-1):'—'].join(' | ');
+  lines.push(time(r.time)+'  共 '+r.combinations+' 种组合，按 '+r.patterns+' 种遇敌概率分组。',
+    '估值为每场普通战斗预期全队伤害对数增量乘以 10000，仅供同次比较。',
+    '方案 | 目标与遇敌率 | 首件保底 | 估值 | 相对原组合',row('原组合',current));
+  for (const [n,v] of Object.entries(r.bySize)) lines.push(row(n+' 位',v));
+  lines.push(row('最优',best),'低、中、高伤害下的估值变化 '+r.margins.map(pct).join(' / '));
+  const action=events.slice(index+1).find(e=>['hunt-selected','hunt-deferred','hunt-observed','hunt-error'].includes(e.event));
+  if (!r.plan) lines.push('保持原组合。换人需三档同解且各提升超过 3%。');
+  else if (action?.event==='hunt-selected') lines.push(action.verified?
+    '已核验保存 '+action.targets.join('、'):'保存未核验，已暂停自动调整。');
+  else lines.push(action?'未确认切换 '+(action.reason || action.message || action.event):'有新建议，尚无保存回执。');
+  return lines.join('\n');
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+  console.log(huntReport(recentEvents(local)));
