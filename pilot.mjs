@@ -366,6 +366,7 @@ async function run() {
                 if (Array.isArray(proof?.blocks)) hints.push(proof);
               } catch { logEvent({event:'speed-batch-invalid'}); }
             }
+            const before=dosing.rounds;
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),hints);
             if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
             if (event?.event==='elixir-deferred' && event.item==='speed_up') {
@@ -399,6 +400,13 @@ async function run() {
               policy.candidates = [];
               forecastAt = 0;
               outcomes.push({...event,action:'elixir',result:event.verified?'observed':'unconfirmed'});
+              const pairStarted=performance.now();
+              const pair=await dosing.pairPower(api,s,event,before,()=>fs.existsSync(stop));
+              if (pair) {
+                logEvent({...pair,elapsed:Math.round(performance.now()-pairStarted)});
+                if (pair.event==='elixir')
+                  outcomes.push({...pair,action:'elixir',result:pair.verified?'observed':'unconfirmed'});
+              }
             }
           }
           const idle=!req && !policy.job && !fs.existsSync(stop);

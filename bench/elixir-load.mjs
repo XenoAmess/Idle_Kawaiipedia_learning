@@ -13,7 +13,7 @@ import {speedBatchReady} from '../speed-batch.mjs';
 const fill=n=>Object.fromEntries(kinds.map(k=>[k,n]));
 const stats={samples:160,wins:120,gain:.06,standardError:.01,halves:[.05,.07]};
 const ticks=180;
-async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,scale=1,measureDelay=false) {
+async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,scale=1,measureDelay=false,pair=false) {
   let now=900000,stock=fill(256),used=fill(100),income=0,job,stalls=0;
   if (nearCap) used.crit_rate_up=4488;
   const uses={a:used,b:fill(fresh?0:100),c:fill(100)};
@@ -131,6 +131,7 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,sc
     d.record({...s,rateCurves:{[id]:curve}},{event:'round',damage:1000,endTick:s.endTick});
     const hints=job && now-job.captured>=delay?[job]:[];
     if (hints.length) d.resumeSpeed(s,now,job);
+    const previous=d.rounds,opening=pair?structuredClone(s):null;
     let e=await d.attempt(api,s,now,()=>false,hints);
     if(e?.event==='elixir-deferred' && e.item==='speed_up'){
       if (e.reason==='no current frame-confirmed speed nominee') stalls++;
@@ -138,6 +139,15 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,sc
       e=await d.attempt(api,s,now+250,()=>false,hints);
     }
     if(e) assert.equal(e.verified,true,JSON.stringify(e));
+    if(pair && e) {
+      const extra=await d.pairPower(api,opening,e,previous,()=>false);
+      if(extra) {
+        assert.equal(extra.verified,true);
+        assert.notEqual(extra.item,e.item);
+        assert.equal(extra.endTick,e.endTick);
+        assert.equal(d.saved.study.pair.item,extra.item);
+      }
+    }
     if(tick===ticks) atHour={...stock};
     if(process.env.TRACE_DOSES && e)
       console.log(tick,e.item,e.amount,kinds.map(k=>stock[k]),job?.amount,job && (now-job.captured)/1000);
@@ -239,6 +249,20 @@ for(const [rate,seconds,end,average,speed,peak] of [
   if (seconds===60) assert.ok(r.atHour.crit_rate_up<=rate);
   assert.ok(sum(r.mean)<=average);
   assert.ok(r.mean.speed_up<=speed);
+  assert.ok(r.peak.speed_up<=peak);
+  assert.equal(sum(r.stock),0);
+  assert.deepEqual(r.declined,[]);
+});
+
+for(const [rate,seconds,end,average,peak] of [
+  [48,60,288,530,440],[48,140,480,611,680],[48,240,576,724,728],
+  [68,60,408,727,580],[96,60,672,1004,776],[96,140,1056,1166,1256]
+]) test('two independent prices in one settlement at '+rate+' with '+seconds+'s reviews',async t=>{
+  const r=await run(t,rate,seconds*1000,true,false,false,1,true,true);
+  const sum=values=>Object.values(values).reduce((a,b)=>a+b,0);
+  assert.equal(r.skipped,19);
+  assert.ok(sum(r.atHour)<=end);
+  assert.ok(sum(r.mean)<=average);
   assert.ok(r.peak.speed_up<=peak);
   assert.equal(sum(r.stock),0);
   assert.deepEqual(r.declined,[]);

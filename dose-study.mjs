@@ -66,5 +66,5 @@ export function observeStudy(study, s, sample) {
   if (autoEquip) reason ??= 'gear';
   if (collectionDrop || milestone) reason ??= 'progress';
   if (levelUp) reason ??= 'level';
-  if (reason) return {event:'elixir-study',reason,id,name,item,amount,rank,endTick,before,after:summary(study.after)};
+  if (reason) return {event:'elixir-study',reason,id,name,item,amount,rank,endTick,before,...(study.pair?{pair:study.pair}:{}),after:summary(study.after)};
 }

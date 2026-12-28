@@ -238,7 +238,7 @@ export class Dosing {
     if (!r || this.saved.pending!==p ||
         ['token','id','item','amount','endTick','epoch'].some(k=>r[k]!==p[k])) return;
     const {id,item,amount,endTick,name}=p;
-    const info={id,item,amount,endTick,name,recovered:true};
+    const info={id,item,amount,endTick,name,recovered:true,...(p.paired?{paired:p.paired}:{})};
     if (r.result===null) {
       delete this.saved.pending;
       this.hold[item]=now+60000;
@@ -508,10 +508,52 @@ export class Dosing {
       this.hold[item] = now + 300000;
       return {event:'elixir-deferred',item,...rejection};
     }
+    return this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated});
+  }
+  // The previous three battles identify the carry for the whole pair.
+  // Price the second item from scratch *after* the first verified dose.
+  // Only an attack or multiplier curve can follow. Never reuse critical
+  // windows, speed proofs, a shortlist, or a price from before the change.
+  async pairPower(api,opening,first,rounds,stopped) {
+    const {study,recent,flow,last}=this.saved;
+    const now=Date.now();
+    if (!api.canDose || !first?.verified || !first.backlog || first.paired || first.after?.stock!==0 ||
+        !(first.amount>=20 && first.observedShare>=.98 && first.share>=.98) ||
+        this.saved.pending || !study || study.after.length || study.pair ||
+        !flow || flow.epoch!==opening.epoch || !(now>=last && now-last<1000) ||
+        !flow.changes.some(e=>e.at===last && e.item===first.item && e.count===-first.amount) ||
+        !['item','id','amount','endTick'].every(k=>first[k]===recent?.[k] && first[k]===study[k]) ||
+        rounds.length<3 || !rounds.slice(-3).every(r=>r.damage>0 && r.byUnit[first.id]>=.98*r.damage) ||
+        stopped()) return;
+    const item=['attack_up','crit_mult_up'].filter(k=>k!==first.item && flow.stock[k]>=24 &&
+      !(now<this.hold[k])).sort((a,b)=>flow.stock[b]-flow.stock[a])[0];
+    if (!item) return;
+    const s=await api.read();
+    if (stopped() || s.focused || s.paused || s.phase!=='result' || s.mode!=='normal' || s.view!=='home' ||
+        s.skillActive || s.fever.ready || s.fever.running || s.invites.length ||
+        s.waiting?.some(([,sec])=>sec<=15) || s.progress!==study.progress ||
+        s.progress===opening.progress || s.ranks?.[first.id]!==study.rank ||
+        ['epoch','formation','equipped','levels','endTick','roster'].some(k=>s[k]!==opening[k]) ||
+        rotation.some(k=>s.items[k]!==flow.stock[k])) return;
+    const paired={item:first.item,amount:first.amount};
+    const skip=reason=>({event:'elixir-pair-skipped',item,paired,reason,endTick:s.endTick,resultLeft:s.resultLeft});
+    if (!(s.resultLeft>=6)) return skip('short settlement');
+    let comparison;
+    try {
+      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate);
+    } catch (err) { return skip(err.message.slice(0,120)); }
+    const plan=selectRecipient(comparison.finalists || [],rounds);
+    if (stopped() || this.saved.study!==study || this.saved.pending || plan?.id!==first.id ||
+        !(plan?.amount>=24 && plan.share>=.98 && plan.gainPercent>0) || !confirmedPowerBatch(plan))
+      return skip('unconfirmed second batch');
+    return this.commitDose(api,s,now,plan,comparison,{paired,accelerated:true});
+  }
+  async commitDose(api,s,now,plan,comparison,{early,promoted=false,accelerated,paired}) {
+    const {item}=plan;
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
     const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
-      token:randomUUID(),epoch,name:plan.name,promoted};
+      token:randomUUID(),epoch,name:plan.name,promoted,...(paired?{paired}:{})};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
     this.recheck=0;
@@ -526,7 +568,7 @@ export class Dosing {
     if (!result) this.hold[item] = now + 60000;
     if (result?.verified) {
       this.followup=undefined;
-      this.saved.quickDoses=accelerated && now-this.saved.last<90000 ? (this.saved.quickDoses||0)+1 : 0;
+      if (!paired) this.saved.quickDoses=accelerated && now-this.saved.last<90000 ? (this.saved.quickDoses||0)+1 : 0;
       this.saved.last = Date.now();
       if (promoted) this.saved.promotedAt=this.saved.last;
       if (this.saved.flow) this.saved.flow=recordSpend(this.saved.flow,item,result,this.saved.last);
@@ -534,13 +576,17 @@ export class Dosing {
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
       (this.saved.usedAt ??= {})[item] = this.saved.last;
       this.saved.recent = {...pending,name:plan.name,beforeShare:plan.observedShare,after:result.after};
-      this.saved.study = beginStudy(s,plan,result.progress,this.rounds);
+      if (paired) {
+        this.saved.study.progress=result.progress;
+        this.saved.study.pair={item,amount:plan.amount};
+      } else this.saved.study = beginStudy(s,plan,result.progress,this.rounds);
       this.rounds = [];
     }
     this.persist(this.saved);
     const {progress, ...receipt} = result || {};
     return {event:result ? 'elixir' : 'elixir-deferred',...plan,baseline,endTick, ...receipt,
       ...(comparison.prescreen?{prescreen:comparison.prescreen}:{}),
+      ...(paired?{paired}:{}),
       ...(early?{early:true}:{}),
       ...(promoted?{promoted:true}:{}),
       ...(accelerated?{backlog:true}:{}),
