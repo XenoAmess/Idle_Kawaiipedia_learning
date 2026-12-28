@@ -78,8 +78,39 @@ export class Policy {
     const ratio = damage / forecast;
     if (Number.isFinite(ratio) && ratio > 0) this.ratios = [...this.ratios,ratio].slice(-12);
   }
+  // One earlier second attempt after a confirmed near miss. All three
+  // records must describe the last automatic launch in this game.
+  reviewMiss(events,pid) {
+    this.miss=undefined;
+    if (!Number.isFinite(this.lastAdvance) || this.lastAdvance!==this.lastSeal) return;
+    const i=events.findLastIndex(e=>e.event==='start' && e.success);
+    const start=events[i], stage=start?.target;
+    if (!start || start.earlyRetry || !(stage>=21 && stage<=45) || start.receipt?.pid!==pid ||
+        !Number.isSafeInteger(start.receipt?.epoch) ||
+        !(Math.abs(Date.parse(start.time)-this.lastAdvance)<2000)) return;
+    const later=events.slice(i+1);
+    if (later.some(e=>e.event==='game-closed' || e.event==='control-change')) return;
+    const runs=later.filter(e=>e.event==='outcome' && e.action==='start');
+    const frames=later.filter(e=>e.event==='seal-projection' && e.stage===stage);
+    const r=runs[0],m=frames[0]?.model,hp=m?.frameHp;
+    if (runs.length!==1 || frames.length!==1 || r.stage!==stage || r.result!=='observed' ||
+        r.won!==false || !(r.damage>=hp*.90 && r.damage<hp && r.forecast>=hp*1.1) ||
+        r.forecast!==start.receipt.forecast || m.frameSamples!==24 ||
+        !Number.isInteger(m.frameClears) || m.frameClears<12 || m.frameClears>24 ||
+        !(Date.parse(frames[0].time)>=Date.parse(start.time) &&
+          Date.parse(frames[0].time)<=Date.parse(r.time))) return;
+    this.miss={stage,hp,damage:r.damage,epoch:start.receipt.epoch,at:this.lastAdvance};
+    this.damage=[];
+  }
+  advanceDelay(s) {
+    const m=this.miss;
+    return m && m.at===this.lastAdvance && m.stage===s.nextSeal && m.hp===s.nextHp &&
+      m.epoch===s.epoch && s.seals[m.stage-1]?.[1]===m.damage &&
+      this.forecast>=m.hp*1.1 && (this.damage.length<5 || this.estimate()>=m.hp*1.1)
+      ? 180000 : 900000;
+  }
   readyToAdvance(s,now) {
-    return this.damage.length>=5 && now-this.lastSeal>=180000 && now-this.lastAdvance>=900000 &&
+    return this.damage.length>=5 && now-this.lastSeal>=180000 && now-this.lastAdvance>=this.advanceDelay(s) &&
       s.canChallenge && !s.fever.running && s.fever.charge<=1750 && s.resultLeft>=4 &&
       firstClear(s) &&
       this.estimate()>=s.nextHp*0.95;
@@ -89,7 +120,7 @@ export class Policy {
         s.phase!=='result' || !s.canChallenge || s.fever.running || s.fever.ready ||
         s.fever.charge>1750 || s.invites.length || s.skillActive || !this.damage.length ||
         !firstClear(s)) return;
-    const remaining=Math.max(0,this.lastAdvance+900000-now,this.lastSeal+180000-now);
+    const remaining=Math.max(0,this.lastAdvance+this.advanceDelay(s)-now,this.lastSeal+180000-now);
     const missing=Math.max(0,5-this.damage.length);
     // Once all five rounds are present use exactly the same eligibility
     // threshold as readyToAdvance, including during a delayed UI refresh.
@@ -236,7 +267,8 @@ export class Policy {
         }
         if (age > 12000) return act('close');
         if (job.value>10 && (!job.advance || job.value!==s.nextSeal || !firstClear(s))) return act('close');
-        return {...act(s.selected === job.value ? 'start' : 'select', job.value),advance:job.advance};
+        return {...act(s.selected === job.value ? 'start' : 'select', job.value),advance:job.advance,
+          ...(job.earlyRetry?{earlyRetry:true}:{})};
       }
       if (age > 90000) this.job = null;
       return;
@@ -251,7 +283,8 @@ export class Policy {
     if (s.resultLeft < 5 && (s.invites.length || gearDue)) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
     // A farming run must not reset the first-clear retry clock or discard a qualifying window.
-    if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true };
+    if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true,
+      ...(now-this.lastAdvance<900000?{earlyRetry:true}:{}) };
     if ((reserveDose && !refill) || this.advanceWindow(s,now)?.collect) return;
     if (gearDue) return act('gear');
     // Spend a normal result on a solo only when the expected personal buff is material to the team.
@@ -297,7 +330,8 @@ export class Policy {
     this.failures = 0;
     const {action, value} = request;
     if (['gear','challenge','invite'].includes(action))
-      this.job = { type: action, value, epoch: s.epoch, since: now, advance:request.advance };
+      this.job = { type: action, value, epoch: s.epoch, since: now, advance:request.advance,
+        ...(request.earlyRetry?{earlyRetry:true}:{}) };
     if (action === 'recommend') this.job.opened = true;
     if (action==='close' && request.recovery) {
       this.review=null;

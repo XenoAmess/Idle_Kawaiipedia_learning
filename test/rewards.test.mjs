@@ -421,3 +421,39 @@ test('only skip a speculative screen if zero future damage still protects the fi
   assert.equal(policy.decide(state,900000),undefined);
   assert.equal(d.protectsAdvance(state,{missing:3,remaining:40001},6e15,policy.damage,true),false);
 });
+
+test('one earlier generated seal retry needs matching live evidence and five fresh strong results',()=>{
+  const state={...s,nextSeal:22,nextGenerated:true,nextHp:8e15,seals:[...Array(21).fill([1,0]),[0,7.44e15]]};
+  const launch={event:'start',time:new Date(1000).toISOString(),target:22,success:true,
+    receipt:{pid:7,epoch:1,forecast:9.96e15}};
+  const frame={event:'seal-projection',stage:22,time:new Date(3500).toISOString(),
+    model:{frameHp:8e15,frameSamples:24,frameClears:14}};
+  const outcome={event:'outcome',stage:22,action:'start',result:'observed',time:new Date(32000).toISOString(),
+    won:false,forecast:9.96e15,damage:7.44e15};
+  const p=Object.assign(new Policy(),{damage:Array(5).fill(3e15),forecast:9.7e15,lastSeal:1000,lastAdvance:1000});
+  const all=[launch,frame,outcome];
+  for(const events of [[],[frame,outcome],[launch,outcome],all.concat(outcome),all.concat({event:'control-change'}),
+      all.with(0,{...launch,earlyRetry:true}),all.with(2,{...outcome,won:true}),
+      all.with(1,{...frame,model:{...frame.model,frameClears:11}}),
+      all.with(2,{...outcome,result:'unconfirmed'}),all.with(2,{...outcome,damage:7e15})]){
+    p.reviewMiss(events,7);
+    assert.equal(p.readyToAdvance(state,181000),false);
+  }
+  p.reviewMiss(all,8);
+  assert.equal(p.readyToAdvance(state,181000),false);
+  p.reviewMiss(all,7);
+  assert.equal(p.damage.length,0);
+  p.damage=Array(5).fill(3e15);
+  assert.equal(p.readyToAdvance(state,180999),false);
+  assert.equal(p.decide(state,181000).earlyRetry,true);
+  assert.equal(p.decide(state,901000).earlyRetry,undefined);
+  assert.equal(p.readyToAdvance({...state,epoch:2},181000),false);
+  assert.equal(p.readyToAdvance({...state,fever:{charge:1780}},181000),false);
+  p.damage.pop();
+  assert.equal(p.readyToAdvance(state,181000),false);
+  assert.deepEqual(p.advanceWindow(state,171000),{remaining:10000,missing:1,collect:true});
+  p.damage=Array(5).fill(1.9e15);
+  assert.equal(p.readyToAdvance(state,181000),false);
+  p.forecast=8e15;
+  assert.equal(p.advanceDelay(state),900000);
+});

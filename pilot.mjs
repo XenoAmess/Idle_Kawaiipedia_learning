@@ -95,6 +95,7 @@ async function run() {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck;
         const history=recentEvents();
+        policy.reviewMiss(history,attachedPid);
         const initial=await api.read();
         formations.resume(attachedPid,initial,Date.now(),logEvent);
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
@@ -165,6 +166,13 @@ async function run() {
             logEvent(outcome);
             if (outcome.action === 'start' && outcome.result === 'observed') {
               policy.observeChallenge(outcome);
+              if (outcome.won===false) {
+                policy.reviewMiss(recentEvents(),attachedPid);
+                if (policy.miss) {
+                  policy.forecast=null;
+                  forecastAt=0;
+                }
+              }
               persistPolicy();
             }
             if (outcome.result === 'observed' && ['recruit','equip','solo'].includes(outcome.action)) {
@@ -288,6 +296,7 @@ async function run() {
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
               ...(req.omitInactive?.length?{inactiveRows:req.omitInactive.length,
                 selectedRows:req.bestUnits.filter(id=>id!==req.omitOwner && !req.omitInactive.includes(id)).length}:{}),
+              ...(req.earlyRetry?{earlyRetry:true}:{}),
               sealEstimate:success && req.action==='start'?policy.sealEstimate():undefined,
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
             if (success && replayData) {
