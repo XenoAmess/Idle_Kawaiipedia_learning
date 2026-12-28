@@ -69,3 +69,31 @@ test('do not credit a one-step floating-point change in a large team total',asyn
   assert.equal(p.screen,0);
   assert.equal(p.gain,0);
 });
+
+test('a second price budgets just the last three panels and never spends time on a small fallback',async()=>{
+  const s={epoch:1,endTick:600,items:{crit_mult_up:156},mode:'normal',phase:'result',view:'home',fever:{}};
+  const units=['a','b','c','d'].map((id,i)=>({id,dps:[990,6,3,1][i],rawAttack:100,
+    base:{critRate:40,critMult:20},uses:{crit_mult_up:1505}}));
+  const rounds=Array(3).fill({damage:100,byUnit:{a:99,b:1}});
+  const price=p=>30000+(p?.amount||0)*(p?.id==='a'?100:2);
+  async function run(left,second=true,finish=2) {
+    let reads=0;
+    const panels=[];
+    const api={read:async()=>({...s,resultLeft:[6.35,left,finish][reads++]}),
+      simulate:async(_,n,p)=>({units,epoch:1,damage:price(p)}),
+      elixirPanels:async p=>{panels.push(p.amount);return {epoch:1,screen:price(p),damage:price(p)};}};
+    const result=await compareElixirs(api,'crit_mult_up',3,rounds,true,[],true,24,undefined,second);
+    return {panels,plan:result.finalists[0]};
+  }
+  const fixed=await run(3.9,false);
+  assert.equal(fixed.plan.batchReview.started,false);
+  const fast=await run(3.9);
+  assert.ok(fast.plan.batchReview.required<3.9);
+  assert.deepEqual(fast.panels,[39,78,156]);
+  assert.equal(fast.plan.largePower.amount,156);
+  const slow=await run(3.55);
+  assert.ok(slow.plan.batchReview.required>3.55);
+  assert.deepEqual(slow.panels,[]);
+  assert.equal(slow.plan.expansion,undefined);
+  await assert.rejects(run(3.9,true,1.1),/settlement expired/);
+});

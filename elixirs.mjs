@@ -109,7 +109,7 @@ export async function screenPower(api,s,item,stopped) {
     pool,ids:plans.slice(0,3).map(p=>p.id),elapsed:Math.round(performance.now()-tick)};
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared) {
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
@@ -265,7 +265,16 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       amount>=4 && leader.gain>=4*rivalGain;
     const live=ready && rivalGain>0 && await api.read();
     leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
-    if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=4.2) {
+    // The second transaction can only use a full power curve. At this
+    // point at least 168 native samples are complete, with 120 remaining
+    // (three paired panels). Budget 80% of the measured time plus 1.5s
+    // for the last read and write. Every panel still checks expiry.
+    const spent=first.resultLeft-live?.resultLeft;
+    const timed=secondPower && !rate && api.elixirPanels && finalists.length===3 &&
+      Number.isFinite(spent) && spent>0 && first.resultLeft>=6;
+    const required=timed ? Math.min(4.2,Math.max(3.3,1.5+.8*spent)) : 4.2;
+    if (secondPower) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
+    if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=required) {
       leader.batchReview.started=true;
       const screen=[],gain=[];
       const step=Math.floor(amount/4);
@@ -295,7 +304,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
-  if (!leader?.largeRate && !leader?.largePower && expand && limit===3 && ((item==='attack_up' && stock>=6) ||
+  if (!secondPower && !leader?.largeRate && !leader?.largePower && expand && limit===3 && ((item==='attack_up' && stock>=6) ||
       ((item==='crit_mult_up' || rate) && stock>=12))) {
     const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
     if (rate) for (const p of finalists) {

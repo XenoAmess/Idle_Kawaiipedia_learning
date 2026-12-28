@@ -91,7 +91,10 @@ test('a short result, changed build or player control keeps only the first dose'
   first.verified=true;
   let reads=0;
   api.read=async()=>({...s,resultLeft:++reads>2?3:6.4});
-  assert.equal((await pair()).reason,'unconfirmed second batch');
+  const missed=await pair();
+  assert.equal(missed.reason,'curve window closed');
+  assert.equal(missed.review.resultLeft,3);
+  assert.equal(missed.review.required,4.2);
   advance(1000);
   assert.equal(await pair(),undefined);
   assert.equal(calls.length,1);

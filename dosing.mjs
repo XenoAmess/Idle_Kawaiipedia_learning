@@ -536,16 +536,21 @@ export class Dosing {
         ['epoch','formation','equipped','levels','endTick','roster'].some(k=>s[k]!==opening[k]) ||
         rotation.some(k=>s.items[k]!==flow.stock[k])) return;
     const paired={item:first.item,amount:first.amount};
-    const skip=reason=>({event:'elixir-pair-skipped',item,paired,reason,endTick:s.endTick,resultLeft:s.resultLeft});
+    const skip=(reason,review)=>({event:'elixir-pair-skipped',item,paired,reason,endTick:s.endTick,
+      resultLeft:s.resultLeft,...(review?{review}:{})});
     if (!(s.resultLeft>=6)) return skip('short settlement');
     let comparison;
     try {
-      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate);
+      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,undefined,true);
     } catch (err) { return skip(err.message.slice(0,120)); }
     const plan=selectRecipient(comparison.finalists || [],rounds);
-    if (stopped() || this.saved.study!==study || this.saved.pending || plan?.id!==first.id ||
-        !(plan?.amount>=24 && plan.share>=.98 && plan.gainPercent>0) || !confirmedPowerBatch(plan))
-      return skip('unconfirmed second batch');
+    const review=comparison.finalists?.find(p=>p.id===first.id)?.batchReview;
+    if (stopped() || this.saved.study!==study || this.saved.pending) return skip('interrupted',review);
+    if (!review?.ready || !review.rivalGain) return skip('no qualifying curve',review);
+    if (!review.started) return skip('curve window closed',review);
+    if (plan?.id!==first.id) return skip('recipient changed',review);
+    if (!(plan.amount>=24 && plan.share>=.98 && plan.gainPercent>0) || !confirmedPowerBatch(plan))
+      return skip('unconfirmed second batch',review);
     return this.commitDose(api,s,now,plan,comparison,{paired,accelerated:true});
   }
   async commitDose(api,s,now,plan,comparison,{early,promoted=false,accelerated,paired}) {
