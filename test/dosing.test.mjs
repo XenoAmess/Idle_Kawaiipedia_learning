@@ -69,6 +69,47 @@ test('persist before sending, block any subsequent dose on ambiguous connection 
   assert.equal(restarted.pick(s,500000),undefined);
 });
 
+test('resume a dropped reply once from the matching native receipt, never by sending another dose',async()=>{
+  let disk,calls=0;
+  const d=ready();
+  d.persist=x=>disk=structuredClone(x);
+  await assert.rejects(d.attempt({...mock,dose:async p=>{
+    assert.equal(p.token,disk.pending.token);
+    calls++;
+    throw Error('lost reply');
+  }},s,1000),/lost reply/);
+  const p=disk.pending;
+  assert.ok(p.token);
+  const receipt={...p,result:{verified:true,field:'attack',before:{used:0,stock:7,stat:100},
+    after:{used:3,stock:4,stat:400}}};
+  const lookup=value=>({doseReceipt:async token=>{assert.equal(token,p.token);return value;}});
+  for (const change of [{focused:true},{paused:true},{mode:'challenge'},{view:'gear'}])
+    assert.equal(await d.reconcile({doseReceipt:assert.fail},{...s,...change},10000),undefined);
+  for (const invalid of [null,{...receipt,token:'stale'},{...receipt,epoch:1},{...receipt,endTick:1},
+    {...receipt,id:'b'},{...receipt,amount:1},{...receipt,item:'speed_up'},
+    ...[{verified:false},{after:{used:3,stock:4,stat:100}},{after:{used:3,stock:3,stat:400}},
+      {after:{used:4,stock:4,stat:400}}].map(x=>({...receipt,result:{...receipt.result,...x}})),
+    {...receipt,result:{}}]) {
+    const check=new Dosing(structuredClone(disk));
+    assert.equal(await check.reconcile(lookup(invalid),s,10000),undefined);
+    assert.ok(check.saved.pending);
+    assert.equal(await check.reconcile({doseReceipt:assert.fail},s,11000),undefined);
+  }
+  const rejected=new Dosing(structuredClone(disk));
+  assert.equal((await rejected.reconcile(lookup({...receipt,result:null}),s,10000)).event,'elixir-deferred');
+  assert.equal(rejected.saved.pending,undefined);
+  assert.equal(rejected.saved.last,undefined);
+  const resumed=new Dosing({...disk,flow:{},study:{}},v=>disk=structuredClone(v));
+  const result=await resumed.reconcile(lookup(receipt),s,10000);
+  assert.equal(result.event,'elixir');
+  assert.ok(result.verified && result.recovered);
+  assert.equal(disk.usedAt.attack_up,10000);
+  assert.equal(disk.recent.after.used,3);
+  for (const key of ['pending','flow','study']) assert.equal(disk[key],undefined);
+  assert.equal(await resumed.reconcile({doseReceipt:assert.fail},s,11000),undefined);
+  assert.equal(calls,1);
+});
+
 test('verified dose resets samples and imposes a persistent cooldown',async()=>{
   const d=ready();
   const event=await d.attempt({...mock,dose:async()=>({verified:true})},s,Date.now());
@@ -242,7 +283,22 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   focus=true;
   assert.equal(api.dose(plan),null);
   focus=false;
-  assert.equal(api.dose(plan).verified,true);
+  const token='first';
+  const outcome=api.dose({...plan,token});
+  assert.equal(outcome.verified,true);
+  const rebound=observe(state,()=>[],null,()=>false,()=>null,()=>1);
+  assert.equal(rebound.doseReceipt({token:'wrong'}),null);
+  focus=true;
+  assert.equal(rebound.doseReceipt({token}),null);
+  focus=false;
+  state.itemInventory.attack_up+=2;
+  assert.equal(rebound.doseReceipt({token}).result.after.stock,4);
+  state.itemInventory.attack_up-=2;
+  assert.equal(api.dose({...plan,token}),null);
+  assert.equal(api.doseReceipt({token}).result.verified,true);
+  assert.equal(api.dose({...plan,token:'stale'}),null);
+  assert.equal(rebound.doseReceipt({token:'stale'}).result,null);
+  assert.equal(rebound.doseReceipt({token}),null);
   assert.equal(api.dose(plan),null);
   assert.equal(calls,1);
   const larger={...api.snapshot(),id:'a',item:'crit_mult_up',amount:6,stock:22,used:9,

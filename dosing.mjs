@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { compareElixirs,rivalFor,screenPower } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
@@ -211,6 +212,46 @@ export class Dosing {
     this.saved = saved;
     this.persist = persist;
   }
+  recheck=0;
+  async reconcile(api,s,now) {
+    const p=this.saved.pending;
+    if (!p?.token || !api.doseReceipt || s.paused || s.focused || s.view!=='home' ||
+        s.mode!=='normal' || now<this.recheck || !(now>=p.now)) return;
+    this.recheck=now+15000;
+    const r=await api.doseReceipt(p.token);
+    if (!r || this.saved.pending!==p ||
+        ['token','id','item','amount','endTick','epoch'].some(k=>r[k]!==p[k])) return;
+    const {id,item,amount,endTick,name}=p;
+    const info={id,item,amount,endTick,name,recovered:true};
+    if (r.result===null) {
+      delete this.saved.pending;
+      this.hold[item]=now+60000;
+      this.persist(this.saved);
+      return {event:'elixir-deferred',...info,reason:'confirmed no mutation'};
+    }
+    const {before,after,verified,field}=r.result||{};
+    if (verified!==true || !rotation.includes(item) ||
+        ![amount,p.used,p.stock,after?.stock,after?.used].every(n=>Number.isSafeInteger(n) && n>=0) ||
+        amount<1 || before?.used!==p.used || before.stock!==p.stock ||
+        after.used-before.used!==amount || before.stock-after.stock!==amount ||
+        ![before.stat,after.stat].every(Number.isFinite) || !(after.stat>before.stat)) return;
+    // Anchor the cooldown at acknowledgment. A gap is not an observable
+    // loot interval and cannot supply a post-dose study.
+    delete this.saved.pending;
+    delete this.saved.flow;
+    delete this.saved.study;
+    this.rounds=[];
+    this.followup=undefined;
+    this.saved.recent={...p,after};
+    this.saved.last=now;
+    this.saved.quickDoses=0;
+    this.saved.rotationVersion=1;
+    this.saved.attackStreak=item==='attack_up' ? (this.saved.attackStreak||0)+1 : 0;
+    (this.saved.usedAt??={})[item]=now;
+    if (p.promoted) this.saved.promotedAt=now;
+    this.persist(this.saved);
+    return {event:'elixir',...info,verified,field,before,after};
+  }
   track(s,pid,now) {
     if (this.saved.pending) return;
     const flow=observeSupply(this.saved.flow,s,pid,now);
@@ -399,9 +440,11 @@ export class Dosing {
     }
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
-    const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now};
+    const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
+      token:randomUUID(),epoch,name:plan.name,promoted};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
+    this.recheck=0;
     this.persist(this.saved);
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,

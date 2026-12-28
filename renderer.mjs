@@ -759,7 +759,29 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     performSwap(a.id,b.id);
     return a.position === pair[1].pos && b.position === pair[0].pos;
   }
+  // The renderer can finish a synchronous inventory mutation even when
+  // CDP loses its reply. Preserve one outcome across controller rebinds.
+  function doseReceipt({token}) {
+    const receipt=lock.doseReceipt;
+    if (blocked() || !token || receipt?.token!==token) return null;
+    if (receipt.result===null) return receipt;
+    const {id,item,result}=receipt;
+    const u=state.units[id];
+    if (!result.verified || u?.permanentItemUses?.[item]!==result.after.used ||
+        !(state.itemInventory[item]>=result.after.stock)) return null;
+    return receipt;
+  }
   function dose(plan) {
+    const {token,id,item,amount,endTick,epoch}=plan;
+    if (token && token===lock.doseReceipt?.token) return null;
+    const result=applyDose(plan);
+    if (token) {
+      const {progress,...receipt}=result || {};
+      lock.doseReceipt={token,id,item,amount,endTick,epoch,result:result ? receipt : null};
+    }
+    return result;
+  }
+  function applyDose(plan) {
     const { id, item, amount, stock, used, epoch, endTick, formation, equipped, levels } = plan;
     const fields = { attack_up:'attack', crit_rate_up:'critRate', crit_mult_up:'critMult', speed_up:'speed' };
     const rateBatch=item==='crit_rate_up' && stock>=12 && plan.observedShare>=0.2 &&
@@ -1055,7 +1077,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       ...(watch.length?{watch}:{}),
       ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, combatSnapshot, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
+  return { snapshot, click, simulation, swap, forecast, dose, doseReceipt, combatSnapshot, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
 }
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
@@ -1479,6 +1501,7 @@ export async function bind(cdp) {
     pin: plan=>call(function (input) {return this.pin(input);},plan),
     projectPin: (id,kind)=>call(function (input) {return this.projectPin(input);},{id,kind}),
     plate: request=>call(function (input) {return this.plate(input);},request),
+    doseReceipt: token => call(function (input) { return this.doseReceipt(input); }, {token}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
     elixirPanels: factory?.objectId ? (plan,favoriteTimes,resultTick)=>call(function (input) {

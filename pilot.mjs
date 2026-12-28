@@ -128,6 +128,16 @@ async function run() {
             logEvent({event:'gear-release',reason:release});
           }
           const publicState = publicStatus(s,policy.job);
+          if (dosing.saved.pending) {
+            const recovered=await dosing.reconcile(api,s,now);
+            if (recovered) {
+              logEvent(recovered);
+              policy.damage=[];
+              policy.forecast=null;
+              forecastAt=0;
+              continue; // Re-read the game before any scheduling decision.
+            }
+          }
           speedReview.observe(s,now,logEvent);
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch),rounds.lastEnd) &&
