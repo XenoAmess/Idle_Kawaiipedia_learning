@@ -122,6 +122,12 @@ export class Policy {
         !firstClear(s)) return;
     const remaining=Math.max(0,this.lastAdvance+this.advanceDelay(s)-now,this.lastSeal+180000-now);
     const missing=Math.max(0,5-this.damage.length);
+    // The same session clock fills FEVER during both the result and
+    // the next ten-second battle. A pending first clear cannot use
+    // these samples before our 1750 cutoff if even the earliest possible
+    // fifth result is too late. Ignore random charges and UI delays.
+    if (missing && s.fever.charge>0 && s.resultLeft>=0 && s.resultLeft<=10 &&
+        s.fever.charge+Math.floor(s.resultLeft+10+20*(missing-1))>1750) return;
     // Once all five rounds are present use exactly the same eligibility
     // threshold as readyToAdvance, including during a delayed UI refresh.
     if (!((missing?this.forecast:this.estimate())>=s.nextHp*0.95)) return;

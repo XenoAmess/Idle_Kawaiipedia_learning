@@ -538,3 +538,33 @@ test('a two-bottle refill can wait for the 163-bottle award without violating th
   assert.equal(window(),false);
   assert.equal(p.decide(state,now,true,false,'supply'),undefined);
 });
+
+test('release a pre-FEVER collection only if even the earliest fifth result is too late',()=>{
+  const state={...s,supply20:true,nextSeal:23,nextHp:16e15,nextGenerated:true,resultLeft:9.85,
+    items:{attack_up:0,crit_mult_up:0,crit_rate_up:0,speed_up:13},
+    seals:Array.from({length:23},(_,i)=>i<22?[5,9.9e15]:[0,0])};
+  const at=1800000;
+  const p=Object.assign(new Policy(),{damage:[3.04e15,9.68e15,5.66e15],forecast:17.56e15,
+    ratios:Array(12).fill(.54),lastSeal:0,lastAdvance:0,gearId:1});
+  const current=charge=>({...state,fever:{charge}});
+  assert.equal(p.advanceWindow(current(1711),at).missing,2);
+  assert.deepEqual(p.pricing(current(1711),at),[]);
+  assert.equal(p.advanceWindow(current(1726),at),undefined);
+  const targets=p.pricing(current(1726),at);
+  assert.ok(targets.some(t=>t.id===7));
+  assert.ok(!targets.some(t=>t.bundle));
+  assert.equal(p.supplyWindow(current(1726),at,{}),false);
+  const d=new Dosing();
+  d.rounds=Array(3).fill({damage:1000,byUnit:{a:999}});
+  const stocked={...current(1726),items:{...state.items,speed_up:0,crit_rate_up:50}};
+  assert.equal(d.pick(stocked,at),'crit_rate_up');
+  assert.equal(p.decide(stocked,at,true),undefined);
+  assert.equal(p.supplyWindow(current(1751),at,{}),false);
+  p.damage.push(6e15);
+  assert.equal(p.advanceWindow(current(1731),at).missing,1);
+  assert.equal(p.advanceWindow(current(1732),at),undefined);
+  assert.equal(p.advanceWindow({...current(1732),resultLeft:7.95},at).missing,1);
+  p.damage.push(5e15);
+  assert.equal(p.decide(current(1750),at).value,23);
+  assert.equal(p.decide(current(1751),at),undefined);
+});
