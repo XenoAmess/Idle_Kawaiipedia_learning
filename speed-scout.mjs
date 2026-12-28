@@ -1,3 +1,4 @@
+import {analysisChild} from './analysis-child.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -264,10 +265,6 @@ export class SpeedScout {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   if (process.send) {
-    process.once('message',async data=>{
-      try { process.send(await analyze(data)); }
-      catch (e) { process.send({error:e.message}); }
-      finally { process.disconnect(); }
-    });
+    analysisChild(analyze);
   } else console.log(JSON.stringify(await analyze(JSON.parse(fs.readFileSync(path.join(local,'combat.json'))))));
 }

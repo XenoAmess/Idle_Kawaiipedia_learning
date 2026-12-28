@@ -1,3 +1,4 @@
+import {analysisChild} from './analysis-child.mjs';
 import { fork } from 'node:child_process';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -93,11 +94,5 @@ export class SealProjection {
 
 if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  process.once('message',async data=>{
-    try {
-      const engine=await loadEstimator({combat:true});
-      process.send(await predictSeal(engine,data));
-    } catch { process.send({error:true}); }
-    finally { process.disconnect(); }
-  });
+  analysisChild(async data=>predictSeal(await loadEstimator({combat:true}),data));
 }

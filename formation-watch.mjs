@@ -2,6 +2,7 @@ import {writeState} from './state-file.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import {analysisChild} from './analysis-child.mjs';
 import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
@@ -324,27 +325,16 @@ export class FormationWatch {
 
 if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  process.once('message',async data=>{
-    // A held queue cannot resume after losing its parent.
-    const orphaned=()=>process.exit(1);
-    process.once('disconnect',orphaned);
+  analysisChild(async data=>{
     const gate=new ReplayGate(yielded=>process.send({yielded}));
     process.on('message',({hold})=>{
       if (Number.isSafeInteger(hold) && hold>=0) gate.request(hold);
     });
-    try {
-      if (data.plans) {
-        const {snapshot,source,plans,seedStart}=data;
-        const workers=(source,run,options)=>withReplayWorkers(source,run,{...options,gate});
-        const results=await auditShortlist(snapshot,plans,seedStart,(source,group,opts)=>
-          auditRowGroup(source,group,opts,workers));
-        process.send({source,time:snapshot.time,results});
-      } else process.send(await analyzeFormation(data,report=>process.send(report),gate));
-    }
-    catch (error) {process.send({error:error.message});}
-    finally {
-      process.off('disconnect',orphaned);
-      if (process.connected) process.disconnect();
-    }
+    if (!data.plans) return analyzeFormation(data,report=>process.send(report),gate);
+    const {snapshot,source,plans,seedStart}=data;
+    const workers=(source,run,options)=>withReplayWorkers(source,run,{...options,gate});
+    const results=await auditShortlist(snapshot,plans,seedStart,(source,group,opts)=>
+      auditRowGroup(source,group,opts,workers));
+    return {source,time:snapshot.time,results};
   });
 }
