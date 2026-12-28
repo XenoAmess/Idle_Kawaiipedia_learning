@@ -279,3 +279,34 @@ test('price speed earlier only after a recent pair of verified debits and sustai
     [{...pair[0],count:210},pair[1]]])
     assert.equal(decide(20000,140000,changes),true);
 });
+
+test('old speed-only awards may start ahead of pins, with a bounded board hold',async()=>{
+  const {review,start,child}=fixture();
+  const now=Date.now();
+  const items={...s.items,attack_up:0,crit_mult_up:0,crit_rate_up:0};
+  const state={...s,items};
+  const drop={item:'speed_up',at:now-60000,count:113};
+  const flow={epoch:s.epoch,stock:items,changes:[drop]};
+  assert.equal(review.boardPriority(state,now,{flow}),true);
+  assert.equal(review.boardPriority(state,now-1,{flow}),false);
+  assert.equal(review.boardPriority(state,now+840000,{flow}),false);
+  for (const diff of [{pending:{}},{flow:{...flow,epoch:9}},{usedAt:{speed_up:drop.at}},
+    {flow:{...flow,changes:[{...drop,count:47}]}}])
+    assert.equal(review.boardPriority(state,now,{flow,...diff}),false);
+  for (const diff of [{paused:true},{focused:true},{waiting:[[5,120]]},{items:{...items,attack_up:1}},
+    {items:{...items,speed_up:130}},{fever:{charge:1680}}])
+    assert.equal(review.boardPriority({...state,...diff},now,{flow}),false);
+  assert.ok(await start(state));
+  const at=review.started;
+  assert.equal(review.holdBoard(state,at+10000),false);
+  review.boardStart=at;
+  assert.equal(review.holdBoard(state,at+10000),true);
+  for(const diff of [{epoch:9},{focused:true},{paused:true},{invites:[5]},{waiting:[[5,120]]},
+      {collection:{revision:4}},{items:{speed_up:10}},{fever:{running:true}}])
+    assert.equal(review.holdBoard({...state,...diff},at+10000),false);
+  assert.equal(review.holdBoard(state,at+60000),false);
+  child.emit('exit',0);
+  assert.equal(review.holdBoard(state,at+10000),false);
+  assert.equal(review.holdBoard(state,at+20000,{captured:at}),true);
+  assert.equal(review.holdBoard(state,at+20000,{captured:at-1}),false);
+});

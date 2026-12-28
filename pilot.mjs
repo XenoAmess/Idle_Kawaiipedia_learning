@@ -219,7 +219,9 @@ async function run() {
           const ready=batch && dosing.resumeSpeed(s,now,batch);
           if (ready) logEvent(ready);
           const waitingPin=pins.placementDue(api,s,now);
-          const placing=waitingPin && !dosing.speedDuringStudy(s,now);
+          const priority=waitingPin && !batch && speedReview.boardPriority(s,now,dosing.saved);
+          const placing=waitingPin && !priority && !dosing.speedDuringStudy(s,now);
+          const holdBoard=speedReview.holdBoard(s,now,batch);
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,waitingPin);
           const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy,
             {placing,wait:speedSlot.wait});
@@ -228,7 +230,7 @@ async function run() {
             elixirStatus:queue().reasons });
           if (!published && !statusBlocked) logEvent({event:'status-deferred'});
           statusBlocked=!published;
-          const reserve = api.canDose && dosing.reserve(s,now);
+          const reserve = api.canDose && (holdBoard || dosing.reserve(s,now));
           recheck=policy.challengePoll(s,now,dosing.saved,reserve && api.canStart,sample,recheck);
           if (recheck) {
             journal.record(s,policy,null,false,now,outcomes,queue());
@@ -438,7 +440,10 @@ async function run() {
           const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child),logEvent);
           if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
             const launched=await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
-            if (launched && waitingPin) logEvent({event:'speed-audit-overlap',endTick:s.endTick,
+            if (launched && priority) {
+              speedReview.boardStart=speedReview.started;
+              logEvent({event:'speed-audit-priority',endTick:s.endTick,stock:s.items.speed_up});
+            } else if (launched && waitingPin) logEvent({event:'speed-audit-overlap',endTick:s.endTick,
               observations:dosing.saved.study.after.length,stock:s.items.speed_up});
           }
           // A slow forecast or missed capture is not a free slot for a

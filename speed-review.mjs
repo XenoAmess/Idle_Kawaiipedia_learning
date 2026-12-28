@@ -97,6 +97,25 @@ export class SpeedReview {
   reserve(s,now) {
     return this.eligible(s,now+15000);
   }
+  // One large incoming speed stack can otherwise wait for an entire
+  // queue of unrelated board previews. Give the board the first minute.
+  boardPriority(s,now,saved) {
+    const {flow}=saved;
+    return !!(this.eligible(s,now) && !saved.pending && flow?.epoch===s.epoch &&
+      s.items.speed_up>=48 && flow?.stock.speed_up===s.items.speed_up &&
+      ['attack_up','crit_mult_up','crit_rate_up'].every(k=>s.items[k]===0) &&
+      flow.changes.some(e=>e.item==='speed_up' && e.count>=48 && e.at>(saved.usedAt?.speed_up??0) &&
+        now-e.at>=60000 && now-e.at<900000));
+  }
+  holdBoard(s,now,batch) {
+    // Stop reserving as soon as the audit fails, becomes stale or uses
+    // its three normal cycles. This cannot extend on later polls.
+    return !!(this.boardStart===this.started && Number.isFinite(this.started) &&
+      now>=this.started && now-this.started<60000 && (this.child || batch?.captured===this.started) &&
+      !s.focused && !s.paused && s.epoch===this.starting.epoch && s.mode==='normal' &&
+      s.collection?.revision===this.starting.collection.revision && !nearRecruit(s,120) &&
+      !s.fever.ready && !s.fever.running && s.items.speed_up>=this.amount);
+  }
   canExpand(s,prior,rate) {
     // Do not chase every incoming bottle. Reprice a small nomination once
     // when new stock can fund at least another complete speed lot.
