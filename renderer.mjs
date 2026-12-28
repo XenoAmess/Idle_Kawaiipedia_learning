@@ -119,6 +119,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (dialogs.length || modalOpen() || state.challengeSelecting) return 'other';
     return 'home';
   }
+  // Round before taking the ceiling as in the native permanent item room.
+  const rateLimit=u=>Math.max(0,Math.ceil(Number(((100-(Number(u.baseCritRate)||0))*50).toFixed(6))));
   function critMarginal(u,amount=1) {
     if (!calculateStats || !getBaseStats || !u.permanentItemUses) return;
     const base = getBaseStats(u);
@@ -157,7 +159,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     // At larger stocks retain one minute of high-rate arrivals as exact
     // trials too. Standard tiers always need their own full evidence.
     const last=Math.min(limit,stock>=48?stock+48:47);
-    if (dominant) for (let n=Math.max(4,stock);n<=last;n++) {
+    // Even when stock is higher, measure the final usable dose on all
+    // windows. An amount below the inventory needs independent cap proof.
+    if (dominant) for (let n=Math.max(4,Math.min(stock,limit));n<=last;n++) {
       if (n%12===0 && (n<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(n/k))))) continue;
       const step=Math.floor(n/4);
       tails.push({amount:n,values:[step,2*step,n].map(price)});
@@ -621,7 +625,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const used=u.permanentItemUses[item] ?? 0;
       if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return null;
       const uses = { ...u.permanentItemUses, [item]:used+amount };
-      if (item === 'crit_rate_up' && uses[item] > Math.ceil((100-u.baseCritRate)*50)) return null;
+      if (item === 'crit_rate_up' && uses[item] > rateLimit(u)) return null;
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
     let world = state;
@@ -737,12 +741,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         !Number.isSafeInteger(used+amount)) return null;
     const u = state.units[id];
     if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used ||
-        (item === 'crit_rate_up' && used + amount > Math.ceil((100-u.baseCritRate)*50))) return null;
+        (item === 'crit_rate_up' && used + amount > rateLimit(u))) return null;
     const s = snapshot();
     if (s.paused || s.view !== 'home' || s.mode !== 'normal' || s.phase !== 'result' ||
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
         s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels ||
         s.progress !== plan.progress) return null;
+    if (plan.curve?.toCap!==undefined && (item!=='crit_rate_up' ||
+        getBaseStats(u).critRate!==plan.curve.toCap ||
+        !Number.isFinite(u.baseCritRate) || used+amount!==rateLimit(u))) return null;
     if (plan.curve?.capped && (s.rateCapped!==plan.curve.capped.id || item!=='crit_rate_up')) return null;
     if (item==='speed_up' && amount>1 && (!speedCheck(plan.speedProof,s,Date.now(),frameFailure) ||
         getBaseStats(u).speed!==plan.speedProof.speed || s.waiting?.some(([,sec])=>sec<=30))) return null;

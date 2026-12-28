@@ -21,11 +21,14 @@ export function confirmedRateBatch(plan) {
     const sum=i=>capped.rounds.reduce((n,row)=>n+row[i],0);
     dominantRate=observedShare===sum(2)/sum(0);
   }
+  const toCap=curve?.toCap;
+  if (toCap!==undefined && (curve.tail!==true || !Number.isFinite(toCap) || toCap<0 ||
+      !Number.isSafeInteger(stock) || !(stock>amount) || Math.abs((100-toCap)*50-amount)>1e-7)) return false;
   if (curve?.tail===true) {
     const step=Math.floor(amount/4);
     if (item!=='crit_rate_up' || !Number.isSafeInteger(amount) || amount<4 || amount>5000 ||
         (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) ||
-        stock!==amount || curve.step!==step || !Number.isSafeInteger(used) || used<72 ||
+        (toCap===undefined && stock!==amount) || curve.step!==step || !Number.isSafeInteger(used) || used<72 ||
         !dominantRate ||
         !damage(rivalGain) || rivalGain<=0 || !damage(expectedGain) ||
         expectedGain<8*(amount/3)*rivalGain || curve.midpoints!=null || curve.quarters!=null ||

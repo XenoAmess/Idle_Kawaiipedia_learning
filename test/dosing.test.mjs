@@ -333,6 +333,23 @@ test('native handler checks focus, inventory, stage, cap and gear, rejects repla
   assert.equal(api.dose(tail),null);
   assert.equal(state.itemInventory.attack_up,0);
   assert.equal(calls,9);
+  a.baseCritRate=97.4;
+  a.permanentItemUses.crit_rate_up=96;
+  state.itemInventory.crit_rate_up=50;
+  const finish={...api.snapshot(),id:'a',item:'crit_rate_up',amount:34,stock:50,used:96,share:.95,observedShare:.95,
+    screen:340,gain:340,expectedGain:340,rivalGain:1,smallGain:80,secondGain:80,
+    curve:{tail:true,step:8,toCap:97.4+96/50,screen:[80,160,340],gain:[80,160,340],
+      intervals:Array(3).fill([.0016,.0032,.0068])}};
+  for(const diff of [{id:'unknown'},{stock:49},{used:95},{amount:33},{curve:{...finish.curve,toCap:undefined}},
+    {curve:{...finish.curve,toCap:99.33}},{curve:{...finish.curve,intervals:[]}}])
+    assert.equal(api.dose({...finish,...diff}),null);
+  a.baseCritRate=97.38;
+  assert.equal(api.dose(finish),null);
+  a.baseCritRate=97.4;
+  assert.equal(api.dose(finish).verified,true);
+  assert.equal(api.dose(finish),null);
+  assert.equal(state.itemInventory.crit_rate_up,16);
+  assert.equal(calls,10);
 });
 
 test('speed proof requires two fresh distinct blocks and a live comparison before use',async()=>{

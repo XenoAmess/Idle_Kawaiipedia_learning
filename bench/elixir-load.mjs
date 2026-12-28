@@ -114,7 +114,7 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,sc
     const series=start=>Array.from({length:11},(_,i)=>start*2**i)
       .filter(n=>n<=Math.min(horizon,4500-uses[id].crit_rate_up)).map(n=>delta*n);
     const curve={primary:series(3),midpoints:series(9),lower:series(15),upper:series(21)};
-    for(let amount=Math.max(stack,4);amount<=Math.min(horizon,stack>=48?stack+48:47,4500-uses[id].crit_rate_up);amount++) {
+    for(let amount=Math.max(Math.min(4500-uses[id].crit_rate_up,stack),4);amount<=Math.min(horizon,stack>=48?stack+48:47,4500-uses[id].crit_rate_up);amount++) {
       if (amount%12===0 && (amount<=48 || [48,60,72,84].some(k=>Number.isInteger(Math.log2(amount/k))))) continue;
       const step=Math.floor(amount/4);
       (curve.tails??=[]).push({amount,values:[step,2*step,amount].map(n=>delta*n)});
@@ -208,4 +208,13 @@ test('rounded late-game damage leaves the entire interrupted rotation unchanged'
   const normal=await run(t,48,60000,true);
   const large=await run(t,48,60000,true,false,false,2**40);
   assert.deepEqual(large,normal);
+});
+
+test('stock above the critical cap can reach the next recipient during the busy hour',async t=>{
+  const r=await run(t,96,60000,true);
+  assert.deepEqual(r.critical,{a:4400,b:1676,c:0});
+  assert.ok(r.atHour.crit_rate_up<=96);
+  assert.ok(r.mean.crit_rate_up<=295);
+  assert.ok(r.peak.crit_rate_up<=768);
+  assert.equal(r.stock.crit_rate_up,0);
 });

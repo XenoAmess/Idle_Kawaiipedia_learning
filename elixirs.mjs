@@ -241,15 +241,18 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     let tail=false;
     // Never widen by a quarter or more. Above an eleven-bottle remainder,
     // require sustained demand to cover the entire proposed dose as well.
-    const remainder=stock-amount;
-    if (rate && !learning && stock<=cap && remainder>0 && (stock<48 ? remainder<12 :
-        amount>=48 && remainder<amount/4 && (remainder<12 || stock<=stock/2+6*supply))) {
-      const rows=recent.map(r=>r.rateSeries?.[leader.id]?.tails?.find(t=>t.amount===stock));
-      const step=Math.floor(stock/4);
-      if (rows.every(row=>row?.amount===stock && row.values?.length===3 &&
+    // Measure an exact final dose even when the inventory exceeds this recipient’s room.
+    const limit=Math.min(stock,cap);
+    const remainder=limit-amount;
+    const toCap=rate && cap<stock ? baseline.units.find(u=>u.id===leader.id).base.critRate : undefined;
+    if (rate && !learning && remainder>0 && (limit<48 ? remainder<12 :
+        amount>=48 && remainder<amount/4 && (remainder<12 || limit<=stock/2+6*supply))) {
+      const rows=recent.map(r=>r.rateSeries?.[leader.id]?.tails?.find(t=>t.amount===limit));
+      const step=Math.floor(limit/4);
+      if (rows.every(row=>row?.amount===limit && row.values?.length===3 &&
           row.values.every((v,i)=>Number.isFinite(v) && v>0 && v<1 &&
-            Math.abs(v*step/[step,2*step,stock][i]-row.values[0])<=row.values[0]*.025))) {
-        amount=stock;
+            Math.abs(v*step/[step,2*step,limit][i]-row.values[0])<=row.values[0]*.025))) {
+        amount=limit;
         intervals=rows.map(row=>row.values);
         midpoints=undefined;
         quarters=undefined;
@@ -283,7 +286,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         const expectedGain=Math.round(ratio*leader.share*base);
         leader.largeRate={...price,expectedGain,expectedPercent:+(expectedGain/base*100).toFixed(4),
           ...(tail || amount===12?{smallGain:gain[0],secondGain:gain[1]-gain[0]}:{}),
-          curve:{screen,gain,intervals,step,...(capped?{capped}:{}),...(tail?{tail:true}:{}),...(midpoints?{midpoints}:{}),...(quarters?{quarters}:{})}};
+          curve:{screen,gain,intervals,step,...(capped?{capped}:{}),...(tail?{tail:true,toCap}:{}),...(midpoints?{midpoints}:{}),...(quarters?{quarters}:{})}};
       } else {
         leader.largePower={...price,smallGain:gain[0],secondGain:gain[1]-gain[0],
           curve:{screen,gain,step}};

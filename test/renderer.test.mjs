@@ -828,6 +828,8 @@ test('critical samples look one doubling ahead on the leader without exceeding t
   }
   state.itemInventory.crit_rate_up=11;
   a.baseCritRate=99.8;
+  assert.deepEqual(api.snapshot().rateCurves.a.tails.map(t=>t.amount),[10]);
+  a.baseCritRate=99.94;
   assert.equal(api.snapshot().rateCurves.a,undefined);
   a.baseCritRate=96;
   state.itemInventory.crit_rate_up=3;
