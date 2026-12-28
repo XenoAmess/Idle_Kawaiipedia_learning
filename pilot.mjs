@@ -1,3 +1,4 @@
+import {writeState} from './state-file.mjs';
 import {eventWriter,recentEvents as readRecent} from './event-log.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,13 +40,11 @@ async function run(expected,onReady) {
   const updateMap=boardMapWriter(logEvent);
   const boardFile=file('pins.json');
   const pins = new PinController(fs.existsSync(boardFile) ? JSON.parse(fs.readFileSync(boardFile)) : {},saved=>{
-    fs.writeFileSync(boardFile+'.tmp',JSON.stringify(saved));
-    fs.renameSync(boardFile+'.tmp',boardFile);
+    writeState(boardFile,saved);
   });
   const starFile=file('stars.json');
   const stars=new StarFocus(fs.existsSync(starFile) ? JSON.parse(fs.readFileSync(starFile)) : null,state=>{
-    fs.writeFileSync(starFile+'.tmp',JSON.stringify(state));
-    fs.renameSync(starFile+'.tmp',starFile);
+    writeState(starFile,state);
   });
   const trial = readTrial();
   const speedFile=file('speed-batch.json');
@@ -55,8 +54,7 @@ async function run(expected,onReady) {
   const savedDose = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger,'utf8')) : {};
   const history = savedDose.last && !savedDose.rotationVersion ? recentEvents() : [];
   const dosing = new Dosing(recoverRotation(savedDose,history), saved=>{
-    fs.writeFileSync(ledger+'.tmp',JSON.stringify(saved));
-    fs.renameSync(ledger+'.tmp',ledger);
+    writeState(ledger,saved,{flush:!!saved.pending});
   });
   if (dosing.saved !== savedDose) dosing.persist(dosing.saved);
   if (fs.existsSync(checkpoint)) {
@@ -69,8 +67,7 @@ async function run(expected,onReady) {
   }
   function persistPolicy() {
     const { lastGear, lastSeal, lastAdvance, gearId, lastSolo, soloAt, ratios } = policy;
-    fs.writeFileSync(checkpoint+'.tmp',JSON.stringify({ lastGear, lastSeal, lastAdvance, gearId, lastSolo, soloAt, ratios }));
-    fs.renameSync(checkpoint+'.tmp',checkpoint);
+    writeState(checkpoint,{ lastGear, lastSeal, lastAdvance, gearId, lastSolo, soloAt, ratios });
   }
   let lastLog = 0, lastState, statusBlocked=false;
   try {

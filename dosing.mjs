@@ -537,7 +537,7 @@ export class Dosing {
       this.hold[item] = now + 300000;
       return {event:'elixir-deferred',item,...rejection};
     }
-    const result=await this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated});
+    const result=await this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated,stopped});
     if (finalSpeed) result.finalSpeed=true;
     return result;
   }
@@ -582,9 +582,9 @@ export class Dosing {
     if (plan?.id!==first.id) return skip('recipient changed',review);
     if (!(plan.amount>=24 && plan.share>=.98 && plan.gainPercent>0) || !confirmedPowerBatch(plan))
       return skip('unconfirmed second batch',review);
-    return this.commitDose(api,s,now,plan,comparison,{paired,accelerated:true});
+    return this.commitDose(api,s,now,plan,comparison,{paired,accelerated:true,stopped});
   }
-  async commitDose(api,s,now,plan,comparison,{early,promoted=false,accelerated,paired}) {
+  async commitDose(api,s,now,plan,comparison,{early,promoted=false,accelerated,paired,stopped}) {
     const {item}=plan;
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
@@ -594,6 +594,11 @@ export class Dosing {
     this.saved.pending = pending;
     this.recheck=0;
     this.persist(this.saved);
+    if (stopped?.()) {
+      delete this.saved.pending;
+      this.persist(this.saved);
+      return {event:'elixir-deferred',item,endTick,reason:'stopped before submission'};
+    }
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),

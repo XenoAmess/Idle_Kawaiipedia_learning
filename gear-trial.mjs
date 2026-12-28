@@ -1,4 +1,5 @@
 import {recentEvents} from './event-log.mjs';
+import {writeState} from './state-file.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,8 +14,7 @@ import { confirmGearEvidence, priceGear } from './gear-evidence.mjs';
 const file=path.join(local,'gear-trial.json');
 export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
 export function saveTrial(data) {
-  fs.writeFileSync(file+'.tmp',JSON.stringify(data));
-  fs.renameSync(file+'.tmp',file);
+  writeState(file,data);
 }
 
 const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});

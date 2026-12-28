@@ -1,3 +1,4 @@
+import {writeState} from './state-file.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -125,8 +126,7 @@ const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
   execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
 const persist=(name,value)=>{
   const file=path.join(local,name+'.json');
-  fs.writeFileSync(file+'.tmp',JSON.stringify(value));
-  fs.renameSync(file+'.tmp',file);
+  writeState(file,value);
 };
 const readLocal=name=>{
   const file=path.join(local,name+'.json');
