@@ -1,3 +1,4 @@
+import {writeState} from './state-file.mjs';
 import {readEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import {running} from './worker-lock.mjs';
 import {supervising} from './supervisor.mjs';
 
 const breaks=new Set(['control-change','maintenance','stopped','disconnected','game-closed',
-  'game-changed','worker-lost','worker-recovery-ended','log-gap']);
+  'game-changed','worker-stalled','worker-lost','worker-recovery-ended','log-gap']);
 const results=new Set(['round','excluded-round','fever-round']);
 const player=e=>e.event==='paused' && ['player','grace','unowned','settings','result-paused','mini'].includes(e.reason);
 const activity=e=>results.has(e.event) || ['normal','challenge','solo','paused','attached'].includes(e.event);
@@ -27,8 +28,13 @@ export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Dat
     reason=why;
     count=largest=0;
   };
+  // A long-lived pilot can outlast both log files. A normal heartbeat
+  // carrying the current session identity can start a conservative suffix.
+  // Do not use an event beyond an unreadable line or a terminal event.
+  let retained=Number.isSafeInteger(snapshot.connectedAt) && snapshot.connectedAt<Date.parse(events[0]?.time);
   for (const e of events) {
     const at=Date.parse(e.time);
+    if (retained && (breaks.has(e.event) || player(e) || e.event==='attached')) retained=false;
     if (e.event==='log-gap') {
       attached=false;
       reset(e.event);
@@ -51,6 +57,11 @@ export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Dat
       attached=true;
       reset('attached',at);
       continue;
+    }
+    if (retained && e.event==='normal' && e.connectedAt===snapshot.connectedAt && at<=end) {
+      retained=false;
+      attached=true;
+      reset('retained-window',at);
     }
     if (!attached || at>end || !activity(e)) continue;
     if (from===undefined) {
@@ -90,13 +101,24 @@ export function health(events,snapshot,ledger,{worker,monitor,stop=false,now=Dat
     retainedEvents:{disconnects,restores,crashes,restarts}};
 }
 
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const file=name=>path.join(local,name);
+export function localHealth(directory=local) {
+  const file=name=>path.join(directory,name);
   const read=name=>fs.readFileSync(file(name),'utf8');
   const snapshot=JSON.parse(read('status.json'));
   const ledger=fs.existsSync(file('doses.json'))?JSON.parse(read('doses.json')):{};
-  const events=readEvents(local);
-  const status=health(events,snapshot,ledger,{worker:running(local),monitor:supervising(local),
+  return health(readEvents(directory),snapshot,ledger,{worker:running(directory),monitor:supervising(directory),
     stop:fs.existsSync(file('stop'))});
-  console.log(JSON.stringify(status,null,2));
 }
+
+// The monitor is the only writer. Never carry elapsed time across a gap.
+// Preserve a completed checkpoint with its own range after later takeovers.
+export function recordHealth(directory=local,current=localHealth(directory)) {
+  const file=path.join(directory,'health.json');
+  const {twoHours,day}=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{};
+  const milestone=key=>current.session[key] && !current.issues.length;
+  writeState(file,{current,twoHours:milestone('twoHours')?current:twoHours,
+    day:milestone('day')?current:day});
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+  console.log(JSON.stringify(localHealth(),null,2));

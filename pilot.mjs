@@ -1,3 +1,4 @@
+import {recordHealth} from './health.mjs';
 import {writeState} from './state-file.mjs';
 import {missingReceipt} from './elixir-audit.mjs';
 import {eventWriter,recentEvents as readRecent} from './event-log.mjs';
@@ -107,7 +108,8 @@ async function run(expected,onReady,progress) {
         policy.damage = [];
         policy.forecast = null;
         policy.review = null;
-        logEvent({ event: 'attached', pid: attachedPid });
+        const connectedAt=Date.now();
+        logEvent({ event: 'attached', pid: attachedPid,connectedAt });
         while (!fs.existsSync(stop)) {
           const started=performance.now();
           const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
@@ -157,7 +159,7 @@ async function run(expected,onReady,progress) {
           const state = publicState.paused ? 'paused' : s.mode;
           const marker = state + '/' + publicState.reason;
           if (marker !== lastState || now - lastLog > 60000) {
-            logEvent({ event: state, reason:publicState.reason, view: s.view, roster: s.roster, levels: s.levels, gear: s.gear,
+            logEvent({ event: state, connectedAt, reason:publicState.reason, view: s.view, roster: s.roster, levels: s.levels, gear: s.gear,
               lastDamage: s.lastDamage, charge: s.fever.charge, unlock: s.unlock, nextSeal: s.nextSeal });
             lastLog = now;
             lastState = marker;
@@ -235,7 +237,7 @@ async function run(expected,onReady,progress) {
           const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy,
             {placing,wait:speedSlot.wait});
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
-            ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
+            ...publicState, connectedAt, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
             elixirStatus:queue().reasons });
           if (!published && !statusBlocked) logEvent({event:'status-deferred'});
           statusBlocked=!published;
@@ -499,7 +501,14 @@ if (mode === 'stop') {
   await requestMaintenance(local,process.argv[3]==='--reload');
   await waitForMonitor(local);
 } else if (mode==='watch') {
-  await watchPilot(local,profile,import.meta.filename,logEvent,{reload:process.argv[3]==='--reload'});
+  // Keep periodic disk audits off the game loop. A busy file must not
+  // terminate supervision or count as a successful milestone.
+  const audit=setInterval(()=>{
+    try { recordHealth(); }
+    catch (error) { console.error('Health audit deferred',error.code || error.name); }
+  },60000);
+  try { await watchPilot(local,profile,import.meta.filename,logEvent,{reload:process.argv[3]==='--reload'}); }
+  finally { clearInterval(audit); }
 } else if (mode==='managed') {
   try { await managedPilot(local,profile,run); }
   catch (err) {

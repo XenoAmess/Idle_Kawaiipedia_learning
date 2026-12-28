@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {health} from '../health.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {health,recordHealth} from '../health.mjs';
 import {parseEvents} from '../event-log.mjs';
 
 const stamp=n=>new Date(n*1000).toISOString();
@@ -67,4 +70,29 @@ test('only matched receipts count and an unresolved disconnect invalidates the o
   assert.ok(r.issues.includes('receipt-mismatch'));
   assert.equal(r.session.twoHours,false);
   assert.ok(report([...events,e(7202,'disconnected')],7200,{now:7202000}).issues.includes('no-current-session'));
+});
+
+test('after two rotations only a matching retained session can earn and keep a daily milestone',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pilot-health-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const connectedAt=1000;
+  const events=[e(120,'normal',{connectedAt}),...rounds(120,86520)];
+  const run=(rows=events,at=connectedAt)=>report(rows,86520,{},{connectedAt:at});
+  const current=run();
+  assert.ok(current.session.day);
+  assert.equal(current.session.seconds,86400);
+  assert.equal(current.session.settlements,4320);
+  assert.equal(current.session.reason,'retained-window');
+  assert.equal(run(events,2000).session.day,false);
+  assert.equal(run(events.slice(1)).session.day,false);
+  for(const event of ['log-gap','worker-stalled','stopped','disconnected','paused']) {
+    assert.equal(run([e(110,event,{reason:'player'}),...events]).session.day,false);
+    assert.equal(run([...events,e(86520,event,{reason:'player'})]).session.day,false);
+  }
+  recordHealth(dir,current);
+  recordHealth(dir,run(events.slice(1)));
+  const saved=JSON.parse(fs.readFileSync(path.join(dir,'health.json')));
+  assert.equal(saved.current.session.day,false);
+  assert.equal(saved.twoHours.session.seconds,86400);
+  assert.equal(saved.day.session.from,stamp(120));
 });

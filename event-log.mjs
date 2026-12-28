@@ -54,7 +54,9 @@ function incomplete(file,size) {
   } finally { fs.closeSync(fd); }
 }
 
-export function eventWriter(directory,{limit=4e6,rotate=fs.renameSync}={}) {
+// Late game has produced about 6 MB/day. Allow two such days per file
+// while retaining just one previous file for bounded recovery reads.
+export function eventWriter(directory,{limit=12e6,rotate=fs.renameSync}={}) {
   const file=path.join(directory,'events.jsonl');
   let expected;
   return event=>{
