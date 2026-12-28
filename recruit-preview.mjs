@@ -16,12 +16,17 @@ export function recruitSeries(factory,{world,stats,rows},reference) {
     for (const _ of steps(n-1)) { /* exhaust the native sample */ }
     if (n%8) continue;
     const values=[...dealt.values()];
-    const sum=values.reduce((a,b)=>a+b,0);
-    groups.push(Math.round((sum-previous)/8));
+    // Follow the native per-unit DPS order before taking differences.
+    // Summing raw damage first already loses whole points at stage 21.
+    const mean=values.reduce((a,b)=>a+b/n/30,0)*30;
+    const sum=mean*(n/8);
+    const group=Math.round(sum-previous);
+    if (!Number.isInteger(group) || group<=0) throw new Error('Recruit group mismatch');
+    groups.push(group);
     previous=sum;
     if (n===8 || n===24 || n===64) {
-      const total=Math.round(values.reduce((a,b)=>a+b/n/30,0)*30);
-      if (!(Number.isSafeInteger(total) && total>0) || (n===8 && total!==reference))
+      const total=Math.round(mean);
+      if (!(Number.isInteger(total) && total>0) || (n===8 && total!==reference))
         throw new Error('Recruit forecast mismatch');
       estimates.push(total);
     }
@@ -39,7 +44,7 @@ export function assembleRecruitReport(reference,series) {
   const [base,...cases]=series;
   if (reference.samples?.join()!=='8' || cases.length!==reference.predictions.length ||
       cases.length<2 || cases.length>3 || series.some((s,i)=>
-        s.estimates.length!==3 || s.groups.length!==8 || !s.estimates.every(n=>Number.isSafeInteger(n) && n>0) ||
+        s.estimates.length!==3 || s.groups.length!==8 || !s.estimates.every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8)) ||
         s.estimates[0] !== (i?reference.predictions[i-1].estimates[0]:reference.baseline[0]))) return null;
   const ranked=cases.toSorted((a,b)=>b.estimates[1]-a.estimates[1]);
   const reversal=ranked.some(p=>p.estimates[0]>ranked[0].estimates[0]);

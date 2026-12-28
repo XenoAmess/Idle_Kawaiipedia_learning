@@ -27,6 +27,22 @@ test('recruit replay retains native sample order, validates every prefix and rej
   assert.throws(()=>recruitSeries(factory,data,2999),/mismatch/);
 });
 
+test('very large recruitment damage preserves the native prefix and finite disjoint groups',()=>{
+  const value=2**60;
+  const factory=()=> (_p,_n,dealt)=>({*steps(i){dealt.set('a',(i+1)*value);}});
+  const snapshot={world:{units:{a:{id:'a',position:1}}}};
+  const series=recruitSeries(factory,snapshot,value);
+  assert.deepEqual(series.groups,Array(8).fill(value));
+  assert.throws(()=>recruitSeries(factory,snapshot,value+256),/mismatch/);
+  const reference={samples:[8],baseline:[value],
+    predictions:offers.slice(0,2).map(o=>({...o,estimates:[value]}))};
+  assert.deepEqual(assembleRecruitReport(reference,[series,series,series]).baseline,[value,value,value]);
+  for(const damage of [Infinity,Number.MAX_VALUE,2.5]) {
+    const invalid={...series,estimates:[value,damage,damage]};
+    assert.equal(assembleRecruitReport(reference,[series,invalid,series]),null);
+  }
+});
+
 test('parallel recruit comparisons keep the exact short, close and disputed ranking rules',async()=>{
   const reference={samples:[8],baseline:[100000],predictions:offers.slice(0,2).map((o,i)=>
     ({...o,estimates:[100100+i*300]}))};
@@ -168,6 +184,18 @@ test('native placement is applied to copies and cannot swap real waiting charact
   assert.equal(winner.id,'z');
   assert.equal(winner.groupWins,7);
   assert.equal(winner.gain,0.003);
+  const big=structuredClone(result),factor=2**45;
+  for (const row of [big,...big.predictions]) {
+    row.groups=row.groups.map(x=>x*factor);
+    const key=row===big?'baseline':'estimates';
+    // Scale the groups before rounding each prefix. Scaling an old
+    // rounded average would also magnify its half-point error.
+    row[key]=[1,3,8].map(n=>Math.round(row.groups.slice(0,n).reduce((a,b)=>a+b,0)/n));
+  }
+  big.predictions[1].groups[3]+=16384;
+  assert.equal(rankRecruits(choices,big).id,'z');
+  big.predictions[1].groups[3]+=factor;
+  assert.equal(rankRecruits(choices,big),undefined);
   for (const change of [r=>r.groups.pop(),r=>r.samples.reverse(),r=>r.predictions[0].level++,
     r=>r.predictions[0].groups[3]+=100,r=>r.predictions[1].estimates[0]+=10,
     r=>r.predictions[1].groups[1]=NaN]) {

@@ -989,8 +989,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         // Track disjoint groups from cumulative damage without replaying
         // any seed. Only a disputed invitation needs these in the report.
         if ((entry.count+1)%8===0) {
-          const sum=[...entry.dealt.values()].reduce((a,b)=>a+b,0);
-          entry.groups.push(Math.round((sum-entry.previous)/8));
+          const size=entry.count+1;
+          const mean=[...entry.dealt.values()].reduce((a,b)=>a+b/size/30,0)*30;
+          const sum=mean*(size/8);
+          entry.groups.push(Math.round(sum-entry.previous));
           entry.previous=sum;
         }
       }

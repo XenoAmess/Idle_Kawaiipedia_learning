@@ -24,8 +24,13 @@ export function score(o) {
 function disputedRecruit({samples,groups,baseline,predictions}) {
   if (!Array.isArray(samples) || samples.join()!=='8,24,64' || baseline.length!==3) return;
   const matches=(parts,totals)=>Array.isArray(parts) && parts.length===8 &&
-    parts.every(x=>Number.isSafeInteger(x) && x>0) &&
-    [1,3,8].every((n,i)=>Math.abs(parts.slice(0,n).reduce((a,b)=>a+b,0)/n-totals[i])<=1);
+    parts.every(x=>Number.isInteger(x) && x>0 && Number.isFinite(x*8)) &&
+    [1,3,8].every((n,i)=>{
+      const mean=parts.slice(0,n).reduce((a,b)=>a+b,0)/n;
+      const total=totals[i];
+      return Number.isInteger(total) && total>0 && Number.isFinite(total*8) &&
+        Math.abs(mean-total)<=1+n*Number.EPSILON*total;
+    });
   if (!matches(groups,baseline) || predictions.some(p=>!matches(p.groups,p.estimates))) return;
   const second=predictions.toSorted((a,b)=>b.estimates[1]-a.estimates[1])[0];
   if (!predictions.some(p=>p.estimates[0]>second.estimates[0])) return;
