@@ -93,7 +93,7 @@ async function run() {
         let forecastAt = 0;
         let lastFormation;
         let lastEquipment;
-        let lastProgress, lastEpoch, recheck;
+        let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
         policy.reviewMiss(history,attachedPid);
         const initial=await api.read();
@@ -237,8 +237,10 @@ async function run() {
             await sleep(recheck.delay);
             continue;
           }
-          const supplyDue=reserve && api.canStart && !batch && !speedReview.child &&
-            policy.supplyWindow(s,now,dosing.saved);
+          const maySupply=reserve && api.canStart && !batch && !speedReview.child;
+          const supplyDue=maySupply && policy.supplyWindow(s,now,dosing.saved);
+          const waitSupply=maySupply && !supplyDue && dosing.pick(s,now) &&
+            policy.supplySoon(s,now,dosing.saved);
           const refill=supplyDue?'supply':!!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
           const holdBuild=protectStudy(dosing.saved.study,s);
           let req = policy.decide(s, now, reserve,holdBuild,refill);
@@ -356,6 +358,12 @@ async function run() {
                   logEvent({event:'solo-odds-discarded',reason:e.message.slice(0,100)});
                 });
               }
+            }
+          } else if (waitSupply) {
+            if (supplyWaitTick!==s.endTick) {
+              supplyWaitTick=s.endTick;
+              logEvent({event:'supply-wait',endTick:s.endTick,remaining:policy.lastSeal+180000-now,
+                items:s.items});
             }
           } else if (!policy.job && now>=policy.next && (!advance?.collect ||
               dosing.allowDuringCollection(s,now,advance,policy.forecast,policy.damage) ||

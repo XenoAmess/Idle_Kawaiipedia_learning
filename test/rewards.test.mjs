@@ -535,7 +535,7 @@ test('a two-bottle refill can wait for the 163-bottle award without violating th
   assert.equal(window({},{study:{}}),false);
   assert.equal(window({},{pending:{}}),false);
   for(const change of [{paused:true},{focused:true},{invites:[5]},{waiting:[[5,40]]},{resultLeft:6.9},
-      {items:{...state.items,speed_up:26}},{items:{...state.items,crit_mult_up:2}}])
+      {items:{...state.items,speed_up:26}},{items:{...state.items,crit_mult_up:5}}])
     assert.equal(window(change),false);
   const offer={id:20,bundle:true,item:'attack_up',count:50,gain:.024};
   p.review={values:[offer],endTick:s.endTick,levels:s.levels,epoch:s.epoch,at:now};
@@ -575,4 +575,39 @@ test('release a pre-FEVER collection only if even the earliest fifth result is t
   p.damage.push(5e15);
   assert.equal(p.decide(current(1750),at).value,23);
   assert.equal(p.decide(current(1751),at),undefined);
+});
+
+test('one small dose waits at most one normal round for a fresh four-item quote',()=>{
+  const state={...s,supply20:true,nextSeal:23,nextHp:16e15,nextGenerated:true,resultLeft:9.8,
+    waiting:[[5,85]],fever:{charge:671},
+    items:{attack_up:6,crit_mult_up:0,crit_rate_up:0,speed_up:13},
+    seals:Array.from({length:23},(_,i)=>i<22?[5,9.9e15]:[0,14.07e15])};
+  const p=Object.assign(new Policy(),{damage:[7.22e15,9.41e15,4.83e15],forecast:19.557e15,
+    ratios:Array(12).fill(.54),lastSeal:0,lastAdvance:0,gearId:1});
+  const now=170382;
+  const soon=(diff={},ledger={},at=now)=>p.supplySoon({...state,...diff},at,ledger);
+  assert.ok(soon());
+  assert.ok(soon({},{},160200));
+  assert.equal(p.challengeRecheck({...state,canChallenge:false},now,{},true),'supply');
+  assert.equal(p.challengeRecheck({...state,canChallenge:false},now,{},false),undefined);
+  assert.equal(soon({},{},160199),false);
+  assert.equal(soon({},{},180000),false);
+  assert.equal(p.supplyWindow(state,now,{}),false);
+  assert.equal(p.decide(state,now,true),undefined);
+  for(const ledger of [{pending:{}},{study:{}}]) assert.equal(soon({},ledger),false);
+  for(const diff of [{focused:true},{paused:true},{waiting:[[5,75]]},{invites:[5]},{lrRemaining:1},
+      {canChallenge:false},{fever:{charge:1640}},{items:{...state.items,crit_mult_up:1}},
+      {supply20:false},{resultLeft:5.9},{view:'gear'}]) assert.equal(soon(diff),false);
+  const next={...state,endTick:600};
+  assert.equal(p.supplyWindow(next,now+20000,{}),true);
+  assert.equal(p.decide(next,now+20000,true,false,'supply'),undefined);
+  p.review={values:[{id:20,item:'attack_up',count:50,gain:.02,bundle:true}],
+    endTick:600,levels:s.levels,epoch:s.epoch,at:now+20000};
+  assert.equal(p.decide(next,now+20000,true,false,'supply').value,20);
+  p.damage=[];
+  assert.equal(soon(),false);
+  assert.equal(p.supplyWindow(next,now+20000,{}),false);
+  p.damage=[7e15,9e15,4e15];
+  p.lastAdvance=-600000;
+  assert.equal(soon(),false);
 });

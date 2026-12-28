@@ -155,6 +155,7 @@ export class Policy {
     const enabled={...s,canChallenge:true};
     if (this.advanceWindow(enabled,now)?.collect) return 'advance';
     if (mayRefill && this.refillWindow(enabled,now,ledger)) return 'refill';
+    if (mayRefill && this.supplySoon(enabled,now,ledger)) return 'supply';
     if (s.supply20 && !ledger?.pending && !ledger?.study && !nearRecruit(s,55) &&
         this.pricing(enabled,now).some(t=>t.bundle)) return 'supply';
   }
@@ -174,7 +175,7 @@ export class Policy {
   supplyWindow(s,now,ledger) {
     if (!s.supply20 || ledger.pending || ledger.study || !(s.items.speed_up>=0 && s.items.speed_up<=13) ||
         ![s.items.attack_up,s.items.crit_rate_up,s.items.crit_mult_up].every(n=>Number.isSafeInteger(n) && n>=0) ||
-        s.items.attack_up+s.items.crit_rate_up+s.items.crit_mult_up>3 || nearRecruit(s,55) ||
+        s.items.attack_up+s.items.crit_rate_up+s.items.crit_mult_up>6 || nearRecruit(s,55) ||
         this.damage.length<3 || this.job || now<this.next || !s.canChallenge ||
         s.paused || s.focused || s.skillActive || s.mode!=='normal' || s.view!=='home' ||
         s.phase!=='result' || s.invites.length || s.fever.running || s.fever.ready ||
@@ -182,6 +183,17 @@ export class Policy {
     if (this.review?.endTick===s.endTick)
       return s.resultLeft>=3 && this.review.values?.[0]?.bundle===true;
     return s.resultLeft>=7 && this.pricing(s,now).some(t=>t.bundle);
+  }
+  // Keep three measured rounds for at most one more settlement if the
+  // repeat cooldown expires before it. This can only defer a small dose.
+  // A new read and a real quote are always required for a challenge.
+  supplySoon(s,now,ledger) {
+    const wait=this.lastSeal+180000-now;
+    const seconds=Math.ceil(s.resultLeft+10);
+    if (!(s.resultLeft>=6 && s.resultLeft<=10 && wait>0 && wait<=(s.resultLeft+10)*1000) ||
+        !s.canChallenge || !(s.fever.charge+seconds<1660) || nearRecruit(s,55+seconds) ||
+        this.deferForLR(s,{bundle:true,item:'attack_up',gain:.01})) return false;
+    return this.supplyWindow({...s,resultLeft:10},now+seconds*1000,ledger);
   }
   // One review before a partial attack batch or an unintended switch at zero stock.
   // Never borrow a first-clear window or use a speculative higher-stage reward.
