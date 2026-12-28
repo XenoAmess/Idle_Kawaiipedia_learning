@@ -358,3 +358,37 @@ test('an early unreliable 24 can fall back to a directly measured 12 with a sepa
   assert.equal(pick(largeRate,[...rows.slice(1),{...rows[0],rateCurves:{}}]).amount,3);
   assert.equal(selectRecipient([{...original,used:48,largeRate}],rows).amount,24);
 });
+
+test('after overflow saturation only a repeatable winner of three equal 48-bottle trials may expand',async()=>{
+  const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  const s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},epoch:8,
+    endTick:100,levels:10,items:{crit_rate_up:155},rateCapped:'a'};
+  const units=['a','b','c','d'].map((id,i)=>({id,dps:[999000,500,350,150][i],
+    rateRoom:i===0?0:500,base:{critRate:40,critMult:5},uses:{crit_rate_up:72}}));
+  const byUnit={a:999000,b:500,c:350,d:150};
+  const rows=[1,2,3].map(()=>({byUnit,damage:1000000,rateCapped:'a',
+    critReturns:{a:0,b:.001,c:.001,d:.001},rateCurves:{b:[.003,.006,.012]}}));
+  const calls=[];
+  const d=new Dosing();
+  d.rounds=rows;
+  let request;
+  const api={canDose:true,read:async()=>s,simulate:async()=>({epoch:8,damage:30000000,units}),
+    elixirPanels:async p=>{
+      calls.push([p.id,p.amount]);
+      const damage=30000000+p.amount*({b:15,c:10,d:5})[p.id];
+      return {epoch:8,damage,screen:damage};
+    },dose:async p=>{request=p;return {verified:true};}};
+  const result=await d.attempt(api,s,Date.now());
+  assert.equal(result.amount,48);
+  assert.equal(result.id,'b');
+  assert.deepEqual(calls.slice(-3),[['b',48],['c',48],['d',48]]);
+  assert.ok(guard(request));
+  const {curve}=request;
+  const other=curve.comparison.map(p=>p.id==='c'?{...p,screen:705}:p);
+  for (const change of [{small:[14,15]},{comparison:other},{comparison:other.slice(0,2)},
+      {intervals:curve.intervals.slice(1)},{capped:{...curve.capped,room:1}},
+      {capped:{...curve.capped,rounds:[[1000,950,30],...curve.capped.rounds]}}])
+    assert.equal(guard({...request,curve:{...curve,...change}}),false);
+  for (const change of [{amount:24},{used:23},{stock:47},{expectedGain:5000},{gain:710}])
+    assert.equal(guard({...request,...change}),false);
+});

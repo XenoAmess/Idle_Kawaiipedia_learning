@@ -8,11 +8,13 @@ export function confirmedRateBatch(plan) {
   // Recompute eligibility from absolute contributions. A temporary buff,
   // a missing round or a different capped carry cannot qualify a successor.
   const capped=curve?.capped;
+  const comparison=curve?.comparison;
+  if (comparison!=null && !capped) return false;
   let dominantRate=share>=.9 && share<=1 && observedShare>=.9 && observedShare<=1;
   if (capped!=null) {
     const eligible=row=>Array.isArray(row) && row.length===3 && row.every(Number.isFinite) &&
-      row[0]>0 && row[1]>=.9*row[0] && row[1]<row[0] &&
-      row[2]>=.9*(row[0]-row[1]) && row[2]<=row[0]-row[1];
+      row[0]>0 && row[1]>=(comparison!=null ? .99 : .9)*row[0] && row[1]<row[0] &&
+      row[2]>=(comparison!=null ? .1 : .9)*(row[0]-row[1]) && row[2]<=row[0]-row[1];
     if (item!=='crit_rate_up' || typeof capped.id!=='string' || !capped.id || capped.id===plan.id ||
         !Number.isFinite(capped.rate) || capped.rate<0 || (capped.rate<100 && capped.room!==0) ||
         !eligible(capped.native) || share!==capped.native[2]/capped.native[0] ||
@@ -20,6 +22,25 @@ export function confirmedRateBatch(plan) {
         !capped.rounds.every(row=>eligible(row) && row.every(damage))) return false;
     const sum=i=>capped.rounds.reduce((n,row)=>n+row[i],0);
     dominantRate=observedShare===sum(2)/sum(0);
+  }
+  if (comparison!=null) {
+    if (!dominantRate || amount!==48 || !Number.isSafeInteger(stock) || stock<48 ||
+        !Number.isSafeInteger(used) || used<24 || !damage(expectedGain) || !damage(rivalGain) ||
+        !(rivalGain>0 && expectedGain>=16*rivalGain) || !Array.isArray(comparison) ||
+        comparison.length!==3 || !comparison.every(p=>typeof p?.id==='string' && p.id && p.id!==capped.id &&
+          damage(p.screen) && damage(p.gain)) || new Set(comparison.map(p=>p.id)).size!==3 ||
+        !Array.isArray(curve.small) || curve.small.length!==2 ||
+        !Array.isArray(curve.intervals) || curve.intervals.length!==3 ||
+        !curve.intervals.every(row=>Array.isArray(row) && row.length===3 && row.every((v,i)=>
+          Number.isFinite(v) && v>0 && v<1 && (!i || Math.abs(v-2*row[i-1])<=row[i-1]*.05)))) return false;
+    const chosen=comparison.find(p=>p.id===plan.id);
+    return !!chosen && Math.abs(plan.screen-plan.gain)<=plan.gain*.25 &&
+      ['screen','gain'].every((key,i)=>{
+        const small=curve.small[i],full=chosen[key];
+        return damage(small) && small>0 && full===plan[key] && full>0 &&
+          Math.abs(full-16*small)<=full*.05 && full>=expectedGain*.5 && full<=expectedGain*2 &&
+          comparison.every(p=>p===chosen || full>1.1*p[key]);
+      });
   }
   const toCap=curve?.toCap;
   if (toCap!==undefined && (curve.tail!==true || !Number.isFinite(toCap) || toCap<0 ||

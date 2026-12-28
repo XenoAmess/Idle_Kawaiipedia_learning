@@ -212,6 +212,38 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     id:cappedId,rate:cappedUnit.base.critRate,room:cappedUnit.rateRoom,native:[base,excluded,nativeDamage(leader)],
     rounds:rounds.map(r=>r.rateCapped===cappedId?[r.damage,r.byUnit[cappedId],r.byUnit[leader.id]]:null)
   };
+  // Once the carry exhausts overflow the remaining damage can be split.
+  // Compare the same real stack on all three finalists. Only an established
+  // recipient with a repeatable three-bottle return can scale this way.
+  if (cappedUnit && !primary && allowPower && expand && limit===3 && paired &&
+      first.phase==='result' && stock>=48 && excluded>=base*.99 && pool>0 &&
+      recent.length===3 && finalists.length===3 && finalists.every(p=>p.amount===3 &&
+        baseline.units.some(u=>u.id===p.id && u.rateRoom>=48)) &&
+      rounds.every(r=>r.rateCapped===cappedId && r.byUnit[cappedId]>=r.damage*.99)) {
+    const candidate=finalists.find(p=>p.used>=24 && p.screen>0 && p.gain>0 &&
+      p.expectedGain>0 && p.expectedGain>=rivalFor(p,finalists).gain &&
+      recent.every(r=>r.rateCurves?.[p.id]?.[2]>0));
+    const live=candidate && await api.read();
+    if (live && !busy(live) && live.phase==='result' && live.endTick===resultTick &&
+        live.resultLeft>=4.8 && live.rateCapped===cappedId) {
+      const prices=[];
+      for (const p of finalists) {
+        const sim=await panels({id:p.id,item,amount:48});
+        prices.push({id:p.id,screen:gainOver(sim.screen,start.damage),gain:gainOver(sim.damage,base)});
+      }
+      const {id}=candidate;
+      const {gain,screen}=prices.find(p=>p.id===id);
+      const expectedGain=16*candidate.expectedGain;
+      candidate.largeRate={stock,amount:48,screen,gain,damage:base+gain,
+        gainPercent:gain/base*100,expectedGain,expectedPercent:expectedGain/base*100,
+        rivalGain:rivalFor(candidate,finalists).gain,
+        curve:{comparison:prices,small:[candidate.screen,candidate.gain],
+          intervals:recent.map(r=>r.rateCurves[id].slice(0,3)),
+          capped:{id:cappedId,rate:cappedUnit.base.critRate,room:cappedUnit.rateRoom,
+            native:[base,excluded,nativeDamage(candidate)],
+            rounds:rounds.map(r=>[r.damage,r.byUnit[cappedId],r.byUnit[id]])}}};
+    }
+  }
   if (allowPower && expand && limit===3 && primary && first.phase==='result' &&
       stock>=4 && (rate || ['attack_up','crit_mult_up'].includes(item))) {
     const rivalGain=rivalFor(leader,finalists).gain;
@@ -317,7 +349,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
-  if (!secondPower && !leader?.largeRate && !leader?.largePower && expand && limit===3 && ((item==='attack_up' && stock>=6) ||
+  if (!secondPower && !finalists.some(p=>p.largeRate) && !leader?.largePower && expand && limit===3 && ((item==='attack_up' && stock>=6) ||
       ((item==='crit_mult_up' || rate) && stock>=12))) {
     const [best]=[...finalists].sort((a,b)=>b.gain-a.gain);
     if (rate) for (const p of finalists) {
