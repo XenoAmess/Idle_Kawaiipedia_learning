@@ -721,3 +721,47 @@ test('another type arriving during a verified study can be compared on the third
     assert.equal(d.pick(state,last+70000),undefined);
   }
 });
+
+test('the last reviewed speed stack can use the third result before a board change',async()=>{
+  const now=Date.now(),last=now-56500;
+  const team={...s,epoch:3,collection:{revision:2,starRevision:3},positions:{a:1},worn:{a:{weapon:'w'}},
+    formation:'1:water',items:{attack_up:0,crit_mult_up:0,crit_rate_up:0,speed_up:113}};
+  const h={samples:160,wins:110,gain:.05,standardError:.004,halves:[.03,.07]};
+  const proof={id:'a',boardRevision:2,starRevision:3,speed:1319,used:1109,position:1,amount:113,
+    formation:team.formation,epoch:3,worn:team.worn.a,captured:now-167000,native:{10:.05,30:.05,60:.05},
+    blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
+  const usedAt={attack_up:last-120000,crit_mult_up:last-60000,crit_rate_up:last};
+  const changes=Object.entries(usedAt).map(([item,at],i)=>({at,item,count:[-210,-156,-50][i]}));
+  const flow={epoch:3,since:last-300000,stock:team.items,last,changes};
+  const d=ready();
+  d.saved={quickDoses:2,last,flow,usedAt};
+  assert.equal(d.pick(team,now),undefined);
+  for(const diff of [{amount:112},{boardRevision:1},{blocks:[]},{epoch:4},{captured:now+1}]){
+    d.speedProof={...proof,...diff};
+    assert.equal(d.pick(team,now),undefined);
+  }
+  d.speedProof=proof;
+  for(const diff of [{focused:true},{paused:true},{waiting:[[5,30]]},{invites:[5]},
+    {fever:{ready:true}},{resultLeft:5},{collection:{...team.collection,revision:3}},
+    {items:{...team.items,attack_up:2}}]) assert.equal(d.pick({...team,...diff},now),undefined);
+  for(const diff of [{pending:{}},{study:{}},{quickDoses:3},{usedAt:{...usedAt,speed_up:now-1000}},
+    {flow:{...flow,changes:changes.slice(1)}},{flow:{...flow,epoch:4}},
+    {flow:{...flow,changes:[{...changes[0],count:-3},...changes.slice(1)]}}]){
+    d.saved={quickDoses:2,last,flow,usedAt,...diff};
+    assert.equal(d.pick(team,now),undefined);
+  }
+  d.saved={quickDoses:2,last,flow,usedAt};
+  assert.equal(d.pick(team,now-7000),undefined);
+  assert.equal(d.pick(team,now),'speed_up');
+  const api={canDose:true,read:async()=>team,simulate:async(_,n,p)=>({epoch:3,damage:p?1040:1000,
+    units:[{...unit,pos:1,dps:20,uses:{speed_up:1109},base:{speed:1319}}]}),
+    dose:async p=>{
+      assert.equal(p.speedProof,proof);
+      return {verified:true,before:{stock:113},after:{stock:0,used:1222}};
+    }};
+  const event=await d.attempt(api,team,now,()=>false,[proof]);
+  assert.equal(event.finalSpeed,true);
+  assert.equal(event.verified,true);
+  assert.equal(d.saved.flow.stock.speed_up,0);
+  assert.equal(d.saved.quickDoses,3);
+});

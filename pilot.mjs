@@ -145,6 +145,7 @@ async function run() {
           dosing.speedElapsed=speedReview.child && speedReview.elapsed
             ? Math.max(speedReview.elapsed,now-speedReview.started) : speedReview.elapsed;
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
+          dosing.speedProof=batch;
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch),rounds.lastEnd) &&
               acceptMaintenance(local,now,s.phase==='result')) {
             logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});

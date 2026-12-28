@@ -339,7 +339,24 @@ export class Dosing {
     if (busy.length<3) return 2;
     return this.speedElapsed<=100000 ? 4 : 3;
   }
+  finalSpeed(s,now) {
+    // A board change in the extra rest period invalidates both frame
+    // blocks. Finish one four-type windfall with ordinary batch timing
+    // only when all the other large stacks have actually been debited.
+    const {flow,last,usedAt,quickDoses}=this.saved;
+    const proof=this.speedProof;
+    if (quickDoses!==2 || !proof || proof.amount!==s.items.speed_up || proof.amount<20 ||
+        !flow || flow.epoch!==s.epoch || now<last || now-last>=90000 ||
+        now<this.hold.speed_up || s.waiting?.some(([,sec])=>sec<=30) ||
+        usedAt?.speed_up>=proof.captured || !matchesSpeedProof(proof,s,now)) return false;
+    const debits=flow.changes.filter(e=>e.count<0).slice(-3);
+    return debits.length===3 && debits.at(-1).at===last &&
+      rotation.every(k=>flow.stock[k]===s.items[k] && (k==='speed_up' ||
+        (s.items[k]===0 && debits.some(e=>e.item===k && e.count<=-20 && e.at===usedAt?.[k] &&
+          e.at<=last && now-e.at<240000))));
+  }
   interval(s,now) {
+    if (this.finalSpeed(s,now)) return 50000;
     if (!backlog(s,this.saved,now)) return 120000;
     return this.saved.quickDoses>=this.burstLimit(s,now) ? 90000 : 50000;
   }
@@ -455,7 +472,9 @@ export class Dosing {
     if (!item || !api.canDose || stopped()) return;
     speedHints=speedHints.filter(h=>!h.blocks || (matchesSpeedProof(h,s,now) &&
       !s.waiting?.some(([,sec])=>sec<=30) && !(this.saved.usedAt?.speed_up>=h.captured)));
-    const accelerated=backlog(s,this.saved,now);
+    const finalSpeed=this.finalSpeed(s,now);
+    if (finalSpeed) speedHints=[this.speedProof];
+    const accelerated=finalSpeed || backlog(s,this.saved,now);
     const regular=now-(this.saved.last ?? -Infinity)>=120000;
     // A fully priced stack may take a busy slot after two other doses.
     // Do not repeatedly displace unserved items or an early attack repeat.
@@ -508,7 +527,9 @@ export class Dosing {
       this.hold[item] = now + 300000;
       return {event:'elixir-deferred',item,...rejection};
     }
-    return this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated});
+    const result=await this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated});
+    if (finalSpeed) result.finalSpeed=true;
+    return result;
   }
   // The previous three battles identify the carry for the whole pair.
   // Price the second item from scratch *after* the first verified dose.
