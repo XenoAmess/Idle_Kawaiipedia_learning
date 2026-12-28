@@ -374,10 +374,6 @@ export class Dosing {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       const order=rotation.filter(eligible).sort((a,b)=>
         (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
-      if (s.rateCapped && s.items.crit_rate_up>=48 && order[0]==='crit_rate_up') {
-        const power=order.find(k=>['attack_up','crit_mult_up'].includes(k) && s.items[k]>=4);
-        if (power) return power;
-      }
       return backlogHead(order,s,this.saved,now);
     }
     if (elapsed+lookahead<interval) {
