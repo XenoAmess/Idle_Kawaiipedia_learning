@@ -256,3 +256,27 @@ test('a pending board placement can share only protected early rounds with a lar
   delete d.saved.study;
   assert.equal(d.speedDuringStudy(state,now),false);
 });
+
+test('keep a measured rate window behind a small speed stack when gear would erase it',()=>{
+  const last=1000000,now=last+12636;
+  const d=new Dosing({last,quickDoses:0,usedAt:{speed_up:last-150000,crit_rate_up:last-90000}});
+  const state={...s,phase:'result',mode:'normal',view:'home',resultLeft:9.4,gear:1,invites:[],fever:{},
+    items:{attack_up:0,crit_mult_up:0,crit_rate_up:50,speed_up:13}};
+  const round={damage:1000,byUnit:{a:999},rateCurves:{a:[.00042,.00085,.00170,.0034]}};
+  d.rounds=[round];
+  const policy=new Policy();
+  assert.equal(d.due(state,now,39400),'speed_up');
+  assert.equal(d.due(state,now,39400,true),'crit_rate_up');
+  assert.equal(policy.decide(state,now).action,'gear');
+  assert.equal(d.reserve(state,now),true);
+  assert.equal(policy.decide(state,now,d.reserve(state,now)),undefined);
+  assert.equal(d.pick(state,now),undefined);
+  for(const diff of [{focused:true},{invites:[4]},{fever:{ready:true}},
+    {items:{...state.items,crit_rate_up:11,speed_up:50}}])
+    assert.equal(d.reserve({...state,...diff},now),false);
+  for (const partial of [{byUnit:{a:890}},{rateCurves:{}},{rateCurves:{a:[.001,.002]}},
+    {rateCurves:{a:[0,.002,.004]}},{rateCurves:{a:[NaN,.002,.004]}}]){
+    d.rounds=[{...round,...partial}];
+    assert.equal(d.reserve(state,now),false);
+  }
+});

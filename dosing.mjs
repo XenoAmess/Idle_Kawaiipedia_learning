@@ -425,6 +425,14 @@ export class Dosing {
       const head=this.due(s,now,untilNext+20000);
       if (head!=='speed_up') return !!head && s.items[head]>=4;
       const backup=this.due(s,now,untilNext+20000,true);
+      // Preserve a usable first critical-rate window as well. A board
+      // or bulk change would discard it before the two matching rounds.
+      if (backup==='crit_rate_up' && s.items[backup]>=12) {
+        const round=this.rounds[0];
+        return Object.entries(round.rateCurves||{}).some(([id,row])=>
+          round.damage>0 && round.byUnit[id]>=round.damage*.9 && row.length>=3 &&
+          row.slice(0,3).every(n=>Number.isFinite(n) && n>0 && n<1));
+      }
       return ['attack_up','crit_mult_up'].includes(backup) && s.items[backup]>=4;
     }
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
