@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Dosing } from '../dosing.mjs';
 import { publicStatus, publishStatus, Journal, elixirReport, inventoryTable } from '../journal.mjs';
 
 test('status readers retain a complete sample even when replacement is blocked', t=>{
@@ -76,4 +77,23 @@ test('show the rolling stock balance and offline speed review without inferring 
   saved.pending={};
   assert.match(text(),/尚未核实/);
   assert.ok(!text().includes('确认使用'));
+});
+
+test('explain idle stock using the actual rotation, per-item holds and first-clear guard',()=>{
+  const items={attack_up:2,crit_rate_up:0,crit_mult_up:0,speed_up:0};
+  const s={view:'home',mode:'normal',phase:'result',resultLeft:8,nextSeal:20,items,fever:{},invites:[]};
+  const d=new Dosing({last:100000});
+  d.rounds=[{},{},{}];
+  const explain=(at,diff={},advance)=>elixirReport({...s,...diff},d,{},null,at,advance,{}).reasons.join(' ');
+  assert.match(explain(155000),/常规用药间隔剩余 65 秒/);
+  assert.match(explain(130000,{items:{...items,attack_up:48}}),/加速用药间隔剩余 20 秒/);
+  d.saved.quickDoses=2;
+  assert.match(explain(130000,{items:{...items,attack_up:48}}),/加速用药间隔剩余 60 秒/);
+  assert.equal(explain(220000),'');
+  assert.match(explain(220000,{phase:'battle'}),/等待普通战斗结算/);
+  assert.match(explain(220000,{}, {collect:true,missing:2}),/保留第 20 封印首通样本/);
+  d.hold.attack_up=222001;
+  assert.match(explain(220000),/攻击药暂缓复核，剩余 3 秒/);
+  assert.doesNotMatch(explain(220000,{focused:true}),/剩余/);
+  assert.equal(explain(220000,{items:{...items,attack_up:0}}),'');
 });

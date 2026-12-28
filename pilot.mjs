@@ -192,8 +192,8 @@ async function run() {
             if (policy.damage.length > 18) policy.damage.shift();
           }
           const supply=dosing.track(s,attachedPid,now);
-          const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now());
           const advance=policy.advanceWindow(s,now);
+          const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy);
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
             ...publicState, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
             elixirStatus:queue().reasons });

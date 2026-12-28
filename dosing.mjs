@@ -268,20 +268,23 @@ export class Dosing {
     if (this.rounds.length > 6) this.rounds.shift();
     return report;
   }
+  interval(s,now) {
+    return backlog(s,this.saved,now) ? (this.saved.quickDoses>=2?90000:50000) : 120000;
+  }
   due(s, now, lookahead = 0) {
     const elapsed=now-(this.saved.last ?? -Infinity);
     if (this.saved.pending || now < this.next || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>s.items[item] > 0 && !(now < this.hold[item]);
-    if (backlog(s,this.saved,now)) {
-      const interval=this.saved.quickDoses>=2?90000:50000;
+    const interval=this.interval(s,now);
+    if (interval<120000) {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       const order=rotation.filter(eligible).sort((a,b)=>
         (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
       return backlogHead(order,s,this.saved,now);
     }
-    if (elapsed+lookahead<120000) {
+    if (elapsed+lookahead<interval) {
       const f=this.followup;
       if (f && elapsed+lookahead>=70000 && s.fever.charge<=1750 && eligible('attack_up') &&
           s.items.attack_up>=6 && this.saved.attackStreak<3 &&

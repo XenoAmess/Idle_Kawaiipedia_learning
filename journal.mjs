@@ -44,7 +44,7 @@ const label = { invite:'打开邀请', letter:'拆信', recruit:'选择角色', 
 
 const potionNames={attack_up:'攻击',crit_rate_up:'暴击率',crit_mult_up:'暴伤',speed_up:'速度'};
 
-export function elixirReport(s,dosing,review,proposal,now) {
+export function elixirReport(s,dosing,review,proposal,now,advance,policy) {
   const {flow,pending,study}=dosing.saved;
   const held=!!(s.focused || pending);
   const supply=held ? undefined : supplyRates(flow,now);
@@ -58,6 +58,22 @@ export function elixirReport(s,dosing,review,proposal,now) {
   else if (s.invites.length) reasons.push('先处理邀请');
   else if (study) reasons.push('用药后已观察 '+study.after.length+' / 3 场');
   else if (dosing.rounds.length<3) reasons.push('已收集 '+dosing.rounds.length+' / 3 场普通结算');
+  if (!held && !s.paused && s.mode==='normal' && !s.fever.running && !s.fever.ready &&
+      s.view==='home' && !s.skillActive && !s.invites.length && kinds.some(k=>items[k]>0)) {
+    const seconds=until=>Math.ceil((until-now)/1000);
+    for (const item of kinds) if (items[item]>0 && dosing.hold[item]>now)
+      reasons.push(potionNames[item]+'药暂缓复核，剩余 '+seconds(dosing.hold[item])+' 秒');
+    const interval=dosing.interval(s,now);
+    const remaining=seconds(dosing.saved.last+interval);
+    if (remaining>0 && !dosing.pick(s,now))
+      reasons.push((interval===120000?'常规':'加速')+'用药间隔剩余 '+remaining+' 秒');
+    if (dosing.next>now) reasons.push('下一次比价还需等待 '+seconds(dosing.next)+' 秒');
+    if (advance?.collect && advance.missing && dosing.pick(s,now) &&
+        !dosing.allowDuringCollection(s,now,advance,policy.forecast,policy.damage))
+      reasons.push('保留第 '+s.nextSeal+' 封印首通样本，还差 '+advance.missing+' 场');
+    if (!reasons.length && s.phase==='battle') reasons.push('等待普通战斗结算');
+    if (!reasons.length && s.phase==='result' && s.resultLeft<6) reasons.push('本次结算复核时间不足');
+  }
   if (review.child) reasons.push('速度药 '+review.amount+' 瓶逐帧验证中，已用 '+Math.max(0,Math.floor((now-review.started)/1000))+' 秒');
   else if (proposal && !(dosing.saved.usedAt?.speed_up>=proposal.captured))
     reasons.push('速度药 '+proposal.amount+' 瓶已通过离线验证，等待结算复核');
