@@ -369,16 +369,18 @@ export class Dosing {
     if (this.rounds.length < 3 || s.resultLeft < 6) return;
     return this.due(s,now);
   }
+  protectsAdvance(s,advance,forecast,damage=[],preview=false) {
+    // Test the median with every missing round set to zero. For a
+    // prescreen the current battle also has no known damage yet.
+    const k=advance?.missing;
+    const left=k-Number(preview);
+    if (!(left>=0 && left<=2 && advance.remaining<=left*20000 && s.nextHp>0)) return false;
+    const floor=k<=2 && damage.length===5-k && damage.every(v=>Number.isFinite(v) && v>0)
+      ? damage.toSorted((a,b)=>a-b)[2-k] : 0;
+    return forecast*.7+floor*.9>=s.nextHp*.95;
+  }
   allowDuringCollection(s,now,advance,forecast,damage=[]) {
-    // The final estimate uses 70% of the native forecast plus 90% of
-    // the five-round median. Put zeros in every still-missing round.
-    // This bounds the decision with the current forecast, not the win.
-    if (advance?.missing<=2 && advance.remaining<=advance.missing*20000 && s.nextHp>0) {
-      const k=advance.missing;
-      const floor=damage.length===5-k && damage.every(v=>Number.isFinite(v) && v>0)
-        ? damage.toSorted((a,b)=>a-b)[2-k] : 0;
-      if (forecast*.7+floor*.9>=s.nextHp*.95) return false;
-    }
+    if (this.protectsAdvance(s,advance,forecast,damage)) return false;
     return !!(advance?.missing && backlog(s,this.saved,now,true) && this.pick(s,now));
   }
   reserve(s, now) {
@@ -394,11 +396,15 @@ export class Dosing {
     }
     return this.rounds.length >= 2 && !!this.due(s,now,untilNext);
   }
-  async prepare(api,s,now,stopped,speedReady=false) {
+  async prepare(api,s,now,stopped,speedReady=false,policy) {
     if (s.phase!=='battle' || !(s.battleLeft>=7) || !api.canDose || this.rounds.length<2 ||
         !backlog(s,this.saved,now) || s.endTick===this.screenTick ||
         s.waiting?.some(([,seconds])=>seconds<=15) || stopped()) return;
     const result={...s,phase:'result'},ahead=Math.ceil(s.battleLeft*1000)+500;
+    // This hypothetical state may only suppress speculative work.
+    // The actual settlement always gets its own fresh comparison.
+    if (policy && this.protectsAdvance(s,policy.advanceWindow({...result,canChallenge:true},now),
+        policy.forecast,policy.damage,true)) return;
     const head=this.due(result,now,ahead);
     // An unfinished frame review can yield to a power comparison at
     // settlement. Screen only the fallback IDs, never change the rotation.

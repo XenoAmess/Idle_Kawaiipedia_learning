@@ -398,3 +398,26 @@ test('generated first clears follow the two growth breakpoints and stop before s
       assert.equal(p.decide({...state,...diff},900000)?.advance,undefined);
   }
 });
+
+test('only skip a speculative screen if zero future damage still protects the first clear',async()=>{
+  const state={...s,phase:'battle',battleLeft:9,canChallenge:false,items:{attack_up:57},
+    nextSeal:21,nextGenerated:true,nextHp:4e15,seals:Array.from({length:21},(_,i)=>[i<20?1:0,0])};
+  const policy=Object.assign(new Policy(),{forecast:5459735875467850});
+  const d=new Dosing();
+  d.rounds=[{},{}];
+  const check=()=>d.prepare({canDose:true,simulate:async()=>null},state,900000,()=>false,false,policy);
+  for (const count of [2,3,4]) {
+    policy.damage=Array(count).fill(1);
+    assert.equal(await check(),undefined);
+    assert.equal(d.screenTick,undefined);
+  }
+  policy.forecast=4e15;
+  policy.damage=[2e15,2e15,2e15];
+  assert.equal(await check(),undefined);
+  policy.damage.pop();
+  assert.equal((await check()).event,'elixir-screen');
+  assert.equal(policy.damage.length,2);
+  assert.equal(state.canChallenge,false);
+  assert.equal(policy.decide(state,900000),undefined);
+  assert.equal(d.protectsAdvance(state,{missing:3,remaining:40001},6e15,policy.damage,true),false);
+});
