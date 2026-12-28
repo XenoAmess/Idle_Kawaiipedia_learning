@@ -234,16 +234,18 @@ export class Dosing {
     if (!p?.token || !api.doseReceipt || s.paused || s.focused || s.view!=='home' ||
         s.mode!=='normal' || now<this.recheck || !(now>=p.now)) return;
     this.recheck=now+15000;
-    const r=await api.doseReceipt(p.token);
+    const cancel=p.ticket && {ticket:p.ticket,id:p.id,item:p.item,amount:p.amount,endTick:p.endTick,epoch:p.epoch};
+    const r=await api.doseReceipt(p.token,cancel);
     if (!r || this.saved.pending!==p ||
         ['token','id','item','amount','endTick','epoch'].some(k=>r[k]!==p[k])) return;
     const {id,item,amount,endTick,name}=p;
     const info={id,item,amount,endTick,name,recovered:true,...(p.paired?{paired:p.paired}:{})};
     if (r.result===null) {
+      if (r.cancelled && (!p.ticket || r.ticket!==p.ticket)) return;
       delete this.saved.pending;
       this.hold[item]=now+60000;
       this.persist(this.saved);
-      return {event:'elixir-deferred',...info,reason:'confirmed no mutation'};
+      return {event:'elixir-deferred',...info,reason:r.cancelled?'cancelled before delivery':'confirmed no mutation'};
     }
     const {before,after,verified,field}=r.result||{};
     if (verified!==true || !rotation.includes(item) ||
@@ -587,7 +589,7 @@ export class Dosing {
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
     const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
-      token:randomUUID(),epoch,name:plan.name,promoted,...(paired?{paired}:{})};
+      token:randomUUID(),epoch,name:plan.name,promoted,...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
     this.recheck=0;

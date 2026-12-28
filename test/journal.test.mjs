@@ -26,13 +26,13 @@ test('status readers retain a complete sample even when replacement is blocked',
 
 test('a settings panel blocks actions without classifying an unfocused game as active player input',()=>{
   const s={view:'other',epoch:4,focused:false,paused:false,reason:'settings',
-    formation:'f',equipped:'q',ranks:{a:1},favoriteTimes:{a:120},progress:'p',beforeCollection:'old',contributions:{a:4},combatCounts:{a:{attacks:3}}};
+    doseTicket:'local',formation:'f',equipped:'q',ranks:{a:1},favoriteTimes:{a:120},progress:'p',beforeCollection:'old',contributions:{a:4},combatCounts:{a:{attacks:3}}};
   const report=publicStatus(s,null);
   assert.equal(report.paused,true);
   assert.equal(report.focused,false);
   assert.equal(report.pauseReason,'设置面板仍打开');
   assert.equal(s.paused,false);
-  for (const key of ['ranks','contributions','combatCounts','favoriteTimes','progress','beforeCollection','formation','equipped'])
+  for (const key of ['doseTicket','ranks','contributions','combatCounts','favoriteTimes','progress','beforeCollection','formation','equipped'])
     assert.equal(key in report,false);
 });
 

@@ -765,3 +765,70 @@ test('the last reviewed speed stack can use the third result before a board chan
   assert.equal(d.saved.flow.stock.speed_up,0);
   assert.equal(d.saved.quickDoses,3);
 });
+
+test('an unclaimed dose can be cancelled across a rebind without accepting late delivery',async t=>{
+  let focus=false;
+  globalThis.document={hasFocus:()=>focus,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  for (const race of ['not sent','delivery first','lost cancellation','new renderer','handler exception']) {
+    const init=()=>{globalThis.window={battleStageReady:true,addEventListener(){},
+      gameApi:{onWindowState(fn){fn({focused:false});}}};};
+    init();
+    const a={id:'a',constellation:1,position:1,element:'water',permanentItemUses:{attack_up:0}};
+    const state={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+      damageClockSeconds:10,battleTimer:0,resultTimer:8,fever:{},units:{a},equipment:{byUnit:{}},
+      itemInventory:{attack_up:7},challengeProgress:{stages:{}}};
+    let calls=0,packet,disk;
+    const bind=()=>{
+      const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,
+        u=>({attack:100+u.permanentItemUses.attack_up}),null,null,null,null,null,null,(id,item,n)=>{
+          calls++;
+          state.itemInventory[item]-=n;
+          a.permanentItemUses[item]+=n;
+          if (race==='handler exception') throw Error('native exception');
+          return true;
+        });
+      window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+      return api;
+    };
+    const before=bind();
+    const d=new Dosing({},x=>disk=structuredClone(x));
+    const plan={id:'a',name:'A',item:'attack_up',amount:3,used:0};
+    await assert.rejects(d.commitDose({dose:async p=>{
+      packet=p;
+      assert.ok(packet.ticket && packet.ticket===disk.pending.ticket);
+      if (race==='handler exception' || race==='delivery first') before.dose(p);
+      throw Error('transport down');
+    }},before.snapshot(),1000,plan,{stock:7},{}),/transport down|native exception/);
+    if (race==='new renderer') init();
+    const after=bind();
+    const api={doseReceipt:async (token,cancel)=>after.doseReceipt({token,cancel})};
+    const next=new Dosing(structuredClone(disk));
+    focus=true;
+    assert.equal(await next.reconcile(api,s,3000),undefined);
+    focus=false;
+    if (race==='lost cancellation') {
+      await assert.rejects(new Dosing(structuredClone(disk)).reconcile({doseReceipt:async(...args)=>{
+        await api.doseReceipt(...args);
+        throw Error('lost cancellation');
+      }},s,4000),/lost cancellation/);
+    }
+    const event=await next.reconcile(api,s,19000);
+    if (race==='new renderer' || race==='handler exception') {
+      assert.equal(event,undefined);
+      assert.ok(next.saved.pending);
+    } else {
+      assert.equal(next.saved.pending,undefined);
+      if (race==='delivery first') assert.ok(event.verified && event.recovered);
+      else {
+        assert.equal(event.reason,'cancelled before delivery');
+        assert.equal(next.saved.last,undefined);
+      }
+    }
+    assert.equal(after.dose(packet),null);
+    const used=Number(race==='delivery first' || race==='handler exception');
+    assert.equal(calls,used);
+    assert.equal(a.permanentItemUses.attack_up,used*3);
+    assert.equal(state.itemInventory.attack_up,7-used*3);
+  }
+});

@@ -31,6 +31,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     });
   }
   const lock = window[key];
+  // The ticket belongs to this renderer, not the controlling connection.
+  // Its lifetime ends before any attempted native inventory mutation.
+  const newTicket=()=>globalThis.crypto?.randomUUID?.();
+  lock.doseTicket??=newTicket();
   const element = selector => document.querySelector(selector);
   const shown = el => !!el?.checkVisibility() && !el.closest('[inert],[aria-hidden="true"]');
   const available = el => shown(el) && !el.disabled && el.ariaDisabled !== 'true';
@@ -416,7 +420,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       ? owned.find(u=>damageOf(u.id)>=total*.9 && getBaseStats(u).critRate>=100)?.id : undefined;
     const rateTotal=rateCapped?total-damageOf(rateCapped):total;
     return {
-      view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,
+      view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,doseTicket:lock.doseTicket,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
       // Snap to the native 60 Hz step before converting to the existing decisecond key.
       endTick: Math.round((Math.round(state.damageClockSeconds * 60) + Math.round(state.battleTimer * 60))/6),
@@ -798,9 +802,18 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   // The renderer can finish a synchronous inventory mutation even when
   // CDP loses its reply. Preserve one outcome across controller rebinds.
-  function doseReceipt({token}) {
+  function doseReceipt({token,cancel}) {
+    if (blocked() || !token) return null;
     const receipt=lock.doseReceipt;
-    if (blocked() || !token || receipt?.token!==token) return null;
+    if (receipt?.token!==token) {
+      // An unchanged ticket proves that the request never reached applyDose.
+      // Revoke it synchronously so a late delivery cannot apply afterwards.
+      if (!cancel?.ticket || cancel.ticket!==lock.doseTicket) return null;
+      const {ticket,id,item,amount,endTick,epoch}=cancel;
+      lock.doseTicket=newTicket();
+      lock.doseReceipt={token,id,item,amount,endTick,epoch,ticket,cancelled:true,result:null};
+      return lock.doseReceipt;
+    }
     if (receipt.result===null) return receipt;
     const {id,item,result}=receipt;
     const u=state.units[id];
@@ -811,6 +824,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function dose(plan) {
     const {token,id,item,amount,endTick,epoch}=plan;
     if (token && token===lock.doseReceipt?.token) return null;
+    if (plan.ticket && plan.ticket!==lock.doseTicket) return null;
+    // Even a throwing native handler consumes its ticket. An exception
+    // cannot be mistaken for a request that was never delivered.
+    if (token) lock.doseTicket=newTicket();
     const result=applyDose(plan);
     if (token) {
       const {progress,...receipt}=result || {};
@@ -1540,7 +1557,7 @@ export async function bind(cdp) {
     pin: plan=>call(function (input) {return this.pin(input);},plan),
     projectPin: (id,kind)=>call(function (input) {return this.projectPin(input);},{id,kind}),
     plate: request=>call(function (input) {return this.plate(input);},request),
-    doseReceipt: token => call(function (input) { return this.doseReceipt(input); }, {token}),
+    doseReceipt: (token,cancel) => call(function (input) { return this.doseReceipt(input); }, {token,cancel}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
     elixirControl: factory?.objectId ? (favoriteTimes,resultTick)=>call(function (input) {

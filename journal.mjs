@@ -29,7 +29,7 @@ export function publishStatus(file,status) {
 }
 
 export function publicStatus(s,job) {
-  const {equipped,beforeAutoEquip,beforeCollection,beforeMilestone,worn,recommendations,formation,contributions,combatCounts,repeat,critReturns,rateWindow,rateCurves,rateCapped,ranks,positions,progress,favoriteTimes,...state}=s;
+  const {doseTicket,equipped,beforeAutoEquip,beforeCollection,beforeMilestone,worn,recommendations,formation,contributions,combatCounts,repeat,critReturns,rateWindow,rateCurves,rateCapped,ranks,positions,progress,favoriteTimes,...state}=s;
   const menus = {gear:'gear',bulk:'gear',invite:'invite',seals:'challenge'};
   const owner = menus[s.view];
   if (!state.reason && job !== undefined && owner &&
