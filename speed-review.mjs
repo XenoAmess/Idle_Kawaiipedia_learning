@@ -53,7 +53,20 @@ export class SpeedReview {
     child?.kill();
   }
   observe(s,now,log) {
-    if (!this.child) return;
+    if (!this.child) {
+      // Two small restocks can cross the minimum gain together. Expire
+      // only the timer for the smaller native rejection. All comparisons
+      // and both frame groups must start again from a new capture.
+      const low=this.lowGain,stock=s.items?.speed_up;
+      if (low && this.next===low.at+120000 && now>=low.at+5000 && now<this.next &&
+          s.epoch===low.epoch && free(s) && s.fever.charge<1680 && s.battleLeft>=6 &&
+          Number.isSafeInteger(stock) && stock>=Math.max(20,Math.ceil(low.amount*1.5))) {
+        log({event:'speed-audit-refill',from:low.amount,stock,remaining:this.next-now});
+        this.next=now;
+        this.lowGain=undefined;
+      }
+      return;
+    }
     const a=this.starting;
     const stale=s.epoch!==a.epoch || s.formation!==a.formation ||
       s.collection?.revision!==a.collection.revision || s.collection?.starRevision!==a.collection.starRevision ||
@@ -116,6 +129,7 @@ export class SpeedReview {
       this.proof=undefined;
     }
     this.declined=undefined;
+    this.lowGain=undefined;
     this.started=now;
     this.starting=s;
     this.id=carry.id;
@@ -139,6 +153,10 @@ export class SpeedReview {
       if (cold && !retry && !valid && !proof && Array.isArray(msg.blocks) && msg.blocks.length===2)
         this.declined={at:finished,amount,state:{epoch:s.epoch,formation:s.formation,
           equipped:s.equipped,progress:s.progress}};
+      if (!prior && !proof && amount<20 && amount===s.items.speed_up &&
+          Array.isArray(msg.blocks) && msg.blocks.length===2 &&
+          ['fast','full','extended'].some(k=>msg.blocks.every(b=>b?.failed===k+'-below-1pct')))
+        this.lowGain={at:finished,amount,epoch:s.epoch};
       this.next=finished+(valid?10000:this.declined?15000:120000);
       log({event:'speed-audit',amount,name:carry.name,elapsed:finished-now,accepted:valid,
         blocks:msg.blocks,native:proof?.native});

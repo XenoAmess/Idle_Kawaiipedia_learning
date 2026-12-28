@@ -225,3 +225,32 @@ test('reject a sub-percent nomination at the first mandatory horizon, before any
     }
   }
 });
+
+test('reprice a sub-percent thirteen-bottle award after a second restock, never reuse the failed evidence',async()=>{
+  for (const reason of ['fast-below-1pct','full-below-1pct','extended-below-1pct','firstTen-split','preview']) {
+    const {api,review,child,events,start}=fixture();
+    const before={...s,items:{speed_up:13}};
+    api.read=async()=>before;
+    assert.ok(await start(before));
+    assert.equal(child.message.amount,13);
+    child.emit('message',{blocks:[{failed:reason},{failed:reason}]});
+    child.emit('exit',0);
+    const due=review.next;
+    const after={...s,items:{speed_up:26}};
+    const watch=(diff,at=due-95000)=>review.observe({...after,...diff},at,e=>events.push(e));
+    watch({},due-116000);
+    for(const diff of [{items:{speed_up:19}},{epoch:9},{paused:true},{focused:true},
+        {phase:'result'},{waiting:[[5,60]]},{fever:{charge:1700}}]) watch(diff);
+    assert.equal(review.next,due);
+    watch({});
+    if (reason.endsWith('1pct')) {
+      assert.equal(review.next,due-95000);
+      assert.equal(review.eligible(after,due-95000),true);
+      assert.deepEqual(events.at(-1),{event:'speed-audit-refill',from:13,stock:26,remaining:95000});
+    } else assert.equal(review.next,due);
+    assert.equal(review.current(after,due-95000),undefined);
+    const n=events.length;
+    watch({});
+    assert.equal(events.length,n);
+  }
+});
