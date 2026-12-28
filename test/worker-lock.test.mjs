@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { Policy } from '../policy.mjs';
 import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilotLock } from '../worker-lock.mjs';
 
 function fixture(t) {
@@ -132,4 +133,24 @@ test('only a live reload may take the idle tail of an already recorded result',a
     });
     await waiting;
   }
+});
+
+test('a handoff after a dose cannot discard the current first-clear window',()=>{
+  const now=1000000;
+  const p=new Policy();
+  p.forecast=1.66e16;
+  p.damage=[2.46e15,8.7e14,5e15];
+  const state={phase:'battle',battleLeft:9.8,mode:'normal',view:'home',endTick:500,fever:{charge:1440},
+    invites:[],items:{},nextSeal:23,nextHp:1.6e16,nextGenerated:true,canChallenge:false,
+    seals:Array.from({length:23},(_,i)=>[i===22?0:1,0])};
+  const ready=(s=state)=>maintenanceWindow(s,null,{saved:{}},false,500,p,now);
+  assert.equal(ready(),false);
+  assert.equal(ready({...state,phase:'result',resultLeft:4.9}),false);
+  assert.equal(state.canChallenge,false);
+  p.lastSeal=now-79000;
+  assert.equal(ready(),true);
+  p.lastSeal=now-81000;
+  assert.equal(ready(),false);
+  p.damage=[];
+  assert.equal(ready(),true);
 });

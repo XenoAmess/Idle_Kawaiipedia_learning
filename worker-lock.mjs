@@ -21,7 +21,7 @@ export function running(directory) {
 
 // Maintenance is cooperative. The active loop acknowledges a request only at
 // a safe observation boundary, before deciding on any more actions.
-export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd) {
+export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd,policy,now) {
   // A recorded, idle result can cover most of the next worker's startup.
   // Check the next battle's tick before surrendering an early follow-up.
   const tail=s.phase==='result' && Number.isSafeInteger(lastEnd) && s.endTick===lastEnd &&
@@ -29,11 +29,15 @@ export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd) {
   const opening=s.phase==='battle' && s.battleLeft>=9;
   // A live speed audit and an unspent proposal are owned by this process.
   // Explicit stop and game closure do not use the maintenance path.
-  return !job && !speedPending && !s.focused && !s.paused && !s.reason && s.view==='home' &&
+  const idle=!job && !speedPending && !s.focused && !s.paused && !s.reason && s.view==='home' &&
     s.mode==='normal' && (opening || tail) && !s.skillActive &&
     !s.invites.length && !s.fever.ready && !s.fever.running &&
     !dosing.saved.pending && !dosing.saved.study &&
     !(dosing.followup?.tick===s.endTick+(tail?100:0) && s.items.attack_up>=6 && dosing.saved.attackStreak<3);
+  // Reload cannot restore ordinary damage samples. At battle start the
+  // challenge button is absent, so check only whether the next result
+  // would protect this series. This state cannot launch a challenge.
+  return idle && !policy?.advanceWindow({...s,phase:'result',canChallenge:true},now)?.collect;
 }
 
 export function acceptMaintenance(directory,now=Date.now(),tail=false) {

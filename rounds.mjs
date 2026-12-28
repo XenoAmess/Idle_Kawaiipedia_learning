@@ -34,13 +34,16 @@ export function nearRecruit(s,windowSeconds=40) {
 // Observe the new phase shortly after the displayed timer runs out.
 export function pollDelay(s,workMs,hasJob=false,nextDose) {
   if (hasJob) return 500;
-  if (s.paused || s.focused || s.view!=='home' || s.mode!=='normal' || s.skillActive) return 2400;
+  if (s.paused || s.focused || s.view!=='home' || s.skillActive) return 2400;
+  // Observe the return from a challenge before the first normal
+  // opening passes. No dosing retry is permitted during the challenge.
+  if (s.mode!=='normal' && !(s.mode==='challenge' && s.phase==='result')) return 2400;
   const remaining=s.phase==='battle'?s.battleLeft:s.phase==='result'?s.resultLeft:null;
   if (!Number.isFinite(remaining) || remaining<0 || !Number.isFinite(workMs) || workMs<0) return 2400;
   // A skipped speed comparison has already put that item on hold.
   // Yield once and re-read the live state without losing a quarter
   // second of a possible two-dose result. Never act on this snapshot.
-  if (s.phase==='result' && remaining*1000-workMs>=6250 &&
+  if (s.mode==='normal' && s.phase==='result' && remaining*1000-workMs>=6250 &&
       ['crit_mult_up','crit_rate_up','attack_up'].includes(nextDose)) return 0;
   const target=Math.min(2400,Math.round(remaining*1000)+250);
   return Math.max(250,Math.round(target-workMs));

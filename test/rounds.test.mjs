@@ -19,7 +19,7 @@ test('poll just past each phase boundary, accounting for work without busy waiti
   assert.equal(pollDelay({...s,resultLeft:9.2},1400),1000);
   assert.equal(pollDelay(s,6213),250);
   assert.equal(pollDelay(s,6213,true),500);
-  for (const diff of [{paused:true},{focused:true},{view:'gear'},{mode:'challenge'},
+  for (const diff of [{paused:true},{focused:true},{view:'gear'},{mode:'solo'},
     {skillActive:true},{resultLeft:-1},{resultLeft:NaN}])
     assert.equal(pollDelay({...s,...diff},350),2400);
 });
@@ -106,8 +106,18 @@ test('shorten just the next read when a skipped speed slot leaves time for a dif
   assert.equal(pollDelay(s,100,false,'speed_up'),2300);
   assert.equal(pollDelay(s,100,false),2300);
   assert.equal(pollDelay(s,100,true,'attack_up'),500);
-  for (const change of [{paused:true},{focused:true},{view:'gear'},{mode:'challenge'},{skillActive:true}])
+  for (const change of [{paused:true},{focused:true},{view:'gear'},{mode:'solo'},{skillActive:true}])
     assert.equal(pollDelay({...s,...change},100,false,'attack_up'),2400);
   assert.equal(pollDelay({...s,resultLeft:6.3},100,false,'attack_up'),2300);
   assert.equal(pollDelay({...s,phase:'battle',battleLeft:8},100,false,'attack_up'),2300);
+});
+
+test('a challenge result polls near the next normal opening without enabling an early dose retry',()=>{
+  const state={...result,mode:'challenge',view:'home',resultLeft:.85};
+  const delay=patch=>pollDelay({...state,...patch},100,false,'attack_up');
+  assert.equal(delay({}),1000);
+  assert.equal(delay({resultLeft:8}),2300);
+  assert.equal(delay({resultLeft:0}),250);
+  for(const patch of [{mode:'solo'},{phase:'battle'},{focused:true},{paused:true},{view:'seals'},
+    {resultLeft:NaN},{resultLeft:-1},{skillActive:true}]) assert.equal(delay(patch),2400);
 });
