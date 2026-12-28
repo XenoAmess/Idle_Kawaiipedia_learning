@@ -366,3 +366,16 @@ test('a partial, inconclusive or out-of-band trial cannot extend the supply limi
     assert.equal(review.refill(state,review.next-110000,{}),undefined);
   }
 });
+
+test('small rejected lots idle for ten minutes, with release on stock, control or build change',()=>{
+  const r=new SpeedReview();
+  r.lowGain={at:100,amount:5};
+  r.next=120100;
+  r.id='a';
+  r.starting={...s,ranks:{a:612},items:{speed_up:5}};
+  const state=r.starting;
+  assert.equal(r.eligible(state,120100),false);
+  assert.equal(r.eligible(state,600100),true);
+  for(const change of [{items:{speed_up:6}},{epoch:9},{progress:'new'},{ranks:{a:613}}])
+    assert.equal(r.eligible({...state,...change},120100),true);
+});

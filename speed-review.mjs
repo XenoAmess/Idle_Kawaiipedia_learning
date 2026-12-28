@@ -102,8 +102,18 @@ export class SpeedReview {
         this.current(s,now,saved.usedAt?.speed_up)) return;
     return low.refill;
   }
+  // A previous sub-1% screen can defer an identical small stack only.
+  // Never turn a rejected quote into a proof, or delay a larger refill.
+  repeatedSmall(s,now) {
+    const low=this.lowGain,a=this.starting;
+    return low && a && low.amount<=13 && low.amount===s.items.speed_up &&
+      now>=low.at && now-low.at<600000 && this.next===low.at+120000 &&
+      Number.isSafeInteger(a.ranks?.[this.id]) && s.ranks?.[this.id]===a.ranks[this.id] &&
+      ['epoch','formation','equipped','progress'].every(k=>a[k]===s[k]) &&
+      a.collection?.revision===s.collection?.revision && a.collection?.starRevision===s.collection?.starRevision;
+  }
   eligible(s,now) {
-    return !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
+    return !this.repeatedSmall(s,now) && !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
       s.battleLeft>=6 && s.fever.charge<1680 && !!s.collection;
   }
   // Recruitment can invalidate a fresh result during the brief retry

@@ -95,6 +95,14 @@ if (!isMainThread && workerData?.snapshot) {
       await verifyWarmControl(warm,trial);
       const settings=options.seedStart==null ? speedHoldout :
         {...speedHoldout,seedStart:options.seedStart,samples:options.samples};
+      // New engines already have the verified clock-only step in the
+      // same VM. Running two probes against that identical step adds no
+      // independent evidence. Retain the legacy fallback for other engines.
+      if (options.directGauge && settings.samples===160 && warm.simulateFrame) {
+        parentPort.postMessage({...projectCombat(warm,{snapshot:trial},settings),
+          seedStart:settings.seedStart,directGauge:true});
+        return;
+      }
       let fast;
       if (options.directGauge && settings.samples===160) {
         frameEngine??=loadEstimator({combat:true,frames:true}).then(e=>({
