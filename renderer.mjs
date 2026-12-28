@@ -336,14 +336,16 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       expected.every(([item,count],i)=>list[i]?.itemId===item && list[i].count===count);
     const supply=next>20 && startChallenge && challenge(20);
     const cleared=state.challengeProgress?.stages?.[20];
-    const supply20=!!(supply && supply.id===20 && supply.hp===2e15 &&
+    const supplyTable=!!(supply && supply.id===20 && supply.hp===2e15 &&
       cleared?.cleared && cleared.clearCount>=1 && cleared.bestDamage>=supply.hp &&
       inherited(supply.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
       inherited(supply.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]) &&
       ['attack_up','crit_rate_up','crit_mult_up','speed_up'].every(k=>{
         const n=state.itemInventory?.[k];
-        return Number.isSafeInteger(n) && n>=0 && n<=(k==='speed_up'?26:6);
+        return Number.isSafeInteger(n) && n>=0 && (k==='speed_up' || n<=6);
       }));
+    const supply20=supplyTable && state.itemInventory.speed_up<=26;
+    const supply20Extra=supplyTable && !supply20;
     const nextGenerated=next>20 && nextStage?.id===next && nextStage.generated===true &&
       inherited(nextStage.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
       inherited(nextStage.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]);
@@ -472,7 +474,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       selected: Number(element('#challenge-dialog .cg-node.is-selected')?.dataset.stage) || null,
       ownSelector: ownsSelector(),
       canChallenge: available(element('#challenge-button')),
-      nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20,
+      nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20, supply20Extra,
       battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
       challengeResult: state.challengeRun?.result ? {
         stage: state.challengeRun.result.stageId, won: state.challengeRun.result.defeated,
@@ -504,7 +506,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           epoch!==lock.epoch || blocked() || screen()!=='home' || state.challengeSelecting || modalOpen()) return false;
       const s=snapshot();
       const offer=request.prediction;
-      const bundle=value===20 && s.supply20 && offer?.bundle===true && offer.id===20 &&
+      const refill=request.guard.speedRefill;
+      const unit=refill && state.units[refill.id];
+      const extra=value===20 && s.supply20Extra && unit?.constellation>0 && getBaseStats &&
+        Number.isSafeInteger(refill.captured) && Date.now()>=refill.captured && Date.now()-refill.captured<900000 &&
+        refill.gain>0 && refill.gain<.01 && refill.amount===s.items.speed_up &&
+        Number.isSafeInteger(refill.used) && refill.used>=0 && refill.used===unit.permanentItemUses?.speed_up &&
+        Number.isFinite(refill.speed) && refill.speed===getBaseStats(unit).speed && refill.amount<=Math.ceil(refill.speed/50);
+      const bundle=value===20 && (s.supply20 || extra) && offer?.bundle===true && offer.id===20 &&
         offer.item==='attack_up' && offer.count===50 && Number.isFinite(offer.gain) && offer.gain>=.01 &&
         s.fever.charge<1660 && s.resultLeft>=3;
       if (s.mode!=='normal' || s.phase!=='result' || !s.canChallenge || s.invites.length ||

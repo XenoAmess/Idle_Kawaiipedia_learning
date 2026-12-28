@@ -9,7 +9,9 @@ export const attackReserve=12;
 
 export function directChallenge(request,s) {
   const {levels,formation,progress,equipped,endTick}=s;
-  return {...request,action:'start',guard:{levels,formation,progress,equipped,endTick}};
+  const guard={levels,formation,progress,equipped,endTick};
+  if (request.value===20 && s.speedRefill) guard.speedRefill=s.speedRefill;
+  return {...request,action:'start',guard};
 }
 
 // Prefer immediate expected damage. A modest bonus breaks ties for useful team buffs.
@@ -173,7 +175,9 @@ export class Policy {
   // An unpriced speed remainder and a tiny power drop can otherwise
   // spend the third sample just before the full stage 20 restock.
   supplyWindow(s,now,ledger) {
-    if (!s.supply20 || ledger.pending || ledger.study || !(s.items.speed_up>=0 && s.items.speed_up<=13) ||
+    const stock=s.items.speed_up;
+    if (!s.supply20 || ledger.pending || ledger.study || !Number.isSafeInteger(stock) ||
+        stock<0 || (stock>13 && s.speedRefill?.amount!==stock) ||
         ![s.items.attack_up,s.items.crit_rate_up,s.items.crit_mult_up].every(n=>Number.isSafeInteger(n) && n>=0) ||
         s.items.attack_up+s.items.crit_rate_up+s.items.crit_mult_up>6 || nearRecruit(s,55) ||
         this.damage.length<3 || this.job || now<this.next || !s.canChallenge ||

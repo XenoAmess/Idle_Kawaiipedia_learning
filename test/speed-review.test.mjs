@@ -288,6 +288,14 @@ test('old speed-only awards may start ahead of pins, with a bounded board hold',
   const drop={item:'speed_up',at:now-60000,count:113};
   const flow={epoch:s.epoch,stock:items,changes:[drop]};
   assert.equal(review.boardPriority(state,now,{flow}),true);
+  const stock={...items,speed_up:39};
+  const changes=[0,1,2].map(i=>({...drop,count:13,at:drop.at-i*200000}));
+  const many={flow:{...flow,stock,changes}};
+  assert.equal(review.boardPriority({...state,items:stock},now,many),false);
+  const ready={...state,supply20Extra:true,items:stock};
+  assert.equal(review.boardPriority(ready,now,many),true);
+  assert.equal(review.boardPriority(ready,now-1,many),false);
+  assert.equal(review.boardPriority(ready,now,{...many,usedAt:{speed_up:changes[2].at}}),false);
   assert.equal(review.boardPriority(state,now-1,{flow}),false);
   assert.equal(review.boardPriority(state,now+840000,{flow}),false);
   for (const diff of [{pending:{}},{flow:{...flow,epoch:9}},{usedAt:{speed_up:drop.at}},
@@ -309,4 +317,52 @@ test('old speed-only awards may start ahead of pins, with a bounded board hold',
   assert.equal(review.holdBoard(state,at+10000),false);
   assert.equal(review.holdBoard(state,at+20000,{captured:at}),true);
   assert.equal(review.holdBoard(state,at+20000,{captured:at-1}),false);
+});
+
+test('a fresh full-stock low gain may request one restock without authorizing a dose',async()=>{
+  const {api,child,events,review}=fixture();
+  const state={...s,supply20Extra:true,items:{speed_up:52}};
+  api.read=async()=>state;
+  api.capture=async()=>({...structuredClone(data),stats:{a:{speed:5458}}});
+  const at=Date.now();
+  assert.ok(await review.start(api,state,at,e=>events.push(e),.9,()=>false));
+  assert.equal(child.message.amount,52);
+  const block={failed:'fast-below-1pct',gain:.00888};
+  assert.equal(review.refill(state,at,{}),undefined);
+  child.emit('message',{blocks:[block,block]});
+  child.emit('exit',0);
+  const now=review.next-110000;
+  const allow=(diff={},saved={},time=now)=>review.refill({...state,...diff},time,saved);
+  assert.deepEqual(allow(),{id:'a',amount:52,speed:5458,used:61,captured:at,gain:.00888});
+  assert.equal(review.current(state,now),undefined);
+  for (const diff of [{paused:true},{focused:true},{epoch:9},{progress:'other'},{equipped:'gear'},
+    {formation:'other'},{items:{speed_up:51}},{items:{speed_up:65}},{supply20Extra:false},
+    {collection:{...state.collection,revision:3}},{collection:{...state.collection,starRevision:4}}])
+    assert.equal(allow(diff),undefined);
+  for(const saved of [{pending:{}},{study:{}},{usedAt:{speed_up:at}}]) assert.equal(allow({},saved),undefined);
+  assert.equal(allow({},{},at+900000),undefined);
+  const log=e=>events.push(e);
+  review.observe({...state,items:{speed_up:64}},now,log);
+  assert.equal(review.next,now+110000);
+  review.observe({...state,items:{speed_up:65}},now,log);
+  assert.equal(review.next,now);
+  assert.equal(allow(),undefined);
+  assert.equal(review.current({...state,items:{speed_up:65}},now),undefined);
+});
+
+test('a partial, inconclusive or out-of-band trial cannot extend the supply limit',async()=>{
+  const block={failed:'full-below-1pct',gain:.008};
+  for (const [speed,blocks] of [[5458,[block]],[5458,[block,{...block,gain:.005}]],
+    [5458,[block,{...block,failed:'firstTen-split'}]],[5458,[block,{...block,gain:0}]],
+    [5458,[{...block,gain:.011},{...block,gain:.011}]],[1458,[block,block]],[2100,[block,block]]]) {
+    const {api,child,review}=fixture();
+    const state={...s,supply20Extra:true,items:{speed_up:52}};
+    api.read=async()=>state;
+    api.capture=async()=>({...structuredClone(data),stats:{a:{speed}}});
+    assert.ok(await review.start(api,state,Date.now(),()=>{},.9,()=>false));
+    assert.equal(child.message.amount,speed===1458?32:52);
+    child.emit('message',{blocks});
+    child.emit('exit',0);
+    assert.equal(review.refill(state,review.next-110000,{}),undefined);
+  }
 });

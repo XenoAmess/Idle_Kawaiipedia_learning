@@ -68,7 +68,7 @@ export class SpeedReview {
       const low=this.lowGain,stock=s.items?.speed_up;
       if (low && this.next===low.at+120000 && now>=low.at+5000 && now<this.next &&
           s.epoch===low.epoch && free(s) && s.fever.charge<1680 && s.battleLeft>=6 &&
-          Number.isSafeInteger(stock) && stock>=Math.max(20,Math.ceil(low.amount*1.5))) {
+          Number.isSafeInteger(stock) && stock>=Math.max(20,low.amount+Math.min(13,Math.ceil(low.amount/2)))) {
         log({event:'speed-audit-refill',from:low.amount,stock,remaining:this.next-now});
         this.next=now;
         this.lowGain=undefined;
@@ -88,6 +88,19 @@ export class SpeedReview {
     const proof=this.proof;
     if (proof && !(lastUse>=proof.captured) && matchesSpeedProof(proof,s,now)) return proof;
   }
+  // A failed full-stack native comparison can authorize one additional
+  // supply quote, never a dose. Changes to the build retire this evidence.
+  refill(s,now,saved) {
+    const low=this.lowGain,a=this.starting;
+    if (!low?.refill || this.child || !a || saved.pending || saved.study ||
+        saved.usedAt?.speed_up>=this.started || s.paused || s.focused ||
+        !(now>=low.at && now-this.started<900000) || low.amount!==s.items.speed_up ||
+        !(s.supply20 || s.supply20Extra) || !s.formation || !s.progress || !s.collection ||
+        ['epoch','formation','progress','equipped'].some(k=>a[k]!==s[k]) ||
+        s.collection.revision!==a.collection.revision || s.collection.starRevision!==a.collection.starRevision ||
+        this.current(s,now,saved.usedAt?.speed_up)) return;
+    return low.refill;
+  }
   eligible(s,now) {
     return !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
       s.battleLeft>=6 && s.fever.charge<1680 && !!s.collection;
@@ -101,11 +114,15 @@ export class SpeedReview {
   // queue of unrelated board previews. Give the board the first minute.
   boardPriority(s,now,saved) {
     const {flow}=saved;
-    return !!(this.eligible(s,now) && !saved.pending && flow?.epoch===s.epoch &&
-      s.items.speed_up>=48 && flow?.stock.speed_up===s.items.speed_up &&
-      ['attack_up','crit_mult_up','crit_rate_up'].every(k=>s.items[k]===0) &&
-      flow.changes.some(e=>e.item==='speed_up' && e.count>=48 && e.at>(saved.usedAt?.speed_up??0) &&
-        now-e.at>=60000 && now-e.at<900000));
+    if (!this.eligible(s,now) || saved.pending || flow?.epoch!==s.epoch ||
+        flow?.stock.speed_up!==s.items.speed_up ||
+        !['attack_up','crit_mult_up','crit_rate_up'].every(k=>s.items[k]===0)) return false;
+    const old=flow.changes.filter(e=>e.item==='speed_up' && e.at>(saved.usedAt?.speed_up??0) &&
+      now-e.at>=60000 && now-e.at<900000);
+    // At high speed even three separate 13-bottle drops can block
+    // stage 20. Give the accumulated stack the same bounded audit slot.
+    return (s.items.speed_up>=48 && old.some(e=>e.count>=48)) ||
+      (s.supply20Extra===true && s.items.speed_up>26 && old.filter(e=>e.count===13).length>=3);
   }
   holdBoard(s,now,batch) {
     // Stop reserving as soon as the audit fails, becomes stale or uses
@@ -128,7 +145,7 @@ export class SpeedReview {
     const cold=!prior && (rate??0)===0 && full>=40;
     const retry=cold && last?.amount===full && now>=last.at && now-last.at<900000 &&
       ['epoch','formation','equipped','progress'].every(k=>s[k]===last.state[k]);
-    const amount=retry?Math.ceil(full/2):full;
+    let amount=retry?Math.ceil(full/2):full;
     if (!amount || !this.eligible(s,now) || stopped() ||
         (prior && !this.canExpand(s,prior,rate))) return;
     this.next=now+15000;
@@ -145,6 +162,12 @@ export class SpeedReview {
       this.next=now+180000;
       return;
     }
+    const speed=data.stats?.[carry.id]?.speed;
+    const used=data.world.units[carry.id]?.permanentItemUses?.speed_up;
+    // A split below 2% of base speed can leave both halves below the
+    // native 1% threshold. Screen the whole remaining stack in that band.
+    if (!retry && Number.isFinite(speed) && s.items.speed_up<=Math.ceil(speed/50)+13 &&
+        end.items.speed_up>=s.items.speed_up) amount=s.items.speed_up;
     data.time=new Date(now).toISOString();
     data.formation=s.formation;
     data.epoch=s.epoch;
@@ -180,10 +203,17 @@ export class SpeedReview {
       if (cold && !retry && !valid && !proof && Array.isArray(msg.blocks) && msg.blocks.length===2)
         this.declined={at:finished,amount,state:{epoch:s.epoch,formation:s.formation,
           equipped:s.equipped,progress:s.progress}};
-      if (!prior && !proof && amount<20 && amount===s.items.speed_up &&
+      if (!prior && !proof && amount===s.items.speed_up &&
           Array.isArray(msg.blocks) && msg.blocks.length===2 &&
-          ['fast','full','extended'].some(k=>msg.blocks.every(b=>b?.failed===k+'-below-1pct')))
+          ['fast','full','extended'].some(k=>msg.blocks.every(b=>b?.failed===k+'-below-1pct'))) {
         this.lowGain={at:finished,amount,epoch:s.epoch};
+        const gain=msg.blocks[0].gain;
+        if (amount>13 && Number.isFinite(speed) && amount<=Math.ceil(speed/50) &&
+            Number.isSafeInteger(used) && used>=0 && gain>0 && gain<.01 && msg.blocks[1].gain===gain) {
+          this.lowGain.refill={id:carry.id,amount,speed,used,captured:now,gain};
+          this.declined=undefined;
+        }
+      }
       this.next=finished+(valid?10000:this.declined?15000:120000);
       log({event:'speed-audit',amount,name:carry.name,elapsed:finished-now,accepted:valid,
         blocks:msg.blocks,native:proof?.native});
@@ -210,7 +240,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && 
   process.once('message',async ({data,name,amount,seeds})=>{
     try {
       const {proof,reports}=await evaluateSpeedBatch(data,name,amount,seeds);
-      const blocks=reports.map(({rows:[r]})=>({failed:r.failedAt,firstTen:r.holdout?.firstTen.gain,
+      const blocks=reports.map(({rows:[r]})=>({failed:r.failedAt,gain:r.gains[r.failedAt?.split('-')[0]],
+        firstTen:r.holdout?.firstTen.gain,
         full:r.holdout?.full.gain,seed:r.holdout?.seedStart,directGauge:r.directGauge}));
       process.send({proof,blocks});
     } catch(error) { process.send({error:error.message}); }

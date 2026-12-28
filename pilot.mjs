@@ -146,6 +146,11 @@ async function run() {
             ? Math.max(speedReview.elapsed,now-speedReview.started) : speedReview.elapsed;
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
           dosing.speedProof=batch;
+          const refillProof=speedReview.refill(s,now,dosing.saved);
+          if (refillProof) {
+            s.speedRefill=refillProof;
+            publicState.supply20=s.supply20=true;
+          }
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch),rounds.lastEnd,policy,now) &&
               acceptMaintenance(local,now,s.phase==='result')) {
             logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});
@@ -261,6 +266,7 @@ async function run() {
                 bundleChecked:targets.some(t=>t.bundle)};
               const studyInvite=policy.studyInvite(s,values[0],holdBuild,refill);
               logEvent({event:'seal-prices',values,forecast:policy.estimate(),...(refill?{refill:true}:{}),
+                ...(refillProof && targets.some(t=>t.bundle)?{speedRefill:refillProof.amount}:{}),
                 ...(studyInvite?{studyInvite}:{}),
                 ...(policy.deferForStock(s,values[0])?{stockDeferred:s.items.attack_up}:{}),
                 ...(values.length && policy.deferForLR(s,values[0])?{lrDeferred:s.lrRemaining}:{})});

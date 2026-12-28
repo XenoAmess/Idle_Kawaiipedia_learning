@@ -1070,7 +1070,8 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
   Object.assign(f.state,{units:{},equipment:{byUnit:{}},challengeProgress:{stages},itemInventory:items,
     fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,damageClockSeconds:10});
   f.button('#challenge-button');
-  const args=[f.state,()=>[],null,()=>false,id=>id===20?stage:null,()=>22];
+  let speed=4458;
+  const args=[f.state,()=>[],null,()=>false,id=>id===20?stage:null,()=>22,null,()=>({speed})];
   args.length=26;
   const api=observe(...args,id=>{
     Object.assign(f.state,{battleMode:'challenge',challengeRun:{stage:{id}}});
@@ -1094,5 +1095,26 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
   assert.equal(api.click(launch),false);
   rewards[3].count++;
   assert.equal(api.click(launch),true);
+  assert.equal(f.state.challengeRun.stage.id,20);
+  f.state.battleMode='normal';
+  f.state.challengeRun=null;
+  items.speed_up=39;
+  f.state.units.a={id:'a',constellation:7,permanentItemUses:{speed_up:4248}};
+  const state=api.snapshot();
+  assert.equal(state.supply20,false);
+  assert.equal(state.supply20Extra,true);
+  const proof={id:'a',speed,used:4248,captured:Date.now(),amount:39,gain:.0088};
+  const request=speedRefill=>directChallenge({view:'home',epoch:0,value:20,prediction},{...state,speedRefill});
+  assert.equal(api.click(request()),false);
+  for(const change of [{amount:38},{gain:.01},{gain:0},{id:'b'},{used:4247},{speed:4459},
+    {captured:Date.now()-900000},{captured:Date.now()+900000}])
+    assert.equal(api.click(request({...proof,...change})),false);
+  speed=1458;
+  assert.equal(api.click(request({...proof,speed})),false);
+  speed=4458;
+  items.crit_rate_up=7;
+  assert.equal(api.click(request(proof)),false);
+  items.crit_rate_up=0;
+  assert.equal(api.click(request(proof)),true);
   assert.equal(f.state.challengeRun.stage.id,20);
 });

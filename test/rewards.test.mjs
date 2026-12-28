@@ -540,6 +540,8 @@ test('a two-bottle refill can wait for the 163-bottle award without violating th
   const offer={id:20,bundle:true,item:'attack_up',count:50,gain:.024};
   p.review={values:[offer],endTick:s.endTick,levels:s.levels,epoch:s.epoch,at:now};
   assert.ok(window({resultLeft:4}));
+  assert.ok(window({items:{...state.items,speed_up:39},speedRefill:{amount:39}}));
+  assert.equal(window({items:{...state.items,speed_up:39},speedRefill:{amount:26}}),false);
   assert.equal(p.decide(state,now,true,false,'supply').value,20);
   assert.equal(p.supplyWindow(state,900000,{}),false);
   p.review.values=[{id:7,item:'attack_up',count:10,gain:.02}];
