@@ -1,4 +1,5 @@
 import {writeState} from './state-file.mjs';
+import {missingReceipt} from './elixir-audit.mjs';
 import {eventWriter,recentEvents as readRecent} from './event-log.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,7 +53,9 @@ async function run(expected,onReady) {
   const checkpoint = file('cooldowns.json');
   const ledger = file('doses.json');
   const savedDose = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger,'utf8')) : {};
-  const history = savedDose.last && !savedDose.rotationVersion ? recentEvents() : [];
+  const history = savedDose.last && (!savedDose.rotationVersion || savedDose.recent?.verified) ? recentEvents() : [];
+  const missing=missingReceipt(savedDose,history);
+  if (missing) logEvent(missing);
   const dosing = new Dosing(recoverRotation(savedDose,history), saved=>{
     writeState(ledger,saved,{flush:!!saved.pending});
   });

@@ -15,6 +15,21 @@ function receipt(e) {
     Number.isFinite(before.stat) && Number.isFinite(after.stat) && after.stat>before.stat;
 }
 
+// A completed write can outlive the worker that was about to log it.
+// Preserve the original debit time and never emit the request token.
+export function missingReceipt(saved,events,now=Date.now()) {
+  const p=saved.recent,at=saved.last;
+  if (saved.pending || !p?.token || !receipt(p) || !Number.isSafeInteger(at) ||
+      !Number.isSafeInteger(p.now) || !(p.now<=at && at<=now) || saved.usedAt?.[p.item]!==at ||
+      p.used!==p.before.used || p.stock!==p.before.stock ||
+      !events.some(e=>e.event==='attached' && Date.parse(e.time)<=at)) return;
+  const {id,item,name,amount,endTick,field,before,after,paired}=p;
+  if (events.some(e=>e.event==='elixir' && e.id===id && e.endTick===endTick &&
+      e.item===item && e.after?.used===after.used)) return;
+  return {time:new Date(at).toISOString(),event:'elixir',id,item,name,amount,endTick,field,before,after,
+    ...(paired?{paired}:{}),verified:true,recovered:true,fromLedger:true};
+}
+
 // Only receipts are summed across worker restarts and changes of control.
 // Gross intake requires continuous inventory observations from the pilot.
 export function auditElixirs(events,snapshot,since) {

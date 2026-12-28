@@ -260,7 +260,7 @@ export class Dosing {
     delete this.saved.study;
     this.rounds=[];
     this.followup=undefined;
-    this.saved.recent={...p,after};
+    this.saved.recent={...p,verified:true,field,before,after};
     this.saved.last=now;
     this.saved.quickDoses=0;
     this.saved.rotationVersion=1;
@@ -616,7 +616,8 @@ export class Dosing {
       this.saved.rotationVersion = 1;
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
       (this.saved.usedAt ??= {})[item] = this.saved.last;
-      this.saved.recent = {...pending,name:plan.name,beforeShare:plan.observedShare,after:result.after};
+      this.saved.recent = {...pending,name:plan.name,beforeShare:plan.observedShare,
+        verified:true,field:result.field,before:result.before,after:result.after};
       if (paired) {
         this.saved.study.progress=result.progress;
         this.saved.study.pair={item,amount:plan.amount};
