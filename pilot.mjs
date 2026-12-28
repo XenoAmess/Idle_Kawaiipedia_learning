@@ -139,6 +139,8 @@ async function run() {
             }
           }
           speedReview.observe(s,now,logEvent);
+          dosing.speedElapsed=speedReview.child && speedReview.elapsed
+            ? Math.max(speedReview.elapsed,now-speedReview.started) : speedReview.elapsed;
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch),rounds.lastEnd) &&
               acceptMaintenance(local,now,s.phase==='result')) {

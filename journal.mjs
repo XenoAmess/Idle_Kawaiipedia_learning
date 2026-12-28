@@ -64,6 +64,8 @@ export function elixirReport(s,dosing,review,proposal,now,advance,policy) {
     for (const item of kinds) if (items[item]>0 && dosing.hold[item]>now)
       reasons.push(potionNames[item]+'药暂缓复核，剩余 '+seconds(dosing.hold[item])+' 秒');
     const interval=dosing.interval(s,now);
+    const burst=interval<120000 ? dosing.burstLimit(s,now) : 2;
+    if (burst>2) reasons.push('持续高掉落，最多连续加速 '+burst+' 次，已加速 '+(dosing.saved.quickDoses||0)+' 次');
     const remaining=seconds(dosing.saved.last+interval);
     if (remaining>0 && !dosing.pick(s,now))
       reasons.push((interval===120000?'常规':'加速')+'用药间隔剩余 '+remaining+' 秒');

@@ -642,3 +642,37 @@ test('an isolated post-receipt refill can use the first complete set of fresh sa
   d.rounds.pop();
   assert.equal(d.pick(state,now),undefined);
 });
+
+test('only sustained concurrent arrivals with a measured review extend the burst',()=>{
+  const now=900000;
+  const d=ready(),state=n=>({...s,items:{attack_up:n,crit_rate_up:n,crit_mult_up:n,speed_up:0}});
+  const high=state(96);
+  d.track(state(0),7,now-120000);
+  d.track(state(48),7,now-60000);
+  d.track(high,7,now);
+  d.saved.quickDoses=2;
+  d.saved.last=now-55000;
+  for (const [ms,limit] of [[undefined,2],[0,2],[100000,4],[100001,3],[220000,3],[220001,2]]) {
+    d.speedElapsed=ms;
+    assert.equal(d.burstLimit(high,now),limit);
+    assert.equal(d.interval(high,now),limit===2?90000:50000);
+  }
+  d.speedElapsed=60000;
+  assert.equal(d.pick(high,now),'crit_rate_up');
+  assert.equal(d.burstLimit(high,now+60000),2);
+  assert.equal(d.burstLimit({...high,epoch:5},now),2);
+  assert.equal(d.burstLimit(state(95),now),2);
+  d.saved.quickDoses=4;
+  assert.equal(d.pick(high,now),undefined);
+  d.saved.quickDoses=3;
+  d.saved.study={};
+  assert.equal(d.pick(high,now),undefined);
+  delete d.saved.study;
+  assert.equal(d.pick({...high,invites:[5]},now),undefined);
+  assert.equal(d.pick({...high,focused:true},now),undefined);
+  d.saved.flow.changes.pop();
+  assert.equal(d.burstLimit(high,now),2);
+  d.track(state(0),8,now);
+  d.track(high,8,now+3000);
+  assert.equal(d.burstLimit(high,now+3000),2);
+});

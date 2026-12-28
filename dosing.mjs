@@ -314,8 +314,23 @@ export class Dosing {
     if (this.rounds.length > 6) this.rounds.shift();
     return report;
   }
+  burstLimit(s,now) {
+    // Don't infer sustained demand from a single first-clear windfall.
+    // A slow frame review also needs more time to collect incoming stock.
+    const {flow}=this.saved;
+    if (!(this.speedElapsed>0 && this.speedElapsed<=220000) || !flow || flow.epoch!==s.epoch ||
+        now<flow.last || now-flow.last>=60000 ||
+        rotation.some(k=>flow.stock[k]!==s.items[k]) ||
+        rotation.reduce((n,k)=>n+s.items[k],0)<96) return 2;
+    const {items}=supplyRates(flow,now);
+    const busy=rotation.filter(k=>items[k].rate>=48 && flow.changes.filter(e=>
+      e.item===k && e.count>0 && now>=e.at && now-e.at<300000).length>=2);
+    if (busy.length<3) return 2;
+    return this.speedElapsed<=100000 ? 4 : 3;
+  }
   interval(s,now) {
-    return backlog(s,this.saved,now) ? (this.saved.quickDoses>=2?90000:50000) : 120000;
+    if (!backlog(s,this.saved,now)) return 120000;
+    return this.saved.quickDoses>=this.burstLimit(s,now) ? 90000 : 50000;
   }
   due(s, now, lookahead = 0, skipSpeed = false) {
     const elapsed=now-(this.saved.last ?? -Infinity);

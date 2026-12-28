@@ -13,7 +13,7 @@ import {speedBatchReady} from '../speed-batch.mjs';
 const fill=n=>Object.fromEntries(kinds.map(k=>[k,n]));
 const stats={samples:160,wins:120,gain:.06,standardError:.01,halves:[.05,.07]};
 const ticks=180;
-async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,scale=1) {
+async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,scale=1,measureDelay=false) {
   let now=900000,stock=fill(256),used=fill(100),income=0,job,stalls=0;
   if (nearCap) used.crit_rate_up=4488;
   const uses={a:used,b:fill(fresh?0:100),c:fill(100)};
@@ -91,6 +91,9 @@ async function run(t,rate,delay,interruptions=false,nearCap=false,fresh=false,sc
       for(const k of kinds) peak[k]=Math.max(peak[k],stock[k]);
     }
     const rates=d.track(s,7,now);
+    // The original scenarios have no timing evidence. In paired runs
+    // reveal the audit duration only after the first complete review.
+    if (measureDelay && job && now-job.captured>=delay) d.speedElapsed=delay;
     if(interruptions && tick<=ticks) for(const k of kinds) exposure[k]+=stock[k];
     if(interruptions && (s.invites.length || s.fever.running || s.mode!=='normal')) {
       d.record(s,{event:'excluded-round',endTick:s.endTick});
@@ -217,4 +220,19 @@ test('stock above the critical cap can reach the next recipient during the busy 
   assert.ok(r.mean.crit_rate_up<=295);
   assert.ok(r.peak.crit_rate_up<=768);
   assert.equal(r.stock.crit_rate_up,0);
+});
+
+for(const [rate,seconds,end,average,speed,peak] of [
+  [48,60,432,732,292,584],[48,140,624,766,317,584],[48,240,768,891,425,728],
+  [68,60,642,1003,392,784],[96,60,908,1368,532,1064],[96,140,1292,1462,588,1064]
+]) test('measured review at '+rate+' drops per type per minute and '+seconds+' seconds',async t=>{
+  const r=await run(t,rate,seconds*1000,true,false,false,1,true);
+  const sum=values=>Object.values(values).reduce((a,b)=>a+b,0);
+  assert.equal(r.skipped,19);
+  assert.ok(sum(r.atHour)<=end);
+  assert.ok(sum(r.mean)<=average);
+  assert.ok(r.mean.speed_up<=speed);
+  assert.ok(r.peak.speed_up<=peak);
+  assert.equal(sum(r.stock),0);
+  assert.deepEqual(r.declined,[]);
 });
