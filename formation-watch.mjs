@@ -6,6 +6,7 @@ import {analysisChild} from './analysis-child.mjs';
 import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
+import {autoRows} from './row-trial.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
 import {supportPlans,extraSupports} from './support.mjs';
@@ -207,12 +208,34 @@ export class FormationWatch {
     this.partial=undefined;
     this.queue=undefined;
     this.audited=undefined;
+    this.candidate=undefined;
     this.complete=undefined;
     child?.kill();
   }
+  async apply(api,s,now,log,stopped) {
+    if (!this.candidate) return;
+    if (this.epoch!==s.epoch || this.layout!==identity(s) || s.paused || s.focused ||
+        now-Date.parse(this.candidate.time)>600000) this.candidate=undefined;
+    if (!this.candidate || s.phase!=='result' || s.resultLeft<8 || s.invites.length ||
+        s.fever.running || s.fever.ready || nearRecruit(s,35) || s.skillActive || s.mode!=='normal' ||
+        s.view!=='home' || this.child || now<this.cooldown) return;
+    const record=this.candidate;
+    this.candidate=undefined;
+    try {
+      const result=await autoRows(api,s,record,now,stopped);
+      if (result) log(result);
+      if (result?.verified) this.cooldown=now+1800000;
+    } catch (e) { log({event:'row-deferred',reason:e.message.slice(0,100)}); }
+    return true;
+  }
   async poll(api,s,now,log,allow=true) {
     const layout=identity(s);
-    if ((this.child || this.pending || this.partial || this.queue || this.audited) && (layout!==this.layout || this.epoch!==s.epoch)) {
+    // Late rosters stop changing size. New equipment or a Zenith raise
+    // can change support reach even if every position stays the same.
+    const effects=JSON.stringify([s.equipped,s.zenith?.raised]);
+    if (this.complete===layout && !this.queue && !this.child && !this.candidate && !this.audited &&
+        now-this.checked>=1800000 && effects!==this.effects) this.complete=undefined;
+    if ((this.child || this.pending || this.partial || this.queue || this.audited || this.candidate) && (layout!==this.layout || this.epoch!==s.epoch)) {
       this.close();
       // Wait for a fresh poll, not a fixed delay that can give the next
       // battle to a two-minute speed scan. free() still gates player grace.
@@ -245,10 +268,21 @@ export class FormationWatch {
           gain:report.results[0]?.gains['30s@160']});
       }
       if (this.audited && free(s)) {
-        const {snapshot,report}=this.audited;
+        const {snapshot,report,queue:prior}=this.audited;
         this.audited=undefined;
         this.save('row-audit-snapshot',snapshot);
         this.save('row-audit',report);
+        const passed=report.results.filter(r=>r.eligible && r.before?.length && r.holdout?.samples>=96);
+        if (passed.length && prior) {
+          if (!prior.confirmations) {
+            this.queue={...prior,confirmations:passed};
+            this.next=now+1000;
+          } else for (const r of passed) {
+            const confirmation=prior.confirmations.find(p=>['before','after','guard'].every(k=>
+              JSON.stringify(r[k])===JSON.stringify(p[k])));
+            if (confirmation) { this.candidate={...r,confirmation}; break; }
+          }
+        }
         log({event:'row-audit',roster:s.roster,checked:report.results.length,
           passed:report.results.filter(r=>r.eligible).length,source:report.source});
       }
@@ -269,6 +303,7 @@ export class FormationWatch {
       data.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
       if (!queue) this.map(data);
       this.layout=layout;
+      if (!queue) { this.effects=effects; this.checked=now; }
       this.epoch=s.epoch;
       this.hold=0;
       this.yielded=false;
@@ -290,7 +325,7 @@ export class FormationWatch {
           if (report.source!==queue.time || !Array.isArray(report.results) || !report.results.length ||
               !report.results.every(r=>r.time===data.time && r.guard?.epoch===s.epoch &&
                 r.guard.formation===s.formation)) return fail('Invalid frame review');
-          this.audited={snapshot:data,report};
+          this.audited={snapshot:data,report,queue};
           return;
         }
         if (report.partial) {

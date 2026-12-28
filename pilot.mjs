@@ -446,6 +446,9 @@ async function run(expected,onReady,progress) {
             try { reviewed=!!await zenith.poll(api,s,now,logEvent,()=>fs.existsSync(stop)); }
             catch (error) { logEvent({event:'zenith-error',message:error.message.slice(0,120)}); }
           }
+          if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
+              !speedReview.child && !zenith.child && trial?.status!=='active' && performance.now()-started<300)
+            reviewed=!!await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop));
           if (idle && !reviewed && performance.now()-started<300) {
             const screen=await dosing.prepare(api,s,now,()=>fs.existsSync(stop),!!batch,policy);
             if (screen) {

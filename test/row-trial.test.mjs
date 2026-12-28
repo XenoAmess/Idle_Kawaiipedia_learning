@@ -239,3 +239,27 @@ test('two complete independent audits of the very same support changes are neces
   const cycle=start.map((u,i)=>({...u,position:(i+1)%6}));
   assert.equal(confirmedPairs({...record,after:cycle},{...old,after:cycle}),undefined);
 });
+
+test('pilot joins two audits to one guarded position and element change, preserving an undo receipt',async t=>{
+  const {autoRows,trialFile}=await import('../row-trial.mjs');
+  const fs=await import('node:fs'),os=await import('node:os'),path=await import('node:path');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'row-trial-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {live:s,run,calls}=fixture();
+  s.positions=Object.fromEntries(Array.from({length:6},(_,i)=>[i,i]));
+  const record={time:new Date(20000).toISOString(),before,after,eligible:true,from:0,to:1,
+    holdout:{seedStart:900,samples:96},guard:{epoch:s.epoch,formation:s.formation,positions:s.positions},
+    native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.02})),
+    frames:[0,1].map(()=>({wins:70,samples:96,halves:[.01,.03],gain:.02,standardError:.004}))};
+  const api={read:async()=>s,applyRows:run,previewRows:async next=>({epoch:s.epoch,damage:next?110:100,
+    units:before.map(u=>({...u,pos:u.position}))})};
+  const attempt=()=>autoRows(api,s,record,30000,()=>false,dir);
+  assert.equal(await attempt(),undefined);
+  record.confirmation={...record,time:new Date(10000).toISOString(),holdout:{seedStart:650,samples:96}};
+  s.focused=true;
+  assert.equal(await attempt(),undefined);
+  s.focused=false;
+  assert.equal((await attempt()).verified,true);
+  assert.equal(calls(),1);
+  assert.equal(JSON.parse(fs.readFileSync(trialFile(dir,true))).apply.verified,true);
+});

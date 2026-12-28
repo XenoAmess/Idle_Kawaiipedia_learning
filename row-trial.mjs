@@ -43,7 +43,7 @@ export function matchesReview(s,record) {
 // agree across two captures, with disjoint independent replay seeds.
 function matchingAudits(record,other) {
   const n=record.before?.length;
-  const valid=r=>r?.eligible===true && r.from===r.to && Number.isSafeInteger(r.from) &&
+  const valid=r=>r?.eligible===true && Number.isSafeInteger(r.to) && r.to>=r.from && Number.isSafeInteger(r.from) &&
     Number.isSafeInteger(r.guard?.epoch) && !!r.guard.formation && !!r.guard.positions &&
     r.before?.length===n && r.after?.length===n &&
     Number.isSafeInteger(r.holdout?.seedStart) && r.holdout.seedStart>=260 &&
@@ -56,7 +56,7 @@ function matchingAudits(record,other) {
       h?.samples===r.holdout.samples && Number.isInteger(h.wins) && h.wins>h.samples/2 && h.wins<=h.samples &&
       Number.isFinite(h.gain) && Number.isFinite(h.standardError) && h.standardError>=0 && h.gain>2*h.standardError &&
       Array.isArray(h.halves) && h.halves.length===2 && h.halves.every(x=>Number.isFinite(x) && x>0));
-  if (!valid(record) || !valid(other) || record.from!==other.from ||
+  if (!valid(record) || !valid(other) || record.from!==other.from || record.to!==other.to ||
       !(Date.parse(record.time)>Date.parse(other.time)) ||
       ['before','after','guard'].some(k=>JSON.stringify(record[k])!==JSON.stringify(other[k]))) return;
   const [a,b]=[record.holdout,other.holdout].sort((x,y)=>x.seedStart-y.seedStart);
@@ -65,7 +65,7 @@ function matchingAudits(record,other) {
 
 export function confirmedPairs(record,other) {
   const n=record.before?.length;
-  if (![4,6,8].includes(n) || !matchingAudits(record,other)) return;
+  if (record.from!==record.to || ![4,6,8].includes(n) || !matchingAudits(record,other)) return;
   const moves=new Map(record.after.map(u=>[u.id,u.position]));
   const owners=new Map(record.before.map(u=>[u.position,u.id]));
   if (moves.size!==n || owners.size!==n || new Set(owners.values()).size!==n) return;
@@ -77,7 +77,7 @@ export function confirmedPairs(record,other) {
 // row. The renderer verifies the original and proposed native bonuses.
 export function confirmedConversion(record,other) {
   const n=record.before?.length;
-  if (!(n>=3 && n<=6) || !matchingAudits(record,other)) return;
+  if (record.from!==record.to || !(n>=3 && n<=6) || !matchingAudits(record,other)) return;
   const before=record.before,after=new Map(record.after.map(u=>[u.id,u]));
   if (after.size!==n || new Set(before.map(u=>u.id)).size!==n ||
       new Set(before.map(u=>u.position)).size!==n ||
@@ -105,10 +105,10 @@ export async function liveComparison(api,first,before,after) {
   if (invitationDue(first)) throw new Error('Upcoming invitation');
   const gains=[];
   for (const [seconds,samples] of [[10,40],[30,80],[60,40]]) {
-    const base=await api.previewRows(null,samples,seconds);
+    const base=await api.previewRows(null,samples,seconds,first.favoriteTimes);
     if (!base || base.epoch!==first.epoch || !before.every(u=>base.units.some(v=>
       u.id===v.id && v.pos===u.position && v.element===u.element))) throw new Error('Original layout changed');
-    const proposed=await api.previewRows(after,samples,seconds);
+    const proposed=await api.previewRows(after,samples,seconds,first.favoriteTimes);
     const s=await api.read();
     if (!proposed || proposed.epoch!==first.epoch || !safe(s,first.epoch) ||
         ['formation','equipped','levels','progress','endTick','phase'].some(k=>first[k]!==s[k]))
@@ -116,6 +116,45 @@ export async function liveComparison(api,first,before,after) {
     gains.push({seconds,samples,damage:[base.damage,proposed.damage],gain:proposed.damage/base.damage-1});
   }
   return gains;
+}
+
+// The pilot already holds the single-writer lock. Never wait inside a
+// settlement or replay an ambiguous write. The normal undo command reads
+// the same numbered trial records.
+export async function autoRows(api,s,pick,now,stopped,directory=local) {
+  const {confirmation, ...r}=pick;
+  if (!matchingAudits(r,confirmation) || !r.before.length || !matchesReview(s,r) ||
+      !safe(s,r.guard.epoch) || s.phase!=='result' || !(s.resultLeft>=8) ||
+      !(now>=Date.parse(r.time) && now-Date.parse(confirmation.time)<1200000) ||
+      invitationDue(s) || stopped()) return;
+  const pairs=confirmedPairs(r,confirmation),conversion=confirmedConversion(r,confirmation);
+  const support=r.from===r.to;
+  if (support && r.before.length!==2 && !pairs && !conversion) return;
+  const file=trialFile(directory);
+  if (fs.existsSync(file)) throw new Error('Check previous row trial');
+  const {before,after}=r;
+  const gains=await liveComparison(api,s,before,after);
+  const end=await api.read();
+  if (stopped() || !safe(end,s.epoch) || end.phase!=='result' || !(end.resultLeft>=2) ||
+      invitationDue(end) || !matchesReview(end,r) ||
+      ['progress','levels','equipped','endTick'].some(k=>end[k]!==s[k]) ||
+      !gains.every(g=>Number.isFinite(g.gain) && g.gain>=.001))
+    return {event:'row-deferred',reason:'live verification',gains};
+  const {epoch,formation,levels,equipped,progress,roster,endTick}=s;
+  const guard={epoch,formation,levels,equipped,progress,roster,endTick};
+  const pending={action:'apply',gains,endTick,time:new Date(now).toISOString()};
+  const record={...pick,automatic:true};
+  save(file,{...record,pending});
+  const result=await api.applyRows({before,after,guard,undo:false,support,pairs,conversion});
+  // null is the explicit native rejection before any changes.
+  if (result===null) {
+    fs.renameSync(file,file+'.declined-'+now);
+    return {event:'row-deferred',reason:'stale layout'};
+  }
+  if (!result?.verified || result.from!==r.from || result.to!==r.to)
+    throw new Error('Check pending automatic row trial');
+  save(file,{...record,apply:{...pending,...result}});
+  return {event:'row-applied',gains,...result};
 }
 
 async function trial(api,action,record,file) {
