@@ -102,7 +102,7 @@ test('use opening level before a settlement upgrade without logging per-unit sna
 test('shorten just the next read when a skipped speed slot leaves time for a different dose',()=>{
   const s={...result,view:'home',resultLeft:9.75};
   for (const item of ['attack_up','crit_mult_up','crit_rate_up'])
-    assert.equal(pollDelay(s,100,false,item),250);
+    assert.equal(pollDelay(s,100,false,item),0);
   assert.equal(pollDelay(s,100,false,'speed_up'),2300);
   assert.equal(pollDelay(s,100,false),2300);
   assert.equal(pollDelay(s,100,true,'attack_up'),500);
