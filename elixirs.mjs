@@ -137,7 +137,20 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       throw new Error('Paired simulation interrupted');
     return result;
   }
-  const start = await sample(8);
+  // Both controls start at seed zero on the same unmodified lineup.
+  // Retain the separate eight-sample DPS for shortlisting and use the
+  // full forty only for pricing. Discard an interrupted control outright.
+  let start,control;
+  if (api.elixirControl && resultTick!=null && item!=='crit_rate_up') {
+    control=await api.elixirControl(first.favoriteTimes,resultTick);
+    if (!control || control.epoch!==first.epoch || !control.units?.length ||
+        ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
+        !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
+        !control.prefixDps.every(n=>Number.isInteger(n) && n>=0) ||
+        !control.units.every(u=>Number.isInteger(u.dps) && u.dps>=0))
+      throw new Error('Paired simulation interrupted');
+    start={damage:control.screen,units:control.units.map((u,i)=>({...u,dps:control.prefixDps[i]}))};
+  } else start=await sample(8);
   const stock = first.items[item];
   const rate = item === 'crit_rate_up';
   const units = rate ? measuredCritical(start.units,rounds) : start.units;
@@ -161,7 +174,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     p.screen = gainOver((await sample(8,p)).damage,start.damage);
   // For tiny critical-rate increments retain the highest expected values even with zero changed rolls.
   const finalists = (rate || paired ? plans : plans.sort((a,b)=>b.screen-a.screen)).slice(0,3);
-  const baseline = await sample(40);
+  const baseline = control ?? await sample(40);
   const base = baseline.damage;
   for (const plan of finalists) {
     const unit = baseline.units.find(u=>u.id === plan.id);
@@ -266,12 +279,12 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const live=ready && rivalGain>0 && await api.read();
     leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
     // The second transaction can only use a full power curve. At this
-    // point at least 168 native samples are complete, with 120 remaining
+    // point at least 160 native samples are complete, with 120 remaining
     // (three paired panels). Budget 80% of the measured time plus 1.5s
     // for the last read and write. Every panel still checks expiry.
     const spent=first.resultLeft-live?.resultLeft;
     const timed=secondPower && !rate && api.elixirPanels && finalists.length===3 &&
-      Number.isFinite(spent) && spent>0 && first.resultLeft>=6;
+      Number.isFinite(spent) && spent>0 && first.resultLeft>=(control?5.8:6);
     const required=timed ? Math.min(4.2,Math.max(3.3,1.5+.8*spent)) : 4.2;
     if (secondPower) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=required) {

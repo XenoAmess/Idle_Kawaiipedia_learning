@@ -123,3 +123,24 @@ test('a lost second receipt freezes only new writes and recovers once',async t=>
   assert.equal(calls.length,2);
   assert.equal(restart.saved.study,undefined);
 });
+
+test('a 5.95 second result may use both prefix controls but still requires a full new curve',async t=>{
+  const {s,api,pair}=await setup(t);
+  s.resultLeft=5.95;
+  let controls=0;
+  api.elixirControl=async()=>{
+    const full=await api.simulate([],40);
+    controls++;
+    return {...full,screen:full.damage,prefixDps:full.units.map(u=>u.dps)};
+  };
+  api.elixirPanels=async p=>{
+    const r=await api.simulate([],40,p);
+    return {...r,screen:r.damage};
+  };
+  const result=await pair();
+  assert.equal(controls,1);
+  assert.equal(result.verified,true);
+  assert.equal(result.amount,50);
+  assert.equal(result.batchReview.opening,5.95);
+  assert.equal(result.curve.gain.length,3);
+});

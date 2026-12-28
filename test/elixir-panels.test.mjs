@@ -97,3 +97,55 @@ test('a second price budgets just the last three panels and never spends time on
   assert.equal(slow.plan.expansion,undefined);
   await assert.rejects(run(3.9,true,1.1),/settlement expired/);
 });
+
+test('the renderer copies control DPS at eight before extending the same simulation to forty',async t=>{
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.document={hasFocus:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const units={x:{id:'x',position:0,constellation:1,permanentItemUses:{attack_up:120}}};
+  const s={starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+    resultTimer:7,damageClockSeconds:10,battleTimer:0,fever:{},itemInventory:{attack_up:48},units};
+  let count=0;
+  const factory=(world,seconds,helpers)=>(positions,n,dealt)=>({
+    *steps(i){
+      assert.equal(i,count++);
+      dealt.set('x',(dealt.get('x')||0)+seconds*(i<8?80:130));
+      yield;
+    }
+  });
+  const api=observe(s,()=>[],()=>8,()=>false,()=>null,()=>1,
+    ()=>assert.fail(),u=>u.permanentItemUses,()=>new Map(),...Array(22).fill(null),factory);
+  window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  const run=p=>api.simulation([],40,p,null,30,null,null,'control',null,100);
+  assert.equal(await run({id:'x',item:'attack_up',amount:1}),null);
+  const r=await run(null);
+  assert.equal(count,40);
+  assert.deepEqual(r.prefixDps,[80]);
+  assert.equal(r.units[0].dps,120);
+  assert.deepEqual([r.screen,r.damage],[2400,3600]);
+  s.resultTimer=1;
+  assert.equal(await run(null),null);
+});
+
+test('paired controls preserve shortlist and full prices, never substitute for a critical-rate window',async()=>{
+  const s={epoch:1,endTick:100,items:{attack_up:3,crit_rate_up:3},mode:'normal',phase:'result',
+    resultLeft:9,view:'home',fever:{}};
+  const units=Array.from({length:6},(_,i)=>({id:String(i),dps:10+i,rawAttack:100,
+    base:{critRate:15,critMult:5},uses:{attack_up:120,crit_rate_up:100}}));
+  const prefixDps=[80,70,60,50,40,1];
+  const api={read:async()=>s,simulate:async(_,n,p)=>({units:n===8?units.map((u,i)=>({...u,dps:prefixDps[i]})):units,
+    epoch:1,damage:(n===8?9030:2250)+(p?100-Number(p.id):0)})};
+  const run=(item='attack_up')=>compareElixirs(api,item,3,[],true);
+  const expected=await run();
+  const control={epoch:1,screen:9030,damage:2250,units,prefixDps};
+  let calls=0;
+  api.elixirControl=async(_,tick)=>{assert.equal(tick,100);calls++;return control;};
+  assert.deepEqual(await run(),expected);
+  await run('crit_rate_up');
+  assert.equal(calls,1);
+  for (const bad of [null,{...control,epoch:2},{...control,screen:0},{...control,prefixDps:[1]},
+      {...control,prefixDps:prefixDps.map(()=>NaN)}]){
+    api.elixirControl=async()=>bad;
+    await assert.rejects(run(),/interrupted/);
+  }
+});

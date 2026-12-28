@@ -722,14 +722,23 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       }
       world={...world,units:members};
     }
+    const describe=result=>units.map(u => ({
+      id:u.id, name:u.name, pos:u.position, element:u.element, target:u.trait?.target || '',
+      dps: Math.round(result.get(u.id) || 0), rawAttack:u.baseAttack, base:getBaseStats(u),
+      rateRoom: !elixir && !swaps.length && state.itemInventory?.crit_rate_up>0 ? rateRoom(u) : undefined,
+      critMarginal: !elixir && !swaps.length ? critMarginal(u) : undefined,
+      uses:{...u.permanentItemUses}
+    }));
     if (panels) {
-      if (!formationEstimator || !elixir || samples!==40 || seconds!==30 ||
+      const control=panels==='control';
+      if (!formationEstimator || (control ? !!elixir : !elixir) || samples!==40 || seconds!==30 ||
           swaps.length || pin || gear || layout) return null;
       // Both native panels begin with seed zero. Preserve this estimator's
       // warm state and take the first reading without disturbing its totals.
       const dealt=new Map();
       const run=formationEstimator(world,seconds,{getBaseStats:base,getRowBonuses})(positions,40,dealt);
-      let since=performance.now(),prefix,damage;
+      let since=performance.now(),prefix,damage,first;
+      const byUnit=n=>new Map([...dealt].map(([id,total])=>[String(id),total/n/seconds]));
       for (let i=0;i<40;i++) {
         for (const _ of run.steps(i)) {
           if (performance.now()-since<4) continue;
@@ -741,11 +750,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           const dps=[...dealt.values()].reduce((sum,v)=>sum+v/(i+1)/seconds,0);
           const total=Math.round(dps*seconds);
           if (!Number.isInteger(total) || total<=0) return null;
-          if (i===7) prefix=total;
-          else damage=total;
+          if (i===7) {
+            prefix=total;
+            if (control) first=byUnit(8);
+          } else damage=total;
         }
       }
       if (cancel() || screen()!=='home') return null;
+      if (control) {
+        const units=describe(byUnit(40));
+        return {epoch,screen:prefix,damage,units,prefixDps:units.map(u=>Math.round(first.get(u.id)||0))};
+      }
       return {epoch,screen:prefix,damage};
     }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
@@ -754,13 +769,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (!result || cancel() || screen()!=='home') return null;
     const damage = Math.round([...result.values()].reduce((sum,dps) => sum + dps, 0) * seconds);
     if (!Number.isFinite(damage) || damage <= 0) return null;
-    return { damage, epoch, units: units.map(u => ({
-      id:u.id, name:u.name, pos:u.position, element:u.element, target:u.trait?.target || '',
-      dps: Math.round(result.get(u.id) || 0), rawAttack:u.baseAttack, base:getBaseStats(u),
-      rateRoom: !elixir && !swaps.length && state.itemInventory?.crit_rate_up>0 ? rateRoom(u) : undefined,
-      critMarginal: !elixir && !swaps.length ? critMarginal(u) : undefined,
-      uses:{...u.permanentItemUses}
-    })) };
+    return { damage, epoch, units: describe(result) };
   }
   function swap({ pair, epoch, guard }) {
     if (!performSwap || !Array.isArray(pair) || pair.length !== 2 || pair[0].id === pair[1].id) return false;
@@ -1525,6 +1534,9 @@ export async function bind(cdp) {
     doseReceipt: token => call(function (input) { return this.doseReceipt(input); }, {token}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
+    elixirControl: factory?.objectId ? (favoriteTimes,resultTick)=>call(function (input) {
+      return this.simulation([],40,null,null,30,null,null,'control',input.favoriteTimes,input.resultTick);
+    },{favoriteTimes,resultTick}) : undefined,
     elixirPanels: factory?.objectId ? (plan,favoriteTimes,resultTick)=>call(function (input) {
       return this.simulation([],40,input.plan,null,30,null,null,true,input.favoriteTimes,input.resultTick);
     },{plan,favoriteTimes,resultTick}) : undefined,

@@ -559,7 +559,7 @@ export class Dosing {
     const paired={item:first.item,amount:first.amount};
     const skip=(reason,review)=>({event:'elixir-pair-skipped',item,paired,reason,endTick:s.endTick,
       resultLeft:s.resultLeft,...(review?{review}:{})});
-    if (!(s.resultLeft>=6)) return skip('short settlement');
+    if (!(s.resultLeft>=(api.elixirControl && api.elixirPanels ? 5.8 : 6))) return skip('short settlement');
     let comparison;
     try {
       comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,undefined,true);
