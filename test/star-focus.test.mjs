@@ -117,6 +117,31 @@ test('apply target and matched quality once, use per-enemy HP and count global g
   assert.deepEqual(f.count(),[0,0]);
 });
 
+test('star review retains high-stage damage while rejecting inconsistent shares and overflow',()=>{
+  const f=trial(),d=2**60;
+  const sample=(damage,byUnit={a:damage})=>observedStars(Array(3).fill({damage,byUnit}));
+  const rounds=sample(d,{a:d/4,b:d*.75+256});
+  assert.equal(rounds.damage,3*d);
+  const build=(reference,window)=>encounterProfile.call({snapshot:()=>f.s},
+    {...f.state,units:{a:{id:'a',rare:1,constellation:5},b:{id:'b',rare:2,constellation:4}},
+      stars:{revision:1,byUnit:{a:{count:1},b:{count:2}}},unlockedRares:[1,2]},
+    {},()=>['b'],u=>u,()=>false,()=> 'a',()=>null,()=>[],()=>[.5,.5],true,reference,
+    {1:100,2:800},()=>.25,q=>q,()=>.1,()=>({attack:0}),()=>0,10,window);
+  const data=build(3*d,rounds.observed);
+  assert.equal(observedRanking(data,rounds).length,2);
+  assert.equal(rankStars({...data,damageLevels:[d,Infinity,d]},rounds).length,0);
+  assert.equal(sample(d,{a:d-8192}),undefined);
+  assert.equal(sample(d,{a:d,b:.5}),undefined);
+  assert.equal(sample(d,{a:d,b:-1}),undefined);
+  for (const n of [0,NaN,Infinity,5.5]) {
+    assert.equal(sample(n),undefined);
+    assert.throws(()=>build(3*d,[d,n,d]),/Invalid normal/);
+  }
+  assert.equal(sample(Number.MAX_VALUE),undefined);
+  assert.throws(()=>build(Number.MAX_VALUE,rounds.observed),/Invalid normal/);
+  assert.deepEqual(f.count(),[0,0]);
+});
+
 test('a completed hold survives maintenance without masking manual choices',async()=>{
   const f=trial();
   const api={...f.api,simulate:async()=>({...sim,units:[{id:'a',dps:95},{id:'b',dps:5}]})};

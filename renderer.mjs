@@ -1129,8 +1129,9 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
       // Scale the 30 s reference to a normal 10 s fight. No reel,
       // FEVER, extra enemy multiplier, or guaranteed drops in this model.
       damageLevels=[0.65,1,1.35].map(k=>Math.round(referenceDamage*k/3));
-      if (!Array.isArray(observed) || observed.length>6 || (observed.length && observed.length<3) ||
-          !observed.every(v=>Number.isSafeInteger(v) && v>0)) throw new Error('Invalid normal damage window');
+      if (!damageLevels.every(Number.isInteger) || !Array.isArray(observed) ||
+          observed.length>6 || (observed.length && observed.length<3) ||
+          !observed.every(v=>Number.isInteger(v) && v>0)) throw new Error('Invalid normal damage window');
       for (const u of listed) {
         const health=hp[state.units[u.id].rare];
         if (!(Number.isFinite(health) && health>0)) throw new Error('Missing enemy health');

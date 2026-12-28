@@ -7,14 +7,14 @@ export function rankStars(profile,sim,scenario=1,measured) {
   const {listed,cases,search,active}=profile;
   const current=cases.find(c=>c.id===active);
   const target=search ? listed.findIndex(u=>u.id===search.id) : -1;
-  if (!current || (search && target<0) || !(sim?.damage>0)) return [];
+  if (!current || (search && target<0) || !(Number.isFinite(sim?.damage) && sim.damage>0)) return [];
   const dps=new Map(sim.units.map(u=>[u.id,u.dps]));
   const modeled=profile.damageLevels!==undefined;
   const observed=scenario==='observed';
   if (observed && (!modeled || !listed.every(u=>Array.isArray(u.observed) && u.observed.length===2 &&
       u.observed.every(n=>Number.isFinite(n) && n>=0 && n<=1)))) return [];
   if (modeled && (!Array.isArray(profile.damageLevels) || profile.damageLevels.length!==3 ||
-      !profile.damageLevels.every(n=>Number.isSafeInteger(n) && n>0) ||
+      !profile.damageLevels.every(n=>Number.isInteger(n) && n>0) ||
       !listed.every(u=>Number.isFinite(u.global) && u.global>=0 && u.drops?.length===3 &&
         u.drops.every(pair=>Array.isArray(pair) && pair.length===2 &&
           pair.every(n=>Number.isFinite(n) && n>=0 && n<=1))))) return [];
@@ -51,13 +51,19 @@ export function observedStars(rounds) {
   let total=0;
   for (const {damage,byUnit} of rounds) {
     const entries=Object.entries(byUnit || {});
-    if (!Number.isSafeInteger(damage) || damage<=0 || !entries.length ||
-        !entries.every(([,n])=>Number.isSafeInteger(n) && n>=0) ||
-        Math.abs(entries.reduce((sum,[,n])=>sum+n,0)-damage)>(entries.length+1)/2) return;
+    if (!Number.isInteger(damage) || damage<=0 || !entries.length ||
+        !entries.every(([,n])=>Number.isInteger(n) && n>=0)) return;
+    // Beyond 2^53, summing rounded per-unit damage adds floating point
+    // error. Keep the original half-point bound for smaller battles.
+    const error=Number.isSafeInteger(damage) ? 0 : Number.EPSILON*damage;
+    const sum=entries.reduce((sum,[,n])=>sum+n,0);
+    if (!Number.isFinite(sum) || Math.abs(sum-damage)>(entries.length+1)*(.5+error) ||
+        !Number.isFinite(total+damage)) return;
     for (const [id,n] of entries) totals.set(id,(totals.get(id)||0)+n);
     total+=damage;
     observed.push(damage);
   }
+  if (![...totals.values()].every(Number.isFinite)) return;
   return {observed,damage:total,units:Array.from(totals,([id,n])=>({id,dps:n/30}))};
 }
 
