@@ -116,6 +116,10 @@ function splitTrials(baseline,rounds,carry,stock) {
   // zero prior doses. Do not exclude it or require a prior small dose.
   const ranked=baseline.units.filter(u=>u!==carry && u.dps*30>=residual*.0005 &&
     rounds.every(r=>r.byUnit[u.id]>=(r.damage-r.byUnit[carry.id])*.0005));
+  // The strongest recipient may have only one small tier left before
+  // saturation. Choose by expected total gain per settlement, then do
+  // three equal live comparisons at that size, never mix their returns.
+  let best;
   for (const amount of [192,96,48]) {
     if (amount>stock) continue;
     const index=Math.log2(amount/3);
@@ -129,8 +133,11 @@ function splitTrials(baseline,rounds,carry,stock) {
       const expectedGain=Math.round(unit.dps*30*(intervals.reduce((a,b)=>a+b,0)/3));
       pool.push({unit,intervals,expectedGain,windows:recent.filter(r=>r.rateCurves?.[unit.id]?.[index]!=null).length});
     }
-    if (pool.length>=3) return {amount,pool:pool.sort((a,b)=>b.expectedGain-a.expectedGain).slice(0,3)};
+    if (pool.length<3) continue;
+    pool.sort((a,b)=>b.expectedGain-a.expectedGain);
+    if (!best || pool[0].expectedGain>best.pool[0].expectedGain) best={amount,pool:pool.slice(0,3)};
   }
+  return best;
 }
 
 export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false) {

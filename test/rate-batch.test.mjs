@@ -448,3 +448,25 @@ test('a new contributor with no prior doses can compete against thin residual da
     assert.deepEqual(calls,[['b',192],['d',192],['e',192]]);
   }
 });
+
+test('a stronger residual 48 outranks a weaker 192 without spending an extra comparison',async()=>{
+  const d=new Dosing(),s={mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{},
+    epoch:8,endTick:100,levels:10,items:{crit_rate_up:257},rateCapped:'a'};
+  const byUnit={a:99990000,b:8900,c:30,d:38,e:22};
+  const units=Object.entries(byUnit).map(([id,dps],i)=>({id,dps,
+    rateRoom:[0,58,2000,2000,3500][i],base:{critRate:40,critMult:5},uses:{crit_rate_up:i===1?192:0}}));
+  const curve=[.003,.006,.012,.024,.048,.096,.192];
+  d.rounds=[1,2,3].map(()=>({byUnit,damage:1e8,rateCapped:'a',rateCurves:{b:curve.slice(0,5)},
+    settledRates:{c:curve,d:curve,e:curve}}));
+  const calls=[];
+  const api={canDose:true,read:async()=>s,simulate:async()=>({epoch:8,damage:3e9,units}),
+    elixirPanels:async p=>{
+      calls.push(p.amount);
+      const damage=3e9+Math.round(byUnit[p.id]*30*.048);
+      return {epoch:8,damage,screen:damage};
+    },dose:async p=>({verified:confirmedRateBatch(p)})};
+  const result=await d.attempt(api,s,Date.now());
+  assert.equal(result.id,'b');
+  assert.equal(result.verified,true);
+  assert.deepEqual(calls,[48,48,48]);
+});
