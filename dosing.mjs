@@ -12,16 +12,21 @@ import { kinds as rotation,observeSupply,recordSpend,supplyRates } from './elixi
 // farming and collection work after two accelerated intervals.
 function backlog(s,saved,now,collecting=false) {
   const rates=supplyRates(saved.flow,now)?.items;
-  // Two more bottles of the same item can land during its own study.
-  // Only advance an isolated refill with a matching receipt and new loot.
   const last=saved.recent;
   const item=last?.item;
-  if (!collecting && rotation.includes(item) && item!=='speed_up' && last.after?.stock===0 &&
+  const flow=saved.flow;
+  const debit=!collecting && rotation.includes(item) && flow && flow.epoch===s.epoch &&
+    flow.changes.some(e=>e.item===item && e.at===saved.last && e.count===-last.amount);
+  // A reconnect or player handoff resets the intake estimate. Bottles
+  // already waiting during another verified dose still need their turn.
+  if (debit && now>=saved.last && now-saved.last<300000 && rotation.some(k=>
+      k!==item && k!=='speed_up' && s.items[k]>=2 && flow.stock[k]===s.items[k] &&
+      !flow.changes.some(e=>e.item===k && e.at>=saved.last))) return true;
+  // An isolated refill of the same item needs evidence of new loot.
+  if (debit && item!=='speed_up' && last.after?.stock===0 &&
       s.items[item]>=2 && s.items[item]<=3 && rates?.[item]?.rate>=1 &&
-      rotation.every(k=>k===item || !s.items[k]) && saved.flow.epoch===s.epoch &&
-      saved.flow.stock[item]===s.items[item] &&
-      saved.flow.changes.some(e=>e.item===item && e.at===saved.last && e.count===-last.amount) &&
-      saved.flow.changes.some(e=>e.item===item && e.at>saved.last && e.at<=now && e.count>0)) return true;
+      rotation.every(k=>k===item || !s.items[k]) && flow.stock[item]===s.items[item] &&
+      flow.changes.some(e=>e.item===item && e.at>saved.last && e.at<=now && e.count>0)) return true;
   // Four bottles can fund a full measured trial. Clear verified leftovers
   // and steady small drops sooner, without resetting a first-clear sample
   // or bringing forward an unpriced speed comparison.
