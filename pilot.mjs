@@ -20,6 +20,7 @@ import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { soloMisses,soloOdds,worthSolo } from './solo-chance.mjs';
+import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
@@ -50,6 +51,9 @@ async function run(expected,onReady,progress) {
   const stars=new StarFocus(fs.existsSync(starFile) ? JSON.parse(fs.readFileSync(starFile)) : null,state=>{
     writeState(starFile,state);
   });
+  const huntFile=file('hunts.json');
+  const hunts=new HuntController(fs.existsSync(huntFile)?JSON.parse(fs.readFileSync(huntFile)):null,
+    state=>writeState(huntFile,state,{flush:true}));
   let trial = readTrial();
   const speedFile=file('speed-batch.json');
   const journal = new Journal();
@@ -121,6 +125,8 @@ async function run(expected,onReady,progress) {
           const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
           progress?.();
           pins.observe(s.collection);
+          const huntChange=hunts.observe(s.collection);
+          if (huntChange) logEvent(huntChange);
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);
           const now = Date.now();
@@ -425,9 +431,10 @@ async function run(expected,onReady,progress) {
                 outcomes.push({...pin,action:'pin',result:pin.verified?'observed':'unconfirmed'});
               if (!pin && !s.platePlan) {
                 try {
-                  const star=await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);
-                  if (star) logEvent(star);
-                } catch (error) { logEvent({event:'star-error',message:error.message.slice(0,120)}); }
+                  const choice=await hunts.attempt(api,s,now,()=>fs.existsSync(stop)) ??
+                    await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);
+                  if (choice) logEvent(choice);
+                } catch (error) { logEvent({event:'collection-error',message:error.message.slice(0,120)}); }
               }
               if (!pin && api.canPlate && s.platePlan && plateTick!==s.endTick && !s.paused && !s.focused &&
                   s.view==='home' && s.mode==='normal' && s.phase==='result' && s.resultLeft>=3 &&

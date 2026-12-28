@@ -223,7 +223,7 @@ export function searchHorizon(report) {
 }
 
 // Equipment targeting changes both encounters and acquisition. The
-// second slot's encounter gain alone does not price its gear drops.
+// additional slot's encounter gain alone does not price its gear drops.
 export function slotHorizon(profile) {
   if (!profile) return;
   const {search,searchChance,options}=profile;
@@ -247,7 +247,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.argv[2]==='--slots' ? slotHorizon(await api.encounters('slots')) :
       await comparePins(api,process.argv[2]);
     console.log(result ? JSON.stringify(result,null,2) : process.argv[2]==='--slots' ?
-      'Requires an unattended normal round, one equipment target and an unlocked vacant slot.' :
+      'Requires an unattended normal round, with an unlocked vacant slot.' :
       'Deferred until a stable normal round.');
   } finally { cdp.close(); }
 }

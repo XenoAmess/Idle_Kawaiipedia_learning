@@ -303,7 +303,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     for (const b of boards) b.placed=p.placed.filter(n=>n.board===b.board)
       .map(({id,x,y,r,kind,unitId})=>({id,x,y,r,kind:kind || 'pin',name:state.units[unitId]?.name,
         recruited:state.units[unitId]?.constellation>0}));
-    return {search,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
+    const copies=Object.fromEntries(targets.map(id=>[id,{
+      ...Object.fromEntries(['star','relic','sacrament'].map(k=>[k,state[k+'s']?.byUnit?.[id]?.count || 0])),
+      pin:p.pins?.[id] || 0,sticker:p.stickers?.[id] || 0,
+      ...Object.fromEntries(['cd','plate','lamp'].map(k=>[k,Number(!!state.room?.[k+'s']?.[id])]))
+    }]));
+    const huntLimit=1+[10,20].filter(i=>state.challengeProgress?.stages?.[i]?.cleared===true).length;
+    return {search,huntIds:targets,huntLimit,copies,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
@@ -1216,7 +1222,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
 export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities,compareStars=false,
-    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier,observed=[]) {
+    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier,observed=[],nativeLimit,available,zenithTier) {
   const s=this.snapshot();
   if (s.focused || s.paused || s.view!=='home' || s.mode!=='normal') return null;
   const hunted=targets(),star=starUnit(state),cd=roomCd(state);
@@ -1238,16 +1244,16 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
     return {pool:pool.length,rarity,selected};
   }
   const unlocked=state.unlockedRares;
-  if (compareStars==='slots') {
-    // Model one vacant slot. Leave the player's first target, star,
-    // room CD and any active collection search untouched.
-    const capacity=1+[10,20].filter(i=>state.challengeProgress?.stages?.[i]?.cleared===true).length;
-    if (!hunted.length || hunted.length>=capacity || state.equipment?.extraTargetUnitIds?.length ||
-        state.equipment?.targetUnitId!==hunted[0] || hunted.length!==1) return null;
+  if (compareStars==='slots' || compareStars==='hunt') {
+    const capacity=nativeLimit?.(state) ?? 1+[10,20].filter(i=>state.challengeProgress?.stages?.[i]?.cleared===true).length;
+    const raw=[state.equipment?.targetUnitId,...(state.equipment?.extraTargetUnitIds || [])].filter(Boolean);
+    if (JSON.stringify(hunted)!==JSON.stringify(raw) || new Set(raw).size!==raw.length ||
+        hunted.length>capacity || (compareStars==='slots' && hunted.length===capacity) ||
+        (search && !hunted.includes(search.id))) return null;
     const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
     const first=pool.findIndex(u=>u.id===hunted[0]);
     const goal=search ? pool.findIndex(u=>u.id===search.id) : -1;
-    if (first<0 || (search && goal<0)) return null;
+    if ((hunted.length && first<0) || (search && goal<0)) return null;
     const table=ids=>{
       const odds=probabilities(pool,weights(spawn,unlocked),ids,star,cd);
       if (odds.length!==pool.length || !odds.every(p=>Number.isFinite(p) && p>=0 && p<=1) ||
@@ -1255,14 +1261,25 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
       return odds;
     };
     const baseline=table([...hunted]);
+    const tiers=pool.map(u=>zenithTier?.(state,u) || null);
+    const chance=(odds,tier)=>odds.reduce((sum,p,i)=>sum+(tiers[i]===tier?p:0),0);
+    const active=hunted.map(id=>{
+      const i=pool.findIndex(u=>u.id===id),unit=state.units[id];
+      const missing=available?.(state,unit) || [];
+      return {id,name:unit.name,chance:baseline[i],missing:missing.map(kind=>({kind,
+        wins:state.collectionSearch?.progress?.[kind+':'+id] || 0}))};
+    });
+    if (active.some(u=>!(u.chance>0))) return null;
     const options=[];
     for (const [i,u] of pool.entries()) {
-      if (i===first || !(u.constellation>0) || isAngel(u.id)) continue;
+      if (hunted.length===capacity || hunted.includes(u.id) || !(u.constellation>0) || isAngel(u.id)) continue;
       const odds=table([...hunted,u.id]);
-      options.push({id:u.id,name:u.name,rare:u.rare,first:odds[first],before:baseline[i],after:odds[i],
+      options.push({id:u.id,name:u.name,rare:u.rare,first:odds[first] ?? 0,before:baseline[i],after:odds[i],
+        stars:state.stars?.byUnit?.[u.id]?.count || 0,tier:tiers[i],
+        tierBefore:tiers[i]?chance(baseline,tiers[i]):0,tierAfter:tiers[i]?chance(odds,tiers[i]):0,
         searchChance:search?odds[goal]:null});
     }
-    return {capacity,hunted,star,cd:cd?.id,search,first:baseline[first],
+    return {capacity,hunted,active,star,cd:cd?.id,search,first:baseline[first] ?? 0,
       searchChance:search?baseline[goal]:null,options};
   }
   if (compareStars) {
@@ -1337,6 +1354,36 @@ export async function changeStar(state,select,onSelect,targets,active,req) {
   await onSelect();
   return {verified:active(state)===to && state.stars.selectedUnitId===to &&
     state.stars.revision===revision+1 && sameTargets() && before===stable()};
+}
+
+// The native selector evicts the oldest entry on overflow. Check the raw
+// order and the effective targets inside the same turn as the callback.
+export async function manageHunt(state,setHunt,onChange,save,req,limit,available,targets,isAngel) {
+  const s=this.snapshot(),{action,id,kind,ids,search,epoch,endTick,star,capacity}=req;
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const raw=()=>[state.equipment.targetUnitId,...(state.equipment.extraTargetUnitIds || [])].filter(Boolean);
+  const unit=state.units[id],target=state.collectionSearch?.target;
+  if (!id || !Array.isArray(ids) || new Set(ids).size!==ids.length || s.epoch!==epoch ||
+      s.endTick!==endTick || s.focused || s.paused || s.skillActive || s.fever.running || s.fever.ready ||
+      s.fever.charge>=1750 || s.view!=='home' || s.mode!=='normal' || s.phase!=='result' ||
+      !(s.resultLeft>=3) || s.invites.length || s.waiting?.some(([,n])=>n<=40) ||
+      !same(ids,raw()) || !same(ids,targets(state)) || capacity!==limit(state) ||
+      !same(search,s.collection?.search) || (target && !ids.includes(target.unitId)) ||
+      star!==state.stars.selectedUnitId || !(unit?.constellation>0) || isAngel(id)) return null;
+  const append=action==='append';
+  if (append) {
+    if (kind!=='' || ids.includes(id) || ids.length>=capacity || !state.unlockedRares.includes(unit.rare)) return null;
+  } else if (action!=='search' || target!==null || !ids.includes(id) ||
+      !available(state,unit).includes(kind)) return null;
+  const expected=append?[...ids,id]:ids;
+  const stable=()=>JSON.stringify([state.favoriteUnitId,state.stars.selectedUnitId,state.collectionSearch.progress]);
+  const before=stable(),expectedTarget=append?structuredClone(target):{unitId:id,kind};
+  if (!setHunt(id,kind)) return null;
+  onChange();
+  await save();
+  const t=state.collectionSearch.target;
+  return {verified:same(expected,raw()) && same(expected,targets(state)) && stable()===before &&
+    t?.unitId===expectedTarget?.unitId && t?.kind===expectedTarget?.kind,id,kind,name:unit.name};
 }
 
 // Use only the inventory's own selector and save callbacks. Never add a
@@ -1488,6 +1535,15 @@ export async function bind(cdp) {
     return module ? (await props(module.value)).result : [];
   }
   const vars = await moduleVars(f.result);
+  const huntSetter=vars.find(p=>p.name==='setEquipmentHunt')?.value;
+  const huntScope=huntSetter?.objectId ? await moduleVars(huntSetter) : [];
+  function huntInputs(names) {
+    return names.map(name=>{
+      const objectId=[...vars,...huntScope].find(p=>p.name===name && p.value?.type==='function')?.value.objectId;
+      if (!objectId) throw new Error('Missing collection rule '+name);
+      return {objectId};
+    });
+  }
   async function itemHandler() {
     const ui = vars.find(p => p.name === 'challengeUI')?.value;
     if (!ui?.objectId) return;
@@ -1606,7 +1662,9 @@ export async function bind(cdp) {
         return {objectId};
       });
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
-        functionDeclaration:selectSearch.toString(),arguments:[...inputs,{value:request}],
+        functionDeclaration:(request.action?manageHunt:selectSearch).toString(),
+        arguments:[...inputs,{value:request},...(request.action?huntInputs(
+          ['huntSlotLimit','availableCollectionSearches','equipmentHuntTargets','isAngelUnit']):[])],
         returnByValue:true,userGesture:false,awaitPromise:true});
       if (reply.exceptionDetails) throw new Error('Check the collection target before retrying');
       return reply.result.value;
@@ -1650,7 +1708,10 @@ export async function bind(cdp) {
         return {objectId};
       };
       const inputs=[...entries.map(resolve),{value:compareStars}];
-      if (compareStars && referenceDamage!==undefined) {
+      if (compareStars==='hunt' || compareStars==='slots') {
+        inputs.push(...Array.from({length:9},()=>({value:null})),
+          ...huntInputs(['huntSlotLimit','availableCollectionSearches','zenithEnemyTier']));
+      } else if (compareStars && referenceDamage!==undefined) {
         const multiplier=vars.find(p=>p.name==='EQUIPMENT_TARGET_DROP_MULTIPLIER')?.value?.value;
         inputs.push({value:referenceDamage},...['ENEMY_HP','totalQualityBonus','starQualityBonus',
           'starFinalDropRate','collectionBonuses','starGlobalAttack'].map(resolve),{value:multiplier},{value:observed});

@@ -175,7 +175,7 @@ export class Journal {
     const c = s.collection;
     const target = c?.search;
     const collection = c ? [
-      '- 装备目标 ' + (c.hunt.join('、') || '无') + '，星星目标 ' + (c.star || '无') + '。',
+      '- 装备目标 ' + c.hunt.length + '/' + c.huntLimit + ' ' + (c.hunt.join('、') || '无') + '，星星目标 ' + (c.star || '无') + '。',
       '- 定向收集 ' + (target ? target.name + ' ' + target.kind + ' ' + target.wins + '/600' : '无') + '。',
       '- 剩余板位 徽章 ' + (remainingSlots(c.boards,'pin') ?? '未知') +
         '，贴纸 ' + (remainingSlots(c.boards,'sticker') ?? '未知') + '。',
