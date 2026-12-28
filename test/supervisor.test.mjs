@@ -16,7 +16,7 @@ const make=(t,results)=>{
     "import {setTimeout as delay} from 'node:timers/promises';",
     "import {managedPilot} from '"+new URL('../supervisor.mjs',import.meta.url)+"';",
     "const dir=import.meta.dirname;",
-    "await managedPilot(dir,dir,async(expected,ready)=>{",
+    "await managedPilot(dir,dir,async(expected,ready,progress)=>{",
     "const file=dir+'/started';",
     "const n=fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split(',').length-1:0;",
     "const code="+JSON.stringify(results)+"[n]??71;",
@@ -24,6 +24,7 @@ const make=(t,results)=>{
     "if(code===71)process.exit(71);",
     "if(n && expected?.browser!=='same')process.exit(72);",
     "ready({pid:321,browser:'same'});",
+    "if(code===90){progress();await delay(30000);}",
     "await delay(30);",
     "if(code===80)fs.writeFileSync(dir+'/stop','');",
     "if(code===81)fs.writeFileSync(dir+'/maintenance','');",
@@ -92,4 +93,15 @@ test('a second monitor cannot spawn a worker during backoff',async t=>{
   }});
   assert.equal(checked,true);
   assert.equal(starts(),'new,321,');
+});
+
+test('a live child stalled after its first read is replaced by one worker on the same session',
+    {timeout:10000},async t=>{
+  const {dir,run,events,starts}=make(t,[90,0]);
+  await run({checkMs:20});
+  assert.equal(starts(),'new,321,');
+  assert.equal(running(dir),false);
+  assert.equal(events.filter(e=>e.event==='worker-stalled').length,1);
+  assert.equal(events.find(e=>e.event==='worker-stalled').checks,13);
+  assert.equal(events.filter(e=>e.event==='worker-lost').length,1);
 });

@@ -36,7 +36,7 @@ const stop = file('stop');
 const recentEvents=()=>readRecent(local,true);
 const logEvent=eventWriter(local);
 
-async function run(expected,onReady) {
+async function run(expected,onReady,progress) {
   const policy = new Policy();
   const updateMap=boardMapWriter(logEvent);
   const boardFile=file('pins.json');
@@ -74,7 +74,10 @@ async function run(expected,onReady) {
   }
   let lastLog = 0, lastState, statusBlocked=false;
   try {
-    const connection={attach,bind,ended,expected,onReady,log:logEvent,stopped:()=>fs.existsSync(stop)};
+    const connection={attach,bind,ended,expected,onReady,log:event=>{
+      if (event.event==='disconnected') progress?.();
+      logEvent(event);
+    },stopped:()=>fs.existsSync(stop)};
     await superviseConnection(connection,async (api,initial,attachedPid,healthy)=>{
       const scout=new SpeedScout();
       const speedReview=new SpeedReview();
@@ -108,6 +111,7 @@ async function run(expected,onReady) {
         while (!fs.existsSync(stop)) {
           const started=performance.now();
           const s = await api.read(criticalRefill(dosing.saved.flow,attachedPid,Date.now()));
+          progress?.();
           pins.observe(s.collection);
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);

@@ -12,7 +12,7 @@ const draining=dir=>fs.existsSync(path.join(dir,'maintenance'));
 
 // A monitor holds its own lock, not the game lock. Only a worker that
 // holds the game lock can attach. It stays exclusive even if orphaned.
-export async function watchPilot(dir,profile,entry,log,{reload=false,delay=sleep,clock=Date.now}={}) {
+export async function watchPilot(dir,profile,entry,log,{reload=false,delay=sleep,clock=Date.now,checkMs=10000}={}) {
   const monitor=watchDir(dir);
   fs.mkdirSync(monitor,{recursive:true});
   const starts=[];
@@ -23,8 +23,9 @@ export async function watchPilot(dir,profile,entry,log,{reload=false,delay=sleep
     while (!stopped(dir) && !draining(dir) && !running(dir)) {
       const child=fork(entry,['managed'],{windowsHide:true,execArgv:[],
         stdio:['ignore','ignore','inherit','ipc']});
-      let ready=false;
+      let ready=false,silent=0;
       child.on('message',m=>{
+        if (ready && m?.progress===true) silent=0;
         if (m?.ready!==true || !Number.isSafeInteger(m.pid) || m.pid<1 ||
             typeof m.browser!=='string' || !m.browser ||
             (expected && (m.pid!==expected.pid || m.browser!==expected.browser))) return;
@@ -33,7 +34,15 @@ export async function watchPilot(dir,profile,entry,log,{reload=false,delay=sleep
       });
       const exit=once(child,'exit');
       child.send({expected},err=>{if (err) log({event:'worker-ipc-error'});});
-      const [code,signal]=await exit;
+      // Count consecutive timer firings instead of wall time so that
+      // resuming Windows after sleep never trips a twelve-tick timeout.
+      // Heartbeats originate at actual reads or reconnect attempts.
+      const timer=setInterval(()=>{
+        if (!ready || stopped(dir) || draining(dir)) { silent=0; return; }
+        if (++silent<13 || child.exitCode!==null || child.killed) return;
+        if (child.kill()) log({event:'worker-stalled',checks:silent});
+      },checkMs);
+      const [code,signal]=await exit.finally(()=>clearInterval(timer));
       if (code===0 || stopped(dir) || draining(dir)) return;
       // Fail closed on deliberate errors and startup failures. Repeated
       // crashes have a rolling budget even if each startup succeeded.
@@ -58,12 +67,18 @@ export async function managedPilot(dir,profile,run) {
   if (!process.send || !process.connected) throw new Error('Missing supervisor');
   const [{expected}]=await once(process,'message');
   if (stopped(dir) || draining(dir)) return;
-  let announced=false;
+  let announced=false,last=-Infinity;
+  function progress() {
+    const now=performance.now();
+    if (!announced || !process.connected || now-last<5000) return;
+    last=now;
+    process.send({progress:true},()=>{});
+  }
   await withPilotLock(dir,profile,()=>run(expected,session=>{
     if (announced || !process.connected) return;
     announced=true;
     process.send({ready:true,pid:session.pid,browser:session.browser},()=>{});
-  }),{preserveStop:true});
+  },progress),{preserveStop:true});
 }
 
 // Wait until a cooperative handoff has also released the monitor lock.
