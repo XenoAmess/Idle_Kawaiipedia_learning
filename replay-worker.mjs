@@ -15,6 +15,33 @@ export function speedVariant(data,id,amount=1) {
   return {...data,stats:{...data.stats,[id]:{...stats,speed:stats.speed+amount}}};
 }
 
+// A speed audit owns one immutable snapshot. Within a worker, extend the
+// native per-unit totals instead of replaying samples 0..n for each gate.
+// A different worker simply starts at zero. Frame blocks never use this.
+export function speedPrefixes(factory,data) {
+  const series=new Map();
+  return ({seconds,samples,speedId,amount})=>{
+    if (![10,30,60].includes(seconds) || ![8,24,40,160].includes(samples) ||
+        (speedId==null ? amount!=null : typeof speedId!=='string' || !Number.isSafeInteger(amount)))
+      throw new Error('Invalid speed prefix');
+    const trial=speedId==null ? data : speedVariant(data,speedId,amount);
+    const key=JSON.stringify([seconds,speedId,amount]);
+    return replay((world,horizon,{positions},helpers)=>{
+      let run=series.get(key);
+      if (!run || samples<run.n) {
+        const dealt=new Map();
+        const {steps}=factory(world,horizon,helpers)(positions,160,dealt);
+        run={steps,dealt,n:0};
+      }
+      for (;run.n<samples;run.n++)
+        for (const _ of run.steps(run.n)) { /* finish one native sample */ }
+      if (samples===160) series.delete(key);
+      else series.set(key,run);
+      return new Map([...run.dealt].map(([id,total])=>[String(id),total/samples/horizon]));
+    },trial,{seconds,samples});
+  };
+}
+
 // Check the exact trial, including the opening window and per-unit totals,
 // against the standard gauge before using the fast path on a long block.
 export function checkedFrameEngine(standard,fast,trial,settings,project=projectCombat) {
@@ -41,7 +68,8 @@ export function projectFrames(standard,fast,trial,settings,project=projectCombat
 // Each worker gets one private roster, an independent VM and no connection to the game.
 if (!isMainThread && workerData?.snapshot) {
   const data=workerData.snapshot;
-  const engine=await loadEstimator({combat:true});
+  const engine=await loadEstimator({combat:true,recruit:true});
+  const prefix=speedPrefixes(engine.formationEstimator,data);
   let frameEngine;
   parentPort.on('message',async options=>{
     if (options.liveSeal) {
@@ -50,6 +78,11 @@ if (!isMainThread && workerData?.snapshot) {
       const {results}=projectCombat(fast,{...liveSeal,snapshot:data},
         {seconds:30,samples,seedStart,hz:60,measured:true,carry:true});
       parentPort.postMessage({seedStart,results});
+      return;
+    }
+    if (options.speedPrefix) {
+      const result=await prefix(options);
+      parentPort.postMessage(options.speedId?{damage:result.damage}:result);
       return;
     }
     const {speedId,amount,gear}=options;

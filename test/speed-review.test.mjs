@@ -43,6 +43,7 @@ test('two frame groups and independent fresh stock are mandatory above twenty',a
   const {proof}=await evaluateSpeedBatch(data,name,amount,seeds,pool);
   assert.equal(proof.amount,130);
   assert.equal(sent.filter(o=>o.frames).length,4);
+  assert.ok(sent.every(o=>o.frames ? !o.speedPrefix : o.speedPrefix===true));
   assert.equal(sent.filter(o=>!o.frames && o.amount===130).length,7);
   assert.ok(matchesSpeedProof(proof,s,Date.now()));
   assert.ok(!matchesSpeedProof(proof,{...s,items:{speed_up:129}},Date.now()));

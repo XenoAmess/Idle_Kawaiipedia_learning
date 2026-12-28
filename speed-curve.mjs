@@ -119,7 +119,10 @@ export async function evaluateSpeedBatch(snapshot,name,amount,seeds,pool=withRep
     const compare=options=>{
       if (options.frames) return send(options);
       const key=JSON.stringify(options);
-      if (!cache.has(key)) cache.set(key,send(options));
+      if (!cache.has(key)) {
+        const prefix=[8,24,40,160].includes(options.samples);
+        cache.set(key,send(prefix?{...options,speedPrefix:true}:options));
+      }
       return cache.get(key);
     };
     return Promise.all(seeds.map(seedStart=>speedCurve(snapshot,[name],[amount],compare,{screen:true,seedStart,nomination:true})));

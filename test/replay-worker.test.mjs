@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { ReplayGate,checkedFrameEngine,projectFrames,withSpeedWorkers,withReplayWorkers } from '../replay-worker.mjs';
+import { ReplayGate,checkedFrameEngine,projectFrames,withSpeedWorkers,withReplayWorkers,speedPrefixes } from '../replay-worker.mjs';
 import {frameSource} from '../replay.mjs';
 import {projectCombat} from '../carry.mjs';
 
@@ -161,4 +161,43 @@ test('a failing pool releases its in-flight work while paused',async()=>{
   assert.equal(gate.active,0);
   assert.equal(gate.listenerCount('resume'),0);
   assert.deepEqual(acks,[9]);
+});
+
+test('speed prefixes extend one native sequence per horizon and dose without rounding partial totals',async()=>{
+  const data={world:{itemInventory:{speed_up:24},units:{a:{id:'a',position:1,favoriteSeconds:0}}},
+    rows:[],stats:{a:{speed:200}}};
+  const seeds=[];
+  const prefix=speedPrefixes((world,seconds,helpers)=>(positions,count,dealt)=>{
+    assert.equal(count,160);
+    const {speed}=helpers.getBaseStats(world.units.a);
+    assert.equal(positions.get('a'),1);
+    return {*steps(seed){
+      seeds.push([seconds,speed,seed]);
+      dealt.set('a',(dealt.get('a')||0)+speed*seconds);
+      yield;
+      dealt.set('b',(dealt.get('b')||0)+seed);
+    }};
+  },data);
+  const run=(samples,amount,seconds=30)=>prefix({samples,seconds,
+    ...(amount?{amount,speedId:'a'}:{})});
+  await run(8);
+  await run(8,24);
+  await run(24,24,60);
+  await run(8,23);
+  await run(40,24);
+  const last=await run(160,24);
+  assert.equal(last.damage,224*30+80);
+  assert.equal(last.dps.a,224);
+  assert.equal(last.dps.b,3);
+  assert.deepEqual(seeds.filter(([h,v])=>h===30 && v===224).map(e=>e[2]),
+    Array.from({length:160},(_,i)=>i));
+  assert.equal(seeds.length,8+8+24+160);
+  await run(8,24);
+  assert.equal(seeds.at(-1)[2],7);
+  await run(40);
+  await run(8);
+  assert.equal(seeds.at(-1)[2],7);
+  assert.throws(()=>run(7),/prefix/);
+  assert.throws(()=>run(24,25),/Missing/);
+  assert.equal(data.stats.a.speed,200);
 });
