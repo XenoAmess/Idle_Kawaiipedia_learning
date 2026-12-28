@@ -1,5 +1,5 @@
 import { median,nearRecruit } from './rounds.mjs';
-import { repeatTargets } from './rewards.mjs';
+import { repeatTargets,worthPack } from './rewards.mjs';
 import { worthSolo } from './solo-chance.mjs';
 import { battleSeal,firstClear } from './seals.mjs';
 import { matchSealPrediction } from './seal-audit.mjs';
@@ -405,12 +405,13 @@ export class Policy {
     const pick = review.values[0];
     if (!pick || !this.repeats(s).some(t=>t.id===pick.id && t.item===pick.item)) return;
     if (refill==='supply' && !pick.bundle) return;
-    if (pick.id===20 && (!pick.bundle || pick.count!==50 || !(pick.gain>=.01) ||
+    const profitable=pick.id===20?worthPack(pick):pick.gain>=.01;
+    if (pick.id===20 && (!profitable ||
         holdBuild || (refill && refill!=='supply') || s.resultLeft<3 || nearRecruit(s,55))) return;
     if (this.deferForStock(s,pick) || this.deferForLR(s,pick) || this.studyInvite(s,pick,holdBuild,refill)) return;
-    if (refill && (pick.item!=='attack_up' || pick.stress || !(pick.count>=6 && pick.gain>=0.01))) return;
+    if (refill && (pick.item!=='attack_up' || pick.stress || !(pick.count>=6 && profitable))) return;
     if ((now-this.lastSeal < 900000 || this.damage.length < 3) &&
-        (!(pick.gain>=0.01) || !(s.items[pick.item]<=6))) return;
+        (!profitable || !(s.items[pick.item]<=6))) return;
     return { ...act('challenge',pick.id), prediction:refill?{...pick,refill:true}:pick };
   }
 

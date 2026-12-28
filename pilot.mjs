@@ -18,7 +18,7 @@ import { RoundTracker, pollDelay } from './rounds.mjs';
 import { Dosing, recoverRotation } from './dosing.mjs';
 import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
-import { valueRewards } from './rewards.mjs';
+import { valueRewards,lostPower } from './rewards.mjs';
 import { soloMisses,soloOdds,worthSolo } from './solo-chance.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -267,7 +267,7 @@ async function run(expected,onReady,progress) {
           if (!req && (!reserve || refill) && !fs.existsSync(stop)) {
             const targets = policy.pricing(s, now).filter(t=>!supplyDue || t.bundle);
             if (targets.length) {
-              const values = await valueRewards(api,s,targets);
+              const values = await valueRewards(api,s,targets,lostPower(dosing.saved.flow,now));
               policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now,
                 bundleChecked:targets.some(t=>t.bundle)};
               const studyInvite=policy.studyInvite(s,values[0],holdBuild,refill);

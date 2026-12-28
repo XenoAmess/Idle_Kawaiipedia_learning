@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy,qualifySupply } from '../policy.mjs';
-import { repeatTargets, valueRewards } from '../rewards.mjs';
+import { repeatTargets, valueRewards,lostPower,worthPack } from '../rewards.mjs';
 import { Evidence } from '../evidence.mjs';
 import { Dosing } from '../dosing.mjs';
 
@@ -466,7 +466,7 @@ test('one earlier generated seal retry needs matching live evidence and five fre
   assert.equal(p.advanceDelay(state),900000);
 });
 
-test('price only the attack portion of a proven stage 20 repeat when all queues are low',async()=>{
+test('price guaranteed power and potential full value of a proven stage 20 repeat when all queues are low',async()=>{
   const state={...s,supply20:true,nextSeal:22,nextHp:8e15,nextGenerated:true,repeat:[],
     items:{attack_up:0,crit_mult_up:0,crit_rate_up:0,speed_up:0},
     seals:Array.from({length:22},(_,i)=>i<21?[1,2.7e15]:[0,7.44e15])};
@@ -476,6 +476,7 @@ test('price only the attack portion of a proven stage 20 repeat when all queues 
   const api={read:async()=>state,simulate:async(_,n,plan)=>{
     if (plan) {
       assert.equal(plan.rewardStage,20);
+      assert.ok(['power','full'].includes(plan.pack));
       assert.equal(plan.amount,50);
     }
     return {damage:plan?102:100,epoch:1,units:[{id:'a',name:'A',rawAttack:100,dps:3,uses:{attack_up:100},base:{}}]};
@@ -484,6 +485,14 @@ test('price only the attack portion of a proven stage 20 repeat when all queues 
   assert.equal(targets.length,1);
   const values=await valueRewards(api,state,targets);
   assert.equal(values[0].bundle,true);
+  assert.equal(values[0].powerGain,values[0].fullGain);
+  const cheap=await valueRewards({...api,simulate:async(...args)=>({...await api.simulate(...args),
+    damage:args[2]?100.9:100})},state,targets,2);
+  p.review={values:cheap,epoch:1,endTick:s.endTick,levels:s.levels,at:now};
+  assert.equal(p.decide(state,now).value,20);
+  assert.equal(worthPack({...cheap[0],gain:.009}),false);
+  assert.equal(worthPack({...cheap[0],fullGain:NaN}),false);
+  assert.deepEqual(await valueRewards(api,state,targets,50),[]);
   p.review={values,epoch:1,endTick:s.endTick,levels:s.levels,at:now};
   assert.equal(p.decide(state,now).value,20);
   for (const diff of [{supply20:false},{waiting:[[5,50]]},{fever:{charge:1660}},{lrRemaining:10}])
@@ -623,4 +632,13 @@ test('one small dose waits at most one normal round for a fresh four-item quote'
   p.damage=[7e15,9e15,4e15];
   p.lastAdvance=-600000;
   assert.equal(soon(),false);
+});
+
+test('ordinary income excludes full supply packs and debits',()=>{
+  const changes=['attack_up','crit_mult_up','crit_rate_up'].map(item=>({item,at:300000,count:50}));
+  changes.push({item:'attack_up',at:350000,count:15},{item:'attack_up',at:380000,count:-40});
+  const flow={changes,since:0,last:400000};
+  assert.equal(lostPower(flow,400000),1.5);
+  assert.equal(lostPower(flow,500000),undefined);
+  assert.equal(lostPower(undefined,1),undefined);
 });

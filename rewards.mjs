@@ -15,8 +15,8 @@ export function repeatTargets(s, estimate, ratios = [], forecast) {
   // Keep the safe fallback. For a larger award replay recent forecast errors with a haircut.
   // Two extra misses penalize small windows. This weight ranks alternatives, not win odds.
   const control=Math.min(forecast,estimate);
-  // Stage 20 is the cheapest source of the full four-item award. Price
-  // just the attack component and confirm the entire drop at settlement.
+  // Stage 20 is the cheapest source of the full four-item award. Check the
+  // entire drop again before quoting it and at settlement.
   if (s.supply20 && s.nextSeal>20 && s.seals[19]?.[0]>0 && s.seals[19][1]>=2e15 &&
       history.length>=8 && Number.isFinite(control) && control>=6e15 &&
       observed[0]*.9*control>=2e15 && s.fever?.charge<1660)
@@ -36,7 +36,33 @@ export function repeatTargets(s, estimate, ratios = [], forecast) {
   return targets;
 }
 
-export async function valueRewards(api, s, targets) {
+// Budget 40 seconds of ordinary drops. Exclude simultaneous supply packs
+// (including first clears) so repeats do not inflate their own opportunity cost.
+export function lostPower(flow,now) {
+  const ms=Math.min(900000,now-flow?.since);
+  if (!(ms>=300000) || now<flow.last || now-flow.last>=60000) return;
+  const changes=flow.changes.filter(x=>x.at<=now && now-x.at<ms && x.count>0);
+  const packs=new Set(changes.filter(x=>x.item==='crit_rate_up' && x.count>=50 &&
+    ['attack_up','crit_mult_up'].every(k=>changes.some(y=>y.at===x.at && y.item===k && y.count>=50)))
+    .map(x=>x.at));
+  return Math.max(...['attack_up','crit_mult_up'].map(k=>changes.reduce((sum,x)=>
+    sum+(x.item===k && !packs.has(x.at)?x.count:0),0)))*40000/ms;
+}
+
+// Also serialized for the renderer. Price reliable power only. Future speed
+// breakpoints and the usable part of the rate award are reported separately.
+export function worthPack(p) {
+  if (p?.bundle!==true || p.id!==20 || p.item!=='attack_up' || p.count!==50 ||
+      !Number.isFinite(p.gain) || !(p.gain>0)) return false;
+  if (p.powerGain===undefined) return p.gain>=.01;
+  if (!Number.isFinite(p.fullGain) || !Number.isFinite(p.powerGain)) return false;
+  const cost=p.lostPower;
+  if (cost==null) return p.gain===p.powerGain && p.gain>=.01;
+  return Number.isFinite(cost) && cost>=0 && cost<50 &&
+    p.gain===p.powerGain*(1-cost/50) && p.gain>=.001;
+}
+
+export async function valueRewards(api, s, targets, cost) {
   if (!targets.length) return [];
   const baseline = await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (!baseline || baseline.epoch !== s.epoch) return [];
@@ -53,14 +79,20 @@ export async function valueRewards(api, s, targets) {
         const unit = baseline.units.find(u=>u.id === plan.id);
         gain = priority(unit,item) * count * 30 / baseline.damage;
       } else {
-        const sim = await api.simulate([],8,{...plan,rewardStage:id},null,30,null,s.favoriteTimes);
+        const sim = await api.simulate([],8,{...plan,rewardStage:id,...(bundle?{pack:'power'}:{})},null,30,null,s.favoriteTimes);
         if (!sim || sim.epoch !== s.epoch) return [];
         gain = sim.damage / baseline.damage - 1;
       }
       if (gain > (best?.gain || 0)) best = {id,item,count,gain,recipient:plan.name};
     }
-    if (bundle && !(Number.isFinite(best?.gain) && best.gain>=.01)) continue;
-    if (bundle) best.bundle=true;
+    if (bundle && best) {
+      const plan=candidates.find(x=>x.name===best.recipient && x.amount===count);
+      const full=await api.simulate([],8,{...plan,rewardStage:id,pack:'full'},null,30,null,s.favoriteTimes);
+      if (!full || full.epoch!==s.epoch) return [];
+      best={...best,bundle:true,powerGain:best.gain,fullGain:full.damage/baseline.damage-1,
+        lostPower:cost,gain:best.gain*(1-(cost??0)/50)};
+      if (!worthPack(best)) continue;
+    }
     if (best) values.push(stress?{...best,stress,winGain:best.gain,gain:best.gain*stress.weight}:best);
   }
   const end = await api.read();

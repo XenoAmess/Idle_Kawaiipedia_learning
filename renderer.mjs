@@ -1,3 +1,4 @@
+import { worthPack } from './rewards.mjs';
 import { combatCounts } from './combat-counts.mjs';
 import { slotImpact } from './board-layout.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
@@ -15,7 +16,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -155,7 +156,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // Measure the permanent loadout without temporary buffs. Reaching
   // 100% alone is insufficient: overflow can still raise the multiplier.
   // Find the first whole dose that matches both stats at the native cap.
-  function rateRoom(u,capOnly=false) {
+  const inherited=(list,expected)=>Array.isArray(list) && list.length===expected.length &&
+    expected.every(([item,count],i)=>list[i]?.itemId===item && list[i].count===count);
+  function rateRoom(u,capOnly=false,stock=state.itemInventory?.crit_rate_up) {
     if (!getBaseStats || !calculateStats || !u.permanentItemUses) return;
     const used=u.permanentItemUses.crit_rate_up || 0;
     const maximum=rateLimit(u)-used;
@@ -172,7 +175,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const stats=at(n);
       return stats.critRate===top.critRate && stats.critMult===top.critMult;
     };
-    let low=0,high=Math.min(maximum,state.itemInventory.crit_rate_up);
+    let low=0,high=Math.min(maximum,stock);
     if (!high || !done(high-1)) return maximum;
     while (low<high) {
       const mid=Math.floor((low+high)/2);
@@ -366,8 +369,6 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const gauge=state.unlockGauge;
     const next = unlocked(state.challengeProgress);
     const nextStage=challenge(next);
-    const inherited=(list,expected)=>Array.isArray(list) && list.length===expected.length &&
-      expected.every(([item,count],i)=>list[i]?.itemId===item && list[i].count===count);
     const supply=next>20 && startChallenge && challenge(20);
     const cleared=state.challengeProgress?.stages?.[20];
     const supplyTable=!!(supply && supply.id===20 && supply.hp===2e15 &&
@@ -561,7 +562,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         Number.isFinite(refill.speed) && refill.speed===getBaseStats(unit).speed && refill.amount<=Math.ceil(refill.speed/50);
       const bundle=value===20 && (s.supply20 || extra) && offer?.bundle===true && offer.id===20 &&
         s.surplusCarry===request.guard.surplusCarry &&
-        offer.item==='attack_up' && offer.count===50 && Number.isFinite(offer.gain) && offer.gain>=.01 &&
+        packCheck(offer) &&
         s.fever.charge<1660 && s.resultLeft>=3;
       if (s.mode!=='normal' || s.phase!=='result' || !s.canChallenge || s.invites.length ||
           s.resultLeft<(request.advance?4:2) || s.skillActive || s.fever.ready || s.fever.running ||
@@ -737,6 +738,18 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const used=u.permanentItemUses[item] ?? 0;
       if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return null;
       const uses = { ...u.permanentItemUses, [item]:used+amount };
+      if (elixir.pack) {
+        const table=challenge(20);
+        if (elixir.rewardStage!==20 || !['power','full'].includes(elixir.pack) ||
+            table?.hp!==2e15 || table.id!==20 || !state.challengeProgress.stages[20]?.cleared ||
+            !inherited(table.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]])) return null;
+        uses.crit_mult_up=(uses.crit_mult_up??0)+50;
+        if (elixir.pack==='full') {
+          uses.speed_up=(uses.speed_up??0)+13;
+          uses.crit_rate_up=(uses.crit_rate_up??0)+Math.min(50,rateRoom(u,false,50)??0);
+        }
+        if (!Object.values(uses).every(n=>Number.isSafeInteger(n) && n>=0)) return null;
+      }
       if (item === 'crit_rate_up' && uses[item] > rateLimit(u)) return null;
       base = unit => unit.id === id ? getBaseStats({ ...unit, permanentItemUses:uses }) : getBaseStats(unit);
     }
@@ -1499,7 +1512,7 @@ export async function bind(cdp) {
   args.push(history?{objectId:history}:{value:null});
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history);}`
+    functionDeclaration: `function(...args){const history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   async function call(fn, value) {
