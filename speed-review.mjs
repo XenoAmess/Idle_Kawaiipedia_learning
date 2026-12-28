@@ -28,7 +28,15 @@ export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch,placing=
   // With a short measured review, collect one more normal round of drops
   // before freezing the dose. Do not lose the last opening before FEVER.
   const limit=elapsed>0 && elapsed<=100000 && s.fever?.charge<1660 ? 120000 : 100000;
-  const delay=busy ? Math.min(limit,Math.max(0,300000-elapsed)) : 0;
+  // With evidence of a double settlement the next rotation can take
+  // only three normal observation periods. Leave one battle of slack
+  // for the next proof, but only with high intake on all four items.
+  const paired=busy && elapsed>0 && elapsed<=140000 && saved.flow?.epoch===s.epoch &&
+    ['attack_up','crit_mult_up','crit_rate_up','speed_up'].every(k=>rates[k].rate>=48) &&
+    saved.flow?.changes.some((e,i,a)=>e.count<=-24 && ['attack_up','crit_mult_up'].includes(e.item) &&
+      now>=e.at && now-e.at<300000 && a[i-1]?.count<=-20 && a[i-1].item!==e.item &&
+      e.at>=a[i-1].at && e.at-a[i-1].at<10000);
+  const delay=busy ? Math.min(limit,Math.max(0,(paired?160000:300000)-elapsed)) : 0;
   const wait=!!(delay && last && now-last<delay && !nearRecruit(s,220) &&
     saved.flow?.changes.filter(e=>e.item==='speed_up' && e.count>0 && now-e.at<300000).length>=2);
   // Do not start a long layout job in the short hand-off between a

@@ -254,3 +254,28 @@ test('reprice a sub-percent thirteen-bottle award after a second restock, never 
     assert.equal(events.length,n);
   }
 });
+
+test('price speed earlier only after a recent pair of verified debits and sustained high intake',()=>{
+  const now=900000;
+  const drops=[1,2].map(i=>({item:'speed_up',at:now-i*60000,count:96}));
+  const pair=[{item:'attack_up',count:-210,at:now-60000},{item:'crit_mult_up',count:-156,at:now-56000}];
+  const state={...s,epoch:3,fever:{charge:200}};
+  const decide=(age,elapsed=140000,changes=pair,epoch=3,attack=48)=>{
+    const saved={usedAt:{speed_up:now-age},flow:{epoch,changes:[...drops,...changes]}};
+    const items={attack_up:{rate:attack},speed_up:{rate:96},crit_rate_up:{rate:48},crit_mult_up:{rate:48}};
+    return speedWindowPlan(state,saved,{items},now,elapsed).wait;
+  };
+  assert.equal(decide(19999),true);
+  assert.equal(decide(20000),false);
+  assert.equal(decide(99999,60000),true);
+  assert.equal(decide(100000,60000),false);
+  assert.equal(decide(100000,40000),true);
+  assert.equal(decide(20000,140001),true);
+  assert.equal(decide(20000,140000,pair,4),true);
+  assert.equal(decide(20000,140000,pair,3,47.9),true);
+  for(const changes of [[],pair.slice(1),pair.toReversed(),
+    pair.map(e=>({...e,at:e.at-300000})),[pair[0],{...pair[1],count:-23}],
+    [pair[0],{...pair[1],item:pair[0].item}],[pair[0],{...pair[1],at:now-50000}],
+    [{...pair[0],count:210},pair[1]]])
+    assert.equal(decide(20000,140000,changes),true);
+});

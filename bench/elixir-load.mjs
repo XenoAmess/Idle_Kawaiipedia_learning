@@ -255,8 +255,8 @@ for(const [rate,seconds,end,average,speed,peak] of [
 });
 
 for(const [rate,seconds,end,average,peak] of [
-  [48,60,288,530,440],[48,140,480,611,680],[48,240,576,724,728],
-  [68,60,408,727,580],[96,60,672,1004,776],[96,140,1056,1166,1256]
+  [48,60,240,506,440],[48,140,480,594,536],[48,240,576,724,728],
+  [68,60,340,698,580],[96,60,576,981,776],[96,140,960,1144,968]
 ]) test('two independent prices in one settlement at '+rate+' with '+seconds+'s reviews',async t=>{
   const r=await run(t,rate,seconds*1000,true,false,false,1,true,true);
   const sum=values=>Object.values(values).reduce((a,b)=>a+b,0);
