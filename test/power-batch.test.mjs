@@ -91,4 +91,16 @@ test('a failed final power step can use six measured bottles only on the same co
   assert.equal(pick().gain,202);
   assert.equal(pick({damage:10239}).amount,3);
   assert.equal(pick({curve:{...price.curve,screen:[100,160,235]}}).amount,3);
+  for (const scale of [2**40,2**50]) {
+    const curve={step:3,screen:price.curve.screen.map(v=>v*scale),gain:price.curve.gain.map(v=>v*scale)};
+    const largePower={...price,curve,screen:235*scale,gain:240*scale,damage:10240*scale,
+      smallGain:100*scale,secondGain:102*scale,rivalGain:4*scale};
+    const quote=extra=>selectRecipient([{...p,damage:p.damage*scale,gain:100*scale,screen:100*scale,
+      largePower:{...largePower,...extra}},{id:'b',gain:4*scale}],rounds);
+    assert.equal(quote().amount,6);
+    assert.equal(quote().gain,202*scale);
+    assert.equal(quote({damage:10239*scale}).amount,3);
+    assert.equal(quote({stock:2**54}).amount,3);
+    assert.equal(quote({curve:{...curve,gain:[100*scale,202*scale+scale/2**40,240*scale]}}).amount,3);
+  }
 });

@@ -94,11 +94,15 @@ function reuseSmaller(original,large) {
   if (original.amount!==3 || !(amount===12 || (rate && amount===24)) ||
       !Number.isSafeInteger(large.stock) || large.stock<amount || original.expansion) return;
   const baseline=original.damage-original.gain;
-  if (!Number.isSafeInteger(baseline) || baseline<=0 || large.damage-large.gain!==baseline) return;
+  // Damage is a rounded native total. Beyond 2^53 it still supports a
+  // measured delta if the exact control and the delta both round-trip.
+  if (!Number.isInteger(baseline) || baseline<=0 || large.damage-large.gain!==baseline ||
+      baseline+original.gain!==original.damage || baseline+large.gain!==large.damage) return;
   const point=n=>{
     const i=[amount/4,amount/2,amount].indexOf(n);
     const screen=large.curve?.screen?.[i],gain=large.curve?.gain?.[i];
-    if (![screen,gain].every(x=>Number.isSafeInteger(x) && x>0)) return;
+    if (![screen,gain].every(x=>Number.isInteger(x) && x>0 && Number.isFinite(x*4)) ||
+        baseline+gain-baseline!==gain) return;
     const price={stock:large.stock,amount:n,screen,gain,damage:baseline+gain,
       gainPercent:+(gain/baseline*100).toFixed(3)};
     if (rate) {
