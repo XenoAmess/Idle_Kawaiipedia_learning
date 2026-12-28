@@ -180,3 +180,23 @@ test('stop a comparison before writing a pending receipt for a later or expiring
     await assert.rejects(compareElixirs(api,'attack_up',3,[],true),/settlement expired/);
   }
 });
+
+test('cap singles, fallback trials and the primary batch by effective critical room',async()=>{
+  const item='crit_rate_up';
+  const s={mode:'normal',view:'home',phase:'result',resultLeft:9,epoch:1,fever:{},items:{[item]:128}};
+  const rows=Array(3).fill({damage:1000,byUnit:{a:990,b:10},critReturns:{a:.0002,b:.0001},
+    rateCurves:{a:[3,6,12,24,48,96].map(n=>.0002*n)}});
+  for (const room of [0,1,2,4,10,24]) {
+    const sizes=[];
+    const units=[{...unit,dps:9900,uses:{[item]:100},rateRoom:room},{...unit,id:'b',dps:100}];
+    const api={read:async()=>s,simulate:async(_,n,p)=>{
+      if (p?.id==='a') sizes.push(p.amount);
+      return {units,epoch:1,damage:300000+(p?.amount||0)*(p?.id==='a'?60:1)};
+    }};
+    const report=await compareElixirs(api,item,3,rows,true,undefined,true);
+    const best=selectRecipient(report.finalists,rows);
+    assert.equal(best.id,room?'a':'b');
+    assert.ok(sizes.every(n=>n<=room));
+    if (room===1 || room===2 || room===24) assert.equal(best.amount,room);
+  }
+});

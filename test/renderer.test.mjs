@@ -987,3 +987,36 @@ test('only a permanently capped carry can leave the critical denominator, never 
   assert.equal(calls,1);
   assert.equal(a.permanentItemUses.crit_rate_up,4500);
 });
+
+test('count critical overflow without letting temporary buffs or stale gear set the useful dose',async t=>{
+  const {state}=setup(t);
+  const a={id:'a',position:0,constellation:1,baseCritRate:15,starMultiplier:1.85,
+    permanentItemUses:{crit_rate_up:598},pinBonuses:{critRate:50},activeBuffs:[{extra:100}]};
+  Object.assign(state,{battlePhase:'result',damageClockSeconds:10,battleTimer:0,resultTimer:9,
+    fever:{},units:{a},equipment:{byUnit:{}},itemInventory:{crit_rate_up:3652},
+    lastBattleDamage:{byUnit:{a:100},total:100},challengeProgress:{stages:{}}});
+  const base=u=>({critRate:Math.min(100,u.baseCritRate+u.permanentItemUses.crit_rate_up/50),critMult:5});
+  const stats=(b,gear,fav,row,buffs,relics,star,achievements,pins)=>{
+    const rate=b.critRate*star+pins.critRate+(buffs[0]?.extra||0);
+    return {critRate:Math.min(100,rate),critMult:5+Math.min(50,Math.max(0,rate-100))*.025};
+  };
+  let calls=0;
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,async()=>new Map([['a',100]]),base,()=>new Map(),
+    null,null,null,null,null,(id,item,n)=>{calls++;state.itemInventory[item]-=n;a.permanentItemUses[item]+=n;return true;},stats);
+  const room=async()=>(await api.simulation()).units[0].rateRoom;
+  assert.equal(await room(),1355);
+  a.permanentItemUses.crit_rate_up+=1354;
+  state.itemInventory.crit_rate_up=10;
+  assert.equal(await room(),1);
+  const plan={...api.snapshot(),id:'a',item:'crit_rate_up',stock:10,amount:1,used:1952};
+  assert.equal(api.dose({...plan,amount:2}),null);
+  a.starMultiplier=2;
+  assert.equal(await room(),0);
+  assert.equal(api.dose(plan),null);
+  a.starMultiplier=1.85;
+  assert.equal(api.dose(plan).verified,true);
+  assert.equal(await room(),0);
+  a.starMultiplier=1;
+  assert.ok(await room()>=9);
+  assert.equal(calls,1);
+});

@@ -121,6 +121,32 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   // Round before taking the ceiling as in the native permanent item room.
   const rateLimit=u=>Math.max(0,Math.ceil(Number(((100-(Number(u.baseCritRate)||0))*50).toFixed(6))));
+  // Measure the permanent loadout without temporary buffs. Reaching
+  // 100% alone is insufficient: overflow can still raise the multiplier.
+  // Find the first whole dose that matches both stats at the native cap.
+  function rateRoom(u) {
+    if (!getBaseStats || !calculateStats || !u.permanentItemUses) return;
+    const used=u.permanentItemUses.crit_rate_up || 0;
+    const maximum=rateLimit(u)-used;
+    if (maximum<=0) return 0;
+    const at=n=>calculateStats(getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,
+      crit_rate_up:used+n}}),u.equipmentCombat || {},{},u.rowElementBonus?.multipliers || {},
+      [],u.relicBonuses,u.starMultiplier,u.achievementBonuses,u.pinBonuses);
+    const top=at(maximum);
+    if (top.critRate!==100 || !Number.isFinite(top.critMult)) return;
+    const done=n=>{
+      const stats=at(n);
+      return stats.critRate===top.critRate && stats.critMult===top.critMult;
+    };
+    let low=0,high=Math.min(maximum,state.itemInventory.crit_rate_up);
+    if (!high || !done(high-1)) return maximum;
+    while (low<high) {
+      const mid=Math.floor((low+high)/2);
+      if (done(mid)) high=mid;
+      else low=mid+1;
+    }
+    return low;
+  }
   function critMarginal(u,amount=1) {
     if (!calculateStats || !getBaseStats || !u.permanentItemUses) return;
     const base = getBaseStats(u);
@@ -706,6 +732,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { damage, epoch, units: units.map(u => ({
       id:u.id, name:u.name, pos:u.position, element:u.element, target:u.trait?.target || '',
       dps: Math.round(result.get(u.id) || 0), rawAttack:u.baseAttack, base:getBaseStats(u),
+      rateRoom: !elixir && !swaps.length && state.itemInventory?.crit_rate_up>0 ? rateRoom(u) : undefined,
       critMarginal: !elixir && !swaps.length ? critMarginal(u) : undefined,
       uses:{...u.permanentItemUses}
     })) };
@@ -741,7 +768,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         !Number.isSafeInteger(used+amount)) return null;
     const u = state.units[id];
     if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used ||
-        (item === 'crit_rate_up' && used + amount > rateLimit(u))) return null;
+        (item === 'crit_rate_up' && (used + amount > rateLimit(u) || amount>(rateRoom(u)??Infinity)))) return null;
     const s = snapshot();
     if (s.paused || s.view !== 'home' || s.mode !== 'normal' || s.phase !== 'result' ||
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||

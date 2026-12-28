@@ -22,7 +22,7 @@ export function priority(u,item) {
   const expected = 1+critRate*(critMult-1)/100;
   switch (item) {
     case 'attack_up': return u.dps*100/(u.rawAttack+100*u.uses.attack_up);
-    case 'crit_rate_up': return critRate >= 100 ? 0 : u.dps*(u.critMarginal ?? (0.0002*(critMult-1)/expected));
+    case 'crit_rate_up': return critRate >= 100 || u.rateRoom===0 ? 0 : u.dps*(u.critMarginal ?? (0.0002*(critMult-1)/expected));
     case 'crit_mult_up': return u.dps*critRate*0.0001/expected;
     case 'speed_up': return u.dps/speed;
     default: return 0;
@@ -37,7 +37,7 @@ export function choices(units, inventory, item) {
   const carry = [...ranked].sort((a,b)=>b.u.dps-a.u.dps)[0];
   return [...new Set([...ranked.slice(0,5),carry])].filter(Boolean).map(({u}) => ({
     id:u.id,name:u.name,item,amount:item==='crit_rate_up'
-      ? Math.min(stock, Math.ceil(Number(((100-u.base.critRate)*50).toFixed(6)))) : stock
+      ? Math.min(stock, u.rateRoom??Infinity, Math.ceil(Number(((100-u.base.critRate)*50).toFixed(6)))) : stock
   }));
 }
 
@@ -203,7 +203,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       stock>=4 && (rate || ['attack_up','crit_mult_up'].includes(item))) {
     const rivalGain=rivalFor(leader,finalists).gain;
     const available=recent.map(r=>r.rateCurves?.[leader.id]);
-    const cap=rate?Math.floor((100-baseline.units.find(u=>u.id===leader.id).base.critRate)*50+1e-7):Infinity;
+    const unit=baseline.units.find(u=>u.id===leader.id);
+    const permanent=rate?Math.floor((100-unit.base.critRate)*50+1e-7):Infinity;
+    const cap=rate?Math.min(permanent,unit.rateRoom??Infinity):Infinity;
     const room=rate ? Math.min(3*2**(Math.min(...available.map(row=>row?.length??0))-1),cap) : Infinity;
     // Prove repeatability in smaller steps on a new recipient. Do not
     // jump from pricing a dozen to a high-volume stack.
@@ -244,8 +246,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // Measure an exact final dose even when the inventory exceeds this recipient’s room.
     const limit=Math.min(stock,cap);
     const remainder=limit-amount;
-    const toCap=rate && cap<stock ? baseline.units.find(u=>u.id===leader.id).base.critRate : undefined;
-    if (rate && !learning && remainder>0 && (limit<48 ? remainder<12 :
+    const toCap=rate && cap<stock ? unit.base.critRate : undefined;
+    if (rate && cap===permanent && !learning && remainder>0 && (limit<48 ? remainder<12 :
         amount>=48 && remainder<amount/4 && (remainder<12 || limit<=stock/2+6*supply))) {
       const rows=recent.map(r=>r.rateSeries?.[leader.id]?.tails?.find(t=>t.amount===limit));
       const step=Math.floor(limit/4);
@@ -301,7 +303,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const stable=p===best && stock>=72 && p.used>=24 && p.share>=0.3 &&
         p.expectedGain>=rival.gain && p.gain>=rival.gain && Math.abs(p.screen-p.gain)<=p.gain*0.15;
       const reason=p.used<9 ? 'usage' :
-        p.amount!==3 || !(baseline.units.find(u=>u.id===p.id).base.critRate<=99.88) ? 'cap' :
+        p.amount!==3 || !baseline.units.some(u=>u.id===p.id && u.base.critRate<=99.88 && (u.rateRoom??6)>=6) ? 'cap' :
         !(p.gain>0 && p.screen>0 && p.expectedGain>0) ? 'nonpositive' :
         !(p.expectedGain>=rival.gain*1.5) ? (stable ? 'stable trial' : 'rival') :
         p!==best ? 'other simulation leader' : 'tested';
@@ -328,7 +330,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         const rival=best.rateReview.rival.gain;
         if (stock>=36 && best.used>=24 && best.share>=0.5 && best.expectedGain>=2*rival &&
             best.gain>=2*rival && best.expansion.gain-best.gain>=2*rival &&
-            baseline.units.find(u=>u.id===best.id).base.critRate<=99.76) {
+            baseline.units.some(u=>u.id===best.id && u.base.critRate<=99.76 && (u.rateRoom??12)>=12)) {
           const full={...extra,amount:12};
           const {screen:raw12,damage:damage12}=await panels(full);
           const screen12=gainOver(raw12,start.damage);
