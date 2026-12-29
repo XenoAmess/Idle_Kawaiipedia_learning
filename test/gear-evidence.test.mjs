@@ -776,3 +776,64 @@ test('an unfinished settlement job overlaps only a matching live battle and stil
     assert.equal(cache.job,undefined);
   }
 });
+
+test('an obsolete fast settlement can fund one fresh same-battle comparison, never reuse its damage',async()=>{
+  const s=sample(),cache=new RowGearPrices(),change={unitId:'x',to:'b'};
+  let calls=0,controls=0;
+  const panel=(data,run)=>run(async opts=>{
+    calls++;
+    const value=data.world.units.x.favoriteSeconds??0;
+    return {damage:1000+value-(opts.gear?90:0),control:opts.gearControl?
+      {damage:1000+value,dps:{x:1}}:undefined};
+  });
+  const run=(now,settlement=false)=>cache.poll(s,change,[4],now,()=>{
+    controls++;
+    return {damage:1060,dps:{x:1}};
+  },panel,8000,settlement);
+  await run(1000,true);
+  await cache.pending;
+  s.world.units.x.favoriteSeconds=60;
+  const result=await run(11000);
+  assert.equal(result.sameBattle,true);
+  assert.deepEqual(result.prices,[10,30].map(seconds=>({seconds,before:1060,after:970})));
+  assert.equal(calls,8);
+  assert.equal(controls,1);
+  assert.equal(cache.job,undefined);
+  await run(21000,true);
+  await cache.pending;
+  s.world.units.x.favoriteSeconds=120;
+  assert.equal(await run(31000),undefined);
+  await cache.pending;
+  assert.equal(controls,1);
+  assert.equal(calls,16);
+});
+
+test('only retry cheap stale preparations inside the same review window with a fresh matching native control',async()=>{
+  for (const how of ['scope','age','slow','budget','error','mismatch','timeout']) {
+    const s=sample(),cache=new RowGearPrices(),change={unitId:'x',to:'b'};
+    let count=0;
+    const panel=(data,run)=>run(async opts=>{
+      if(how==='timeout' && data.world.units.x.favoriteSeconds) throw Error('Equipment review timed out');
+      return {damage:900,control:opts.gearControl?s.reference:undefined};
+    });
+    const run=(settlement=false)=>cache.poll(s,change,[!settlement && how==='scope'?5:4],
+      settlement?0:how==='age'?15000:10000,()=>{
+        count++;
+        return {...s.reference,dps:{x:9}};
+      },panel,how==='budget'?6700:8000,settlement);
+    await run(true);
+    await cache.pending;
+    if(how==='slow') cache.job.replayMs=7800;
+    if(how==='error') cache.job.error=Error('worker exited');
+    s.world.units.x.favoriteSeconds=60;
+    if (how==='mismatch' || how==='timeout') {
+      await assert.rejects(run(),how==='timeout'?/Same-battle/:/mismatch/);
+      assert.equal(cache.job,undefined);
+      assert.equal(count,1);
+    } else {
+      assert.equal(await run(),undefined);
+      await cache.pending;
+      assert.equal(count,0);
+    }
+  }
+});

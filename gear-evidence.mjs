@@ -164,6 +164,7 @@ export class RowGearPrices {
     const {itemInventory,...world}=snapshot.world;
     const source={world,stats:snapshot.stats,rows:snapshot.rows,pool:{[unitId]:alternatives}};
     const key=JSON.stringify([scope,change,source]);
+    const request=JSON.stringify([scope,change]);
     const ready=this.job;
     if (ready && now>=ready.at && now-ready.at<60000 && ready.key===key) {
       if (settlement) return;
@@ -177,7 +178,25 @@ export class RowGearPrices {
     }
     if (this.pending) return;
     const started=performance.now();
-    const job=this.job={key,at:now,settlement};
+    // Favorite minutes can turn over between payout and the next battle.
+    // If a recent preparation fit comfortably, spend one opening on a
+    // completely new replay and live control. Never re-use stale panels.
+    const remaining=deadline-started;
+    if (!settlement && ready?.settlement && ready.request===request && !ready.error &&
+        now>=ready.at && now-ready.at<15000 && remaining>=7000 && ready.replayMs+300<=remaining &&
+        !(now<this.retryAfter)) {
+      this.job=undefined;
+      this.retryAfter=now+30000;
+      try {
+        const prices=await compareGear(source,change,control,workers,remaining);
+        return {prices,replayMs:Math.round(performance.now()-started),sameBattle:true};
+      } catch (error) {
+        // A speculative miss must not inhibit the next detached job.
+        if (error.message==='Equipment review timed out') throw Error('Same-battle gear comparison timed out');
+        throw error;
+      }
+    }
+    const job=this.job={key,request,at:now,settlement};
     this.pending=(async()=>{
       try {
         job.panels=await workers(source,send=>timedPrice(started+25000,()=>gearPanels(send,change)));

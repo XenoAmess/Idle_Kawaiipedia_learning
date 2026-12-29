@@ -362,7 +362,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       trial.rowControl.endTick===first.endTick) return;
   const layout=forRow && !control && parallel && api.previewRows ? pick.after : undefined;
   if (forRow && !control && (!trial.review || pick.before.length>2) && !layout) return;
-  let replayMs;
+  let replayMs,sameBattle;
   if (parallel) {
     if (forRow && rowPrices && !rowPrices.available(first.phase)) return;
     const started=performance.now();
@@ -394,7 +394,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
             log({event:'gear-row-prepare',id:unitId,slot,pick:pick.time,intent,settlement});
           return;
         }
-        ({prices,replayMs}=prepared);
+        ({prices,replayMs,sameBattle}=prepared);
       } else prices=await compareGear(source,change,live,workers,budget);
       check(await api.read());
       for (const {seconds,before:current,after:prior} of prices)
@@ -432,7 +432,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
     if (at>renewedAt && trial.until-at>180000 && at-Date.parse(pick.time)<=600000)
       return {[control?'rowControl':'rowReview']:{at,pick:pick.time,renewedAt,estimates,samples,
         ...(layout?{layout:JSON.stringify(layout)}:{}),
-        endTick:first.endTick,epoch:first.epoch,...timing,...(replayMs!=null?{replayMs}:{})}};
+        endTick:first.endTick,epoch:first.epoch,...timing,...(replayMs!=null?{replayMs}:{}),...(sameBattle?{sameBattle}:{})}};
     return;
   }
   if (reprice) {
