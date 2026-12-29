@@ -104,6 +104,9 @@ test('shorten just the next read when a skipped speed slot leaves time for a dif
   for (const item of ['attack_up','crit_mult_up','crit_rate_up'])
     assert.equal(pollDelay(s,100,false,item),0);
   assert.equal(pollDelay(s,100,false,'speed_up'),2300);
+  assert.equal(pollDelay(s,100,false,'speed_up',true),0);
+  assert.equal(pollDelay(s,100,false,undefined,true),2300);
+  assert.equal(pollDelay({...s,focused:true},100,false,'speed_up',true),2400);
   assert.equal(pollDelay(s,100,false),2300);
   assert.equal(pollDelay(s,100,true,'attack_up'),500);
   for (const change of [{paused:true},{focused:true},{view:'gear'},{mode:'solo'},{skillActive:true}])

@@ -358,7 +358,7 @@ async function run(expected,onReady,progress) {
               continue; // Read back the focus guard and remaining result time before opening a menu.
             }
           }
-          let success = false, nextDose;
+          let success = false, nextDose, heldTraining=false;
           if (!req && reserve && !gearReview && !policy.job && !advance && !batch &&
               !dosing.saved.study && !dosing.saved.pending && !s.platePlan && !placing &&
               !refill && api.elixirControl && performance.now()-started<300 && !fs.existsSync(stop)) {
@@ -569,10 +569,12 @@ async function run(expected,onReady,progress) {
             const training=policy.training?.plan.base===policy.forecast ? policy.training : undefined;
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),hints,training);
             if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
-            if (event?.event==='elixir-deferred' && event.item==='speed_up') {
-              scout.refreshIfStale(s,now);
-              // A skipped speed slot can leave another item due. Read a
-              // fresh game state before any further comparison or action.
+            heldTraining=event?.event==='elixir-deferred' && event.item==='crit_rate_up' &&
+              event.reason==='training window';
+            if (heldTraining || (event?.event==='elixir-deferred' && event.item==='speed_up')) {
+              if (!heldTraining) scout.refreshIfStale(s,now);
+              // A reserved rate stack or skipped speed slot can leave
+              // another dose due. Never issue it from the old snapshot.
               nextDose=dosing.pick(s,now);
             }
             if (!event && !reserve && !dosing.saved.study) {
@@ -702,7 +704,7 @@ async function run(expected,onReady,progress) {
           }
           journal.record(s, policy, req, success, now, outcomes,queue());
           healthy();
-          const delay=pollDelay(publicState,performance.now()-started,!!policy.job,nextDose);
+          const delay=pollDelay(publicState,performance.now()-started,!!policy.job,nextDose,heldTraining);
           if (wantsSpeed && !available) await formations.waitForSpeed(delay);
           else await sleep(delay);
         }

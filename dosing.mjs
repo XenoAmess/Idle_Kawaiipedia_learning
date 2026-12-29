@@ -415,12 +415,13 @@ export class Dosing {
     if (!backlog(s,this.saved,now)) return 120000;
     return this.saved.quickDoses>=this.burstLimit(s,now) ? 90000 : 50000;
   }
-  due(s, now, lookahead = 0, skipSpeed = false) {
+  due(s, now, lookahead = 0, skipSpeed = false, skipRate = false) {
     const elapsed=now-(this.saved.last ?? -Infinity);
     if (this.saved.pending || now < this.next || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
-    const eligible = item=>(!skipSpeed || item!=='speed_up') && s.items[item] > 0 && !(now < this.hold[item]) &&
+    const eligible = item=>(!skipSpeed || item!=='speed_up') && (!skipRate || item!=='crit_rate_up') &&
+      s.items[item] > 0 && !(now < this.hold[item]) &&
       !(item==='crit_rate_up' && now<this.rateWaitUntil);
     const interval=this.interval(s,now);
     if (interval<120000) {
@@ -539,7 +540,14 @@ export class Dosing {
     // An unfinished frame review can yield to a power comparison at
     // settlement. Screen only the fallback IDs, never change the rotation.
     const behindSpeed=head==='speed_up' && !speedReady;
-    const item=behindSpeed ? this.due(result,now,ahead,true) : head;
+    let item=behindSpeed ? this.due(result,now,ahead,true) : head;
+    const timing={};
+    // Only plan a read-only fallback. The real reservation still has to
+    // pass the current training guards after the ordinary round ends.
+    if (item==='crit_rate_up' && policy?.training && policy.training.plan?.base===policy.forecast) {
+      trainingPlan(policy.training,{...result,resultLeft:10},item,now+ahead,this.saved.raidSpend,timing);
+      if (timing.reserveRate) item=this.due(result,now,ahead,!speedReady,true);
+    }
     if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4) return;
     this.screenTick=s.endTick;
     this.prepared=undefined;
@@ -560,7 +568,7 @@ export class Dosing {
         report.pair={item:other,ready:!!this.prepared.pair,elapsed:this.prepared.pair?.elapsed,...pair};
       }
       return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,...report,
-        ...(behindSpeed?{behindSpeed}:{}),elapsed:this.prepared?.elapsed??Math.round(performance.now()-start)};
+        ...(behindSpeed?{behindSpeed}:{}),...(timing.reserveRate?{behindTraining:true}:{}),elapsed:this.prepared?.elapsed??Math.round(performance.now()-start)};
     } catch (err) {
       return {event:'elixir-screen',item,endTick:s.endTick,ready:false,reason:err.message.slice(0,120)};
     }

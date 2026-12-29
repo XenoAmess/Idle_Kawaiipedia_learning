@@ -395,3 +395,31 @@ test('a 110/100 route with 104/54 in hand saves one clear and blocks a second ca
     assert.equal(!!plan(),allow);
   }
 });
+
+test('a blocked training window can preview attack without touching the critical queue',async()=>{
+  for (const mode of ['held','open','changed']) {
+    const {s,proof}=sevenParty();
+    const battle={...s,battleLeft:9,phase:'battle',fever:{charge:mode==='open'?100:1680},
+      items:{attack_up:52,crit_rate_up:126,crit_mult_up:0,speed_up:0}};
+    const d=new Dosing({last:0,usedAt:{crit_rate_up:500,attack_up:1000}});
+    d.rounds=[{},{}];
+    const state={...battle,phase:'result'};
+    assert.equal(d.due(state,51000),'crit_rate_up');
+    const policy={training:proof,forecast:proof.plan.base,advanceWindow:()=>null};
+    if (mode==='changed') proof.epoch++;
+    let calls=0;
+    const api={canDose:true,simulate:async()=>{calls++;return {epoch:-1};}};
+    const preview=await d.prepare(api,battle,51000,()=>false,false,policy);
+    assert.equal(calls,mode==='held'?1:0);
+    assert.equal(preview?.item,mode==='held'?'attack_up':undefined);
+    assert.equal(preview?.behindTraining,mode==='held'?true:undefined);
+    assert.equal(d.due(state,51000),'crit_rate_up');
+    assert.equal(d.hold.crit_rate_up,undefined);
+    if (mode==='held') {
+      d.rounds.push({});
+      assert.equal((await d.attempt(api,state,61000,()=>false,[],proof)).reason,'training window');
+      assert.equal(d.pick(state,61000),'attack_up');
+      assert.equal(d.saved.pending,undefined);
+    }
+  }
+});
