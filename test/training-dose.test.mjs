@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {observe} from '../renderer.mjs';
 import {Dosing} from '../dosing.mjs';
 import {trainingPlan,verifiedTraining,confirmTrainingDose,noteTraining} from '../training-dose.mjs';
 
@@ -163,7 +164,7 @@ function sevenParty() {
     critMult:3+(u.permanentItemUses?.crit_mult_up??0)/100});
   const price=(_,u,b)=>u.id==='a'?2200:u.id==='d'&&b.critRate>=78&&b.critMult>=4?130:b.critMult>=5?120:50;
   const validate=plan=>confirmTrainingDose(plan,s,state,5200,verifiedTraining,angel,price,stats);
-  return {s,state,proof,p,validate};
+  return {s,state,proof,p,validate,angel,price,stats};
 }
 
 test('the seventh-member budget uses surplus chance first and reprices the entire remaining plan',()=>{
@@ -284,4 +285,51 @@ test('confirm the short rate target on the exact owner and reject a shifted endp
   p.rate=e.rate=351;
   assert.equal(get(),undefined);
   assert.equal(validate(req),false);
+});
+
+test('only a verified solo training request can use room hidden by shared critical bonuses',t=>{
+  globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
+  globalThis.document={hasFocus:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const {state,p,angel,price,stats}=sevenParty();
+  const {a,d}=state.units;
+  Object.assign(state,{starterSelectionDone:true,endingState:{},battleMode:'normal',battlePhase:'result',
+    damageClockSeconds:10,battleTimer:0,resultTimer:9,fever:{charge:0},equipment:{byUnit:{}},
+    lastBattleDamage:{byUnit:{a:100},total:100},itemInventory:{crit_rate_up:54},challengeProgress:{stages:{}}});
+  let i=0;
+  for (const u of Object.values(state.units)) {
+    u.position=i++;
+    u.element='water';
+    u.baseCritRate=30;
+    u.permanentItemUses??={crit_rate_up:0};
+  }
+  a.baseCritRate=100;
+  d.relicBonuses={rate:90};
+  d.achievementBonuses={rate:90};
+  d.rowElementBonus={multipliers:{rate:90}};
+  d.starMultiplier=1;
+  d.pinBonuses={rate:0};
+  const calc=(b,gear,favorite,row,buffs,relics,star,achievements,pins)=>({
+    critRate:Math.min(100,b.critRate*(star??1)+(row?.rate||0)+(relics?.rate||0)+
+      (achievements?.rate||0)+(pins?.rate||0)),critMult:b.critMult});
+  let calls=0;
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,
+    u=>u.id==='a'?{speed:50,critRate:100,critMult:5}:stats(u),null,null,price,null,angel,null,
+    (id,item,n)=>{calls++;state.itemInventory[item]-=n;state.units[id].permanentItemUses[item]+=n;return true;},calc);
+  window[Symbol.for('kawaiipedia.background.guard.v1')].idleAt=0;
+  const snap=api.snapshot();
+  const proof={...snap,at:Date.now(),plan:p,revision:snap.collection?.revision,star:snap.collection?.starRevision};
+  const offer=trainingPlan(proof,snap,'crit_rate_up',Date.now());
+  assert.equal(offer?.amount,54);
+  const req={...snap,...offer,proof,stock:54};
+  assert.equal(api.dose({...req,training:false,amount:1}),null);
+  assert.equal(api.dose({...req,party:5}),null);
+  d.pinBonuses.rate=90;
+  assert.equal(api.dose(req),null);
+  d.pinBonuses.rate=0;
+  d.starMultiplier=3;
+  assert.equal(api.dose(req),null);
+  d.starMultiplier=1;
+  assert.equal(api.dose(req)?.verified,true);
+  assert.equal(calls,1);
 });

@@ -160,14 +160,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // Find the first whole dose that matches both stats at the native cap.
   const inherited=(list,expected)=>Array.isArray(list) && list.length===expected.length &&
     expected.every(([item,count],i)=>list[i]?.itemId===item && list[i].count===count);
-  function rateRoom(u,capOnly=false,stock=state.itemInventory?.crit_rate_up) {
+  function rateRoom(u,capOnly=false,stock=state.itemInventory?.crit_rate_up,solo=false) {
     if (!getBaseStats || !calculateStats || !u.permanentItemUses) return;
     const used=u.permanentItemUses.crit_rate_up || 0;
     const maximum=rateLimit(u)-used;
     if (maximum<=0) return 0;
+    // Solo qualification has no party row or shared relic/achievement
+    // bonuses. Equipment, stars and pins still affect the useful limit.
+    const row=solo?{}:u.rowElementBonus?.multipliers || {};
     const at=n=>calculateStats(getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,
-      crit_rate_up:used+n}}),u.equipmentCombat || {},{},u.rowElementBonus?.multipliers || {},
-      [],u.relicBonuses,u.starMultiplier,u.achievementBonuses,u.pinBonuses);
+      crit_rate_up:used+n}}),u.equipmentCombat || {},{},row,[],
+      solo?{}:u.relicBonuses,u.starMultiplier,solo?{}:u.achievementBonuses,u.pinBonuses);
     const current=capOnly && at(0);
     if (capOnly && current.critRate!==100) return;
     const top=at(maximum);
@@ -1063,8 +1066,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         !Object.hasOwn(state.units,id) || !Number.isSafeInteger(used) || used<0 ||
         !Number.isSafeInteger(used+amount)) return null;
     const u = state.units[id];
-    if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used ||
-        (item === 'crit_rate_up' && (used + amount > rateLimit(u) || amount>(rateRoom(u)??Infinity)))) return null;
+    if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used) return null;
+    if (item==='crit_rate_up') {
+      const solo=plan.training===true && plan.party===7;
+      const room=rateRoom(u,false,stock,solo);
+      if (used+amount>rateLimit(u) || amount>(room??(solo?0:Infinity))) return null;
+    }
     const s = snapshot();
     if (s.paused || s.view !== 'home' || s.mode !== 'normal' || s.phase !== 'result' ||
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
