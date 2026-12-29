@@ -396,3 +396,24 @@ test('normal battles must independently confirm the same collectible tie before 
     }
   }
 });
+
+test('a cap review may displace small leftovers only on a fresh verified settlement',()=>{
+  const {s,rounds}=spareBattle();
+  const worker=new StarFocus({expected:'a',capDue:true,belowCap:false},()=>{});
+  s.collection.starCount=200;
+  const items={attack_up:7,crit_mult_up:13,crit_rate_up:24,speed_up:29};
+  Object.assign(s,{phase:'result',resultLeft:9.7,items});
+  const slot=(diff={},sample=rounds,wait)=>worker.opening({...s,...diff},10,sample,'crit_mult_up',wait);
+  assert.equal(slot(),'star-cap');
+  assert.equal(slot({},rounds,3000),undefined);
+  assert.equal(slot({},rounds,5000),'supply-wait');
+  assert.equal(slot({},rounds.slice(1)),undefined);
+  assert.equal(slot({},[...rounds.slice(1),{damage:20,byUnit:{a:3}}]),undefined);
+  for (const diff of [{resultLeft:9.3},{fever:{charge:1650}},{phase:'battle'},{paused:true},
+    {focused:true},{collection:{starId:'a'}},{collection:{starId:'a',starCount:199}},
+    {collection:{starId:'b',starCount:200}},
+    ...[{attack_up:14},{crit_mult_up:14},{crit_rate_up:96},{speed_up:52},{speed_up:NaN}]
+      .map(patch=>({items:{...items,...patch}}))]) assert.equal(slot(diff),undefined);
+  worker.saved.capDue=false;
+  assert.equal(slot(),undefined);
+});
