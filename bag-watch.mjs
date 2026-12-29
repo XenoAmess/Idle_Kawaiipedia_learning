@@ -45,8 +45,13 @@ export class BagWatch {
         protect.push(c);
       else skip.push(c.unitId);
     }
-    for (const [id,until] of this.backoff) {
-      if (until>now) skip.push(id);
+    for (const [id,delay] of this.backoff) {
+      // A new drop can be either a removable item or a stronger witness.
+      // Only a negative inventory scan expires early. A prior receipt or
+      // a level-changing rehearsal always keeps its own cooldown.
+      const free=s.collection?.bags?.[id]?.free;
+      const changed=Number.isSafeInteger(free) && free>=0 && free<delay.free;
+      if (!changed && delay.until>now) skip.push(id);
       else this.backoff.delete(id);
     }
     return {skip,protect};
@@ -72,12 +77,14 @@ export class BagWatch {
     this.next=now+16000;
     if (offer.soon) return false;
     if (offer.wouldLevel) {
-      this.backoff.set(offer.id,now+40000);
+      this.backoff.set(offer.id,{until:now+40000});
       return false;
     }
     if (offer.blocked) {
-      this.backoff.set(offer.id,now+300000);
-      log({event:'bag-protected',name:offer.name});
+      const free=s.collection?.bags?.[offer.id]?.free;
+      const blocked=Number.isSafeInteger(free) && free>=0 && free<=4 ? free : undefined;
+      this.backoff.set(offer.id,{until:now+300000,free:blocked});
+      log({event:'bag-protected',name:offer.name,free:blocked});
       return false;
     }
     const {plan,summary}=offer;
@@ -104,7 +111,7 @@ export class BagWatch {
       Object.entries(summary).every(([k,v])=>receipt[k]===v);
     if (verified) {
       this.save({last:{...summary,endTick:s.endTick,at:now,next:now+(last?16000:60000)}});
-      this.backoff.set(plan.id,now+60000);
+      this.backoff.set(plan.id,{until:now+60000});
     }
     log({event:'bag-salvage',...summary,verified,saved:receipt?.saved,steady,...(target?{priority:true}:{})});
     return true;

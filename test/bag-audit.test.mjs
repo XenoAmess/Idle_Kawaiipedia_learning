@@ -231,7 +231,7 @@ test('priority skips only the idle scan interval and rechecks both the bag and t
     const t=setup(),{watch,s}=t;
     s.collection.bags={a:{free:0}};
     watch.next=2e6;
-    if(fault==='backoff')watch.backoff.set('a',2e6);
+    if(fault==='backoff')watch.backoff.set('a',{until:2e6});
     const step=t.api.bagStep;
     t.api.bagStep=req=>{
       assert.equal(req.target,'a');
@@ -347,10 +347,40 @@ test('a protected star gives the next settlement to another tracked bag under pr
   assert.equal(watch.urgentTarget(s,1e6+300000),'b');
 });
 
+test('a new drop reopens only a negative bag scan and still requires a fresh rehearsal',async()=>{
+  const {watch,s,api,calls,events,owner}=setup();
+  s.collection.bags={a:{free:4}};
+  const next=api.bagStep;
+  let scans=0;
+  api.bagStep=req=>{
+    if (!req.commit && ++scans===1) return {blocked:true,id:'a',name:'A'};
+    return next(req);
+  };
+  const run=at=>watch.poll(api,s,at,[],e=>events.push(e),()=>false,false,watch.urgentTarget(s,at));
+  assert.equal(await run(1e6),false);
+  assert.equal(events[0].free,4);
+  assert.deepEqual(calls,[]);
+  s.endTick+=100;
+  for (const free of [4,undefined,-1,'2',2.5]) {
+    s.collection.bags.a.free=free;
+    assert.equal(watch.urgentTarget(s,1020000),undefined);
+  }
+  owner.inbox.splice(-2);
+  s.collection.bags.a.free=2;
+  assert.equal(await run(1020000),true);
+  assert.equal(scans,2);
+  assert.ok(events[1].verified && events[1].saved);
+  assert.equal(events[1].count,30);
+  s.endTick+=100;
+  s.collection.bags.a.free=0;
+  assert.equal(watch.urgentTarget(s,1040000),undefined);
+  assert.equal(watch.urgentTarget(s,1080000),'a');
+});
+
 test('skip multiple cooling or unverified targets but retain trial, manual and pending guards',async()=>{
   const {watch,s,api,calls}=setup();
   s.collection={starId:'b',huntIds:['b','c','a'],bags:{a:{free:0},b:{free:1},c:{free:2}}};
-  watch.backoff.set('b',2e6);
+  watch.backoff.set('b',{until:2e6});
   const trials=[{status:'active',change:{quality:6,unitId:'c',slot:'weapon',from:'x',to:'y'}}];
   assert.equal(watch.urgentTarget(s,1e6,trials),'a');
   for(const patch of [{paused:true},{focused:true},{phase:'battle'},{resultLeft:6.9}])
