@@ -245,8 +245,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // A first-clear bundle can leave a single large power stack after a
   // missed pair. Only quote a compact curve for a complete stock.
   const largeOpening=stock>96 && first.resultLeft>=8 && os.availableParallelism()>=20;
-  const pairedPower=power && api.elixirControl && api.previewPower && stock>=24 && stock<=192 &&
-    resultTick!=null && (secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
+  const smallPower=power && !secondPower && stock<24 && first.resultLeft>=8 && os.availableParallelism()>=20;
+  const pairedPower=power && api.elixirControl && api.previewPower && (smallPower || stock>=24) && stock<=192 &&
+    resultTick!=null && (smallPower || secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
     rounds.length>=3 && first.resultLeft>=5.8;
   // Only identities from the battle cross into this settlement. Capture
   // fresh inputs concurrently with the live control; discard all local
@@ -254,13 +255,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const screened=pairedPower && prepared?.item===item && prepared.stock===stock &&
     sameOpening(prepared,first) && prepared.ids?.length===3 &&
     rounds.every(r=>r.damage>0 && r.byUnit[prepared.ids[0]]>=r.damage*.99);
-  const fullCheck=pairedPower && os.availableParallelism()>=20 &&
+  const fullCheck=pairedPower && !smallPower && os.availableParallelism()>=20 &&
     (secondPower ? screened && stock<=96 && first.items[other]===0 : first.resultLeft>=8);
   const preview=async ids=>{
     try {
+      const step=Math.floor(stock/4);
+      const doses=smallPower ? [step,2*step].filter(n=>n!==3) :
+        [Math.floor(stock/2),...(fullCheck?[stock]:[])];
       return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
-        {id:ids[0],item,amount:Math.floor(stock/2)},
-        ...(fullCheck?[{id:ids[0],item,amount:stock}]:[])],stock);
+        ...doses.map(amount=>({id:ids[0],item,amount}))],stock);
     } catch { return; }
   };
   const early=screened ? preview(prepared.ids) : undefined;
@@ -337,7 +340,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // At a long first opening compare the complete full dose live while
   // the workers run. Also check the small dose with a native eight-seed
   // trial. Shorter openings still check the complete small dose first.
-  let parallel,half,full;
+  let parallel,quarter,half,full;
   const cached=new Map();
   if (powerRivals && pairedPower && finalists.length===3) {
     const carry=finalists.find(p=>p.amount===3 && baseline.units.some(u=>u.id===p.id &&
@@ -361,7 +364,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         }
         cached.set(order[1],copy.panels[1]);
         cached.set(order[2],copy.panels[2]);
-        half={id:carry.id,amount:Math.floor(stock/2),result:copy.panels[3]};
+        if (smallPower) {
+          // Keep the exact original quarter steps even for an odd stock.
+          // The three-bottle panel was matched live. Price the full stack
+          // separately in the renderer after the same recipient wins.
+          const step=Math.floor(stock/4);
+          quarter={id:carry.id,amount:step,result:step===3?actual:copy.panels[3]};
+          half={id:carry.id,amount:2*step,result:copy.panels.at(-1)};
+        } else half={id:carry.id,amount:Math.floor(stock/2),result:copy.panels[3]};
       }
     }
   }
@@ -521,7 +531,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // panels. Keep the final 1.2s transaction guard in either case.
     const sameCost=!secondPower && compact && amount>=48 && leader.screen>0 &&
       finalists.every(p=>p===leader || p.gain<leader.gain);
-    const midpoint=compact && half?.id===leader.id && half.amount===Math.floor(amount/2);
+    const pricedSteps=smallPower && amount===stock && quarter?.id===leader.id &&
+      quarter.amount===Math.floor(amount/4) && half?.id===leader.id && half.amount===2*quarter.amount;
+    const midpoint=pricedSteps || (compact && half?.id===leader.id && half.amount===Math.floor(amount/2));
     // With all three points measured, a second full-stack check only
     // needs time for the guards. Keep the independent final 1.2s gate.
     const complete=secondPower && midpoint && full?.id===leader.id && full.amount===amount &&
@@ -542,7 +554,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           continue;
         }
         const plan={id:leader.id,item,amount:n};
-        const result=midpoint && n===middle ? half.result :
+        const result=pricedSteps && n===step ? quarter.result :
+          midpoint && n===middle ? half.result :
           full?.id===leader.id && n===full.amount ? full.result : await panels(plan);
         screen.push(gainOver(result.screen,start.damage));
         gain.push(gainOver(result.damage,base));

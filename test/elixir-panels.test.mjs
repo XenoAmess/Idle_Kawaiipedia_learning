@@ -383,6 +383,38 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.equal(large.curve.step,38);
       }
     }
+    uses=1000;drift=false;full=false;
+    delete s.items[other];
+    for (let stock=4;stock<24;stock++) {
+      s.items[item]=stock;
+      const step=Math.floor(stock/4);
+      const quote=async parallel=>{
+        carry=[];priced=[];
+        if (parallel) api.previewPower=async(_,plans)=>{
+          assert.deepEqual(plans.map(p=>p.amount),[3,3,3,...[step,2*step].filter(n=>n!==3)]);
+          const panels=plans.map(p=>price(p,true));
+          if (parallel==='mismatch') panels[0].counters[40][2][1]++;
+          return {panels,elapsed:1000};
+        };
+        else delete api.previewPower;
+        const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,{...prepared,stock});
+        const plan=selectRecipient(finalists,rounds);
+        assert.equal(plan.amount,stock);
+        assert.equal(plan.curve.step,step);
+        if (parallel===true) {
+          assert.deepEqual(carry,[3,stock]);
+          assert.deepEqual(priced,['a']);
+          assert.equal(plan.batchReview.parallel.midpoint,true);
+        }
+        return [plan.id,plan.amount,plan.curve,plan.gain,plan.rivalGain];
+      };
+      const original=await quote(false);
+      assert.deepEqual(await quote(true),original);
+      if (stock===10) {
+        assert.deepEqual(await quote('mismatch'),original);
+        assert.deepEqual(carry,[3,2,4,10]);
+      }
+    }
     cores=16;uses=1000;s.items[item]=50;
     api.elixirControl=control;
     delete s.items[other];
