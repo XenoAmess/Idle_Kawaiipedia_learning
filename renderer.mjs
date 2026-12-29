@@ -17,7 +17,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -409,6 +409,21 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return !blocked() && screen()==='home' && state.battlePhase==='result' && state.battleMode==='normal' &&
       !state.battleFever && !state.fever.battles && state.traitClockMs===clock && epoch===lock.epoch;
   }
+  // Angels earn their own recruitment mana on a cleared rematch.
+  // Never use this handler for letter candidates or a locked tier.
+  function readyAngel() {
+    const best=state.satellite?.raid?.best;
+    if (!claimRecruit || !isRecruitReady || !satelliteAngel ||
+        !Number.isSafeInteger(best) || best<1 || best>10) return;
+    for (let tier=1;tier<=best;tier++) {
+      const angel=satelliteAngel(10+tier);
+      if (angel?.rematch!==true || angel.order!==10+tier || !angel.unitId) return;
+      const u=state.units[angel.unitId];
+      if (u?.id===angel.unitId && u.constellation===0 && isRecruitReady(u) &&
+          Number.isSafeInteger(u.position) && u.position>=0)
+        return {id:u.id,name:u.name,position:u.position,tier,best};
+    }
+  }
   function snapshot(refill) {
     const view = screen();
     const rows = invitations();
@@ -543,6 +558,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         })) : null,
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
+      angelReady:readyAngel(),
       roster: owned.length, levels: owned.reduce((n,u) => n + u.constellation, 0),
       progress: progress(owned),levelReward,beforeMilestone,
       beforeCollection:Object.keys(prior).length ? progress(owned,prior) : undefined,
@@ -636,6 +652,19 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           state.challengeRun?.stage?.id!==value) return false;
       lock.lastLaunch={at:Date.now(),stage:value,advance:!!request.advance,earlyRetry:!!request.earlyRetry,
         epoch,play:s.play,items,forecast:request.launchForecast};
+      return true;
+    }
+    if (action==='angel') {
+      if (!request.guard || epoch!==lock.epoch || blocked() || view!=='home' || screen()!=='home' ||
+          modalOpen() || state.battleMode!=='normal' || state.battlePhase!=='result' ||
+          state.resultTimer<4 || state.skillRun || state.fever.battles || state.battleFever ||
+          state.fever.charge>=1750 || invitations().some(r=>r.usable)) return false;
+      const s=snapshot(),a=s.angelReady,g=request.guard;
+      if (!a || a.id!==value || a.position!==g.position || a.best!==g.best || a.tier!==g.tier ||
+          ['formation','roster','levels','progress','endTick'].some(k=>s[k]!==g[k]) ||
+          s.fever.ready || s.paused || s.focused || blocked() || epoch!==lock.epoch) return false;
+      if (claimRecruit(value)!==true) return false;
+      refreshRecruit?.();
       return true;
     }
     if (action === 'solo') {
@@ -1794,13 +1823,13 @@ export async function bind(cdp) {
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const history=vars.find(p=>p.name==='damageLogState')?.value?.objectId;
   args.push(history?{objectId:history}:{value:null});
-  for (const name of ['huntSlotLimit','huntSlotIds']) {
+  for (const name of ['huntSlotLimit','huntSlotIds','claimRecruit','updateRecruitReadyChip']) {
     const objectId=[...huntScope,...vars].find(p=>p.name===name && p.value?.type==='function')?.value.objectId;
     args.push(objectId?{objectId}:{value:null});
   }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()});}`
+    functionDeclaration: `function(...args){const refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh);}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   // The screen object is replaced on each open. Read its current binding

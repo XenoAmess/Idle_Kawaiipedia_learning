@@ -1366,3 +1366,42 @@ test('qualify a low-damage ally and recheck membership, manual loadout and comba
   assert.equal(api.click(raid),false);
   assert.deepEqual(started,[['b',false],['a',true]]);
 });
+
+test('claim only unlocked, ready angels once through their native handler after an idle settlement',t=>{
+  const f=setup(t),state=f.state,policy=new Policy();
+  const u={id:'x',name:'Angel',position:1,constellation:0,mana:10};
+  Object.assign(state,{battlePhase:'result',resultTimer:8,battleTimer:0,damageClockSeconds:100,
+    fever:{charge:500,battles:0},challengeProgress:{stages:{}},equipment:{byUnit:{}},
+    units:{a:{id:'a',name:'A',position:0,constellation:1},x:u},itemInventory:{},
+    room:{},achievements:{earned:{}},satellite:{byUnit:{},raid:{best:0}}});
+  const called=[];
+  const args=[state,()=>[],null,()=>false,()=>null,()=>1];
+  args[12]=order=>({order,rematch:true,unitId:order===11?'x':'y'});
+  args[21]=who=>who===u && who.mana>=10;
+  args[48]=id=>{called.push(id);u.constellation=1;return true;};
+  args[49]=()=>called.push('refresh');
+  const api=observe(...args);
+  assert.equal(api.snapshot().angelReady,undefined);
+  state.satellite.raid.best=1;
+  const s=api.snapshot(),req=policy.decide(s,10000);
+  assert.equal(req.action,'angel');
+  assert.equal(req.value,'x');
+  for (const change of [{focused:true},{paused:true},{mode:'solo'},{skillActive:true},
+      {resultLeft:2},{fever:{running:true,charge:0}}])
+    assert.notEqual(policy.decide({...s,...change},10000)?.action,'angel');
+  assert.notEqual(policy.decide(s,10000,false,true)?.action,'angel');
+  u.mana=9;
+  assert.equal(api.click(req),false);
+  u.mana=10;
+  state.satellite.raid.best=0;
+  assert.equal(api.click(req),false);
+  state.satellite.raid.best=1;
+  assert.equal(api.click({...req,value:'a'}),false);
+  assert.equal(api.click({...req,guard:{...req.guard,endTick:222}}),false);
+  assert.equal(api.click(req),true);
+  assert.equal(api.click(req),false);
+  u.constellation=0;
+  f.focus();
+  assert.equal(api.click(req),false);
+  assert.deepEqual(called,['x','refresh']);
+});

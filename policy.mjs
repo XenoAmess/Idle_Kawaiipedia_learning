@@ -379,6 +379,12 @@ export class Policy {
     const gearDue = !holdBuild && !holdGear && !refill && now-this.lastGear > 300000 && this.gearId !== s.gear;
     if (s.resultLeft < 5 && (s.invites.length || gearDue)) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
+    if (s.angelReady && !holdBuild && !s.fever.running && s.fever.charge<1750 &&
+        s.resultLeft>=5 && !nearRecruit(s,15)) {
+      const {formation,roster,levels,progress,endTick,angelReady:a}=s;
+      return {...act('angel',a.id,2500),guard:{formation,roster,levels,progress,endTick,
+        tier:a.tier,best:a.best,position:a.position}};
+    }
     // A farming run must not reset the first-clear retry clock or discard a qualifying window.
     if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true,
       ...(now-this.lastAdvance<900000?{earlyRetry:true}:{}) };
@@ -477,6 +483,13 @@ export class Policy {
       this.lastSeal = now;
         if ((request.view==='home' && request.advance) ||
             (this.job?.advance && this.job.value===value)) this.lastAdvance=now;
+    }
+    if (action==='angel') {
+      this.damage=[];
+      this.forecast=null;
+      this.raid=undefined;
+      this.candidates=[];
+      this.review=null;
     }
     if (action === 'solo') {
       this.lastSolo = now;

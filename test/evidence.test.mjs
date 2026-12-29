@@ -220,3 +220,16 @@ test('qualification needs a native unlock and rematch needs matching party, tier
   for (const diff of [{best:9},{qualified:false},{equipped:10}])
     assert.equal(report({...ally,...diff},'qualify').qualified,false);
 });
+
+test('angel recruitment needs an added roster member with the earned ID at its native position',()=>{
+  const evidence=new Evidence();
+  const s={epoch:2,roster:275,angelReady:{id:'x',tier:1,position:275,name:'X'}};
+  evidence.expect(s,{action:'angel',value:'x'},0);
+  const next={epoch:2,roster:276,ranks:{x:1},positions:{x:275}};
+  for(const diff of [{roster:275},{ranks:{y:1}},{angelReady:s.angelReady}])
+    assert.deepEqual(evidence.update({...next,...diff},500),[]);
+  const result=evidence.update(next,1000)[0];
+  assert.equal(result.verified,true);
+  assert.equal(result.tier,1);
+  assert.equal(result.level,1);
+});

@@ -95,7 +95,7 @@ export class Evidence {
   expect(s, { action, value, prediction, bestUnits, omitInactive, omitOwner, omitPartner, omitUnstable }, now, forecast) {
     const selected=action==='equip' && Array.isArray(bestUnits) ?
       bestUnits.filter(id=>id!==omitOwner && id!==omitPartner && !omitInactive?.includes(id) && !omitUnstable?.includes(id)) : undefined;
-    if (['equip','recruit','fever','start','collect','solo'].includes(action))
+    if (['equip','recruit','fever','start','collect','solo','angel'].includes(action))
       this.pending.push({ action, value, now, s, forecast, prediction,selected });
   }
 
@@ -113,6 +113,10 @@ export class Evidence {
         return false;
       }
       let change;
+      if (action==='angel' && prev.angelReady?.id===value && s.roster===prev.roster+1 &&
+          s.ranks?.[value]>0 && s.angelReady?.id!==value)
+        change={name:prev.angelReady.name,tier:prev.angelReady.tier,roster:s.roster,level:s.ranks[value],
+          position:s.positions?.[value],verified:s.positions?.[value]===prev.angelReady.position};
       if (action === 'recruit' && s.roster > prev.roster && (!s.ranks || s.ranks[value] > 0)) {
         change = { roster:s.roster,level:s.ranks?.[value],position:s.positions?.[value] };
         if (prediction) change.matched = prediction.position===change.position && prediction.level===change.level;
