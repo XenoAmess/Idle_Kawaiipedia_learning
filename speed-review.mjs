@@ -61,7 +61,7 @@ export class SpeedReview {
     this.child=undefined;
     child?.kill();
   }
-  observe(s,now,log) {
+  observe(s,now,log,saved,lastSeal) {
     if (!this.child) {
       // Two small restocks can cross the minimum gain together. Expire
       // only the timer for the smaller native rejection. All comparisons
@@ -71,6 +71,24 @@ export class SpeedReview {
           s.epoch===low.epoch && free(s) && s.fever.charge<1680 && s.battleLeft>=6 &&
           Number.isSafeInteger(stock) && stock>=Math.max(20,low.amount+Math.min(13,Math.ceil(low.amount/2)))) {
         log({event:'speed-audit-refill',from:low.amount,stock,remaining:this.next-now});
+        this.next=now;
+        this.lowGain=undefined;
+      } else if (low?.refill && this.next===low.at+120000 && now>=low.at+5000 &&
+          this.next-now>10000 && s.epoch===low.epoch && free(s) && s.battleLeft>=6 &&
+          s.fever.charge<1620 && (s.supply20 || s.supply20Extra) &&
+          stock===low.amount && stock===low.refill.amount && stock>13 &&
+          [s.items.attack_up,s.items.crit_mult_up,s.items.crit_rate_up].every(n=>Number.isSafeInteger(n) && n>=0) &&
+          s.items.attack_up+s.items.crit_mult_up+(s.surplusCarry?0:s.items.crit_rate_up)<=6 &&
+          now-lastSeal>=160000 &&
+          saved?.recent?.verified && !saved.pending && saved.last>low.at && now>=saved.last &&
+          ['attack_up','crit_mult_up','crit_rate_up'].includes(saved.recent.item) &&
+          saved.study?.epoch===s.epoch && saved.study.after?.length===1 &&
+          s.endTick===saved.study.lastTick+100 && s.progress && s.progress===saved.study.progress &&
+          this.starting?.progress && this.starting.progress!==s.progress) {
+        // A dose changed the build, so even identical inventory no longer
+        // has a usable restock quote. Reprice during the second battle;
+        // the third settlement still needs its own proof and all gates.
+        log({event:'speed-audit-refresh',stock,remaining:this.next-now,item:saved.recent.item});
         this.next=now;
         this.lowGain=undefined;
       }

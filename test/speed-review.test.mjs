@@ -403,3 +403,40 @@ test('a small high-speed stack cannot bypass later screens after passing its ear
     assert.equal(!!proof,reject==='none');
   }
 });
+
+test('a verified dose invalidates the previous restock quote before the third result',()=>{
+  const at=1000000,now=at+73000;
+  const build={...s,progress:'after',endTick:200,supply20Extra:true,items:{
+    attack_up:0,crit_mult_up:4,crit_rate_up:27,speed_up:36},surplusCarry:'a',rateCapped:'a'};
+  const saved={last:at+49000,recent:{verified:true,item:'attack_up',amount:50,after:{stock:0}},
+    study:{progress:'after',epoch:s.epoch,after:[{}],lastTick:100}};
+  const attempt=(edit=()=>{})=>{
+    const r=new SpeedReview(),events=[];
+    r.started=at-4000;
+    r.starting={...s,progress:'before'};
+    r.next=at+120000;
+    r.lowGain={at,amount:36,epoch:s.epoch,refill:{id:'a',amount:36}};
+    const v={s:structuredClone(build),saved:structuredClone(saved),seal:now-300000,r};
+    edit(v);
+    r.observe(v.s,now,e=>events.push(e),v.saved,v.seal);
+    assert.equal(r.current(v.s,now),undefined);
+    assert.equal(r.refill(v.s,now,v.saved),undefined);
+    return {r,events};
+  };
+  const {r,events}=attempt();
+  assert.equal(r.next,now);
+  assert.equal(r.lowGain,undefined);
+  assert.deepEqual(events,[{event:'speed-audit-refresh',stock:36,remaining:47000,item:'attack_up'}]);
+  r.observe(build,now+1,e=>events.push(e),saved,now-300000);
+  assert.equal(events.length,1);
+  for (const edit of [v=>v.s.focused=true,v=>v.s.epoch++,v=>v.saved.pending={},
+    v=>v.s.progress='other',v=>v.saved.study.after.push({}),v=>v.saved.study.lastTick--,
+    v=>v.saved.recent.verified=false,v=>v.saved.recent.item='speed_up',v=>v.saved.last=at-1,
+    v=>v.s.items.crit_mult_up=7,v=>v.s.items.speed_up--,v=>v.s.supply20Extra=false,
+    v=>v.s.fever.charge=1660,v=>v.s.battleLeft=4,v=>v.seal=now-90000,
+    v=>v.r.lowGain.refill=undefined,v=>v.r.next++,v=>v.r.starting.progress='after']) {
+    const out=attempt(edit);
+    assert.notEqual(out.r.next,now);
+    assert.equal(out.events.length,0);
+  }
+});

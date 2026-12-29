@@ -158,7 +158,7 @@ async function run(expected,onReady,progress) {
               continue; // Re-read the game before any scheduling decision.
             }
           }
-          speedReview.observe(s,now,logEvent);
+          speedReview.observe(s,now,logEvent,dosing.saved,policy.lastSeal);
           dosing.speedElapsed=speedReview.child && speedReview.elapsed
             ? Math.max(speedReview.elapsed,now-speedReview.started) : speedReview.elapsed;
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
