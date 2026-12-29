@@ -1057,7 +1057,7 @@ test('reprice a fresh carry stack ahead of a repeated negligible rate check only
   }
 });
 
-test('a screened stage 20 pair can precede a single speed hint, never a batch or a stale screen',()=>{
+test('a screened stage 20 pair can precede a single speed hint, never a batch or a stale screen',async()=>{
   const at=800000,now=at+19000;
   const fixture=(speed=26)=>{
     const d=ready();
@@ -1073,6 +1073,23 @@ test('a screened stage 20 pair can precede a single speed hint, never a batch or
     return {d,state};
   };
   const hints=[{id:'a'}];
+  // The pilot appends a saved batch even when a single hint is live.
+  // Fail the fresh price on purpose to inspect which item was chosen.
+  for (const [change,item] of [[{},'speed_up'],[{epoch:12},'attack_up'],
+      [{captured:now-900000},'attack_up'],[{spent:true},'attack_up']]) {
+    const {d,state}=fixture(39);
+    Object.assign(state,{epoch:80,positions:{a:1},worn:{a:{weapon:'w'}},collection:{revision:2,starRevision:3}});
+    d.saved.flow.epoch=d.prepared.epoch=d.prepared.pair.epoch=state.epoch;
+    const h={samples:160,wins:110,gain:.02,standardError:.004,halves:[.01,.03]};
+    const batch={id:'a',boardRevision:2,starRevision:3,speed:8400,used:2,position:1,amount:20,
+      formation:state.formation,epoch:state.epoch,worn:state.worn.a,captured:now-1000,
+      native:{10:.02,30:.02,60:.02},blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h})),...change};
+    if (change.spent) d.saved.usedAt.speed_up=batch.captured;
+    const result=await d.attempt({canDose:true,read:()=>{throw Error('price stopped');}},
+      state,now,()=>false,[...hints,batch]);
+    assert.equal(result.event,'elixir-deferred');
+    assert.equal(result.item,item);
+  }
   for(const n of [26,39]) {
     const {d,state}=fixture(n);
     assert.equal(d.pick(state,now),'speed_up');

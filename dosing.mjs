@@ -710,6 +710,10 @@ export class Dosing {
     if (!item) return;
     const timing={};
     const ready=!this.saved.pending && !this.saved.study && this.rounds.length>=3;
+    // A persisted batch can be older than the live single hint. Only
+    // usable evidence may reserve this opening ahead of a screened pair.
+    speedHints=speedHints.filter(h=>!h.blocks || (matchesSpeedProof(h,s,now) &&
+      !s.waiting?.some(([,sec])=>sec<=30) && !(this.saved.usedAt?.speed_up>=h.captured)));
     if (ready && item==='speed_up') item=this.beforeSingleSpeed(s,now,speedHints) ?? item;
     let assist=resumed || (ready && trainingPlan(training,s,item,now,this.saved.raidSpend,timing));
     // The ordinary rotation can lead with surplus chance or the wrong
@@ -744,8 +748,6 @@ export class Dosing {
       }
       return event;
     }
-    speedHints=speedHints.filter(h=>!h.blocks || (matchesSpeedProof(h,s,now) &&
-      !s.waiting?.some(([,sec])=>sec<=30) && !(this.saved.usedAt?.speed_up>=h.captured)));
     const finalSpeed=this.finalSpeed(s,now);
     if (finalSpeed) speedHints=[this.speedProof];
     const accelerated=finalSpeed || backlog(s,this.saved,now);
