@@ -173,3 +173,56 @@ test('a validated early frame decision can release the launch but never counts a
     if (mode==='ok') assert.equal(event.timing.worker,3550);
   }
 });
+
+const supply={...s,battleStage:20,formation:'row',endTick:57602,nextSeal:40,stage20Pack:true,
+  seals:Array(20).fill([18,5e20])};
+const repeat={value:20,launchForecast:4e20,prediction:{bundle:true}};
+const receipt={action:'start',target:20,stage:20,result:'observed',won:true,inventoryConfirmed:true,damage:3e20};
+function sampled(frame50=4e20) {
+  const {projection:p,workers}=run(()=>1000);
+  const launch=(now=300000,state={},req={})=>p.afterLaunch({...data,stage:20},{...supply,...state},
+    {...repeat,...req},now);
+  assert.equal(launch(1000),undefined);
+  workers.at(-1).emit('message',{...report,frame50});
+  assert.equal(p.poll(supply,2000).event,'seal-projection');
+  return {p,launch,workers};
+}
+
+test('omit only a repeat supply diagnostic after a matching clear and receipt, without renewing the sample',()=>{
+  const {p,launch,workers}=sampled();
+  const before=workers.length;
+  p.settle(receipt);
+  assert.deepEqual(launch(),{event:'seal-projection-omitted',stage:20,endTick:57602,sampleAge:298000});
+  assert.equal(p.poll(supply,301000),undefined);
+  assert.equal(workers.length,before);
+  p.settle(receipt);
+  assert.ok(launch(1801999));
+  p.settle(receipt);
+  assert.equal(launch(1802000),undefined);
+  assert.equal(workers.length,before+1);
+});
+
+test('retain fresh observations for changed controls, failed rewards and every advancement',()=>{
+  for(const patch of [null,{won:false},{inventoryConfirmed:false},{resumed:true},{result:'lost'},
+      {target:21},{stage:19},{damage:1e16},{damage:Infinity}]) {
+    const {p,launch}=sampled();
+    if(patch)p.settle({...receipt,...patch});
+    assert.equal(launch(),undefined);
+  }
+  for (const [state,req] of [[{formation:'y'}],[{stage20Pack:false}],[{nextSeal:20}],[{seals:[]}],
+      [{seals:Array(20).fill([4,5e20])}],[{epoch:99}],[{focused:true}],[{paused:true}],
+      [{},{advance:true}],[{},{launchForecast:1e16}],[{},{prediction:{}}],[{},{value:21}]]) {
+    const {p,launch}=sampled();
+    p.settle(receipt);
+    assert.equal(launch(300000,state,req),undefined);
+  }
+  for (const patch of [{focused:true},{paused:true},{epoch:145},{formation:'changed'}]) {
+    const {p,launch}=sampled();
+    p.settle(receipt);
+    p.poll({...supply,...patch},3000);
+    assert.equal(launch(),undefined);
+  }
+  const {p,launch}=sampled(1e16);
+  p.settle(receipt);
+  assert.equal(launch(),undefined);
+});

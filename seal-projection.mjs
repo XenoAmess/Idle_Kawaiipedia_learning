@@ -47,7 +47,32 @@ export class SealProjection {
     this.spawn=spawn;
     this.clock=clock;
   }
+  // This is post-launch telemetry only. Never substitute an earlier
+  // prediction for a price, a preflight, or the outcome of a new battle.
+  afterLaunch(data,s,req,now) {
+    const big=n=>Number.isFinite(n) && n>=2e17;
+    const supply=data.stage===20 && req.value===20 && !req.advance && req.prediction?.bundle===true &&
+      s.stage20Pack===true && s.nextSeal>20 && s.seals?.[19]?.[0]>=5 && big(s.seals[19][1]) &&
+      big(req.launchForecast) && s.formation && data.epoch===s.epoch && data.endTick===s.endTick &&
+      !s.focused && !s.paused;
+    const r=this.supply;
+    if (supply && r?.paid && r.epoch===s.epoch && r.formation===s.formation &&
+        now>=r.at && now-r.at<1800000) {
+      r.paid=false;
+      return {event:'seal-projection-omitted',stage:20,endTick:s.endTick,sampleAge:now-r.at};
+    }
+    this.start(data);
+    if (supply) this.pending.supply={epoch:s.epoch,formation:s.formation};
+  }
+  settle(outcome) {
+    if (!this.supply || outcome.action!=='start' || outcome.target!==20) return;
+    if (outcome.stage!==20 || outcome.result!=='observed' || outcome.resumed ||
+        outcome.won!==true || outcome.inventoryConfirmed!==true ||
+        !Number.isFinite(outcome.damage) || outcome.damage<2e17) this.supply=undefined;
+    else this.supply.paid=true;
+  }
   start(data,preflight=false) {
+    if (data.stage===20) this.supply=undefined;
     this.close();
     const {stage,endTick,time,epoch,hp}=data;
     const pending=this.pending={stage,endTick,time,epoch,hp,launched:this.clock()};
@@ -107,6 +132,8 @@ export class SealProjection {
       status:valid?'priced':p.error || r?'invalid':'deadline'};
   }
   poll(s,now) {
+    if (this.supply && (s.focused || s.paused || this.supply.epoch!==s.epoch ||
+        this.supply.formation!==s.formation)) this.supply=undefined;
     const p=this.pending;
     if (!p) return;
     const elapsed=now-p.time;
@@ -123,6 +150,8 @@ export class SealProjection {
       reason='invalid-forecast';
     else if (!['baseline','base50','frame','frame50','withCarry','carry50','withSurge','surge50'].every(k=>
       Number.isFinite(p.report[k]) && p.report[k]>0)) reason='invalid-forecast';
+    if (!reason && p.supply && p.supply.formation===s.formation && p.report.frame50>=2e17)
+      this.supply={...p.supply,at:now,paid:false};
     this.close();
     const info={stage:p.stage,endTick:p.endTick,elapsed};
     // A worker may finish well before the next matching live poll.

@@ -218,6 +218,7 @@ async function run(expected,onReady,progress) {
           }
           for (const outcome of outcomes) {
             logEvent(outcome);
+            projection.settle(outcome);
             if (outcome.action === 'start' && outcome.result === 'observed') {
               policy.observeChallenge(outcome);
               if (outcome.won===false) {
@@ -461,7 +462,10 @@ async function run(expected,onReady,progress) {
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });
             if (!success && preflight) projection.close();
             if (success && replayData) {
-              if (!preflight) projection.start(replayData);
+              if (!preflight) {
+                const omitted=projection.afterLaunch(replayData,s,req,now);
+                if (omitted) logEvent(omitted);
+              }
               try {
                 saveSealSnapshot(replayData);
                 logEvent({event:'seal-snapshot',stage:req.value,endTick:s.endTick});
