@@ -61,7 +61,12 @@ export class GearWatch {
     const q=this.review;
     if (!q) return false;
     const expired=now<q.at || now-q.at>=180000;
-    if (!expired && !s.focused && !s.paused && !s.fever.running && !s.fever.ready &&
+    // A relic or sacrament can land in the very settlement selected for
+    // wearing. An exact pre-drop build identifies an automatic change.
+    const drop=typeof q.progress==='string' && q.progress!==s.progress &&
+      q.progress===s.beforeCollection && s.collectionDrops?.length>0 &&
+      s.collectionDrops.every(k=>['relic','sacrament','star'].includes(k));
+    if (!expired && !drop && !s.focused && !s.paused && !s.fever.running && !s.fever.ready &&
         q.epoch===s.epoch && q.formation===s.formation && q.equipped===s.equipped &&
         q.board===s.collection?.revision && q.stars===s.collection?.starRevision) return true;
     this.close();
@@ -69,14 +74,15 @@ export class GearWatch {
     const retry=!expired && offer?.pick?.quality===6 && free(s) &&
       q.epoch===s.epoch && q.formation===s.formation && q.equipped===s.equipped &&
       [q.stars,q.board,s.collection?.revision,s.collection?.starRevision].every(Number.isSafeInteger) &&
-      (q.stars!==s.collection.starRevision || q.board!==s.collection.revision) &&
+      (drop || q.stars!==s.collection.starRevision || q.board!==s.collection.revision) &&
       now>=offer.at && now-offer.at<900000 && (offer.retries??0)<2 &&
       s.worn?.[offer.pick.unitId]?.[offer.pick.slot]===offer.pick.from;
     if (retry) this.nominee={at:offer.at,epoch:q.epoch,formation:q.formation,pick:offer.pick,
       checked:offer.checked,nominated:now,retries:(offer.retries??0)+1};
     log({event:'gear-discarded',reason:expired?'confirmation timeout':'build or control changed',
       ...(retry?{reprice:offer.pick.name,retry:this.nominee.retries,
-        boardChanged:q.board!==s.collection.revision,starsChanged:q.stars!==s.collection.starRevision}:{})});
+        boardChanged:q.board!==s.collection.revision,starsChanged:q.stars!==s.collection.starRevision,
+        ...(drop?{drops:s.collectionDrops}:{})}:{})});
     return false;
   }
   // Only start an independent read-only confirmation here. A finished
@@ -151,7 +157,7 @@ export class GearWatch {
     const child=this.child=this.spawn();
     if (offer) {
       this.nominee=undefined;
-      this.review={at:now,epoch:s.epoch,formation:s.formation,equipped:s.equipped,offer,
+      this.review={at:now,epoch:s.epoch,formation:s.formation,equipped:s.equipped,progress:s.progress,offer,
         board:s.collection?.revision,stars:s.collection?.starRevision};
       log({event:'gear-confirm-start',name:offer.pick.name,slot:offer.pick.slot,
         wait:Math.max(0,now-(offer.nominated??offer.at)),...(offer.retries?{retry:offer.retries}:{}),...(study?{observations:study.after.length}:{})});

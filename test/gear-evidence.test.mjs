@@ -461,3 +461,23 @@ test('a star during confirmation requeues only the Q6 identity twice, never acro
   assert.equal(attempt({...offer,at:now-900000}),undefined);
   assert.equal(attempt({...offer,pick:{...pick,quality:5}}),undefined);
 });
+
+test('an exact collection drop on the wear settlement invalidates even a finished price',async()=>{
+  const {GearWatch}=await import('../gear-watch.mjs');
+  for (const kind of ['sacrament','relic','star']) {
+    const w=new GearWatch(),now=Date.now(),pick={unitId:'x',slot:'weapon',from:'a',to:'b',quality:6};
+    const s={mode:'normal',view:'home',phase:'result',epoch:4,formation:'f',equipped:'e',invites:[],
+      fever:{charge:0},collection:{revision:6,starRevision:8},worn:{x:{weapon:'a'}},
+      progress:'after',beforeCollection:'original',collectionDrops:[kind]};
+    w.review={at:now-155000,offer:{pick,at:now-180000},stars:8,board:6,epoch:4,
+      formation:'f',equipped:'e',progress:'original'};
+    w.ready={eligible:true,change:pick};
+    const log=[];
+    assert.equal(w.protect(s,now,x=>log.push(x)),false);
+    assert.deepEqual(log[0].drops,[kind]);
+    assert.equal(w.ready,undefined);
+    assert.equal(w.review,undefined);
+    assert.equal(w.nominee.pick,pick);
+    assert.equal(w.nominee.retries,1);
+  }
+});
