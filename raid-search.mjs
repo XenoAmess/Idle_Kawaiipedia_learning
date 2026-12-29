@@ -57,13 +57,14 @@ export function screenAlly(engine,control,u) {
     return {name:u.name,attack,mult,rate,loss};
   }
   const options=[];
-  if (!Number.isSafeInteger(uses.crit_rate_up) || uses.crit_rate_up<0) return [];
+  if (![uses.crit_rate_up,uses.attack_up,uses.crit_mult_up].every(n=>Number.isSafeInteger(n)&&n>=0)) return [];
   const rates=grid(max,100,uses.crit_rate_up);
   // The endpoints probe two kinds of investment, not a proof that an
   // excluded unit cannot qualify with a different allocation.
   const axes=[[200,0],[0,150]].filter(([a,b])=>trial(a,b,max,false));
   if (!axes.length && !trial(0,0,0,false)) return [];
-  const budgets=[[0,0],...axes.flatMap(([a,b])=>grid(a+b,25).slice(1).map(n=>a?[n,0]:[0,n]))];
+  const budgets=[[0,0],...axes.flatMap(([a,b])=>
+    grid(a+b,25,a?uses.attack_up:uses.crit_mult_up).slice(1).map(n=>a?[n,0]:[0,n]))];
   for (const [attack,mult] of budgets) {
     for (const rate of rates) {
       const row=trial(attack,mult,rate,true);
@@ -90,18 +91,19 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
   const attackUnit=permanentStats({...unit,permanentItemUses:{...uses,attack_up:uses.attack_up+1}}).attack/base.attack-1;
   // Apply the same ownership and total bounds as the dose validator
   // before shortlisting. An unaffordable route must not crowd out a valid one.
-  let remaining=4000;
-  const required=new Set();
-  for (const [id,n] of Object.entries(spent.crit_rate_up??{})) {
-    if (!Number.isSafeInteger(n) || n<=0 || (remaining-=n)<0) return [];
-    if (snapshot.world.satellite.byUnit[id]?.best===10) continue;
-    const owner=snapshot.world.units[id];
-    if (!owner?.name || !(owner.permanentItemUses?.crit_rate_up>=n)) return [];
-    required.add(owner.name);
+  const remaining={crit_rate_up:4000,attack_up:300,crit_mult_up:150},required=new Set();
+  for (const key of Object.keys(remaining)) {
+    for (const [id,n] of Object.entries(spent[key]??{})) {
+      if (!Number.isSafeInteger(n) || n<=0 || (remaining[key]-=n)<0) return [];
+      if (snapshot.world.satellite.byUnit[id]?.best===10) continue;
+      const owner=snapshot.world.units[id];
+      if (!owner?.name || !(owner.permanentItemUses?.[key]>=n)) return [];
+      required.add(owner.name);
+    }
   }
   const line=[];
   function visit(from,rate,attack,mult,loss) {
-    if (rate>remaining || attack>300 || mult>150) return;
+    if (rate>remaining.crit_rate_up || attack>remaining.attack_up || mult>remaining.crit_mult_up) return;
     const alt=(1+attackUnit*attack)*(1+mult/(100*base.critMult));
     const margin=(1+Math.max(0,1-loss)*gain)/alt-1;
     if (margin<.01) return;

@@ -1,6 +1,7 @@
 // Convert a fully repriced route into a bounded, single-use proposal.
-// No attack, multiplier or speed spend is enabled by this rate policy.
-export function tenRatePlan(snapshot,quote) {
+// Rate can accumulate early. Divert power only when deferring the
+// entire stack would require more packs than the remaining rate deficit.
+export function tenTrainingPlan(snapshot,quote) {
   const {world:w,rateCapped:lead}=snapshot,sat=w.satellite;
   if (!lead || sat?.raid?.best!==4 || !quote?.passes || quote.projectedSeven ||
       quote.base!==snapshot.reference?.damage || !Number.isSafeInteger(quote.cost?.rate) || quote.cost.rate<0 ||
@@ -23,9 +24,9 @@ export function tenRatePlan(snapshot,quote) {
 }
 
 // Shared by the local planner and the live renderer. Keep self-contained.
-export function tenRateDose(proof,s,item,now,spent={},report,live) {
+export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   const p=proof?.plan;
-  if (!p || p.won!==4 || p.need!==10 || item!=='crit_rate_up' || !s ||
+  if (!p || p.won!==4 || p.need!==10 || !['crit_rate_up','attack_up','crit_mult_up'].includes(item) || !s ||
       s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.phase!=='result' ||
       s.skillActive || !(s.resultLeft>=4) || s.fever?.running || s.fever?.ready || s.invites?.length ||
       !Number.isSafeInteger(proof.at) || !(now>=proof.at && now-proof.at<120000) ||
@@ -58,16 +59,26 @@ export function tenRateDose(proof,s,item,now,spent={},report,live) {
   const expected=(p.base+(1-loss)*(p.upgraded-p.base))/p.alternative-1;
   if (!(expected>=.01 && Math.abs(expected-p.expected)<1e-12) ||
       p.cost?.rate!==rate || p.cost.attack!==attack || p.cost.mult!==mult ||
-      p.cost.speed!==0 || attack>300 || mult>150 || rate<1) return;
-  let total=rate;
-  for (const [id,n] of Object.entries(spent.crit_rate_up??{})) {
-    const q=p.picks.find(t=>t.id===id);
-    if (!Number.isSafeInteger(n) || n<=0 || (!p.members.includes(id) && !(q?.used.crit_rate_up>=n))) return;
-    total+=n;
+      p.cost.speed!==0) return;
+  const field={crit_rate_up:'rate',attack_up:'attack',crit_mult_up:'mult'}[item];
+  const requested=p.cost[field];
+  if (!(requested>0)) return;
+  for (const [key,need,limit] of [['crit_rate_up',rate,4000],['attack_up',attack,300],['crit_mult_up',mult,150]]) {
+    let total=need;
+    for (const [id,n] of Object.entries(spent[key]??{})) {
+      const q=p.picks.find(t=>t.id===id);
+      if (!Number.isSafeInteger(n) || n<=0 || (!p.members.includes(id) && !(q?.used[key]>=n))) return;
+      total+=n;
+    }
+    if (total>limit) return;
   }
-  if (total>4000) return;
+  if (field!=='rate') {
+    const available=s.items.crit_rate_up;
+    if (!Number.isSafeInteger(available) || available<0 ||
+        Math.ceil(Math.max(0,rate-available,requested-stock)/50)>=Math.ceil(requested/50)) return;
+  }
   if (!(s.fever?.charge<1650) || s.waiting?.some(([,sec])=>sec<=35)) {
-    if (report && Number.isFinite(s.fever?.charge)) report.reserveRate=true;
+    if (report && field==='rate' && Number.isFinite(s.fever?.charge)) report.reserveRate=true;
     return;
   }
   if (live) {
@@ -89,14 +100,16 @@ export function tenRateDose(proof,s,item,now,spent={},report,live) {
       const copy={...u,permanentItemUses:{...u.permanentItemUses,attack_up:t.used.attack_up+t.attack,
         crit_mult_up:t.used.crit_mult_up+t.mult,crit_rate_up:t.used.crit_rate_up+t.rate}};
       const future=stats(copy),before=stats(u),first=t.steps[0];
+      const attackGain=t.attack*100*(1+100*((u.constellation-1)/998));
       if (!(Math.abs(future.critRate-before.critRate-t.rate/50)<1e-8) ||
           !(Math.abs(future.critMult-before.critMult-t.mult/100)<1e-8) ||
-          !(future.attack>=before.attack && future.speed===before.speed) ||
+          !(Math.abs(future.attack-before.attack-attackGain)<=1e-8*Math.max(1,attackGain) &&
+            future.speed===before.speed) ||
           !(first.tier===9?first.native>=nine && first.native<goal:first.native>=goal) ||
           !(t.steps.at(-1).native>=goal) || Math.round(price(state,copy,future))!==first.native) return;
     }
   }
-  const q=p.picks.find(t=>t.rate>0);
-  return {id:q.id,name:q.name,item,amount:Math.min(96,stock,q.rate),used:q.used.crit_rate_up,
+  const q=p.picks.find(t=>t[field]>0);
+  return {id:q.id,name:q.name,item,amount:Math.min(field==='rate'?96:50,stock,q[field]),used:q.used[item],
     training:true,party:10,conditionalGain:p.expected};
 }

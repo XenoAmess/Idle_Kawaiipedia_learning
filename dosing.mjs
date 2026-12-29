@@ -670,6 +670,7 @@ export class Dosing {
     const item=['attack_up','crit_mult_up'].filter(k=>k!==first.item && flow.stock[k]>=24 &&
       !(now<this.hold[k])).sort((a,b)=>flow.stock[b]-flow.stock[a])[0];
     if (!item) return;
+    if (training?.plan.need===10 && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
     const s=await api.read();
     if (stopped() || s.focused || s.paused || s.phase!=='result' || s.mode!=='normal' || s.view!=='home' ||
         s.skillActive || s.fever.ready || s.fever.running || s.invites.length ||

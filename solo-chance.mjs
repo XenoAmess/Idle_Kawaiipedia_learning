@@ -1,6 +1,6 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {changeGear,loadEstimator,replay,sameForecast} from './replay.mjs';
-import {tenRatePlan} from './ten-dose.mjs';
+import {tenTrainingPlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
 import {tenPreparation} from './raid-audit.mjs';
 import {compareTraining} from './raid-training.mjs';
@@ -207,7 +207,7 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
   if (training && !path && snapshot.world.satellite?.raid?.best===4) {
     if (targets) {
       checked.tenQuote=await repriceTen(engine,snapshot,samples,targets);
-      checked.training=tenRatePlan(snapshot,checked.tenQuote);
+      checked.training=tenTrainingPlan(snapshot,checked.tenQuote);
       const prep=tenPreparation(engine,snapshot,checked.training);
       if (prep) checked.training.preparation=prep;
     }
