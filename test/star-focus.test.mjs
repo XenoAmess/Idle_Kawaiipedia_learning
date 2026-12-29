@@ -347,3 +347,52 @@ test('a missing count, an already capped selection or a manual change never over
     assert.equal(h.observe({starId:'a',starCount}),undefined);
   assert.equal(h.observe(c).event,'star-reprice');
 });
+
+function equalStars() {
+  const listed=['a','b','c'].map(id=>({id,name:id.toUpperCase(),count:200,
+    global:id==='a'?.001:.002,observed:[.02,.03],drops:Array(3).fill([.02,.03])}));
+  return {...profile,damageLevels:[650,1000,1350],observed:[100,200,300],listed,
+    cases:[{id:'a',odds:[.7,.15,.15]},{id:'c',odds:[.4,.15,.45]},
+      {id:'b',odds:[.4,.45-1e-15,.15+1e-15]}]};
+}
+
+test('resolve a numerical tie only for the active search with a clear lead over the next distinct score',()=>{
+  const p=equalStars(),plan=q=>starPlan(q,[sim,sim]);
+  assert.equal(rankStars(p,sim)[0].id,'c');
+  const choice=plan(p);
+  assert.equal(choice.to.id,'b');
+  assert.ok(choice.to.score>choice.from.score*1.1);
+  assert.ok(choice.to.searchChance>choice.from.searchChance);
+  assert.equal(plan({...p,cases:[...p.cases].reverse()}).to.id,'b');
+  for(const search of [null,{id:'a'},{id:'unknown'}]) assert.equal(plan({...p,search}),undefined);
+  assert.equal(plan({...p,active:'c'}),undefined);
+  const noGain=equalStars();
+  noGain.cases[0].odds=[.5,.45,.05];
+  assert.equal(plan(noGain),undefined);
+  const close=equalStars();
+  close.cases[0].odds=[.1,.45,.45];
+  close.listed[0].global=.002;
+  assert.equal(plan(close),undefined);
+  const split=equalStars();
+  split.cases[2].odds=[.4,.451,.149];
+  assert.equal(plan(split),undefined);
+  const disagree=equalStars();
+  disagree.listed[2].drops=[[.02,.031],[.02,.03],[.02,.03]];
+  assert.equal(plan(disagree),undefined);
+});
+
+test('normal battles must independently confirm the same collectible tie before saving',async()=>{
+  for(const dispute of [true,false]){
+    const f=trial(),p=equalStars();
+    if(dispute) p.listed[2].observed=[.02,.031];
+    const rounds=p.observed.map(damage=>({damage,byUnit:{a:damage}}));
+    const event=await f.worker.attempt({...f.api,encounters:async()=>p},f.s,1,()=>false,rounds);
+    assert.deepEqual(f.count(),dispute?[0,0]:[1,1]);
+    if(dispute) assert.equal(event.reason,'observed ranking');
+    else {
+      assert.equal(event.actual.winner,'B');
+      assert.equal(event.to.name,'B');
+      assert.equal(event.verified,true);
+    }
+  }
+});

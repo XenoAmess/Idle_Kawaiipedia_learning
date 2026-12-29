@@ -82,20 +82,36 @@ export function observedRanking(profile,sample) {
   return rankStars(profile,sample,'observed');
 }
 
+// Equal global increments can put every hunted unit at the top. Odds
+// are summed in roster order, so resolve floating-point ties as a group.
+// Only break one for a strict improvement to the active collectible.
+function preferredStar(profile,list) {
+  const current=list.find(x=>x.id===profile.active),[leader,runner]=list;
+  if (!current || !runner || !(leader.score>current.score*1.1)) return;
+  const tied=list.filter(x=>leader.score-x.score<=leader.score*1e-12);
+  let winner=leader;
+  if (tied.length>1) {
+    winner=tied.find(x=>x.id===profile.search?.id);
+    if (!winner || !tied.every(x=>x===winner || winner.searchChance>x.searchChance) ||
+        !(winner.searchChance>current.searchChance)) return;
+  }
+  const rival=list[tied.length];
+  if (!rival || !(winner.score>rival.score*1.1) ||
+      (profile.search && winner.searchChance<current.searchChance)) return;
+  return winner;
+}
+
 export function starPlan(profile,sims) {
   if (sims.length!==2) return;
   const b=rankStars(profile,sims[1]);
-  if (!b.length || b[0].id===profile.active) return;
+  const to=preferredStar(profile,b);
+  if (!to) return;
   const scenarios=profile.damageLevels ? [0,1,2] : [1];
   for (const sim of sims) for (const index of scenarios) {
     const list=rankStars(profile,sim,index);
-    if (list[0]?.id!==b[0].id) return;
-    const [winner,runner]=list;
-    const current=list.find(p=>p.id===profile.active);
-    if (!current || !runner || !(winner.score>runner.score*1.1) ||
-        (profile.search && winner.searchChance<current.searchChance)) return;
+    if (preferredStar(profile,list)?.id!==to.id) return;
   }
-  return {from:b.find(p=>p.id===profile.active),to:b[0],checked:b.length};
+  return {from:b.find(p=>p.id===profile.active),to,checked:b.length};
 }
 
 function ready(s,battle=false,opening=false) {
@@ -186,7 +202,9 @@ export class StarFocus {
     const profile=await api.encounters(true,sims[1].damage,sample?.observed);
     if (profile?.active!==state.expected || profile.revision!==s.collection.starRevision) return;
     const plan=starPlan(profile,sims);
-    const [first,next]=observedRanking(profile,sample);
+    const observed=observedRanking(profile,sample);
+    const choice=preferredStar(profile,observed);
+    const first=choice??observed[0],next=observed.find(x=>x!==first);
     const actual=first && next ? {rounds:sample.observed.length,winner:first.name,score:first.score,
       runner:next.name,second:next.score} : undefined;
     const end=await api.read();
@@ -215,7 +233,7 @@ export class StarFocus {
         damageLevels:profile.damageLevels,actual,winner:winner.name,score:winner.score,
         runner:runner?.name,second:runner?.score};
     }
-    if ((profile.damageLevels || rounds!==undefined) && (!actual || first.id!==plan.to.id || !(first.score>1.1*next.score)))
+    if ((profile.damageLevels || rounds!==undefined) && (!actual || choice?.id!==plan.to.id))
       return {event:'star-deferred',reason:actual?'observed ranking':'normal samples',actual};
     const pending={from:state.expected,to:plan.to.id,now};
     this.persist(this.saved={...state,pending});
