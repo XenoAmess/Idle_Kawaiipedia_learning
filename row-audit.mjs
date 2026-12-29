@@ -156,25 +156,41 @@ export async function auditRowGroup(source,plans,options={},workers=withReplayWo
   if (new Set(layouts).size!==plans.length) throw new Error('Duplicate layout');
   if (!source.reference) throw new Error('Missing native reference');
   const horizons=[[30,40],[10,160],[30,160],[60,160]];
-  const measure=snapshot=>workers(snapshot,async send=>{
-    const damage=[];
+  // Hold one lane per layout across all stages. A live shortlist can
+  // stop a layout on its first losing or numerically flat panel. Manual
+  // diagnostics retain their full comparisons even on a loss.
+  const snapshots=[source,...variants.map(v=>v.next)];
+  const nativePanels=plans.map(()=>[]);
+  const withLanes=(run,lanes=[])=>lanes.length===snapshots.length ? run(lanes) :
+    workers(snapshots[lanes.length],send=>withLanes(run,[...lanes,send]),{count:1});
+  const compared=await withLanes(async lanes=>{
+    let active=plans.map((_,i)=>i+1);
     for (const [seconds,samples] of horizons) {
-      const result=await send({seconds,samples});
-      if (snapshot===source && !damage.length && !sameForecast(source.reference,result))
-        throw new Error('Native reference mismatch');
-      damage.push(result.damage);
+      const [base,...trials]=await Promise.all([0,...active].map(i=>lanes[i]({seconds,samples})));
+      if (samples===40 && !sameForecast(source.reference,base)) throw new Error('Native reference mismatch');
+      if (![base,...trials].every(r=>Number.isFinite(r?.damage) && r.damage>0))
+        throw new Error('Invalid row comparison');
+      active=active.filter((lane,i)=>{
+        const gain=trials[i].damage/base.damage-1;
+        nativePanels[lane-1].push({seconds,samples,gain});
+        return options.screen!==true || gain>1e-12;
+      });
+      if (!active.length) return [];
     }
     // Frame tasks in replay-worker also verify the native warm control.
-    const frames=await send({frames:true,...holdout});
-    if (frames?.seedStart!==holdout.seedStart) throw new Error('Mismatched row replay seeds');
-    if ([frames.firstTen,frames.results].some(h=>!Array.isArray(h) || h.length!==holdout.samples))
-      throw new Error('Incomplete paired holdout');
-    return {damage,...frames};
-  },{count:1});
-  const [a,...trials]=await Promise.all([measure(source),...variants.map(v=>measure(v.next))]);
-  return trials.map((b,index)=>{
-    const {next,before,after}=variants[index];
-    const native=horizons.map(([seconds,samples],i)=>({seconds,samples,gain:b.damage[i]/a.damage[i]-1}));
+    return Promise.all(lanes.map(async (send,i)=>{
+      if (i!==0 && !active.includes(i)) return;
+      const frames=await send({frames:true,...holdout});
+      if (frames?.seedStart!==holdout.seedStart) throw new Error('Mismatched row replay seeds');
+      if ([frames.firstTen,frames.results].some(h=>!Array.isArray(h) || h.length!==holdout.samples))
+        throw new Error('Incomplete paired holdout');
+      return frames;
+    }));
+  });
+  return variants.map(({next,before,after},index)=>{
+    const native=nativePanels[index],a=compared[0],b=compared[index+1];
+    if (!b) return {time:source.time,guard,from:source.rows.length,to:next.rows.length,native,
+      skippedFrames:true,eligible:false,before,after};
     const frames=['firstTen','results'].map(k=>pairedFrames(a[k],b[k],holdout.seedStart));
     const eligible=native.every(x=>x.gain>0) && hasFrameSignal(frames) && frames.every(x=>x.halves.every(v=>v>0) &&
       x.wins>holdout.samples/2 && x.gain>2*x.standardError);

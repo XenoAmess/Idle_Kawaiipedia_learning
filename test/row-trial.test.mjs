@@ -381,3 +381,45 @@ test('the conditional priority marker follows only the nominated eight-person la
   assert.deepEqual(reports.map(r=>r.conditional),[undefined,true,undefined]);
   assert.deepEqual(reports.map(r=>r.eligible),[true,true,true]);
 });
+
+test('live screening drops only failed lanes, with identical full evidence for the survivor',async()=>{
+  const {state}=fixture();
+  const source={world:state,rows:[],reference:{damage:100,dps:{}}};
+  const plans=[4,3,2].map(i=>({positions:{[i]:5,5:i},elements:{},rows:0}));
+  const settings={seedStart:23000,samples:96};
+  async function run(screen,allFlat=false,bad=false) {
+    const calls=[[],[],[],[]];
+    let open=0;
+    const workers=async (snapshot,task,{count})=>{
+      assert.equal(count,1);
+      const id=snapshot===source?0:5-snapshot.world.units[5].position;
+      open++;
+      try {
+        return await task(async r=>{
+          calls[id].push(r.frames?'frames':r.seconds);
+          let damage=id===0?100:allFlat||id===1?100+1e-12:id===2&&r.seconds===10?99:105;
+          if (bad && !id) damage=99;
+          if (!r.frames) return {damage,dps:{}};
+          const hits=Array(settings.samples).fill(id===0?100:105);
+          return {seedStart:r.seedStart,firstTen:hits,results:hits};
+        });
+      } finally {open--;}
+    };
+    try {
+      const reports=await auditRowGroup(source,plans,{...settings,screen},workers);
+      return {calls,reports};
+    } finally {assert.equal(open,0);}
+  }
+  const full=await run(false),filtered=await run(true);
+  assert.deepEqual(filtered.calls,[[30,10,30,60,'frames'],[30],[30,10],[30,10,30,60,'frames']]);
+  assert.deepEqual(filtered.reports[2],full.reports[2]);
+  assert.equal(filtered.reports[2].eligible,true);
+  for (const report of filtered.reports.slice(0,2)) {
+    assert.ok(report.skippedFrames);
+    assert.equal(report.eligible,false);
+    assert.equal(report.holdout,undefined);
+    assert.equal(report.frames,undefined);
+  }
+  assert.deepEqual((await run(true,true)).calls,[[30],[30],[30],[30]]);
+  await assert.rejects(run(true,true,true),/reference mismatch/);
+});

@@ -691,7 +691,7 @@ export class FormationWatch {
         this.save('row-audit',{...report,confirmationDue:!!this.queue,
           ...(this.queue?.finalGear || prior?.finalGear?{finalGear:true}:{})});
         log({event:'row-audit',roster:s.roster,checked:report.results.length,
-          passed:report.results.filter(r=>r.eligible).length,source:report.source});
+          passed:report.results.filter(r=>r.eligible).length,skippedFrames:report.results.filter(r=>r.skippedFrames).length,source:report.source});
       }
       const queue=this.queue;
       const earlierOnly=!!this.earlierOnly && !queue && !this.candidate;
@@ -813,7 +813,7 @@ if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.a
     const {snapshot,source,plans,seedStart}=data;
     const workers=(source,run,options)=>withReplayWorkers(source,run,{...options,gate});
     const results=await auditShortlist(snapshot,plans,seedStart,(source,group,opts)=>
-      auditRowGroup(source,group,opts,workers));
+      auditRowGroup(source,group,{...opts,screen:true},workers));
     return {source,time:snapshot.time,results};
   });
 }
