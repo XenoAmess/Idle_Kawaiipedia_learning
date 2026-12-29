@@ -394,9 +394,14 @@ export class Policy {
       review.values?.[0];
     const preferRematch=rematch && pack?.id===20 && pack.bundle &&
       pack.gain>0 && pack.gain*2<route.gain;
+    // A FEVER drop can leave 1–6 power bottles just before the pack
+    // comparison. The supply window itself admits this remainder.
+    const power=[s.items?.attack_up,s.items?.crit_mult_up];
+    const smallStock=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
+      power[0]+power[1]<=(rematch?6:0);
     if (route && this.forecast && !holdBuild && (preferRematch || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
-        s.items?.attack_up===0 && s.items.crit_mult_up===0 && raid.epoch===s.epoch &&
+        smallStock && raid.epoch===s.epoch &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
         now-this.lastSolo>=(rematch?15000:240000) &&
         now-(this.soloAt[rematch?'raid/'+raid.tier:raid.id]??-Infinity)>=3600000) {

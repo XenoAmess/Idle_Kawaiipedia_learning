@@ -1333,6 +1333,12 @@ test('qualify a low-damage ally and recheck membership, manual loadout and comba
   p.review={at:24000,endTick:again.endTick,epoch:again.epoch,levels:again.levels,bundleChecked:true,values:[pack]};
   const supply=(state=again,hold=false,refill='supply',at=25000)=>p.decide(state,at,true,hold,refill);
   assert.equal(supply()?.prediction?.deferredPackGain,.00579);
+  const drops=(a,b)=>({...again,items:{...again.items,attack_up:a,crit_mult_up:b}});
+  assert.equal(supply(drops(0,6))?.prediction?.deferredPackGain,.00579);
+  assert.equal(p.decide(drops(0,6),25000)?.action,'solo');
+  assert.notEqual(p.decide(drops(0,6),25000,true)?.action,'solo');
+  for (const stock of [[1,6],[-1,0],[0,undefined],[0,NaN]])
+    assert.notEqual(supply(drops(...stock))?.action,'solo');
   for(const diff of [{endTick:again.endTick+1},{levels:again.levels+1},{epoch:1}])
     assert.notEqual(supply({...again,...diff})?.action,'solo');
   assert.notEqual(supply(again,true)?.action,'solo');
