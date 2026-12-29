@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {auditTen,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle} from '../raid-training.mjs';
-import {rankTen,screenAlly,searchTen} from '../raid-search.mjs';
+import {rankTen,screenAlly,searchTen,auditShortlist} from '../raid-search.mjs';
 
 function fixture() {
   const ids=[...'abcdefghij'];
@@ -486,4 +486,29 @@ test('pay for attack and multiplier only when withholding the stack costs a refi
   assert.equal(await restored.reconcile(api,s,25000),undefined);
   assert.deepEqual(pending.raidSpend.ten.attack_up,{i:50});
   assert.equal(trainingPlan(proof,s,'attack_up',6500,pending.raidSpend),undefined);
+});
+
+test('when one dose fails all finalists, re-rank the exact variants inside the original limit',async()=>{
+  const choices=[[{name:'A',attack:150,rate:400},{name:'A',attack:100,rate:1100}],
+    [{name:'B',rate:500},{name:'B',rate:600},{name:'B',rate:700}]];
+  const rank=([a,b])=>b?a.flatMap(o=>b.map(q=>[o,q])).slice(0,3):[];
+  const original=structuredClone(choices);
+  const audit=async offers=>{
+    const ok=offers[0].attack===100;
+    return {passes:ok,allies:[{name:'B',steps:[{lower:1}]},
+      {name:'A',steps:[{lower:1},{lower:(ok?963:936)/1024}]}]};
+  };
+  const tried=await auditShortlist(choices,rank,audit);
+  assert.deepEqual(tried.map(r=>[r.offers[0].attack,r.offers[1].rate,r.passes]),
+    [[150,500,false],[100,500,true],[100,600,true]]);
+  assert.deepEqual(choices,original);
+  const initial=rank(choices);
+  for (const rejected of [{reason:'no route'},{allies:[{name:'A',steps:[{lower:963/1024}]}]},
+      {allies:[{name:'B',steps:[{lower:0}]}]}]) {
+    const results=await auditShortlist(choices,rank,async()=>({...rejected,passes:false}));
+    assert.deepEqual(results.map(r=>r.offers),initial);
+  }
+  const only=[choices[0].slice(0,1),choices[1]];
+  assert.deepEqual((await auditShortlist(only,rank,audit)).map(r=>r.offers),rank(only));
+  assert.deepEqual(await auditShortlist([],rank,()=>assert.fail()),[]);
 });

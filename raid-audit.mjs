@@ -59,6 +59,8 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   return {snapshot,base:base.damage,lead,missing:10-members.length,projectedSeven:won===3,samples};
 }
 
+export const minimumTenClearRate=963/1024;
+
 function auditStage(engine,s,id,goal) {
   const run=seed=>qualificationScores(engine,s.world,s.world.units[id],s.stats[id],goal,seed,2048);
   const first=run(24000);
@@ -126,7 +128,7 @@ export async function auditTen(engine,control,offers) {
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const alternative=(await measure(carry)).damage,upgraded=(await measure(built)).damage;
   const expected=(base+Math.max(0,1-loss)*(upgraded-base))/alternative-1;
-  const passes=allies.every(q=>q.steps.every(t=>t.lower>=963/1024)) &&
+  const passes=allies.every(q=>q.steps.every(t=>t.lower>=minimumTenClearRate)) &&
     alternative>=base && upgraded>base && expected>=.01;
   const packs=Math.max(Math.ceil(cost.rate/50),Math.ceil(cost.mult/50),Math.ceil(cost.speed/13),Math.ceil(cost.attack/50));
   return {projectedSeven,cost,packs,allies,base,alternative,upgraded,expected,passes};

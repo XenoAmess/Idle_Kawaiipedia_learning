@@ -8,7 +8,7 @@ import {local} from './game.mjs';
 import {permanentStats} from './growth.mjs';
 import {loadEstimator} from './replay.mjs';
 import {qualificationScores} from './raid-training.mjs';
-import {tenControl,auditTen} from './raid-audit.mjs';
+import {tenControl,auditTen,minimumTenClearRate} from './raid-audit.mjs';
 
 function grid(limit,spacing,used=0) {
   // Align interior probes to cumulative consumption. Always include both
@@ -137,15 +137,41 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
   return shortlist.map(row=>row.offers);
 }
 
+// A single optimistic 64-sample dose can occupy every finalist. When
+// the full qualification check rejects it, prefer a fresh allocation
+// within the same audit budget. Keep the original list as a fallback.
+const variant=({name,attack=0,mult=0,rate=0,speed=0})=>JSON.stringify([name,attack,mult,rate,speed]);
+export async function auditShortlist(groups,rank,audit) {
+  const initial=rank(groups),results=[],failed=new Set(),seen=new Set();
+  const key=offers=>JSON.stringify(offers.map(variant).sort());
+  const fresh=offers=>!seen.has(key(offers));
+  let preferred=initial;
+  while (results.length<initial.length) {
+    const offers=preferred.find(fresh) ?? initial.find(fresh);
+    if (!offers) break;
+    seen.add(key(offers));
+    const result=await audit(offers);
+    results.push({offers,...result});
+    const before=failed.size;
+    for (const ally of result.allies ?? []) {
+      if (!ally.steps?.some(t=>Number.isFinite(t.lower) && t.lower<minimumTenClearRate)) continue;
+      const match=offers.find(o=>o.name===ally.name);
+      if (match) failed.add(variant(match));
+    }
+    if (failed.size>before && results.length<initial.length) {
+      const alternatives=groups.map(g=>g.filter(o=>!failed.has(variant(o)))).filter(g=>g.length);
+      preferred=rank(alternatives);
+    }
+  }
+  return results;
+}
+
 export async function searchTen(engine,control,{limit=6,spent}={}) {
   const {world:w}=control.snapshot,{angels}=engine.satelliteDefinition();
   const gain=(angels[14].damage-angels[13].damage)/(1+angels[13].damage);
   const groups=Object.values(w.units).map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
-  const shortlist=rankTen(control,groups,gain,limit,spent),results=[];
-  for (const offers of shortlist) {
-    const result=await auditTen(engine,control,offers);
-    results.push({offers,...result});
-  }
+  const results=await auditShortlist(groups,rows=>rankTen(control,rows,gain,limit,spent),
+    offers=>auditTen(engine,control,offers));
   const passed=results.filter(r=>r.passes);
   const best=passed.toSorted((a,b)=>b.expected/Math.max(1,b.packs)-a.expected/Math.max(1,a.packs))[0];
   return {candidates:groups.length,screened:groups.reduce((n,g)=>n+g.length,0),
