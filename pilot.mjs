@@ -24,7 +24,7 @@ import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
-import { filterTrial, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
+import { filterTrial, measuredReversal, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
 import { GearWatch } from './gear-watch.mjs';
@@ -333,7 +333,9 @@ async function run(expected,onReady,progress) {
               if (fs.existsSync(stop)) break;
             }
             const prior=evidence.recentWeapons(s,req,now);
-            const checked=prior.length ? await api.checkWeapons?.(req,prior,()=>fs.existsSync(stop)) : undefined;
+            const measured=measuredReversal(trial,req,s,now);
+            if (measured) prior.unshift(measured);
+            const checked=prior.length ? await api.checkGear?.(req,prior,()=>fs.existsSync(stop)) : undefined;
             if (checked) {
               success=checked.success;
               if (checked.action) req={...req,action:checked.action,omitUnstable:checked.omitted};

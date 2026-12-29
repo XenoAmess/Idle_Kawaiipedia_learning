@@ -59,3 +59,20 @@ test('do not submit anything across a takeover or a changing recommendation list
     assert.equal(f.calls.length,0);
   }
 });
+
+test('preserve only an exact single-slot measured reversal while the review is fresh',()=>{
+  for (const edit of ['none','later','new','pair','different slot']) {
+    const f=fixture();
+    f.row.slot=f.pair.slot='jewel';
+    f.owner.equipped={jewel:'a'};
+    for (const item of f.items) item.slot='jewel';
+    f.pair.retention=[.015,.016];
+    f.pair.expires=Date.now()+(edit==='later'?-1:60000);
+    if (edit==='new') f.row.to='new';
+    if (edit==='pair') f.request.bestUnits.push('x');
+    if (edit==='different slot') f.row.slot='weapon';
+    const result=f.run();
+    assert.deepEqual(result.omitted,edit==='none'?['x']:[]);
+    assert.equal(result.action,'equip');
+  }
+});

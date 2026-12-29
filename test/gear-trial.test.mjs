@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { automaticReversal,filterTrial, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
+import { automaticReversal,filterTrial, measuredReversal, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
 const back={...change,from:'b',to:'a'};
@@ -216,4 +216,26 @@ test('only a fully evidenced first term may reconfirm a 1–2 percent advantage 
   assert.equal(again.review.renew,false);
   opening.endTick++;
   assert.equal(await run({...renewed,...again},3500050),undefined);
+});
+
+test('after trial expiry nominate only a recent measured reverse in the same control period',()=>{
+  const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
+  const trial={...record,status:'expired',at:5,until:3600000,samples:160,
+    estimates:[10,30].map(seconds=>({seconds,before:1000,after:1015})),
+    evidence:{eligible:true,native:[.015,.016,.015],blocks:[300,460].map(seedStart=>({
+      seedStart,short:horizon,full:horizon}))},
+    review:{until:3600000,at:3500000,samples:80,epoch:4,confirmed:false,renew:false,
+      estimates:[10,30].map(seconds=>({seconds,current:1015,prior:1000}))}};
+  const request={...eq,epoch:4,bestUnits:['x','y']},s={epoch:4,worn:{x:{weapon:'b'}}};
+  const candidate=(t=trial,r=request,world=s,now=3700000)=>measuredReversal(t,r,world,now);
+  assert.deepEqual(candidate(),{...back,retention:[1.015-1,1.015-1],expires:5300000});
+  for (const change of [v=>v.status='active',v=>v.review.at-=180000,v=>v.review.epoch++,
+    v=>v.estimates[1].after=1008,v=>v.evidence.blocks.pop(),v=>v.review.estimates[0].current=1009]) {
+    const t=structuredClone(trial);change(t);
+    assert.equal(candidate(t),undefined);
+  }
+  assert.equal(candidate(trial,{...request,bestUnits:['x','x']}),undefined);
+  assert.equal(candidate(trial,request,{...s,epoch:5}),undefined);
+  assert.equal(candidate(trial,request,state()),undefined);
+  assert.equal(candidate(trial,request,s,5300000),undefined);
 });

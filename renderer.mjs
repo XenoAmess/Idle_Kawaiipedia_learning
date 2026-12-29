@@ -1623,15 +1623,23 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
   for (const change of recent) {
     const {unitId:id,slot,from,to}=change;
     const unit=state.units[id],owner=state.equipment.byUnit[id];
-    if (slot!=='weapon' || !from || !to || from===to || !ids.includes(id) ||
+    const measured=Array.isArray(change.retention) && change.retention.length===2 &&
+      change.retention.every(g=>Number.isFinite(g) && g>=.01) && Date.now()<change.expires;
+    if (change.retention!==undefined && !measured) continue;
+    if ((slot!=='weapon' && !(measured && slot==='jewel')) || !from || !to || from===to ||
+        checks.some(c=>c.id===id) || !ids.includes(id) ||
         ids.indexOf(id)!==ids.lastIndexOf(id) || id===request.omitOwner ||
-        request.omitInactive?.includes(id) || !(unit?.constellation>0) || owner?.equipped?.weapon!==from ||
+        request.omitInactive?.includes(id) || !(unit?.constellation>0) || owner?.equipped?.[slot]!==from ||
         ![from,to].every(key=>owner.items?.some(x=>x.instanceId===key && x.ownerUnitId===id &&
           x.slot===slot && x.quality>=1 && x.quality<=5 && !x.legacy && !x.locked))) continue;
     const row=screen?.rows?.find(x=>x.unitId===id && x.slot===slot && x.from===from && x.to===to);
-    if (!row || row.losesOwn || row.ability!==false || !screen.chosen?.has(row) ||
+    if (!row || row.losesOwn || (!measured && row.ability!==false) || !screen.chosen?.has(row) ||
         !screen.root?.contains(row.node) || row.node?.dataset?.unit!==id ||
         row.node.getAttribute('aria-checked')!=='true') continue;
+    if (measured) {
+      checks.push({id,name:unit.name,slot,retention:change.retention,hold:true});
+      continue;
+    }
     const context=placeOf(unit),samples=context?.support;
     if (!Array.isArray(samples) || samples.length!==28) continue;
     const score=support=>{
@@ -1755,7 +1763,7 @@ export async function bind(cdp) {
   const show=best?.objectId && (await props(best)).result.find(p=>p.name==='show')?.value;
   const place=gearVars.find(p=>p.name==='placeOf')?.value;
   const outlook=refresh?.objectId && (await moduleVars(refresh)).find(p=>p.name==='gearOutlook')?.value;
-  const checkWeapons=show?.objectId && place?.objectId && outlook?.objectId ? async(request,recent,stopped)=>{
+  const checkGear=show?.objectId && place?.objectId && outlook?.objectId ? async(request,recent,stopped)=>{
     const objectGroup='pilot-recommendation-'+result.result.objectId;
     try {
       const handle=await cdp.send('Runtime.callFunctionOn',{objectId:show.objectId,
@@ -1781,7 +1789,7 @@ export async function bind(cdp) {
     return reply.result.value;
   }
   return {
-    checkWeapons,
+    checkGear,
     read: refill => call(function (input) { return this.snapshot(input); },refill),
     selectStar: async request=>{
       const vault=vars.find(p=>p.name==='starVault')?.value;

@@ -19,6 +19,31 @@ export function saveTrial(data) {
 
 const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
 
+// After full protection lapses, a single exact reverse may still be
+// harmful to the team. This only nominates a comparison with the live
+// row. No owner-wide hold, new trial or automatic re-equip is allowed.
+export function measuredReversal(trial,request,s,now) {
+  const r=trial?.review,c=trial?.change;
+  if (trial?.status!=='expired' || trial.undo || trial.recovered || !c ||
+      request?.action!=='equip' || !Array.isArray(request.bestUnits) ||
+      request.bestUnits.filter(id=>id===c.unitId).length!==1 ||
+      request.omitInactive?.includes(c.unitId) || s.worn?.[c.unitId]?.[c.slot]!==c.to ||
+      !Number.isSafeInteger(r?.epoch) || s.epoch!==r.epoch || s.epoch!==request.epoch ||
+      r.until!==trial.until || r.renew!==false || r.samples!==80 || r.confirmed!==false ||
+      !(now>=trial.until && trial.until>r.at && trial.until-r.at<=180000 && now-r.at<1800000) ||
+      trial.samples!==160 || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
+      trial.estimates?.length!==2 || r.estimates?.length!==2) return;
+  const gains=[];
+  for (const [i,seconds] of [10,30].entries()) {
+    const a=trial.estimates[i],b=r.estimates[i];
+    if (a?.seconds!==seconds || b?.seconds!==seconds || !(a.before>0 && b.prior>0) ||
+        !Number.isFinite(a.after) || !Number.isFinite(b.current) ||
+        !(a.after>=1.01*a.before && b.current>=1.01*b.prior)) return;
+    gains.push(b.current/b.prior-1);
+  }
+  return {...reverse(c),retention:gains,expires:r.at+1800000};
+}
+
 // The first renewal of a frame-tested item can use its original margin.
 // The ordinary protection returns on the next cycle, or if any record
 // is missing. This comparison never equips an item.
