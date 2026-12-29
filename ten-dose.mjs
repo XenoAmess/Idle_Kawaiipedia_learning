@@ -14,7 +14,8 @@ export function tenTrainingPlan(snapshot,quote) {
     if (owners.length!==1 || ally.name!==offer.name || !u.permanentItemUses) return;
     const best=sat.byUnit[u.id]?.best??0;
     if ((sat.byUnit[u.id]?.equipped??0)!==best) return;
-    picks.push({...offer,id:u.id,best,rank:u.constellation,used:{...u.permanentItemUses},steps:ally.steps});
+    picks.push({...offer,id:u.id,best,rank:u.constellation,favoriteSeconds:u.favoriteSeconds,
+      used:{...u.permanentItemUses},steps:ally.steps});
   }
   const {base,alternative,upgraded,expected,cost}=quote;
   // Prefer an ally whose only remaining cost is otherwise surplus chance.
@@ -42,6 +43,7 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   let loss=0,rate=0,attack=0,mult=0;
   for (const q of p.picks) {
     if (!q?.id || !q.used || !(q.rank>0 && s.ranks[q.id]===q.rank) ||
+        (q.favoriteSeconds??0)!==(s.favoriteTimes?.[q.id]??0) ||
         !Number.isInteger(q.best) || q.best<0 || q.best>=10 ||
         ![q.rate,q.attack,q.mult,q.used.crit_rate_up,q.used.attack_up,q.used.crit_mult_up,q.used.speed_up]
           .every(n=>Number.isSafeInteger(n) && n>=0) ||

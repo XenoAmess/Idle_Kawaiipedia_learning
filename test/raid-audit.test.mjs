@@ -244,6 +244,17 @@ test('only a capped carry with a four-block, repriced route can allocate surplus
   assert.equal(approved.amount,96);
   assert.equal(approved.party,10);
   assert.deepEqual(trainingPlan(proof,s,'crit_rate_up',5100),approved);
+  // An ally's independent price can drift while the intended recipient
+  // and every rank are unchanged. Never promote the older route.
+  const advanced={...s,favoriteTimes:{i:60}};
+  assert.equal(trainingPlan(proof,advanced,'crit_rate_up',5100),undefined);
+  assert.equal(request(advanced),undefined);
+  assert.deepEqual(request({favoriteTimes:{unrelated:60}}),approved);
+  const rechecked=structuredClone(snapshot);
+  rechecked.world.units.i.favoriteSeconds=60;
+  const freshPlan=tenTrainingPlan(rechecked,quote);
+  assert.equal(freshPlan.picks.find(q=>q.id==='i').favoriteSeconds,60);
+  assert.equal(request({}, {...proof,plan:freshPlan}),undefined);
   // A new training proof can use an idle result while the ordinary
   // fallback is still held. Its ticket still uses the original receipt.
   const rate={...s,invites:[],endTick:100,items:{...s.items,attack_up:0,crit_mult_up:0,speed_up:0}};
@@ -451,11 +462,11 @@ test('a natural rank change protects surplus through one fresh review without ap
   for(const diff of [{items:{crit_rate_up:0}},{focused:true},{paused:true},{epoch:57},{rateCapped:'b'},
     {mode:'solo'},{view:'gear'},{equipped:'old'},{invites:[1]},{fever:{running:true}},
     {ranks:{a:880,h:82}},{ranks:{a:879}},{ranks:{}}])
-    assert.equal(scout.refreshRanks({...s,...diff},now,proof),undefined);
-  assert.equal(scout.refreshRanks(s,proof.at+120000,proof),undefined);
+    assert.equal(scout.refreshTraining({...s,...diff},now,proof),undefined);
+  assert.equal(scout.refreshTraining(s,proof.at+120000,proof),undefined);
   assert.equal(scout.rateWait(s,now),0);
-  assert.deepEqual(scout.refreshRanks(s,now,proof),[{id:'a',from:880,to:881}]);
-  assert.equal(scout.refreshRanks(s,now+5000,proof),undefined);
+  assert.deepEqual(scout.refreshTraining(s,now,proof),[{id:'a',from:880,to:881}]);
+  assert.equal(scout.refreshTraining(s,now+5000,proof),undefined);
   const d=new Dosing();
   d.rounds=[{},{},{}];
   d.rateWaitUntil=scout.rateWait(s,now);
@@ -464,7 +475,7 @@ test('a natural rank change protects surplus through one fresh review without ap
   assert.equal(d.pick(s,now+30000),'crit_rate_up');
   scout.reviewed(targets);
   assert.equal(scout.rateWait(s,now+7500),0);
-  assert.deepEqual(scout.refreshRanks({...s,ranks:{a:880,h:83}},now+8000,{...proof,at:now}),
+  assert.deepEqual(scout.refreshTraining({...s,ranks:{a:880,h:83}},now+8000,{...proof,at:now}),
     [{id:'h',from:82,to:83}]);
   scout.observe({...s,focused:true},now+8100);
   assert.equal(scout.rateWait(s,now+8200),0);
@@ -544,4 +555,25 @@ test('when one dose fails all finalists, re-rank the exact variants inside the o
   const only=[choices[0].slice(0,1),choices[1]];
   assert.deepEqual((await auditShortlist(only,rank,audit)).map(r=>r.offers),rank(only));
   assert.deepEqual(await auditShortlist([],rank,()=>assert.fail()),[]);
+});
+
+test('one stale favorite clock requests a full rerun without an open-ended rate hold',()=>{
+  const scout=new TenScout();
+  const s={epoch:56,formation:'f',progress:'p',equipped:'e',items:{crit_rate_up:59},
+    view:'home',mode:'normal',rateCapped:'lead',ranks:{lead:900,p:85,j:299},
+    favoriteTimes:{j:216300},fever:{charge:155},invites:[]};
+  Object.assign(scout,{targets:{},lead:'lead',started:100,epoch:56});
+  const proof={epoch:56,formation:'f',progress:'p',equipped:'e',at:1000,plan:{won:4,need:10,
+    cost:{rate:300,attack:300},lead:'lead',rank:900,
+    picks:[{id:'p',rank:85,favoriteSeconds:0},{id:'j',rank:299,favoriteSeconds:216180}]}};
+  for(const patch of [{focused:true},{paused:true},{fever:{running:true}},{epoch:57},{items:{}},
+      {equipped:'new'},{favoriteTimes:{j:216180}},{favoriteTimes:{j:216120}},{favoriteTimes:{other:60}}])
+    assert.equal(scout.refreshTraining({...s,...patch},2000,proof),undefined);
+  const expected=[{id:'j',field:'favoriteSeconds',from:216180,to:216300}];
+  assert.deepEqual(scout.refreshTraining(s,2000,proof),expected);
+  assert.equal(scout.refreshTraining(s,3000,proof),undefined);
+  assert.equal(scout.rateWait(s,31000),32000);
+  assert.equal(scout.rateWait(s,32000),0);
+  assert.deepEqual(scout.refreshTraining({...s,items:{attack_up:50}},40000,{...proof,at:39000}),expected);
+  assert.equal(scout.rateWait(s,41000),0);
 });

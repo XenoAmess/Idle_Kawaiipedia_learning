@@ -152,12 +152,13 @@ async function run(expected,onReady,progress) {
           const now = Date.now();
           if (tenScout.observe(s,now)) forecastAt=0;
           const raised=policy.training?.plan.base===policy.forecast &&
-            tenScout.refreshRanks(s,now,policy.training);
+            tenScout.refreshTraining(s,now,policy.training);
           if (raised) {
             forecastAt=0;
             policy.training=undefined;
             if (policy.raid?.route.kind==='train') policy.raid=undefined;
-            logEvent({event:'raid-rank-refresh',raised,stock:s.items.crit_rate_up});
+            logEvent({event:raised.some(x=>x.field==='favoriteSeconds')?'raid-favorite-refresh':'raid-rank-refresh',
+              raised,stock:s.items.crit_rate_up});
           }
           dosing.rateWaitUntil=tenScout.rateWait(s,now);
           updateMap(s.collection,pins.saved,now);
