@@ -22,7 +22,7 @@ function fixture() {
     const index=support.length===28?0:support[0]===0?1:2;
     return [{...row,gain:gains[index]}];
   });
-  return {request,snapshot,pair,row,screen,items,owner,context,gains,run,calls,blocks};
+  return {request,snapshot,pair,row,screen,items,owner,context,gains,run,calls,blocks,control,state};
 }
 
 test('hold only an exact recent reverse when the two support windows favor different weapons',()=>{
@@ -94,5 +94,59 @@ test('only a repeated pair uses seven-sample blocks to detect hidden disagreemen
     assert.deepEqual(r.omitted,hold?['x']:[]);
     assert.equal(r.checks[0].blocks?.length,Number.isFinite(blocks[3])?4:undefined);
     assert.equal(f.context.support.length,28);
+  }
+});
+
+test('only a repeated exact reversal can be held on two disjoint support windows priced with current stats',()=>{
+  const moments=tag=>Array.from({length:28},()=>[{type:tag,value:1}]);
+  function twoWindows(edit=()=>{},pooled=-.01) {
+    const f=fixture();
+    const {control,request,pair,row,screen,state,owner,context,snapshot}=f;
+    snapshot.formation='one';
+    state.traitClockMs=1000;
+    const first=context.support=moments('first');
+    const run=()=>checkedRecommendation.call(control,request,[pair],screen,state,()=>context,
+      (_equipment,[unit],place)=>{
+        const {support,supportRate}=place();
+        const old=support[0]===first[0] && pair.to==='a';
+        if (old) assert.equal(unit.constellation,3);
+        if (support.length===56) {
+          assert.equal(supportRate,3);
+          assert.equal(support[28][0].type,'second');
+        }
+        return [{...row,gain:support.length===56?pooled:old?-.04:.02}];
+      });
+    assert.ok(run().success);
+    assert.equal(control.weaponWindows.size,1);
+    control.weaponWindows.get('x').at-=300000;
+    Object.assign(pair,{from:'b',to:'a',repeated:true});
+    Object.assign(row,pair);
+    owner.equipped.weapon='b';
+    state.units.x.constellation++;
+    state.traitClockMs+=28*4300;
+    Object.assign(context,{support:moments('second'),supportRate:4});
+    edit(f,first);
+    const result=run();
+    assert.equal(context.support.length,28);
+    assert.equal(context.supportRate,4);
+    return result;
+  }
+  for (const gain of [-.01,0,.001]) {
+    const x=twoWindows(undefined,gain);
+    assert.equal(x.checks[0].prior,-.04);
+    assert.equal(x.checks[0].pooled,gain);
+    assert.deepEqual(x.omitted,gain<=0?['x']:[]);
+  }
+  for (const edit of [
+    f=>f.state.traitClockMs--,f=>f.snapshot.formation='changed',f=>f.owner.equipped.jewel='other',
+    f=>f.pair.repeated=false,f=>f.snapshot.epoch=f.request.epoch=6,
+    (f,first)=>f.context.support[27]=first[5],
+    f=>f.control.weaponWindows.get('x').at-=1800001,
+    f=>f.control.weaponWindows.get('x').from='other',
+    f=>f.control.weaponWindows.clear()
+  ]) {
+    const x=twoWindows(edit);
+    assert.deepEqual(x.omitted,[]);
+    assert.equal(x.checks[0].pooled,undefined);
   }
 });

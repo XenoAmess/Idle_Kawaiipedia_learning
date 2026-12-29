@@ -1842,7 +1842,8 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
   if (request.action!=='equip' || s.paused || s.focused || s.epoch!==request.epoch ||
       s.view!=='bulk' || s.mode!=='normal' || !Array.isArray(request.bestUnits) ||
       JSON.stringify(s.bestUnits)!==JSON.stringify(request.bestUnits)) return {success:false};
-  const checks=[];
+  const checks=[],windows=[];
+  const now=Date.now(),previous=this.weaponWindows;
   const ids=request.bestUnits;
   for (const change of recent) {
     const {unitId:id,slot,from,to}=change;
@@ -1866,8 +1867,8 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
     }
     const context=placeOf(unit),samples=context?.support;
     if (!Array.isArray(samples) || samples.length!==28) continue;
-    const score=support=>{
-      const [r]=outlook(state.equipment,[unit],()=>({...context,support}),[change]);
+    const score=(support,supportRate=context.supportRate)=>{
+      const [r]=outlook(state.equipment,[unit],()=>({...context,support,supportRate}),[change]);
       return r?.unitId===id && r.slot===slot && r.from===from && r.to===to &&
         r.ability===false && !r.losesOwn ? r.gain : null;
     };
@@ -1884,12 +1885,45 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
           Math.min(...blocks)<=-gains[0];
       }
     }
+    // The native support history is a rolling array of 28 moments.
+    // Keep the moment identities in this binding only. Empty moments
+    // may share a sentinel. Require different non-empty observations
+    // and enough accumulated battle time to cover a whole window.
+    const rate=context.supportRate,clock=state.traitClockMs;
+    if (!check.hold && gains[0]>0 && s.formation && Number.isFinite(clock) &&
+        Number.isFinite(rate) && rate>=0 && samples.every(Array.isArray) && samples.some(v=>v.length)) {
+      const last=previous?.get(id),jewel=owner.equipped.jewel;
+      if (change.repeated && check.blocks && last?.from===to && last.to===from && last.jewel===jewel &&
+          last.epoch===s.epoch && last.formation===s.formation && now>last.at && now-last.at<=1800000 &&
+          clock-last.clock>=28*4300 && !samples.some(v=>v.length && last.samples.includes(v))) {
+        // Current unit, slots and stats on both panels. The older
+        // support can veto a repeat, never grant a new recommendation.
+        const prior=score(last.samples,last.rate);
+        if (Number.isFinite(prior)) {
+          check.prior=prior;
+          if (prior<0) {
+            const pooled=score([...last.samples,...samples],(rate+last.rate)/2);
+            if (Number.isFinite(pooled)) {
+              check.pooled=pooled;
+              if (pooled<=0) check.hold=true;
+            }
+          }
+        }
+      }
+      if (!check.hold) windows.push([id,{from,to,jewel,at:now,clock,rate,samples:samples.slice(),
+        epoch:s.epoch,formation:s.formation}]);
+    }
     checks.push(check);
   }
   const omitted=checks.filter(c=>c.hold).map(c=>c.id);
   const keep=ids.some(id=>id!==request.omitOwner && id!==request.omitPartner && !request.omitInactive?.includes(id) && !omitted.includes(id));
   const action=keep?'equip':'cancel';
-  return {action,checks,omitted,success:this.click({...request,action},omitted)};
+  const success=this.click({...request,action},omitted);
+  if (success && action==='equip' && windows.length) {
+    const memory=this.weaponWindows??=new Map();
+    for (const [id,record] of windows) memory.set(id,record);
+  }
+  return {action,checks,omitted,success};
 }
 
 export async function bind(cdp) {
