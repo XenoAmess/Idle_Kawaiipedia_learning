@@ -44,7 +44,7 @@ export function trainingReady(p,state,angel,price) {
       !Number.isFinite(r.gain) || q?.native!==p.predicted ||
       q?.n!==2048 || !Array.isArray(q.hits) || q.hits.length!==2 ||
       !q.hits.every(n=>Number.isInteger(n)&&n>=922&&n<=1024)) return false;
-  if (need===7 && q.hits.some(n=>n!==1024)) return false;
+  if (need===7 && (!(r.expected>=.01 && r.expected<=r.gain) || q.hits.some(n=>n!==1024))) return false;
   const next=angel(11+r.won);
   if (next?.members!==need || !next.rematch || next.total!==r.hp) return false;
   const angels=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));

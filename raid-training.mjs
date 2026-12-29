@@ -198,5 +198,5 @@ export function trainingBattle(plan,epoch,at) {
   if (!pick || !reliableStep(pick.prep) || !reliableStep(pick.check) || !(plan.gain>=.01)) return;
   const {id,name,best,prep}=pick,{lead:leader,hp,won,need,members,gain}=plan;
   return {id,name,best,prep,tier:9,predicted:prep.native,epoch,at,
-    route:{kind:'train',leader,hp,won,need,members,gain}};
+    route:{kind:'train',leader,hp,won,need,members,gain,...(need===7?{expected:plan.expected}:{})}};
 }

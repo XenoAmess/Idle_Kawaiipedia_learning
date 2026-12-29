@@ -178,3 +178,26 @@ test('only a well-supported qualification route may outrank a priced pack with r
   review.values[0].gain=.0085;
   assert.notEqual(choose()?.action,'solo');
 });
+
+test('free seven-member preparations use only idle openings before a dose or refill',()=>{
+  const route={kind:'train',leader:'c',won:3,need:7,gain:.013,expected:.011};
+  const raid={route,id:'A',tier:9,predicted:300,at:300000,epoch:2,
+    prep:{native:300,n:2048,hits:[1024,1024]}};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[300]});
+  const state={...s,epoch:2,resultLeft:9,items:{attack_up:50,crit_mult_up:52}};
+  const get=(opts={})=>p.decide({...state,...opts},301000,true,false,false,false,true);
+  assert.equal(get()?.action,'solo');
+  for (const diff of [{paused:true},{focused:true},{resultLeft:4.9},{fever:{charge:1650}},
+      {epoch:3},{items:{attack_up:60,crit_mult_up:51}}]) assert.notEqual(get(diff)?.action,'solo');
+  for (const [hold,refill,window] of [[false,false,false],[false,'supply',true],[true,false,true]])
+    assert.notEqual(p.decide(state,301000,true,hold,refill,false,window)?.action,'solo');
+  p.damage.push(400);
+  assert.equal(get(),undefined);
+  p.damage.pop();
+  for(const change of [r=>r.route.expected=.009,r=>r.route.won=2,r=>r.prep.hits[0]--,
+      r=>r.prep.native++,r=>r.at=0,r=>r.tier=10]) {
+    p.raid=structuredClone(raid);
+    change(p.raid);
+    assert.equal(get(),undefined);
+  }
+});

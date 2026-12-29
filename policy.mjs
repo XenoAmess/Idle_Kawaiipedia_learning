@@ -335,7 +335,7 @@ export class Policy {
     return {event:'menu-resumed',view:s.view,age:now-tag.at};
   }
 
-  decide(s, now, reserveDose = false, holdBuild = false, refill = false, holdGear = false) {
+  decide(s, now, reserveDose = false, holdBuild = false, refill = false, holdGear = false, prepWindow = false) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
@@ -409,7 +409,7 @@ export class Policy {
     // A farming run must not reset the first-clear retry clock or discard a qualifying window.
     if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true,
       ...(now-this.lastAdvance<900000?{earlyRetry:true}:{}) };
-    if ((reserveDose && !refill) || this.advanceWindow(s,now)?.collect) return;
+    if (this.advanceWindow(s,now)?.collect) return;
     // One real solo can qualify a support for the next shared tier.
     // The rematch itself requires a new forecast and fresh member list.
     const raid=this.raid,route=raid?.route;
@@ -425,11 +425,19 @@ export class Policy {
     // A FEVER drop can leave 1–6 power bottles just before the pack
     // comparison. The supply window itself admits this remainder.
     const power=[s.items?.attack_up,s.items?.crit_mult_up];
-    const smallStock=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
-      power[0]+power[1]<=((rematch||train||perFight>0)?6:0);
-    if (route && this.forecast && !holdBuild && (preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
+    // A refill needs three samples and can occupy every low-stock window.
+    // A verified free preparation can use the first settlement of the
+    // next cycle, before an elixir is due. Never displace a quoted refill.
+    const early=prepWindow && !refill && train && route.won===3 && route.need===7 &&
+      route.expected>=.01 && route.expected<=route.gain && raid.tier===9 &&
+      raid.prep?.native===raid.predicted && raid.prep?.n===2048 &&
+      raid.prep.hits?.length===2 && raid.prep.hits.every(n=>n===1024) &&
+      this.damage.length<=1;
+    const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
+      power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0);
+    if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
-        smallStock && raid.epoch===s.epoch &&
+        stockOk && raid.epoch===s.epoch &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
         now-this.lastSolo>=(rematch?15000:240000) &&
         (now-(this.soloAt[rematch?'raid/'+raid.tier:train?'train/'+raid.id:raid.id]??-Infinity)>=3600000 ||
@@ -439,6 +447,7 @@ export class Policy {
         {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
+    if (reserveDose && !refill) return;
     if (gearDue) {
       // A bulk change would discard all three results and the fresh price.
       const supply=s.supply20 && !nearRecruit(s,55) && s.canChallenge;
