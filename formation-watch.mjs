@@ -232,14 +232,22 @@ export class FormationWatch {
           report.roster!==s.roster || !Array.isArray(report.results) || !report.results.length) return;
       const age=now-Date.parse(report.time);
       if (!(age>=0 && age<=900000) || !auditCandidates(report.results).length) return;
-      const audited=read('row-audit')?.source===report.time;
-      if (audited && !report.deferredEarlier) return;
+      const audit=read('row-audit');
+      const audited=audit?.source===report.time;
+      // A first pass can be on disk while the second pass is interrupted.
+      // Recover nominations only. Both audits need fresh controls and seeds.
+      const retry=audited && audit.confirmationDue===true &&
+        Date.parse(audit.time)>=Date.parse(report.time) && Date.parse(audit.time)<=now &&
+        Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true &&
+          r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation &&
+          r.before?.length && r.holdout?.samples>=96);
+      if (audited && !retry && !report.deferredEarlier) return;
       this.earlierOnly=report.deferredEarlier===true;
-      if (!audited) this.queue=report;
+      if (!audited || retry) this.queue={time:report.time,results:report.results};
       this.layout=this.complete=key.layout;
       this.epoch=s.epoch;
       this.next=0;
-      log({event:audited?'row-remainder-resumed':'row-audit-resumed',roster:s.roster,
+      log({event:retry?'row-confirmation-restarted':audited?'row-remainder-resumed':'row-audit-resumed',roster:s.roster,
         source:report.time,candidates:report.results.length});
     } catch (error) {
       log({event:'row-resume-error',message:error.message.slice(0,120)});
@@ -363,9 +371,10 @@ export class FormationWatch {
         const {snapshot,report,queue:prior,equipped}=this.audited;
         this.audited=undefined;
         this.save('row-audit-snapshot',snapshot);
-        this.save('row-audit',report);
         const passed=report.results.filter(r=>r.eligible && r.before?.length && r.holdout?.samples>=96)
           .map(r=>({...r,equipped}));
+        const confirmationDue=!!(passed.length && prior && !prior.confirmations);
+        this.save('row-audit',{...report,confirmationDue});
         if (passed.length && prior) {
           if (!prior.confirmations) {
             this.queue={...prior,confirmations:passed};

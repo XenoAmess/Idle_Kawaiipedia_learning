@@ -724,3 +724,53 @@ test('after an early audit a restart can resume only the remaining group, never 
   assert.equal(f.child.killed,true);
   assert.equal(f.watch.earlierOnly,false);
 });
+
+test('a restart between passing and confirming repeats both audits without inheriting a decision',async()=>{
+  const files=await interruptedReview(),report=files['row-review'];
+  report.deferredEarlier=true;
+  const boot=(f,at)=>f.watch.resume(321,f.s,at,e=>f.logs.push(e),k=>files[k]);
+  async function finish(f,at) {
+    const {snapshot,source,seedStart}=f.sent.at(-1);
+    f.child.emit('message',{source,time:snapshot.time,results:[{time:snapshot.time,eligible:true,
+      guard:{epoch:f.s.epoch,formation:f.s.formation},holdout:{samples:96,seedStart},
+      before:[{id:'a',element:'water'}],after:[{id:'a',element:'wind'}]}]});
+    f.child.emit('exit',0);
+    await f.poll(at,false);
+    Object.assign(files,Object.fromEntries(f.saved));
+  }
+  const a=trial();
+  boot(a,70000);
+  await a.poll(72000);
+  await finish(a,85000);
+  assert.equal(files['row-audit'].confirmationDue,true);
+  assert.equal(a.watch.queue.confirmations.length,1);
+  report.confirmations=a.watch.queue.confirmations;
+  for (const invalid of [{confirmationDue:false},{time:'invalid'},{results:[]}]) {
+    const f=trial();
+    f.watch.resume(321,f.s,87000,()=>{},k=>k==='row-audit'?{...files[k],...invalid}:files[k]);
+    assert.equal(f.watch.queue,undefined);
+  }
+  const b=trial();
+  b.s.equipped='new';
+  b.sim.damage=203;
+  boot(b,90000);
+  assert.equal(b.logs.at(-1).event,'row-confirmation-restarted');
+  assert.equal(b.watch.queue.confirmations,undefined);
+  assert.equal(b.watch.candidate,undefined);
+  await b.poll(91000);
+  assert.equal(b.sent[0].snapshot.reference.damage,203);
+  assert.equal(b.sent[0].seedStart,91000);
+  await finish(b,100000);
+  assert.equal(b.watch.candidate,undefined);
+  assert.equal(b.watch.queue.confirmations[0].equipped,'new');
+  await b.poll(110000);
+  await finish(b,130000);
+  assert.equal(files['row-audit'].confirmationDue,false);
+  assert.equal(b.watch.candidate.confirmation.holdout.seedStart,91000);
+  assert.equal(b.watch.candidate.holdout.seedStart,110000);
+  const c=trial();
+  boot(c,140000);
+  assert.equal(c.watch.candidate,undefined);
+  assert.equal(c.watch.queue,undefined);
+  assert.equal(c.watch.earlierOnly,true);
+});
