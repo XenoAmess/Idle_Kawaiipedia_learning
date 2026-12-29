@@ -14,7 +14,11 @@ export function canFitWeapon(offer,s,now,trial,previous) {
     !s.focused && !s.paused && !s.skillActive && !s.invites.length && !s.angelReady &&
     !s.fever.running && !s.fever.ready && s.fever.charge<1650 &&
     !s.waiting?.some(([,sec])=>sec<=40) && now>=offer.at && now-offer.at<=110000 &&
-    ['epoch','formation','progress','equipped','levels'].every(k=>s[k]!==undefined && s[k]===offer[k]) &&
+    // Unrelated members level up on almost every ordinary settlement.
+    // Keep the individual solo controls and reprice the whole team live.
+    Array.isArray(q.checks) && q.checks.every(c=>c?.id && offer.ranks?.[c.id]>0 &&
+      offer.ranks[c.id]===s.ranks?.[c.id]) &&
+    ['epoch','formation','progress','equipped'].every(k=>s[k]!==undefined && s[k]===offer[k]) &&
     !gearTrials(trial).some(t=>t.status==='pending' || (t.status==='active' && t.change.unitId===c.unitId)) &&
     !previous?.pending && (!previous || now-previous.at>=3600000));
 }

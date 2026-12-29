@@ -473,8 +473,9 @@ async function run(expected,onReady,progress) {
                   .then(({evaluated,qualification,training,gear})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
                   if (gear) {
-                    const {epoch,formation,equipped,progress,levels}=s;
-                    weaponOffer={...gear,epoch,formation,equipped,progress,levels,at:now};
+                    const {epoch,formation,equipped,progress}=s;
+                    const ranks=Object.fromEntries(gear.qualification.checks.map(c=>[c.id,s.ranks[c.id]]));
+                    weaponOffer={...gear,epoch,formation,equipped,progress,ranks,at:now};
                     logEvent({event:'qualification-gear',...gear});
                     forecastAt=Math.min(forecastAt,now+110000);
                   }
