@@ -59,9 +59,15 @@ export async function jointSupport(data,current,historical,send,protectedIds=[])
   const rank=async plans=>Promise.all(plans.map(async p=>({p,damage:await price(p)})));
   const ranked=await rank([...singles,...pool]);
   const top=[],used=new Set();
+  let strong=0;
+  // Once the high-gain singles compete for the same position, check
+  // smaller independent moves alongside one strong lead. Never displace
+  // the original multi-pair shortlist, or enlarge the four-pair cap.
   for (const {p,damage} of ranked.sort((a,b)=>b.damage-a.damage)) {
     const pair=p.swaps[0];
-    if (!(damage>=base*1.05) || pair.some(id=>used.has(id))) continue;
+    if (!(damage>=base*1.01) || pair.some(id=>used.has(id))) continue;
+    if (damage>=base*1.05) strong++;
+    else if (!strong || strong>=2) break;
     top.push(p);
     for (const id of pair) used.add(id);
     if (top.length===4) break;
@@ -71,10 +77,19 @@ export async function jointSupport(data,current,historical,send,protectedIds=[])
   const best=(await rank(options)).sort((a,b)=>b.damage-a.damage)[0];
   if (!best || !(best.damage>ranked[0].damage*1.05)) return;
   const [candidate]=await screenRepairs(data,[best.p],send);
-  if (!candidate || ![10,30,60].every(h=>{
+  if (!candidate) return;
+  const wins=(h,min,margin)=>{
     const key=h+'s@160',gain=candidate.gains[key];
     const alternative=Math.max(0,...singles.map(p=>p.gains[key]));
-    return Number.isFinite(gain) && gain>=.10 && 1+gain>=(1+alternative)*1.05;
-  })) return;
+    return Number.isFinite(gain) && gain>=min && 1+gain>=(1+alternative)*(1+margin);
+  };
+  // Ordinary battles last 10 seconds and seals last 30. A strong
+  // improvement at both horizons may justify a smaller gain at 60.
+  // Still require an edge over the best single on every panel.
+  if (![10,30,60].every(h=>wins(h,.10,.05))) {
+    if (strong!==1 || candidate.swaps.length<3 ||
+        !wins(10,.15,.08) || !wins(30,.12,.08) || !wins(60,.05,.02)) return;
+    return {...candidate,joint:true,shortLead:true};
+  }
   return {...candidate,joint:true};
 }

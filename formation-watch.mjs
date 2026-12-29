@@ -360,7 +360,8 @@ export class FormationWatch {
     const q=this.queue;
     if (!q || this.child || this.pending || this.audited || now<this.next || !(s.battleLeft>=7) ||
         !(now-Date.parse(q.time)>=60000) || !q.results?.some(p=>p.joint===true &&
-          [10,30,60].every(h=>Number.isFinite(p.gains?.[h+'s@160']) && p.gains[h+'s@160']>=.10))) return false;
+          [10,30,60].every((h,i)=>Number.isFinite(p.gains?.[h+'s@160']) &&
+            p.gains[h+'s@160']>=(p.shortLead===true?[.15,.12,.05][i]:.10)))) return false;
     this.auditPriority={tick:s.endTick,at:now};
     return true;
   }

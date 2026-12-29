@@ -84,3 +84,42 @@ test('joint moves require two independent matching reports and a reversal price 
     assert.equal(permitsRowReview(t,s,q,now),false);
   }
 });
+
+test('one strong exchange can gain support from smaller disjoint moves only after full layout comparisons',async()=>{
+  const units=Object.fromEntries(Array.from({length:10},(_,i)=>[String(i),
+    {id:String(i),position:i,element:'water',elementOptions:['water']}]));
+  const m={world:{units},rows:[[0,{}],[1,{}]],reference:{damage:1000,dps:{a:1}}};
+  const make=(a,b)=>({names:[a,b],swaps:[[a,b]],positions:{[a]:+b,[b]:+a},elements:{},rows:2,
+    gains:{'10s@160':.096,'30s@160':.039,'60s@160':.026}});
+  const main=make('0','1'),collision=make('8','1');
+  const pool=[collision,make('2','3'),make('4','5'),make('6','7')];
+  const price={0:1057,8:1055,2:1038,4:1030,6:1011},long={10:1269,30:1164,60:1061};
+  let largest=0;
+  const send=async({swaps,seconds,samples})=>{
+    if(!swaps)return m.reference;
+    if(swaps.length===1)return {damage:price[swaps[0][0]]};
+    largest=Math.max(largest,swaps.length);
+    return {damage:samples===160?long[seconds]:1000+30*swaps.length};
+  };
+  const run=(protectedIds=[])=>jointSupport(m,[main],pool,send,protectedIds);
+  const winner=await run();
+  assert.ok(winner.joint && winner.shortLead);
+  assert.deepEqual(winner.swaps,[['0','1'],['2','3'],['4','5'],['6','7']]);
+  assert.equal(await run(['2']),undefined);
+  for(const [h,n] of [[10,1149],[30,1119],[60,1049]]){
+    const old=long[h];
+    long[h]=n;
+    assert.equal(await run(),undefined);
+    long[h]=old;
+  }
+  main.gains['60s@160']=.05;
+  assert.equal(await run(),undefined);
+  price[2]=1060;
+  largest=0;
+  await run();
+  assert.equal(largest,2);
+  price[0]=price[8]=price[2]=1049;
+  largest=0;
+  assert.equal(await run(),undefined);
+  assert.equal(largest,0);
+});

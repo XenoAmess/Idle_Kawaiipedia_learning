@@ -1086,3 +1086,19 @@ test('a failed control aborts its own search without contaminating the next one'
   const fresh=formationControls(async()=>({damage:500}));
   assert.equal((await fresh(q)).damage,500);
 });
+
+test('joint priority with a smaller late advantage requires both strong short panels',()=>{
+  const {watch,s}=trial();
+  s.fever.charge=800;
+  const gains={'10s@160':.25,'30s@160':.16,'60s@160':.06};
+  const p={joint:true,shortLead:true,gains};
+  watch.epoch=s.epoch;
+  watch.layout=JSON.stringify([s.formation,s.positions]);
+  watch.queue={time:new Date(0).toISOString(),results:[p]};
+  for(const [k,n] of [['10s@160',.149],['30s@160',.119],['60s@160',.049]]){
+    p.gains={...gains,[k]:n};
+    assert.equal(watch.auditOpening(s,80000),false);
+  }
+  p.gains=gains;
+  assert.equal(watch.auditOpening(s,80000),true);
+});
