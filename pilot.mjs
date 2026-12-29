@@ -20,7 +20,7 @@ import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { soloMisses,soloOdds,worthSolo } from './solo-chance.mjs';
+import { soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -426,8 +426,10 @@ async function run(expected,onReady,progress) {
             if (canReview && (watch?.length || reviewPath || sim?.training)) {
               const {snapshot}=sim;
               if (!snapshot) {
-                forecastAt=now+20000;
-                logEvent({event:'solo-odds-discarded',reason:'snapshot'});
+                const delay=soloSnapshotRetry(s);
+                forecastAt=now+delay;
+                logEvent({event:'solo-odds-discarded',reason:'snapshot',phase:s.phase,
+                  battleLeft:s.battleLeft,resultLeft:s.resultLeft,delay});
               } else {
                 const {damage,dps,samples}=sim;
                 const target=policy.candidates;

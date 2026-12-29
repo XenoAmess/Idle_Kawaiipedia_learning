@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { Evidence } from '../evidence.mjs';
-import { qualifyOdds,soloMisses,worthSolo } from '../solo-chance.mjs';
+import { qualifyOdds,soloMisses,soloSnapshotRetry,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -105,4 +105,15 @@ test('qualification requires full clears in both frame samples for every missing
     assert.equal(qualifyOdds(engine,snapshot,{...path,route:{...path.route,...diff}}),undefined);
   world.satellite.byUnit.b.equipped=8;
   assert.equal(qualifyOdds(engine,snapshot,path),undefined);
+});
+
+test('a lost late snapshot moves to the next opening rather than another settlement',()=>{
+  for(const battleLeft of [0,.29,1.09,1.39,1.53,1.73,4.95,5]) {
+    const delay=soloSnapshotRetry({phase:'battle',battleLeft});
+    assert.ok(Math.abs(delay/1000-battleLeft-11)<.001);
+  }
+  assert.equal(soloSnapshotRetry({phase:'result',resultLeft:8.5}),9500);
+  assert.equal(soloSnapshotRetry({phase:'result',resultLeft:0}),5000);
+  for (const battleLeft of [undefined,NaN,-1,10,Infinity])
+    assert.equal(soloSnapshotRetry({phase:'battle',battleLeft}),13000);
 });

@@ -3,6 +3,16 @@ import {loadEstimator,replay,sameForecast} from './replay.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
 
+// A late snapshot can cross the settlement twice if retried exactly
+// one normal cycle later. Aim one second into the next battle.
+export function soloSnapshotRetry(s) {
+  if (s.phase==='battle' && Number.isFinite(s.battleLeft) && s.battleLeft>=0 && s.battleLeft<=5)
+    return Math.round(1000*(s.battleLeft+11));
+  if (s.phase==='result' && Number.isFinite(s.resultLeft) && s.resultLeft>=0 && s.resultLeft<=10)
+    return Math.max(5000,Math.round(1000*(s.resultLeft+1)));
+  return 13000;
+}
+
 // Only a matched, observed miss from the current cooldown may earn a
 // second attempt. A retry (even one that failed) cannot authorize another.
 export function soloMisses(events,soloAt,now) {
