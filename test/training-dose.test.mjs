@@ -140,3 +140,100 @@ test('a missed five-second signature only takes a complete, phase-safe correctio
   assert.equal(spent.speed_up.amount,17);
   assert.equal(get(),undefined);
 });
+
+function sevenParty() {
+  const {s,state,proof}=setup(),p=proof.plan;
+  Object.assign(s,{rateCapped:'a',items:{...s.items,crit_rate_up:126}});
+  Object.assign(p,{members:['a','b','c','f','g'],won:3,need:7,mult:300,speed:0,rate:1452});
+  Object.assign(p.picks[0],{speed:0,best:9,mult:100,rate:1452,rateUsed:948,
+    check:{native:130,n:2048,hits:[998,998]}});
+  Object.assign(p.picks[1],{mult:200,rate:0,rateUsed:0,check:{native:120,n:2048,hits:[971,975]}});
+  p.expected=(p.base+(1-26/1024-53/1024)*(p.upgraded-p.base))/p.alternative-1;
+  state.satellite.raid.best=3;
+  for (const id of p.members) {
+    state.units[id]??={id,constellation:1};
+    state.satellite.byUnit[id]={best:10,equipped:13};
+  }
+  for (const q of p.picks) {
+    state.satellite.byUnit[q.id]={best:9,equipped:9};
+    state.units[q.id].permanentItemUses.crit_rate_up=q.rateUsed;
+  }
+  const angel=n=>({unitId:'angel-'+n,total:n===14?500:100,rematch:n>10,members:7});
+  const stats=u=>({speed:50,critRate:30+(u.permanentItemUses?.crit_rate_up??0)/50,
+    critMult:3+(u.permanentItemUses?.crit_mult_up??0)/100});
+  const price=(_,u,b)=>u.id==='a'?2200:u.id==='d'&&b.critRate>=78&&b.critMult>=4?130:b.critMult>=5?120:50;
+  const validate=plan=>confirmTrainingDose(plan,s,state,5200,verifiedTraining,angel,price,stats);
+  return {s,state,proof,p,validate};
+}
+
+test('the seventh-member budget uses surplus chance first and reprices the entire remaining plan',()=>{
+  const {s,state,proof,p,validate}=sevenParty(),saved={raidSpend:{crit_mult_up:{id:'a',amount:150}}};
+  const get=item=>trainingPlan(proof,s,item,5200,saved.raidSpend);
+  const rate=get('crit_rate_up');
+  assert.deepEqual([rate.id,rate.amount,rate.used,rate.party],['d',96,948,7]);
+  assert.equal(get('crit_mult_up'),undefined);
+  assert.equal(get('speed_up'),undefined);
+  const req={...rate,proof,stock:126};
+  assert.equal(validate(req),true);
+  for (const change of [{party:5},{amount:97},{item:'crit_mult_up'},{id:'e'},{used:944}])
+    assert.equal(validate({...req,...change}),false);
+  state.satellite.byUnit.e.equipped=8;
+  assert.equal(validate(req),false);
+  state.satellite.byUnit.e.equipped=9;
+  noteTraining(saved,rate);
+  assert.equal(get('crit_rate_up'),undefined);
+  const q=p.picks[0];
+  q.rateUsed=state.units.d.permanentItemUses.crit_rate_up=1044;
+  q.rate=p.rate=1356;
+  assert.equal(get('crit_rate_up').used,1044);
+  assert.equal(validate({...get('crit_rate_up'),stock:126,proof}),true);
+  q.rateUsed=state.units.d.permanentItemUses.crit_rate_up=2400;
+  q.rate=p.rate=0;
+  assert.equal(get('crit_rate_up'),undefined);
+  const mult=get('crit_mult_up');
+  assert.equal(mult.amount,50);
+  assert.equal(validate({...mult,stock:66,proof}),true);
+  noteTraining(saved,mult);
+  assert.equal(get('crit_mult_up'),undefined);
+  q.multUsed=state.units.d.permanentItemUses.crit_mult_up=100;
+  q.mult=0;
+  p.mult=200;
+  const partner=get('crit_mult_up');
+  assert.equal(partner.id,'e');
+  assert.equal(validate({...partner,stock:66,proof}),true);
+  noteTraining(saved,partner);
+  assert.deepEqual(saved.raidSpend.seven.crit_mult_up,{d:50,e:50});
+  assert.equal(saved.raidSpend.crit_mult_up.amount,150);
+});
+
+test('a seven-person plan must clear both stages without borrowed evidence or a different leader',()=>{
+  for (const edit of [
+    ({s})=>s.rateCapped='b',({p})=>p.rate++,({p})=>p.speed=1,({p})=>p.expected=.2,
+    ({p})=>p.picks[1].check.hits[1]=962,({p})=>p.picks[1].best=8,({p})=>p.picks[0].rateUsed++,
+    ({p})=>p.picks[0].prep={},({p})=>p.picks[0].rate=-1,({p})=>p.picks[1].mult=201
+  ]) {
+    const f=sevenParty();
+    edit(f);
+    assert.equal(verifiedTraining(f.proof,f.s,5200),false);
+  }
+});
+
+test('a lost reply recovers the exact seven-member allocation once in its own ledger',async()=>{
+  const {s,proof,validate}=sevenParty();
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  d.pick=()=> 'crit_rate_up';
+  let disk,receipt;
+  d.persist=x=>disk=structuredClone(x);
+  await assert.rejects(d.attempt({canDose:true,dose:async p=>{
+    assert.equal(validate(p),true);
+    assert.equal(disk.pending.party,7);
+    receipt={...disk.pending,result:{verified:true,field:'critRate',before:{used:948,stock:126,stat:48.96},
+      after:{used:1044,stock:30,stat:50.88}}};
+    throw Error('lost reply');
+  }},s,5100,()=>false,[],proof),/lost reply/);
+  const resumed=new Dosing(disk),lookup={doseReceipt:async()=>receipt};
+  assert.equal((await resumed.reconcile(lookup,s,12000)).training,true);
+  assert.equal(await resumed.reconcile(lookup,s,15000),undefined);
+  assert.deepEqual(disk.raidSpend,{seven:{crit_rate_up:{d:96}}});
+});

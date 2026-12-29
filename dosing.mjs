@@ -682,7 +682,8 @@ export class Dosing {
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
     const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
-      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
+      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...(plan.party===7?{party:7}:{}),
+      ...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
     this.recheck=0;

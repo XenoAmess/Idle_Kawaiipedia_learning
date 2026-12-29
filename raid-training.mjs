@@ -61,10 +61,13 @@ function sevenStep(engine,snapshot,id) {
   const target={...world,satellite:structuredClone(world.satellite)};
   const prepare=best<9 && reach<goal;
   if (prepare && engine.commitSatelliteResult(target,id,reach,1)?.equipped!==9) return;
-  const room=Math.min(1500,2500-rateUsed,Math.floor((100-s.critRate)*50));
-  for (const rate of room>0?[0,room]:[0]) {
-    for (const total of [multUsed,100,125,150,175,200]) {
-      if (total<multUsed) continue;
+  // Target a fixed cumulative use count. A new quote after a partial
+  // dose must shrink, even if the initial batch was small.
+  const room=2400-rateUsed;
+  const rates=room>0 && room<=1500 && s.critRate+room/50<=100 ? [0,room] : [0];
+  for (const total of new Set([multUsed,100,125,150,175,200])) {
+    if (total<multUsed) continue;
+    for (const rate of rates) {
       const mult=total-multUsed,base=project(s,0,mult,rate);
       const screen=scores(engine,target,u,base,goal,20000,64);
       if (!screen || Math.min(...screen.hits)<28) continue;

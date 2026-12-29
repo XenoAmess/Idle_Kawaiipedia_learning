@@ -184,6 +184,7 @@ function seven() {
   for (const id of ['f','g']) {
     w.units[id]={...w.units.d,id,name:id,permanentItemUses:{crit_rate_up:0,speed_up:0,crit_mult_up:0}};
     s.stats[id]={speed:50,critMult:3,critRate:48};
+    if (id==='g') w.units[id].permanentItemUses.crit_rate_up=900;
   }
   w.satellite.raid.best=3;
   for (const id of ids.slice(0,5)) w.satellite.byUnit[id]={best:10,equipped:13};
