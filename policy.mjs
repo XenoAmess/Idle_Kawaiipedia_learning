@@ -28,6 +28,20 @@ export function qualificationValue(raid) {
   return r.gain*(1-misses/256)/(ids.length+1);
 }
 
+// After a tier-nine preparation, a second idle settlement may be the
+// first one with a fresh price for all remaining ten-member contenders.
+// Never compete with a quoted refill or bypass the live qualification.
+export function tenQualificationOpening(raid,s,now) {
+  const r=raid?.route;
+  return !!(r?.kind==='qualify' && r.won===4 && r.need===10 && r.solo>=4*r.hp &&
+    now>=raid.at && now-raid.at<60000 && raid.epoch===s.epoch &&
+    qualificationValue(raid)>=.008 && r.members.includes(r.leader) &&
+    Array.isArray(raid.inputs) && raid.inputs.length===r.contenders.length &&
+    raid.inputs.every(({id,rank,favoriteSeconds},i)=>id===r.contenders[i] &&
+      Number.isSafeInteger(rank) && rank>0 && rank===s.ranks?.[id] && s.favoriteTimes &&
+      Number.isFinite(favoriteSeconds) && favoriteSeconds===(s.favoriteTimes[id]??0)));
+}
+
 // A normal ten-second battle moves the four-second skill clock by
 // two seconds. Only the current safe phase can be used to start a fight.
 export function followsBlockedPhase(raid,clock) {
@@ -464,6 +478,7 @@ export class Policy {
       raid.prep?.native===raid.predicted && raid.prep?.n===4096 &&
       raid.prep.hits?.length===4 && raid.prep.hits.every(n=>n===1024);
     const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) ||
+      (this.damage.length<=2 && tenQualificationOpening(raid,s,now)) ||
       (route?.won===3 && route.need===7 && (prepared || finish) && (this.damage.length<=1 ||
         (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)))));
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&

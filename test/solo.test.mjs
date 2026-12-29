@@ -327,3 +327,36 @@ test('reprice an accepted qualification when any contender advances, even at the
   assert.deepEqual(staleQualification(raid,s,8000),{id:'Papijada',field:'rank',from:85,to:86});
   assert.equal(qualificationInputs({kind:'train'},snapshot),undefined);
 });
+
+test('a freshly checked ten-member qualification may use either idle opening before the next dose',()=>{
+  const route={kind:'qualify',won:4,need:10,gain:1/34,leader:'a',members:[...'abcdefgh'],
+    contenders:['P','J'],solo:4e17,hp:96e9};
+  const qualification={accepted:true,goal:6e8,samples:512,checks:[
+    {id:'P',native:643414484,clears:[253,254]},{id:'J',native:641437770,clears:[256,256]}]};
+  const raid={route,id:'P',best:9,tier:10,predicted:643414484,qualification,epoch:64,at:300000,
+    inputs:[{id:'P',rank:85,favoriteSeconds:0},{id:'J',rank:371,favoriteSeconds:223920}]};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[300]});
+  const state={...s,epoch:64,resultLeft:8,ranks:{P:85,J:371},favoriteTimes:{J:223920},
+    items:{attack_up:50,crit_mult_up:50}};
+  const get=(diff={},now=330000)=>p.decide({...state,...diff},now,true,false,false,false,true);
+  assert.equal(get().prediction.idleOpening,true);
+  p.damage.push(400);
+  assert.equal(get().action,'solo');
+  assert.ok(get().prediction.perFight>.0096);
+  for(const diff of [{paused:true},{focused:true},{epoch:65},{resultLeft:4},{fever:{charge:1650}},
+      {ranks:{P:85,J:372}},{favoriteTimes:{J:223980}},{items:{attack_up:61,crit_mult_up:50}}])
+    assert.notEqual(get(diff)?.action,'solo');
+  for(const [hold,refill,window] of [[false,false,false],[false,'supply',true],[true,false,true]])
+    assert.notEqual(p.decide(state,330000,true,hold,refill,false,window)?.action,'solo');
+  assert.notEqual(get({},360000)?.action,'solo');
+  for(const change of [r=>r.qualification.accepted=false,r=>r.qualification.checks[1].clears[0]=220,
+      r=>r.inputs.pop(),r=>r.route.solo=1e11,r=>r.route.gain=.02,r=>r.inputs.reverse(),
+      r=>r.route.members[0]='z',r=>r.route.won=3,r=>r.route.need=9]){
+    p.raid=structuredClone(raid);
+    change(p.raid);
+    assert.notEqual(get()?.action,'solo');
+  }
+  p.raid=raid;
+  p.damage.push(500);
+  assert.notEqual(get()?.action,'solo');
+});
