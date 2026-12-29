@@ -686,14 +686,14 @@ export class Dosing {
         s.progress===opening.progress || s.ranks?.[first.id]!==study.rank ||
         ['epoch','formation','equipped','levels','endTick','roster'].some(k=>s[k]!==opening[k]) ||
         rotation.some(k=>s.items[k]!==flow.stock[k])) return;
-    const paired={item:first.item,amount:first.amount};
+    const paired={item:first.item,amount:first.amount},timing={};
     const skip=(reason,review)=>({event:'elixir-pair-skipped',item,paired,reason,endTick:s.endTick,
-      resultLeft:s.resultLeft,...(review?{review}:{})});
+      resultLeft:s.resultLeft,...(review?{review}:{}),...(timing.preview?{timing}:{})});
     if (!powerWindow(s.resultLeft,api.elixirControl && api.elixirPanels ? 5.8 : 6)) return skip('short settlement');
     let comparison;
     try {
       const identities=pairedIdentities(this.prepared,opening,first,s,item);
-      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,identities,true);
+      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,identities,true,timing);
     } catch (err) { return skip(err.message.slice(0,120)); }
     const plan=selectRecipient(comparison.finalists || [],rounds);
     const review=comparison.finalists?.find(p=>p.id===first.id)?.batchReview;

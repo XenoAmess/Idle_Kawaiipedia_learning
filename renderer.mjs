@@ -1864,6 +1864,7 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
 }
 
 export async function bind(cdp) {
+  let quote;
   const props = object => cdp.send('Runtime.getProperties', { objectId: object.objectId, ownProperties: true });
   const f = await cdp.send('Runtime.evaluate', { expression: 'window.__astralAudioDiagnostics' });
   if (f.result.type !== 'function') throw new Error('Renderer not ready');
@@ -2185,9 +2186,10 @@ export async function bind(cdp) {
     doseReceipt: (token,cancel) => call(function (input) { return this.doseReceipt(input); }, {token,cancel}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={},assess=true) => call(function (v) { return this.forecast(v.misses,v.assess); },{misses,assess}),
-    previewPower: factory?.objectId ? async (first,plans,stock)=>{
-      const {previewPower}=await import('./power-preview.mjs');
-      return previewPower(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock);
+    previewPower: factory?.objectId ? async (first,plans,stock,trace)=>{
+      const {previewPower,powerSession}=await import('./power-preview.mjs');
+      quote??=powerSession();
+      return previewPower(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock,quote,trace);
     } : undefined,
     previewSpeed: factory?.objectId ? async (first,plan)=>{
       const {previewSpeed}=await import('./power-preview.mjs');

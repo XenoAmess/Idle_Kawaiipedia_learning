@@ -208,7 +208,7 @@ function splitTrials(baseline,rounds,carry,stock) {
   return best;
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false) {
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false, timing={}) {
   const first = await api.read();
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
@@ -270,13 +270,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const screened=pairedPower && currentScreen;
   const fullCheck=pairedPower && !quartersPower && os.availableParallelism()>=20 &&
     (secondPower ? screened && stock<=96 && first.items[other]===0 : first.resultLeft>=8);
+  const begin=performance.now();
   const preview=async ids=>{
     try {
       const step=Math.floor(stock/4);
       const doses=quartersPower ? [step,2*step].filter(n=>n!==3) :
         [Math.floor(stock/2),...(fullCheck?[stock]:[])];
+      timing.preview={};
       return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
-        ...doses.map(amount=>({id:ids[0],item,amount}))],stock);
+        ...doses.map(amount=>({id:ids[0],item,amount}))],stock,timing.preview);
     } catch { return; }
   };
   const early=screened ? preview(prepared.ids) : undefined;
@@ -291,6 +293,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     .catch(()=>undefined) : undefined;
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
     control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power || speed));
+    if (power) timing.control=Math.round(performance.now()-begin);
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
         ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
         !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
@@ -373,12 +376,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         prepared.ids : !early ? ids : undefined;
       const checkFull=!!order && fullCheck;
       const check=checkFull ? {...carry,amount:stock} : carry;
-      const [copy,actual]=await Promise.all([order && (early ?? preview(order)),panels(check,true)]);
+      const [copy,actual]=await Promise.all([order && (early ?? preview(order)),panels(check,true).then(result=>{
+        timing.live=Math.round(performance.now()-begin);
+        return result;
+      })]);
       if (!checkFull) cached.set(carry.id,actual);
       const match=copy && samePanels(actual,copy.panels[checkFull?4:0],baseline.units.length) &&
         (!checkFull || (await sample(8,carry)).damage===copy.panels[0]?.screen);
       parallel={status:match?'matched':copy?'mismatch':order?'unavailable':'shortlist changed',
-        elapsed:copy?.elapsed,early:!!early,checked:check.amount};
+        elapsed:copy?.elapsed,early:!!early,checked:check.amount,...timing};
       if (match) {
         if (checkFull) {
           full={id:carry.id,amount:stock,result:actual};

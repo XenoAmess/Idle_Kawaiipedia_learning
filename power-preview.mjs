@@ -25,8 +25,8 @@ export function powerSeries(factory,{world,stats,rows},id,base,seconds=30,sample
 
 if (!isMainThread && workerData?.power) {
   const {formationEstimator}=await loadEstimator({recruit:true});
-  parentPort.on('message',({id,base,seconds,samples})=>
-    parentPort.postMessage(powerSeries(formationEstimator,workerData.power,id,base,seconds,samples)));
+  parentPort.on('message',({id,base,seconds,samples,snapshot=workerData.power})=>
+    parentPort.postMessage(powerSeries(formationEstimator,snapshot,id,base,seconds,samples)));
 }
 
 // Long openings can absorb a slow first panel. Reserve more than the
@@ -37,19 +37,68 @@ export function powerBudget(first,remaining,stock,count) {
   return Math.min(5200,Math.floor(left*1000)-3600);
 }
 
+function settings(snapshot,count) {
+  return {count:Math.min(count,5,Math.floor(os.availableParallelism()/4)),limit:5,
+    spawn:()=>new Worker(import.meta.filename,{workerData:{power:snapshot},
+      execArgv:['--experimental-vm-modules','--no-warnings']})};
+}
+
+async function prices(send,variants,budget) {
+  let timer;
+  try {
+    return await Promise.race([Promise.all(variants.map(send)),new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('Power preview timeout')),budget);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 export function parallelPanels(snapshot,variants,budget=3000) {
-  const count=Math.min(variants.length,5,Math.floor(os.availableParallelism()/4));
-  return withReplayWorkers(null,async send=>{
-    let timer;
-    try {
-      return await Promise.race([Promise.all(variants.map(send)),new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(Error('Power preview timeout')),budget);
-      })]);
-    } finally { clearTimeout(timer); }
-  },{
-    count,limit:5,spawn:()=>new Worker(import.meta.filename,{workerData:{power:snapshot},
-      execArgv:['--experimental-vm-modules','--no-warnings']})
-  });
+  return withReplayWorkers(null,send=>prices(send,variants,budget),settings(snapshot,variants.length));
+}
+
+// Reuse only the loaded estimator, once, in the same settlement. All
+// workers receive the new world and new base stats for the second dose.
+export function powerSession(workers=withReplayWorkers,lifetime=4500) {
+  let idle;
+  return (snapshot,variants,budget,first,trace)=>{
+    if (os.availableParallelism()<16) return;
+    const {epoch,endTick,formation,equipped,progress,items}=first;
+    const item=variants[0].item,other=item==='attack_up'?'crit_mult_up':'attack_up';
+    const previous=idle;
+    idle=undefined;
+    if (previous) {
+      if (previous.item===other && items?.[other]===0 && previous.progress!==progress &&
+          previous.epoch===epoch && previous.endTick===endTick && previous.formation===formation &&
+          previous.equipped===equipped && performance.now()<previous.expires) {
+        trace.reused=true;
+        previous.release({variants:variants.map(v=>({...v,snapshot})),budget});
+        return previous.pool;
+      }
+      previous.release();
+    }
+    const options=settings(snapshot,variants.length);
+    if (options.count!==5 || !Number.isSafeInteger(epoch) || !Number.isSafeInteger(endTick) ||
+        !progress || !(items?.[other]>=24) || !(first.resultLeft>=8))
+      return workers(null,send=>prices(send,variants,budget),options);
+    const start=Promise.withResolvers();
+    const pool=workers(null,async send=>{
+      const result=await prices(send,variants,budget);
+      const next=Promise.withResolvers();
+      const ticket=idle={item,epoch,endTick,formation,equipped,progress,pool,
+        expires:performance.now()+lifetime,release:next.resolve};
+      const timer=setTimeout(ticket.release,lifetime);
+      start.resolve(result);
+      try {
+        const request=await next.promise;
+        if (request) return await prices(send,request.variants,request.budget);
+      } finally {
+        if (idle===ticket) idle=undefined;
+        clearTimeout(timer);
+      }
+    },options);
+    pool.catch(start.reject);
+    return start.promise;
+  };
 }
 
 // The live carry dose is also computed offline. An exact match
@@ -79,7 +128,7 @@ function validPrice(panel,roster,seconds=30,samples=40) {
   });
 }
 
-export async function previewPower(capture,first,plans,stock,run=parallelPanels) {
+export async function previewPower(capture,first,plans,stock,run=parallelPanels,trace={}) {
   const {epoch,endTick,favoriteTimes,roster}=first;
   const tick=performance.now();
   if (run===parallelPanels && os.availableParallelism()<16) return;
@@ -88,11 +137,17 @@ export async function previewPower(capture,first,plans,stock,run=parallelPanels)
     if (!input?.snapshot || input.variants?.length!==plans.length || ![4,5].includes(plans.length) ||
         !plans.every((p,i)=>['id','item','amount'].every(k=>p[k]===input.variants[i][k]))) return;
     const budget=powerBudget(first.resultLeft,input.remaining,stock,plans.length);
-    const panels=await run(input.snapshot,input.variants,budget);
+    trace.capture=Math.round(performance.now()-tick);
+    trace.budget=budget;
+    const panels=await run(input.snapshot,input.variants,budget,first,trace);
     if (panels?.length!==plans.length || !panels.every(p=>validPrice(p,roster))) return;
+    trace.valid=true;
     return {panels,elapsed:Math.round(performance.now()-tick)};
-  } catch {
+  } catch (error) {
+    if (error?.message==='Power preview timeout') trace.timeout=true;
     return;
+  } finally {
+    trace.elapsed=Math.round(performance.now()-tick);
   }
 }
 

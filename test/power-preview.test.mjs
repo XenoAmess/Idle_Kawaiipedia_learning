@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {powerBudget,powerSeries,previewPower,previewSpeed,samePanels} from '../power-preview.mjs';
+import os from 'node:os';
+import {powerBudget,powerSeries,powerSession,previewPower,previewSpeed,samePanels} from '../power-preview.mjs';
 
 test('keep a full native power trajectory per worker and validate every counter',async()=>{
   const snapshot={world:{units:{a:{id:'a',position:1},b:{id:'b',position:2},c:{id:'c',position:3}}},
@@ -84,4 +85,57 @@ test('allow a slow full control only when both opening and capture have ample ti
   assert.equal(powerBudget(8,9.1,24,5),4400);
   for (const args of [[9,7.9,50,5],[7.9,9,50,5],[9,9,52,4],[9,9,13,5],
       [9,undefined,52,5],[NaN,9,52,5]]) assert.equal(powerBudget(...args),3000);
+});
+
+test('reuse workers once only after the first power stack, with a brand new world in every message',async t=>{
+  t.mock.method(os,'availableParallelism',()=>32);
+  const first={epoch:2,endTick:40,formation:'layout',equipped:'gear',progress:'before',resultLeft:9,
+    items:{attack_up:50,crit_mult_up:50}};
+  const second={...first,progress:'after',resultLeft:6,items:{attack_up:0,crit_mult_up:50}};
+  const jobs=item=>[3,3,3,25,50].map(amount=>({item,amount}));
+  for (const patch of [null,{epoch:3},{endTick:140},{formation:'changed'},{equipped:'other'},
+      {progress:'before'},{items:{attack_up:1,crit_mult_up:50}}]) {
+    let starts=0,ends=0;
+    const power=powerSession(async(_,run)=>{
+      const lane=++starts;
+      try { return await run(async job=>[lane,job.snapshot?.build]); }
+      finally { ends++; }
+    });
+    const trace={};
+    const a=await power({build:'original'},jobs('attack_up'),500,first,{});
+    assert.deepEqual(a,Array(5).fill([1,undefined]));
+    const b=await power({build:'current'},jobs('crit_mult_up'),500,{...second,...patch},trace);
+    assert.deepEqual(b,Array(5).fill(patch?[2,undefined]:[1,'current']));
+    assert.equal(!!trace.reused,!patch);
+    await power({},jobs('crit_mult_up'),500,second,{});
+    assert.equal(starts,patch?3:2);
+    assert.equal(ends,starts);
+  }
+});
+
+test('an unclaimed or interrupted power pool releases and cannot answer a later quote',async t=>{
+  t.mock.method(os,'availableParallelism',()=>32);
+  const first={epoch:1,endTick:100,progress:'a',resultLeft:9,items:{attack_up:50,crit_mult_up:50}};
+  const second={...first,progress:'b',resultLeft:6,items:{attack_up:0,crit_mult_up:50}};
+  let closed=0,fail;
+  const power=powerSession(async(_,run)=>{
+    try {
+      return await run(async q=>{
+        if (fail===q.item) throw Error('lost worker');
+        return q.amount;
+      });
+    } finally { closed++; }
+  },30);
+  const quote=(item,s,trace={})=>power({build:s.progress},Array(5).fill({item,amount:3}),500,s,trace);
+  await quote('attack_up',first);
+  await new Promise(resolve=>setTimeout(resolve,60));
+  assert.equal(closed,1);
+  const trace={};
+  await quote('crit_mult_up',second,trace);
+  assert.equal(trace.reused,undefined);
+  for (fail of ['attack_up','crit_mult_up']) {
+    if (fail==='crit_mult_up') await quote('attack_up',first);
+    await assert.rejects(quote(fail,fail==='attack_up'?first:second),/lost worker/);
+  }
+  assert.equal(closed,4);
 });
