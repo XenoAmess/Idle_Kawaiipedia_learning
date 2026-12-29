@@ -357,14 +357,15 @@ export class FormationWatch {
         this.save('row-review',this.pid ? {...report,resume:{pid:this.pid,epoch:s.epoch,layout}} : report);
         this.complete=layout;
         this.earlierOnly=report.deferredEarlier===true;
-        if (report.results.length) this.queue=report;
+        const finalists=auditCandidates(report.results);
+        if (finalists.length) this.queue=report;
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
           workers:report.workers,reused:report.reused,elapsed:now-Date.parse(report.time),
           deferredEarlier:report.deferredEarlier,earlierOnly:report.earlierOnly,
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
-          mixed:report.mixed,earlier:report.earlier,older:report.older,paired:report.paired,passed:report.results.length,
+          mixed:report.mixed,earlier:report.earlier,older:report.older,paired:report.paired,passed:report.results.length,shortlisted:finalists.length,
           gain:report.results[0]?.gains['30s@160']});
       }
       if (this.audited && free(s)) {

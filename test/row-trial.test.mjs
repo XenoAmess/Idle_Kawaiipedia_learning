@@ -304,3 +304,13 @@ test('two-sided support pricing verifies native short panels and never carries a
   await assert.rejects(attempt(),/favorite/i);
   assert.equal(panels,0);
 });
+
+test('negligible all-horizon gains cannot occupy a replay slot or end the shortlist',async()=>{
+  const make=(i,a,b,c)=>({i,positions:{a:i},elements:{},swaps:[],
+    gains:{'10s@160':a,'30s@160':b,'60s@160':c}});
+  const tiny=make(1,1.02e-14,1.11e-14,1.04e-14);
+  const almost=make(2,.000099,.000003,.000045);
+  const possible=make(3,1e-12,.0001,.000001);
+  assert.deepEqual(auditCandidates([tiny,almost,possible]),[possible]);
+  assert.deepEqual(await auditShortlist({},[tiny,almost],300,()=>assert.fail('unexpected replay')),[]);
+});

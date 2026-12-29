@@ -54,8 +54,10 @@ const layoutKey=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.ent
 export function auditCandidates(results) {
   const score=p=>p.gains['30s@160'];
   const seen=new Set();
+  // Live application later requires 0.1% at every comparison. Still
+  // allow a tenfold improvement on recheck, or a single strong horizon.
   const ranked=results.filter(p=>[10,30,60].every(n=>Number.isFinite(p.gains?.[n+'s@160']) &&
-    p.gains[n+'s@160']>0)).sort((a,b)=>score(b)-score(a)).filter(p=>{
+    p.gains[n+'s@160']>0) && [10,30,60].some(n=>p.gains[n+'s@160']>=.0001)).sort((a,b)=>score(b)-score(a)).filter(p=>{
       const key=layoutKey(p);
       if (seen.has(key)) return false;
       seen.add(key);

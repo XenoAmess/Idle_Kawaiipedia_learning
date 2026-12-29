@@ -364,7 +364,7 @@ async function queueAudit() {
   const f=trial();
   await f.poll();
   const source=f.sent[0].time;
-  f.child.emit('message',{time:source,roster:1,results:[{gains:{'30s@160':.01}}]});
+  f.child.emit('message',{time:source,roster:1,results:[{swaps:[],positions:{},elements:{},gains:{'10s@160':.01,'30s@160':.01,'60s@160':.01}}]});
   f.child.emit('exit',0);
   const second=new EventEmitter();
   second.kill=()=>{second.killed=true;};
@@ -604,7 +604,7 @@ test('recover a partial coarse sweep only for the original game and reprice all 
   await g.poll(72000);
   assert.deepEqual(g.sent[0],{frozen:source,checkpoint});
   assert.equal(g.watch.candidate,undefined);
-  g.child.emit('message',{time:source.time,roster:1,results:[{swaps:[],elements:{a:'wind'},gains:{'30s@160':.01}}]});
+  g.child.emit('message',{time:source.time,roster:1,results:[{swaps:[],elements:{a:'wind'},positions:{},gains:{'10s@160':.01,'30s@160':.01,'60s@160':.01}}]});
   g.child.emit('exit',0);
   g.sim.damage=60;
   await g.poll(73000);
