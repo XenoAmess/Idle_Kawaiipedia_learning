@@ -64,6 +64,7 @@ export async function bagStep(state,e,req,planFor,allowed) {
   let soon=false;
   const unit=Object.values(state.units).filter(u=>{
     if (!(u.constellation>0) || !eq.byUnit[u.id] || req.skip.includes(u.id)) return false;
+    if (req.target && (u.id!==req.target || !priority(u.id))) return false;
     const free=e.equipmentFreeSpace(eq,u.id);
     if (free>4 && free<=10) soon=true;
     return free<=4;

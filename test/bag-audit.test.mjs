@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bagStep,bagWindow} from '../bag-plan.mjs';
-import {BagWatch,observationSlot} from '../bag-watch.mjs';
+import {BagWatch,observationSlot,urgentBag} from '../bag-watch.mjs';
 import {bagPlan,auditBag} from '../bag-audit.mjs';
 
 function example(n=224) {
@@ -210,4 +210,44 @@ test('recheck a near-full bag on the next settlement without clearing early',asy
   assert.equal(t.watch.next,1e6+16000);
   assert.deepEqual(t.calls,[]);
   assert.deepEqual(t.journal,[]);
+});
+
+test('prioritize the current target near capacity, never an idle unit or uncertain count',()=>{
+  const {s}=setup();
+  s.collection={starId:'b',huntIds:['a','b'],bags:{a:{free:4},b:{free:0},c:{free:0}}};
+  assert.equal(urgentBag(s),'b');
+  s.collection.bags.b.free=5;
+  assert.equal(urgentBag(s),'a');
+  for(const patch of [{focused:true},{paused:true},{resultLeft:6.9},{phase:'battle'},{invites:[1]},
+      {fever:{ready:true,charge:1800}},{fever:{running:true,charge:0}}]) assert.equal(urgentBag({...s,...patch}),undefined);
+  for(const n of [5,-1,undefined,3.2,'0']){
+    s.collection.bags.a.free=n;
+    assert.equal(urgentBag(s),undefined);
+  }
+});
+
+test('priority skips only the idle scan interval and rechecks both the bag and the current target',async()=>{
+  for (const fault of ['study','new target','new space','stopped','backoff','pending',null]) {
+    const t=setup(),{watch,s}=t;
+    s.collection.bags={a:{free:0}};
+    watch.next=2e6;
+    if(fault==='backoff')watch.backoff.set('a',2e6);
+    const step=t.api.bagStep;
+    t.api.bagStep=req=>{
+      assert.equal(req.target,'a');
+      if(req.commit && fault==='new target')s.collection={starId:'b',huntIds:['b']};
+      if(req.commit && fault==='new space')t.owner.inbox.splice(-5);
+      return step(req);
+    };
+    const run=()=>watch.poll(t.api,s,1e6,fault==='pending'?[{status:'pending'}]:[],
+      v=>t.events.push(v),()=>fault==='stopped',fault==='study','a');
+    assert.equal(await run(),!fault);
+    assert.equal(await run(),false);
+    assert.equal(t.calls.filter(c=>c==='live').length,fault?0:1);
+    if(!fault){
+      assert.equal(t.events[0].priority,true);
+      assert.equal(t.events[0].verified,true);
+      assert.equal(t.events[0].freeAfter,32);
+    }
+  }
 });

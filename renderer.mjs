@@ -20,7 +20,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit,canTrain=trainingReady,verifyTraining=verifiedTraining,confirmTraining=confirmTrainingDose,phaseReady=soloPhaseReady,tenRequest=tenTrainingDose) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit,canTrain=trainingReady,verifyTraining=verifiedTraining,confirmTraining=confirmTrainingDose,phaseReady=soloPhaseReady,tenRequest=tenTrainingDose,nativeBagSpace) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -328,7 +328,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const high=i=>i.slot==='jewel' && i.quality>=6;
       return o?.items?.some(high) || o?.inbox?.some(high);
     });
-    return {search,huntIds:targets,huntLimit,q6Jewels,copies,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
+    const tracked=[...new Set([state.stars?.selectedUnitId,...targets].filter(Boolean))];
+    const bags=nativeBagSpace ? Object.fromEntries(tracked.filter(id=>state.equipment.byUnit[id])
+      .map(id=>[id,{free:nativeBagSpace(state.equipment,id),suspended:state.equipment.byUnit[id].suspended}])) : undefined;
+    return {search,huntIds:targets,huntLimit,q6Jewels,copies,bags,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
@@ -1955,13 +1958,13 @@ export async function bind(cdp) {
   args.push(factory?.objectId ? {objectId:factory.objectId} : {value:null});
   const history=vars.find(p=>p.name==='damageLogState')?.value?.objectId;
   args.push(history?{objectId:history}:{value:null});
-  for (const name of ['huntSlotLimit','huntSlotIds','claimRecruit','updateRecruitReadyChip']) {
+  for (const name of ['huntSlotLimit','huntSlotIds','claimRecruit','updateRecruitReadyChip','equipmentFreeSpace']) {
     const objectId=[...huntScope,...vars].find(p=>p.name===name && p.value?.type==='function')?.value.objectId;
     args.push(objectId?{objectId}:{value:null});
   }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()});}`
+    functionDeclaration: `function(...args){const space=args.pop(),refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()},space);}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   // The screen object is replaced on each open. Read its current binding

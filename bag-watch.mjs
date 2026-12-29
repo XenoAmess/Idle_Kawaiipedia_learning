@@ -8,19 +8,31 @@ export function observationSlot(s,study) {
     ['formation','equipped','progress'].every(k=>s[k]===study[k]);
 }
 
+// Only the current star and hunt targets can claim an earlier settlement.
+// Native planning still recomputes space and ownership before both steps.
+export function urgentBag(s) {
+  if (!bagWindow(s) || !(s.resultLeft>=7) || !s.collection?.bags) return;
+  const {starId,huntIds,bags}=s.collection;
+  return [starId,...(huntIds??[])].find(id=>{
+    const n=bags[id]?.free;
+    return !!id && Number.isSafeInteger(n) && n>=0 && n<=4;
+  });
+}
+
 export class BagWatch {
   constructor(state,persist) {
     this.state=state;
     this.persist=persist;
     this.backoff=new Map();
     this.next=0;
+    this.urgentTick=undefined;
   }
   save(state) {
     this.persist(state);
     this.state=state;
   }
-  async poll(api,s,now,trials,log,stopped,steady=false) {
-    if (!bagWindow(s) || stopped() || now<this.next || !api.bagStep ||
+  async poll(api,s,now,trials,log,stopped,steady=false,target) {
+    if (!bagWindow(s) || stopped() || (!target && now<this.next) || !api.bagStep ||
         trials.some(t=>t.status==='pending')) return false;
     const {last,pending}=this.state;
     if (pending) {
@@ -40,8 +52,11 @@ export class BagWatch {
       if (until>now) skip.push(id);
       else this.backoff.delete(id);
     }
-    this.next=now+60000;
-    const req={epoch:s.epoch,endTick:s.endTick,skip,steady,protect};
+    if (target) {
+      if (target!==urgentBag(s) || skip.includes(target) || this.urgentTick===s.endTick) return false;
+      this.urgentTick=s.endTick;
+    } else this.next=now+60000;
+    const req={epoch:s.epoch,endTick:s.endTick,skip,steady,protect,...(target?{target}:{})};
     const offer=await api.bagStep(req);
     if (!offer || stopped()) return false;
     this.next=now+16000;
@@ -56,7 +71,7 @@ export class BagWatch {
       return false;
     }
     const {plan,summary}=offer;
-    if (plan.id!==summary.id || skip.includes(plan.id) || !plan.ids.length ||
+    if ((target && plan.id!==target) || plan.id!==summary.id || skip.includes(plan.id) || !plan.ids.length ||
         protect.some(c=>c.unitId===plan.id && (plan.ids.includes(c.from) || plan.ids.includes(c.to))) ||
         summary.count!==plan.ids.length || summary.highest>4 || summary.freeAfter>32 ||
         plan.free>4 || plan.witnesses.length!==plan.ids.length) throw Error('Unexpected bag plan');
@@ -75,7 +90,7 @@ export class BagWatch {
       this.save({last:{...summary,endTick:s.endTick,at:now,next:now+(last?16000:60000)}});
       this.backoff.set(plan.id,now+60000);
     }
-    log({event:'bag-salvage',...summary,verified,saved:receipt?.saved,steady});
+    log({event:'bag-salvage',...summary,verified,saved:receipt?.saved,steady,...(target?{priority:true}:{})});
     return true;
   }
 }

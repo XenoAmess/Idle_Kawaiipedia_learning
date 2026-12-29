@@ -1,6 +1,6 @@
 # 实验交接
 
-23:32 重载已失效候选的会话，核验恢复后的新搜索和双槽主力 Q6 比价。旧联动模拟未落地，勿据此认定 39 已过。检查后续 gear-scan、row-audit、gear-row-check、row-applied、封印奖励与收集 3/3。
+23:38 新宝石已在期，仍有两件受保护的原槽替代，收集满位。新阵容搜索自 23:34:38 运行，避开其审计窗口部署优先清仓，验证 collection.bags、priority、verified、saved、freeAfter 和 suspended。跟进换位与 39 关。
 
 ## 实时核对
 
