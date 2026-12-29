@@ -655,3 +655,52 @@ test('a broader refill-only margin requires a slow full review and a pair of ind
     assert.equal(review.marginMiss,undefined);
   }
 });
+
+test('two independent matching 42-bottle reviews can share a minute only for the next refill',async t=>{
+  let now=1000000;
+  t.mock.method(Date,'now',()=>now);
+  for (const fault of ['short','gear','uses','gain','age','stock','audit','gauge','focus','expired',null]) {
+    const {review,api,start}=fixture();
+    let worker;
+    review.spawn=()=>{
+      worker=new EventEmitter();
+      worker.send=msg=>worker.message=msg;
+      return worker;
+    };
+    const state={...structuredClone(s),items:{speed_up:42},supply20Extra:true};
+    const copy=structuredClone(data);
+    copy.stats.a.speed=8046;
+    copy.world.itemInventory.speed_up=42;
+    api.read=async()=>state;
+    api.capture=async()=>structuredClone(copy);
+    const gain=.005219993567523164;
+    const run=async (ms,failed)=>{
+      assert.ok(await start(structuredClone(state)));
+      assert.equal(worker.message.rejectedGain,undefined);
+      now+=ms;
+      worker.emit('message',{blocks:worker.message.seeds.map((seed,i)=>({
+        seed,failed:'fast-below-1pct',firstTen:.00523,full:.00524,
+        gain:failed==='gain'?gain+.00001:gain,audit:failed==='audit' && i?'full-margin':'firstTen-margin',
+        directGauge:failed!=='gauge'}))});
+      worker.emit('exit',0);
+      assert.equal(review.proof,undefined);
+      now+=121000;
+    };
+    await run(37160);
+    assert.equal(review.marginMiss,undefined);
+    if (fault==='gear') state.equipped='new';
+    if (fault==='uses') copy.world.units.a.permanentItemUses.speed_up++;
+    if (fault==='age') now+=200000;
+    if (fault==='stock') state.items.speed_up=copy.world.itemInventory.speed_up=43;
+    if (fault==='focus') state.epoch++;
+    api.simulate=async()=>({damage:30000,epoch:state.epoch,units:[{id:'a',name:'A',dps:1000}]});
+    state.progress='new';
+    await run(fault==='short'?22839:39050,fault);
+    if (fault==='expired') now+=200000;
+    assert.ok(await start(structuredClone(state)));
+    assert.equal(worker.message.rejectedGain,fault?undefined:gain,fault);
+    assert.equal(review.marginMiss,undefined);
+    assert.equal(review.marginTrial,undefined);
+    assert.equal(review.proof,undefined);
+  }
+});
