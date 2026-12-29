@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
+import {raidLedger} from './raid-plan.mjs';
 import {permanentStats} from './growth.mjs';
 import {loadEstimator} from './replay.mjs';
 import {qualificationScores} from './raid-training.mjs';
@@ -229,7 +230,7 @@ export async function searchTen(engine,control,{limit=6,spent}={}) {
     budget.required.size<(control.missing??3) || budget.required.has(u.name)) : [];
   const groups=pool.map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
   const rank=rows=>rankTen(control,rows,gain,limit,spent);
-  const anchor=control.won===5 && limit>1 && rank(groups)[0];
+  const anchor=[5,6].includes(control.won) && limit>1 && rank(groups)[0];
   let refined=0;
   // A restart near the end of a paid route can otherwise round every
   // remaining dose up to the coarse grid, adding a whole extra refill.
@@ -271,7 +272,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend:undefined;
   const engine=await loadEstimator({solo:true});
   const control=await tenControl(engine,source,{spent:spent?.seven});
-  const {results,...summary}=await searchTen(engine,control,{spent:control.won===6?spent?.sixteen:control.won===5?spent?.thirteen:spent?.ten});
+  const {results,...summary}=await searchTen(engine,control,{spent:spent?.[raidLedger(control.need)]});
   console.log(JSON.stringify({...summary,alternatives:results.map(r=>({
     offers:r.offers,passes:r.passes,reason:r.reason,expected:r.expected,packs:r.packs
   }))},null,2));

@@ -11,6 +11,7 @@ import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilo
 import { bind } from './renderer.mjs';
 import { superviseConnection } from './connection.mjs';
 import { watchPilot,managedPilot,supervising,waitForMonitor } from './supervisor.mjs';
+import {lateSize,raidLedger} from './raid-plan.mjs';
 import { Policy, rankRecruits, directChallenge, qualifySupply, followsBlockedPhase, tenQualificationOpening } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
@@ -503,7 +504,7 @@ async function run(expected,onReady,progress) {
             // The solo cooldown still applies to battles. A known late raid
             // route can reprice surplus immediately after a preparation.
             const repriceOnly=!canReview && !s.invites.length &&
-              (!!tenScout.targets || ['ten','thirteen'].some(k=>
+              (!!tenScout.targets || ['ten','thirteen','sixteen'].some(k=>
                 Object.keys(dosing.saved.raidSpend?.[k]?.crit_rate_up??{}).length>0));
             const opening=(canReview || repriceOnly) && soloOpeningDelay(s);
             if (opening) {
@@ -563,7 +564,7 @@ async function run(expected,onReady,progress) {
             if (qualifying && !reviewPath)
               forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
             const repriceTen=repriceOnly && sim?.training &&
-              (!sim.snapshot || [4,5].includes(sim.snapshot.world.satellite?.raid?.best));
+              (!sim.snapshot || lateSize(sim.snapshot.world.satellite?.raid?.best));
             if (repriceTen || (canReview && (watch?.length || reviewPath || sim?.training))) {
               const {snapshot}=sim;
               if (!snapshot) {
@@ -578,11 +579,11 @@ async function run(expected,onReady,progress) {
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
                 const won=snapshot.world.satellite?.raid?.best;
-                const ten=sim.training && [4,5].includes(won);
-                const targets=ten ? tenScout.request(snapshot,samples,s,now,logEvent,
-                  dosing.saved.raidSpend?.[won===5?'thirteen':'ten']) : undefined;
-                if (ten && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
-                if (!ten || targets || watch?.length) soloOdds({
+                const partySize=sim.training && lateSize(won);
+                const targets=partySize ? tenScout.request(snapshot,samples,s,now,logEvent,
+                  dosing.saved.raidSpend?.[raidLedger(partySize)]) : undefined;
+                if (partySize && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
+                if (!partySize || targets || watch?.length) soloOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
                   targets,spent:dosing.saved.raidSpend?.seven})
                   .then(({evaluated,qualification,training,gear,tenQuote})=>{
@@ -594,17 +595,17 @@ async function run(expected,onReady,progress) {
                     logEvent({event:'qualification-gear',...gear});
                     forecastAt=Math.min(forecastAt,now+110000);
                   }
-                  if (ten && targets) {
+                  if (partySize && targets) {
                     tenScout.reviewed(targets,tenQuote);
                     logEvent({event:'raid-search-review',elapsed:Date.now()-now,accepted:!!tenQuote?.passes,
                       packs:tenQuote?.packs,expected:tenQuote?.expected,offers:tenQuote?.offers,reason:tenQuote?.reason,
                       ...(targets.tryTrim?{trim:tenQuote?.trim??false}:{})});
                   }
-                  if ((!ten && sim.training) || training) {
+                  if ((!partySize && sim.training) || training) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
                       ...(reviewPath?{reason:'qualification-odds'}:{}),...training});
                     policy.raid=trainingBattle(training,s.epoch,now);
-                    if (training && (!policy.raid || [10,13].includes(training.need))) {
+                    if (training && (!policy.raid || [10,13,16].includes(training.need))) {
                       forecastAt=Math.min(forecastAt,now+110000);
                       const {epoch,formation,progress,equipped,collection}=s;
                       policy.training={epoch,formation,progress,equipped,at:now,plan:training,

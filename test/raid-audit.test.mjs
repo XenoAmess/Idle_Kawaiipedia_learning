@@ -846,19 +846,23 @@ test('reject mixed tier, leader, party size and stale native qualification in a 
   await assert.rejects(tenControl(engine,snapshot),/ten to twelve/);
 });
 
-test('tier sixteen requires a new search and four-block reprice before a separate dose receipt',async()=>{
-  const {engine,snapshot}=thirteenFixture(),state=snapshot.world;
+for (const [make,stage,party,ledger] of [[thirteenFixture,5,13,'thirteen'],[sixteenFixture,6,16,'sixteen']])
+test('tier '+(11+stage)+' requires a new search and four-block reprice before a separate dose receipt',async()=>{
+  const {engine,snapshot}=make(),state=snapshot.world;
   const angel=n=>({...engine.satelliteDefinition().angels[n-1],unitId:'angel'+n});
   const price=id=>engine.soloReach(state,state.units[id],snapshot.stats[id]);
   const control=await tenControl(engine,snapshot);
   const offers=['h','i','j'].map(name=>({name,rate:name==='h'?200:0,mult:0,attack:0,speed:0}));
   const targets=tenTargets(control,{...await auditTen(engine,control,offers),offers});
-  assert.equal(targets.won,5);
-  for(const won of [undefined,4,6])
+  assert.equal(targets.won,stage);
+  for(const won of [undefined,4,stage===5?6:5])
     assert.equal(remainingTen(snapshot,{...targets,won}),undefined);
   const {training:plan,tenQuote}=await reviewSolo(engine,{snapshot,watch:[],samples:40,training:true,targets});
-  assert.equal(plan.need,13);
-  assert.equal(plan.hp,160);
+  assert.equal(plan.need,party);
+  assert.equal(plan.hp,(11+stage)*10);
+  const detached=structuredClone(tenQuote);
+  detached.offers[0].weapon={to:'not-worn'};
+  assert.equal(tenTrainingPlan(snapshot,detached),undefined);
   assert.equal(tenTrainingPlan(snapshot,{...tenQuote,won:4}),undefined);
   const battle=trainingBattle(plan,4,5000);
   assert.equal(battle.id,'h');
@@ -871,13 +875,18 @@ test('tier sixteen requires a new search and four-block reprice before a separat
   const proof={...common,at:5000,revision:1,star:2,plan},item='crit_rate_up';
   const live={state,stats:permanentStats,price:engine.soloReach,angel};
   const run=(p=proof,v=s)=>tenTrainingDose(p,v,item,5100,{},undefined,live);
-  const request=run(),saved={raidSpend:{ten:{crit_rate_up:{a:4000}}}};
-  assert.equal(request.party,13);
+  const previous=party===13?'ten':'thirteen';
+  const request=run(),saved={raidSpend:{[previous]:{crit_rate_up:{a:4000}}}};
+  // Both guards are evaluated inside the renderer without module imports.
+  const detachedGuard=fn=>Function('return ('+fn.toString()+')')();
+  assert.equal(detachedGuard(trainingReady)(battle,state,angel,price),true);
+  assert.deepEqual(detachedGuard(tenTrainingDose)(proof,s,item,5100,{},undefined,live),request);
+  assert.equal(request.party,party);
   assert.equal(request.amount,96);
   assert.deepEqual(trainingPlan(proof,s,item,5100,saved.raidSpend),request);
   noteTraining(saved,request);
-  assert.deepEqual(saved.raidSpend.thirteen,{crit_rate_up:{h:96}});
-  assert.deepEqual(saved.raidSpend.ten,{crit_rate_up:{a:4000}});
+  assert.deepEqual(saved.raidSpend[ledger],{crit_rate_up:{h:96}});
+  assert.deepEqual(saved.raidSpend[previous],{crit_rate_up:{a:4000}});
   assert.equal(trainingPlan(proof,s,item,5100,saved.raidSpend),undefined);
   for (const diff of [{paused:true},{focused:true},{epoch:5},{favoriteTimes:{i:60}}])
     assert.equal(run(proof,{...s,...diff}),undefined);
@@ -889,8 +898,8 @@ test('tier sixteen requires a new search and four-block reprice before a separat
   }
   state.satellite.byUnit.a.equipped=14;
   assert.equal(run(),undefined);
-  state.satellite.byUnit.a.equipped=15;
-  state.satellite.raid.best=4;
+  state.satellite.byUnit.a.equipped=10+stage;
+  state.satellite.raid.best=stage-1;
   assert.equal(run(),undefined);
 });
 

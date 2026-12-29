@@ -5,7 +5,7 @@ import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedBatchReady } from './speed-batch.mjs';
-import {lateParty} from './raid-plan.mjs';
+import {lateParty,raidLedger} from './raid-plan.mjs';
 import { CriticalWindow } from './crit-window.mjs';
 
 import { kinds as rotation,observeSupply,recordSpend,supplyRates,pendingPack } from './elixir-flow.mjs';
@@ -330,9 +330,9 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification)
     r.contenders[0]===q.id && new Set([...r.members,...r.contenders]).size===r.need;
   if ((!trained && !qualifying) || !Number.isSafeInteger(plan.amount) ||
       !Number.isSafeInteger(stock) || plan.amount>stock) return;
-  const thirteen=(trained?p:r).need===13;
+  const ledger=raidLedger((trained?p:r).need);
   let remaining=4000;
-  for (const n of Object.values(spent?.[thirteen?'thirteen':'ten']?.crit_rate_up??{})) {
+  for (const n of Object.values(spent?.[ledger]?.crit_rate_up??{})) {
     if (!Number.isSafeInteger(n) || n<=0) return;
     remaining-=n;
   }
@@ -343,7 +343,7 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification)
     remaining=p.cost.rate;
   }
   if (stock-plan.amount<remaining)
-    return 'preserving rate for '+(thirteen?'thirteen':'ten')+'-member '+(trained?'training':'qualification');
+    return 'preserving rate for '+ledger+'-member '+(trained?'training':'qualification');
 }
 
 export class Dosing {
@@ -725,7 +725,7 @@ export class Dosing {
     // The ordinary rotation can lead with surplus chance or the wrong
     // half of a refill. Prefer a fully priced pack-saving dose while the
     // control still matches. Never use an early repeat or a speed turn.
-    if (!assist && ready && !timing.reserveRate && [10,13].includes(training?.plan?.need) &&
+    if (!assist && ready && !timing.reserveRate && [10,13,16].includes(training?.plan?.need) &&
         item!=='speed_up' && now-(this.saved.last??-Infinity)>=this.interval(s,now)) {
       for (const key of ['attack_up','crit_mult_up']) {
         if (key===item || now<this.hold[key] || now<this.powerWaitUntil?.[key]) continue;
@@ -873,7 +873,7 @@ export class Dosing {
     const item=['attack_up','crit_mult_up'].filter(k=>k!==first.item && flow.stock[k]>=24 &&
       !(now<this.hold[k]) && !(now<this.powerWaitUntil?.[k])).sort((a,b)=>flow.stock[b]-flow.stock[a])[0];
     if (!item) return;
-    if ([10,13].includes(training?.plan?.need) && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
+    if ([10,13,16].includes(training?.plan?.need) && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
     const s=await api.read();
     if (stopped() || s.focused || s.paused || s.phase!=='result' || s.mode!=='normal' || s.view!=='home' ||
         s.skillActive || s.fever.ready || s.fever.running || s.invites.length ||
@@ -910,7 +910,7 @@ export class Dosing {
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
     const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
-      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...([7,10,13].includes(plan.party)?{party:plan.party}:{}),
+      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...(raidLedger(plan.party)?{party:plan.party}:{}),
       ...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
@@ -922,8 +922,8 @@ export class Dosing {
       return {event:'elixir-deferred',item,endTick,reason:'stopped before submission'};
     }
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
-      ...(training?{proof:training}:{}),...([10,13].includes(plan.party)?
-        {tenSpent:this.saved.raidSpend?.[plan.party===13?'thirteen':'ten']}:{}),
+      ...(training?{proof:training}:{}),...([10,13,16].includes(plan.party)?
+        {tenSpent:this.saved.raidSpend?.[raidLedger(plan.party)]}:{}),
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,

@@ -1,5 +1,5 @@
 // Offline only. A projected seventh member never counts as a live qualification.
-import {lateParty} from './raid-plan.mjs';
+import {lateParty,lateSize} from './raid-plan.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,13 +33,11 @@ function promote(engine,s,lead,won,need) {
       w.satellite.byUnit[lead].equipped!==11+won) throw Error('Raid projection failed');
 }
 
-const nextSize=new Map([[4,10],[5,13],[6,16]]);
-
 export async function tenControl(engine,source,{samples=40,spent}={}) {
   const snapshot=structuredClone(source),lead=snapshot.rateCapped;
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const w=snapshot.world,won=w.satellite?.raid?.best;
-  if ((won!==3 && !nextSize.has(won)) || engine.satelliteDefinition().base!==10 ||
+  if ((won!==3 && !lateSize(won)) || engine.satelliteDefinition().base!==10 ||
       !lead || !source.reference || !sameForecast(source.reference,await measure(snapshot)))
     throw Error('Need a matched late raid forecast and a capped carry');
   if (won===3) {
@@ -56,7 +54,7 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   }
   const members=engine.raidMemberIds(w.satellite);
   const base=won===3 ? await measure(snapshot) : source.reference;
-  const current=won===3?4:won,need=nextSize.get(current);
+  const current=won===3?4:won,need=lateSize(current);
   const {angels}=engine.satelliteDefinition(),next=angels[10+current],old=angels[9+current];
   if (!next?.rematch || next.order!==11+current || next.members!==need || !(next.total>0) ||
       !(old?.damage>0 && next.damage>old.damage) || members.length<need-3 || members.length>=need ||
@@ -108,7 +106,7 @@ export async function auditTen(engine,control,offers) {
   const {angels}=engine.satelliteDefinition();
   const cost={rate:0,mult:0,speed:0,attack:0},allies=[];
   let loss=0;
-  if (!nextSize.has(won) || need!==nextSize.get(won) || w.satellite.raid.best!==won ||
+  if (!lateParty(control) || w.satellite.raid.best!==won ||
       angels[10+won]?.members!==need || w.satellite.byUnit[lead]?.equipped!==10+won ||
       offers.length!==need-members.size || offers.length!==control.missing || !offers.length || offers.length>3)
     throw Error('Provide exactly the missing members for the current rematch');

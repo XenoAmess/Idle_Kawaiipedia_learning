@@ -1,10 +1,12 @@
+import {lateSize} from './raid-plan.mjs';
+
 // Convert a fully repriced route into a bounded, single-use proposal.
 // Rate can accumulate early. Divert power only when deferring the
 // entire stack would require more packs than the remaining rate deficit.
 export function tenTrainingPlan(snapshot,quote) {
   const {world:w,rateCapped:lead}=snapshot,sat=w.satellite;
-  const won=sat?.raid?.best,need=won===4?10:13;
-  if (!lead || ![4,5].includes(won) || !quote?.passes || quote.projectedSeven ||
+  const won=sat?.raid?.best,need=lateSize(won);
+  if (!lead || !need || !quote?.passes || quote.projectedSeven ||
       (quote.won??4)!==won || (quote.need??10)!==need ||
       quote.base!==snapshot.reference?.damage || !Number.isSafeInteger(quote.cost?.rate) || quote.cost.rate<0 ||
       quote.cost.speed!==0 || !Array.isArray(quote.offers) ||
@@ -13,7 +15,7 @@ export function tenTrainingPlan(snapshot,quote) {
   for(const [i,offer] of quote.offers.entries()) {
     const owners=Object.values(w.units).filter(u=>u.name===offer.name && u.constellation>0);
     const u=owners[0],ally=quote.allies[i];
-    if (owners.length!==1 || ally.name!==offer.name || !u.permanentItemUses) return;
+    if (offer.weapon || owners.length!==1 || ally.name!==offer.name || !u.permanentItemUses) return;
     const best=sat.byUnit[u.id]?.best??0;
     if ((sat.byUnit[u.id]?.equipped??0)!==best) return;
     picks.push({...offer,id:u.id,best,rank:u.constellation,favoriteSeconds:u.favoriteSeconds,
@@ -29,7 +31,8 @@ export function tenTrainingPlan(snapshot,quote) {
 // Shared by the local planner and the live renderer. Keep self-contained.
 export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   const p=proof?.plan;
-  if (!p || !((p.won===4 && p.need===10) || (p.won===5 && p.need===13)) || !['crit_rate_up','attack_up','crit_mult_up'].includes(item) || !s ||
+  if (!p || !((p.won===4 && p.need===10) || (p.won===5 && p.need===13) ||
+      (p.won===6 && p.need===16)) || !['crit_rate_up','attack_up','crit_mult_up'].includes(item) || !s ||
       s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.phase!=='result' ||
       s.skillActive || !(s.resultLeft>=4) || s.fever?.running || s.fever?.ready || s.invites?.length ||
       !Number.isSafeInteger(proof.at) || !(now>=proof.at && now-proof.at<120000) ||
@@ -44,7 +47,7 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   if (!Number.isSafeInteger(stock) || stock<1) return;
   let loss=0,rate=0,attack=0,mult=0;
   for (const q of p.picks) {
-    if (!q?.id || !q.used || !(q.rank>0 && s.ranks[q.id]===q.rank) ||
+    if (!q?.id || q.weapon || !q.used || !(q.rank>0 && s.ranks[q.id]===q.rank) ||
         (q.favoriteSeconds??0)!==(s.favoriteTimes?.[q.id]??0) ||
         !Number.isInteger(q.best) || q.best<0 || q.best>=10 ||
         ![q.rate,q.attack,q.mult,q.used.crit_rate_up,q.used.attack_up,q.used.crit_mult_up,q.used.speed_up]

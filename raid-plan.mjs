@@ -1,7 +1,11 @@
 // Late rematches share a three-ally budget. Keep receipts and goals
 // tied to one completed tier, including during partial qualifications.
+const sizes=new Map([[4,10],[5,13],[6,16]]);
+const ledgers=new Map([[7,'seven'],[10,'ten'],[13,'thirteen'],[16,'sixteen']]);
+export const lateSize=won=>sizes.get(won);
+export const raidLedger=need=>ledgers.get(need);
 export function lateParty(p) {
-  return (p?.won===4 && p.need===10) || (p?.won===5 && p.need===13);
+  return sizes.has(p?.won) && p.need===lateSize(p.won);
 }
 
 // Shared with the live renderer. Qualification and a rematch are distinct
@@ -44,7 +48,7 @@ export function raidPath(state,angel,lead,options,reach) {
 // estimate. Never project an elixir into the fight being launched.
 export function trainingReady(p,state,angel,price) {
   const r=p?.route,q=p?.prep,sat=state.satellite;
-  const need=r?.won===2?5:r?.won===3?7:r?.won===4?10:r?.won===5?13:0,blocks=need>=10?4:2;
+  const need=r?.won===2?5:r?.won===3?7:r?.won===4?10:r?.won===5?13:r?.won===6?16:0,blocks=need>=10?4:2;
   if (r?.kind!=='train' || p.tier!==9 || !(p.best>=0 && p.best<9) ||
       !need || sat?.raid?.best!==r.won || r.need!==need || !(r.gain>=.01) ||
       !Number.isFinite(r.gain) || q?.native!==p.predicted ||

@@ -1,4 +1,4 @@
-import {lateParty} from './raid-plan.mjs';
+import {lateParty,lateSize} from './raid-plan.mjs';
 import {fork} from 'node:child_process';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -33,7 +33,7 @@ export function tenTargets(control,result) {
 
 export function remainingTen(source,targets) {
   const w=source.world;
-  if (![4,5].includes(w.satellite.raid?.best) || w.satellite.raid.best!==(targets?.won??4) ||
+  if (!lateSize(w.satellite.raid?.best) || w.satellite.raid.best!==(targets?.won??4) ||
       !source.rateCapped || source.rateCapped!==targets?.lead ||
       !targets.owners?.length || targets.owners.length>3) return;
   const remaining=[];
@@ -57,7 +57,7 @@ export function remainingTen(source,targets) {
 // sequence with less. Screen only one owner's cheaper offers and spend
 // at most one extra full audit. Never move any part of the bill to a peer.
 export async function trimTen(engine,control,offers,original,screen=screenAlly,audit=auditTen) {
-  if (control.won!==5 || !original?.passes) return;
+  if (![5,6].includes(control.won) || !original?.passes) return;
   const before=tenTiming(control,offers);
   if (before.refills<4) return;
   const anchor=offers.filter(o=>o.attack || o.mult).toSorted((a,b)=>b.rate-a.rate)[0];
@@ -190,7 +190,7 @@ export class TenScout {
   reservePower(s,now,proof,cost,pricing=false) {
     const available=s.items?.crit_rate_up,need=cost.rate;
     const valid=n=>Number.isSafeInteger(n) && n>=0;
-    const late=proof?.plan?.need===13 && proof.plan.won===5 && this.targets?.won===5;
+    const late=lateParty(proof?.plan) && proof.plan.won>=5 && this.targets?.won===proof.plan.won;
     if (valid(available) && valid(need) && (s.fever?.charge<1650 || (late && s.fever?.charge<1800)) &&
         !s.fever.running && !s.fever.ready && !s.invites?.length &&
         !s.waiting?.some(([,left])=>left<=35)) {
@@ -220,7 +220,7 @@ export class TenScout {
     if (s.fever?.charge>=1650) {
       const refreshing=r && r.targets===this.targets && now>=this.powerWindow && now<r.until;
       const price=proof || (refreshing && r.proof),p=price?.plan;
-      if (p?.need!==13 || p.won!==5 || this.targets?.won!==5 || this.epoch!==s.epoch ||
+      if (!lateParty(p) || p.won<5 || this.targets?.won!==p.won || this.epoch!==s.epoch ||
           s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.invites?.length ||
           s.fever.ready || s.fever.running || !(s.fever.charge<1800) ||
           this.lead!==p.lead || s.rateCapped!==p.lead || !Number.isSafeInteger(price.at) ||
@@ -268,7 +268,7 @@ export class TenScout {
     if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||
         s.view!=='home' || !snapshot.rateCapped) return;
     const won=snapshot.world.satellite.raid?.best;
-    if (![4,5].includes(won)) return;
+    if (!lateSize(won)) return;
     if ((this.won!==undefined && this.won!==won) || (this.targets && (this.targets.won??4)!==won))
       this.close();
     this.won=won;
@@ -282,7 +282,7 @@ export class TenScout {
           this.targets=plain;
         }
         const paid=paidRate(spent);
-        if (won===5 && this.trimBase && now-this.trimBase.at>=300000 && paid-this.trimBase.paid>=96 &&
+        if (won>=5 && this.trimBase && now-this.trimBase.at>=300000 && paid-this.trimBase.paid>=96 &&
             s.rateCapped===this.lead && !s.fever?.running && !s.fever?.ready &&
             s.items?.crit_rate_up===0 && [s.items.attack_up,s.items.crit_mult_up].every(n=>
               Number.isSafeInteger(n) && n>=0 && n<6)) {
@@ -343,7 +343,7 @@ export class TenScout {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   analysisChild(async ({snapshot,samples,spent})=>{
-    if (![4,5].includes(snapshot.world.satellite.raid.best)) throw Error('Need an actual tier fourteen or fifteen promotion');
+    if (!lateSize(snapshot.world.satellite.raid.best)) throw Error('Need a supported late rematch');
     const native=await loadEstimator({solo:true});
     const engine={...native,estimateDpsByUnit:workerEstimator(native.estimateDpsByUnit)};
     const control=await tenControl(engine,snapshot,{samples});
