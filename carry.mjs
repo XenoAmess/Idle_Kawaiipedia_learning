@@ -232,27 +232,37 @@ async function capture(seconds) {
   } finally { cdp.close(); }
 }
 
-export async function compareCarry(engine,data,seconds,samples=24,frames=false,frameSummary) {
+function frameMetrics(frame,hp,samples) {
+  const metrics={frame:frame.mean,frame50:frame.median};
+  if (hp!==undefined) {
+    if (!Number.isInteger(hp) || hp<=0 || frame.results?.length!==samples)
+      throw new Error('Invalid seal threshold or frame samples');
+    metrics.frameClears=frame.results.filter(n=>n>=hp).length;
+    metrics.frameSamples=samples;
+    metrics.frameHp=hp;
+  }
+  return metrics;
+}
+
+export async function compareCarry(engine,data,seconds,samples=24,frames=false,frameSummary,onValidated) {
   const reference=await replay(engine.estimateDpsByUnit,data.snapshot,{seconds,samples});
   const control=projectCombat(engine,data,{seconds,samples,carry:false,byUnit:true});
   if (!sameForecast(reference,control.forecast)) throw new Error('Control does not match native forecast');
+  // Only a validated control can release the frame decision. The two
+  // one-second models below are used exclusively for later comparison.
+  let early;
+  if (frames && frameSummary && onValidated) {
+    early=frameMetrics(await frameSummary(),data.hp,samples);
+    onValidated(early);
+  }
   const live=projectCombat(engine,data,{seconds,samples});
   const timed=Number.isFinite(data.surgeReadyAt) ?
     projectCombat(engine,data,{seconds,samples,measured:true}) : undefined;
   const model={baseline:control.forecast.damage,withCarry:live.mean,withSurge:timed?.mean};
   if (!frames) return model;
-  const frame=frameSummary ? await frameSummary() :
-    projectCombat(engine,data,{seconds,samples,measured:true,hz:60});
-  const result={...model,frame:frame.mean,base50:control.median,carry50:live.median,
-    surge50:timed.median,frame50:frame.median};
-  if (data.hp!==undefined) {
-    if (!Number.isInteger(data.hp) || data.hp<=0 || frame.results?.length!==samples)
-      throw new Error('Invalid seal threshold or frame samples');
-    result.frameClears=frame.results.filter(n=>n>=data.hp).length;
-    result.frameSamples=samples;
-    result.frameHp=data.hp;
-  }
-  return result;
+  const metrics=early ?? frameMetrics(frameSummary ? await frameSummary() :
+    projectCombat(engine,data,{seconds,samples,measured:true,hz:60}),data.hp,samples);
+  return {...model,base50:control.median,carry50:live.median,surge50:timed.median,...metrics};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

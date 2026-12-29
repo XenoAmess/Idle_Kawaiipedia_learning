@@ -142,3 +142,34 @@ test('prospective weak start defers a single normal round without consuming a se
     projection.close();
   }
 });
+
+test('a validated early frame decision can release the launch but never counts as a complete forecast',async()=>{
+  for (const mode of ['weak','ok','failed','drift','takeover']) {
+    let clock=2000;
+    const {projection,workers}=run(()=>clock);
+    const input={...data,stage:35,hp:100};
+    const opening={...s,nextSeal:35,nextHp:100,endTick:data.endTick,resultLeft:9};
+    const task=projection.preflight(input,opening,108,clock);
+    const worker=workers.at(-1);
+    assert.equal(worker.data.preflight,true);
+    const early={frame:90,frame50:88,frameHp:100,frameSamples:24,frameClears:mode==='weak'?6:8};
+    clock+=2250;
+    worker.emit('message',{early});
+    const decision=await task;
+    assert.equal(decision.elapsed,2250);
+    assert.equal(decision.defer,mode==='weak');
+    if (decision.defer) {
+      assert.equal(projection.pending,null);
+      assert.ok(worker.killed);
+      continue;
+    }
+    const battle={...s,battleStage:35};
+    assert.equal(projection.poll(battle,clock+100),undefined);
+    clock+=1300;
+    if (mode==='failed') worker.emit('exit',1);
+    else worker.emit('message',{...report,...early,frame50:mode==='drift'?89:88});
+    const event=projection.poll({...battle,focused:mode==='takeover'},clock+100);
+    assert.equal(event.event,mode==='ok'?'seal-projection':'seal-projection-skipped');
+    if (mode==='ok') assert.equal(event.timing.worker,3550);
+  }
+});

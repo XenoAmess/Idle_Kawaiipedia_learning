@@ -31,10 +31,10 @@ export async function liveSealFrames(data,count=os.availableParallelism()>=16?4:
   },{count});
 }
 
-export async function predictSeal(engine,data,parallel=os.availableParallelism()>=8) {
+export async function predictSeal(engine,data,parallel=os.availableParallelism()>=8,onValidated) {
   if (!parallel) return compareCarry(engine,data,30,24,true);
   const live=liveSealFrames(data);
-  const prediction=compareCarry(engine,data,30,24,true,()=>live);
+  const prediction=compareCarry(engine,data,30,24,true,()=>live,onValidated);
   const [report]=await Promise.all([prediction,live]);
   return report;
 }
@@ -47,19 +47,26 @@ export class SealProjection {
     this.spawn=spawn;
     this.clock=clock;
   }
-  start(data) {
+  start(data,preflight=false) {
     this.close();
     const {stage,endTick,time,epoch,hp}=data;
     const pending=this.pending={stage,endTick,time,epoch,hp,launched:this.clock()};
     try {
       const child=pending.child=this.spawn();
       child.once('error',()=>{pending.error=true;});
-      child.once('message',msg=>{
+      child.on('message',msg=>{
+        if (msg?.early) {
+          if (preflight && !pending.early && !pending.report) {
+            pending.early=msg.early;
+            pending.priced=this.clock();
+          }
+          return;
+        }
         pending.received=this.clock();
         pending.report=msg;
       });
       child.once('exit',()=>{if (!pending.report) pending.error=true;});
-      child.send(data,error=>{if (error) pending.error=true;});
+      child.send(preflight?{...data,preflight:true}:data,error=>{if (error) pending.error=true;});
     } catch { pending.error=true; }
   }
   // One ordinary cycle at most per retry interval. Never use a report
@@ -75,17 +82,17 @@ export class SealProjection {
         data.endTick!==s.endTick || !(data.hp===s.nextHp && data.hp>0) || s.focused || s.paused ||
         !(forecast>=data.hp*.95 && forecast<data.hp*1.25) || !(s.resultLeft>=8) ||
         (h?.stage===data.stage && h.epoch===s.epoch && now-h.at<900000)) return;
-    this.start(data);
+    this.start(data,true);
     const p=this.pending;
     const ms=Math.min(3500,Math.floor((s.resultLeft-5)*1000));
-    if (p.child && !p.error && !p.report) await new Promise(resolve=>{
+    if (p.child && !p.error && !p.report && !p.early) await new Promise(resolve=>{
       const finish=()=>{clearTimeout(timer);resolve();};
       const timer=setTimeout(finish,ms);
       p.child.once('message',finish);
       p.child.once('exit',finish);
       p.child.once('error',finish);
     });
-    const r=p.report;
+    const r=p.early??p.report;
     const valid=!p.error && r?.frameHp===data.hp && r.frameSamples===24 &&
       Number.isInteger(r.frameClears) && r.frameClears>=0 && r.frameClears<=24 &&
       Number.isFinite(r.frame50) && r.frame50>0;
@@ -96,6 +103,7 @@ export class SealProjection {
     }
     return {event:'seal-preflight',stage:data.stage,endTick:data.endTick,defer,
       clears:valid?r.frameClears:undefined,median:valid?r.frame50:undefined,
+      ...(p.early?{early:true,elapsed:p.priced-p.launched}:{}),
       status:valid?'priced':p.error || r?'invalid':'deadline'};
   }
   poll(s,now) {
@@ -108,6 +116,8 @@ export class SealProjection {
         !(s.battleLeft>1) || s.challengeResult || !(elapsed>=0 && elapsed<26000)) reason='late-or-changed';
     else if (p.error || p.report?.error) reason='simulation-failed';
     else if (!p.report) return;
+    else if (p.early && ['frame','frame50','frameHp','frameSamples','frameClears']
+      .some(k=>p.early[k]!==p.report[k])) reason='invalid-forecast';
     else if (p.hp!==undefined && (p.report.frameHp!==p.hp || p.report.frameSamples!==24 ||
         !Number.isInteger(p.report.frameClears) || p.report.frameClears<0 || p.report.frameClears>24))
       reason='invalid-forecast';
@@ -130,5 +140,6 @@ export class SealProjection {
 
 if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  analysisChild(async data=>predictSeal(await loadEstimator({combat:true}),data));
+  analysisChild(async data=>predictSeal(await loadEstimator({combat:true}),data,undefined,
+    data.preflight ? early=>process.send({early}) : undefined));
 }
