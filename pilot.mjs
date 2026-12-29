@@ -112,7 +112,7 @@ async function run(expected,onReady,progress) {
       try {
         const evidence = new Evidence();
         let weaponOffer;
-        let forecastAt = 0, favoriteRetry, heldSpeedUntil;
+        let forecastAt = 0, favoriteRetry, minuteTick, heldSpeedUntil;
         let lastFormation;
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
@@ -510,8 +510,15 @@ async function run(expected,onReady,progress) {
             const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
             const misses=soloMisses(recent,policy.soloAt,now);
             const retry=favoriteRetry?.pending && favoriteRetry.tick===s.endTick;
+            const avoidMinute=Number.isSafeInteger(s.endTick) && s.endTick!==minuteTick && !s.fever.ready;
+            const sim = await api.forecast(misses,canReview || repriceOnly,avoidMinute);
+            if (sim?.minuteWait) {
+              minuteTick=s.endTick;
+              forecastAt=Date.now()+sim.minuteWait;
+              logEvent({event:'solo-minute-wait',phase:s.phase,delay:sim.minuteWait,endTick:s.endTick});
+              continue;
+            }
             if (favoriteRetry) favoriteRetry.pending=false;
-            const sim = await api.forecast(misses,canReview || repriceOnly);
             if (sim?.drift) {
               policy.forecast=null;
               policy.candidates=[];

@@ -1632,3 +1632,32 @@ test('opening estimates combine favorite and plate rates on a gear copy only',t=
   state.battlePhase='battle';
   assert.equal(api.combatSnapshot(true,true).openingTimes,undefined);
 });
+
+test('avoid a cluster of favorite minutes once before a long solo forecast',async t=>{
+  const {state,focus}=setup(t);
+  const a={id:'a',position:1,constellation:1,favoriteSeconds:0,favoriteSecondsRemainder:59};
+  const b={...a,id:'b',position:2,favoriteSecondsRemainder:58.5};
+  Object.assign(state,{units:{a,b},favoriteUnitId:'a',equipment:{byUnit:{}},room:{},achievements:{earned:{}},
+    fever:{},battlePhase:'battle',battleTimer:6});
+  let estimates=0;
+  const estimate=()=>{estimates++;return new Map([['a',10],['b',20]]);};
+  const api=observe(state,()=>[],null,()=>false,null,null,estimate,()=>({}),()=>new Map(),
+    ...Array(21).fill(null),()=>[{id:'a',rate:1},{id:'b',rate:1}]);
+  const scheduled=()=>api.forecast({},true,true);
+  assert.deepEqual(await scheduled(),{minuteWait:1600});
+  assert.equal(estimates,0);
+  assert.equal((await api.forecast({},true,false)).damage,900);
+  assert.equal((await api.forecast({},false,true)).damage,900);
+  state.battleTimer=4.8;
+  assert.equal((await scheduled()).damage,900);
+  state.battlePhase='result';
+  state.resultTimer=7;
+  b.favoriteSecondsRemainder=58;
+  assert.deepEqual(await scheduled(),{minuteWait:600});
+  a.favoriteSecondsRemainder=0;
+  assert.equal((await scheduled()).damage,900);
+  a.favoriteSecondsRemainder=59;
+  focus();
+  assert.equal(await scheduled(),null);
+  assert.equal(estimates,4);
+});

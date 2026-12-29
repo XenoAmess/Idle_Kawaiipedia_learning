@@ -343,6 +343,20 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
   }
+  function favoriteClocks() {
+    const rates=new Map();
+    if (state.favoriteUnitId) rates.set(state.favoriteUnitId,1);
+    for (const {id,rate} of plateGrowth(state))
+      if (Number.isFinite(rate) && rate>0) rates.set(id,(rates.get(id)??0)+rate);
+    const clocks=[];
+    for (const [id,rate] of rates) {
+      const unit=state.units[id],remainder=unit?.favoriteSecondsRemainder;
+      if (unit?.constellation>0 && Number.isSafeInteger(unit.favoriteSeconds) &&
+          Number.isFinite(remainder) && remainder>=0 && remainder<60)
+        clocks.push({id,rate,remainder,seconds:unit.favoriteSeconds});
+    }
+    return clocks;
+  }
   function combatSnapshot(includeGear=false,projectOpening=false) {
     if (blocked() || screen()!=='home' || state.battleMode !== 'normal' || state.fever.battles || state.battleFever ||
         state.skillRun || !getBaseStats || !getRowBonuses) return null;
@@ -352,17 +366,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const left=state.resultTimer;
     if (projectOpening && includeGear && plateGrowth && state.battlePhase==='result' &&
         Number.isFinite(left) && left>0 && left<=10) {
-      const rates=new Map();
-      if (state.favoriteUnitId) rates.set(state.favoriteUnitId,1);
-      for (const {id,rate} of plateGrowth(state))
-        if (Number.isFinite(rate) && rate>0) rates.set(id,(rates.get(id)??0)+rate);
       const openingTimes={};
-      for (const [id,rate] of rates) {
-        const unit=state.units[id],remainder=unit?.favoriteSecondsRemainder;
-        if (!data.world.units[id] || !(remainder>=0 && remainder<60) || !Number.isFinite(remainder)) continue;
+      for (const {id,rate,remainder,seconds} of favoriteClocks()) {
         const minutes=Math.floor((remainder+left*rate)/60);
-        if (minutes>0 && Number.isSafeInteger(unit.favoriteSeconds))
-          openingTimes[id]=unit.favoriteSeconds+minutes*60;
+        if (minutes>0) openingTimes[id]=seconds+minutes*60;
       }
       data.openingTimes=openingTimes;
     }
@@ -1387,7 +1394,20 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return report;
   }
-  async function forecast(misses={},assess=true) {
+  async function forecast(misses={},assess=true,avoidMinute=false) {
+    // A minute arriving in the middle of a forecast invalidates it.
+    // Return to the pilot instead of sleeping or forecasting future stats.
+    if (avoidMinute && assess && plateGrowth && !blocked() && screen()==='home' &&
+        state.battleMode==='normal' && !state.fever.battles && !state.battleFever && !state.skillRun) {
+      const left=state.battlePhase==='battle'?state.battleTimer:state.battlePhase==='result'?state.resultTimer:0;
+      const crossings=favoriteClocks().map(c=>(60-c.remainder)/c.rate).sort((a,b)=>a-b);
+      let delay=0;
+      for (const at of crossings) {
+        if (at>delay+1.2 || at>1.7) break;
+        delay=at+.1;
+      }
+      if (delay>0 && left<=10 && left-delay>=3.25) return {minuteWait:Math.ceil(delay*1000)};
+    }
     const samples=24;
     // Capture before starting the async estimator. The game may change
     // favorite time or settle a battle while checking the 24 solo leaders.
@@ -2275,7 +2295,9 @@ export async function bind(cdp) {
     plate: request=>call(function (input) {return this.plate(input);},request),
     doseReceipt: (token,cancel) => call(function (input) { return this.doseReceipt(input); }, {token,cancel}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
-    forecast: (misses={},assess=true) => call(function (v) { return this.forecast(v.misses,v.assess); },{misses,assess}),
+    forecast: (misses={},assess=true,avoidMinute=false) => call(function (v) {
+      return this.forecast(v.misses,v.assess,v.avoidMinute);
+    },{misses,assess,avoidMinute}),
     previewPower: factory?.objectId ? async (first,plans,stock,trace)=>{
       const {previewPower,powerSession}=await import('./power-preview.mjs');
       quote??=powerSession();
