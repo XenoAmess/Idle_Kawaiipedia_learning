@@ -92,8 +92,12 @@ export class BagWatch {
         protect.some(c=>c.unitId===plan.id && (plan.ids.includes(c.from) || plan.ids.includes(c.to))) ||
         summary.count!==plan.ids.length || !Number.isInteger(summary.highest) ||
         summary.highest<1 || summary.highest>5 || (summary.highest===5)!==(summary.q5>0) ||
-        !Number.isSafeInteger(plan.coveredLow) || plan.coveredLow<0 || plan.q5!==summary.q5 ||
-        summary.q5!==Math.max(0,summary.count-plan.coveredLow) ||
+        ![plan.coveredLow,plan.coveredQ5,plan.coveredSingle].every(n=>Number.isSafeInteger(n) && n>=0) ||
+        plan.eligible!==plan.coveredLow+plan.coveredQ5+plan.coveredSingle ||
+        plan.q5!==summary.q5 || plan.singleCount!==summary.singleCount ||
+        summary.q5!==Math.min(plan.coveredQ5,Math.max(0,summary.count-plan.coveredLow)) ||
+        summary.singleCount!==Math.max(0,summary.count-plan.coveredLow-plan.coveredQ5) ||
+        summary.singleCount>plan.coveredSingle ||
         !Number.isSafeInteger(summary.freeAfter) || summary.freeAfter>32 ||
         !Number.isSafeInteger(plan.free) || plan.free<0 || plan.free>4 || summary.freeAfter<plan.free ||
         plan.witnesses.length!==plan.ids.length || plan.witnesses.some(k=>plan.ids.includes(k)))

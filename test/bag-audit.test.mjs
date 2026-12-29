@@ -293,7 +293,7 @@ test('target inventory counts never produce a removal plan, including under pres
     owner.sets=[{weapon:'4'}];
     const source=structuredClone(owner);
     const summary=bagPlan(e,'a',owner,true);
-    assert.deepEqual(summary,{used:n,free:Math.max(224-n,0),high:1,protectedOrOther:4,
+    assert.deepEqual(summary,{used:n,free:Math.max(224-n,0),high:1,protectedOrOther:4,single:0,coveredSingle:0,
       ordinary:n-5,covered:n-6,uncovered:1,ordinaryQ5:1,coveredQ5:0,spaceUpperBound:218});
     assert.equal(summary.ids,undefined);
     assert.equal(summary.witnesses,undefined);
@@ -463,6 +463,101 @@ test('cancel Q5 if a new low tier becomes available, protection changes or the p
     }
     if(['new low','lock'].includes(fault)) assert.equal(await t.poll(),false);
     else await assert.rejects(t.poll(),/bag/);
+    assert.deepEqual(t.calls,[]);
+  }
+});
+
+function specialBag() {
+  const t=setup(),list=t.e.getEquipmentItems(t.state.equipment,'a');
+  for (const [i,item] of list.entries()) Object.assign(item,{
+    quality:i<26?3:4,specialEffect:'rally',firstSpecial:false,
+    effectParameters:{value:.58,target:null},secondSpecialEffect:null,secondEffectParameters:{},
+    extraSpecialEffects:[],baseRoll:{stat:'attack',value:10+i},
+    affixes:[{stat:'attack',value:5},{stat:'speed',value:3},{stat:'attack',value:2}]
+  });
+  return {...t,list};
+}
+
+test('clear only the last shortfall from single effects after ordinary Q1–4 and ordinary Q5',async()=>{
+  for (const [low,high] of [[0,0],[0,3],[5,10],[3,29],[35,4]]) {
+    const t=specialBag(),{owner,e,list}=t;
+    for (const [i,x] of list.slice(120,120+low+high+1).entries())
+      Object.assign(x,{specialEffect:null,effectParameters:{},quality:i<low?4:5});
+    const before=structuredClone(owner),plan=bagPlan(e,'a',owner),report=bagPlan(e,'a',owner,true);
+    const selected=plan.ids.map(k=>list[Number(k)]);
+    const count=Math.max(0,32-low-high);
+    assert.equal(plan.singleCount,count);
+    assert.equal(plan.q5,Math.min(32-Math.min(low,32),high));
+    assert.equal(selected.filter(i=>i.specialEffect).length,count);
+    assert.ok(selected.slice(32-count).every(i=>i.specialEffect==='rally' && i.quality<=4));
+    assert.equal(report.coveredSingle,plan.coveredSingle);
+    assert.equal(report.ids,undefined);
+    assert.equal(auditBag(e,'a',owner).freeAfter,32);
+    assert.deepEqual(before,owner);
+    assert.equal(await t.poll(),true);
+    assert.equal(t.events[0].singleCount,count);
+    assert.equal(t.events[0].verified,true);
+    assert.equal(t.calls.filter(k=>k==='live').length,1);
+    for (const [i,k] of plan.witnesses.entries()) {
+      const better=owner.items.find(x=>x.instanceId===k);
+      assert.ok(better && better.score>selected[i].score);
+      assert.equal(better.specialEffect,selected[i].specialEffect);
+    }
+  }
+});
+
+test('same special, same target and a strict per-roll improvement are mandatory',()=>{
+  const t=specialBag(),{list,owner,e}=t;
+  for (const item of list.slice(2)) item.baseType='unique-'+item.instanceId;
+  const [a,b]=list;
+  b.affixes.reverse();
+  const removal=()=>bagPlan(e,'a',owner).ids;
+  assert.deepEqual(removal(),['0']);
+  for(const [i,patch] of [
+    [0,{firstSpecial:true}],[0,{locked:true}],[0,{signature:0}],[0,{reforge:{}}],[0,{quality:5}],
+    [0,{secondSpecialEffect:'heavy'}],[0,{extraSpecialEffects:['heavy']}],[0,{secondEffectParameters:{value:1}}],
+    [0,{source:'reel'}],[0,{effectParameters:{target:'down',value:.58}}],
+    [0,{effectParameters:{value:.52,duration:1}}],[0,{specialEffect:'unknown'}],
+    [1,{specialEffect:'heavy'}],[1,{secondSpecialEffect:'heavy'}],[1,{effectParameters:{value:.57}}],
+    [1,{slot:'jewel'}],[1,{baseRoll:{stat:'speed',value:20}}],[1,{score:0}],
+    [1,{affixes:[{stat:'attack',value:1},{stat:'attack',value:8},{stat:'speed',value:3}]}],
+    [1,{baseRoll:{stat:'attack',value:10}}],[1,{baseRoll:{stat:'attack',value:9}}],
+    [1,{affixes:[]}],[1,{effectParameters:{value:Infinity}}]
+  ]) {
+    const old=structuredClone(list[i]);
+    Object.assign(list[i],patch);
+    assert.deepEqual(removal(),[],JSON.stringify(patch));
+    Object.assign(list[i],old);
+    for(const k of Object.keys(patch)) if(!Object.hasOwn(old,k)) delete list[i][k];
+  }
+  b.baseRoll.value=a.baseRoll.value;
+  b.effectParameters={value:.59};
+  assert.deepEqual(removal(),['0']);
+  owner.sets=[{weapon:'0'}];
+  assert.deepEqual(removal(),[]);
+});
+
+test('cancel a single-effect proposal on a changed tier, lock, target, witness or count',async()=>{
+  for(const change of ['lock','target','first','multi','quality','witness','ordinary','count','tier']) {
+    const t=specialBag(),{api,list}=t;
+    const step=api.bagStep;
+    api.bagStep=async req=>{
+      if (req.commit) {
+        if (change==='lock') list[0].locked=true;
+        if (change==='target') list[0].effectParameters.target='right';
+        if (change==='first') list[0].firstSpecial=true;
+        if (change==='multi') list[0].extraSpecialEffects.push('echo');
+        if (change==='quality') list[0].quality=5;
+        if (change==='witness') list[32].effectParameters.value=.55;
+        if (change==='ordinary') for(const x of list.slice(-2)) x.specialEffect=null;
+      }
+      const offer=await step(req);
+      if (change==='count') offer.summary.singleCount--;
+      if (change==='tier') offer.plan.coveredQ5=1;
+      return offer;
+    };
+    if (['count','tier'].includes(change)) await assert.rejects(t.poll(),/bag plan/);
+    else assert.equal(await t.poll(),false,change);
     assert.deepEqual(t.calls,[]);
   }
 });
