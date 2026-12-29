@@ -4,6 +4,14 @@ import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
 import {battleHz} from './battle-clock.mjs';
 
+// If the forecast skipped training only because of the solo cooldown,
+// restore the first eligible assessment instead of sleeping five minutes.
+export function nextSoloForecast(sim,now,lastSolo) {
+  const regular=now+(sim?300000:15000);
+  const ready=lastSolo+240000;
+  return sim?.trainingPending && now<ready ? Math.min(regular,ready) : regular;
+}
+
 // A late snapshot can cross the settlement twice if retried exactly
 // one normal cycle later. Aim one second into the next battle.
 export function soloSnapshotRetry(s) {

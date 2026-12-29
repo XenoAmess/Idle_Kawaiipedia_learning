@@ -1443,3 +1443,29 @@ test('a Q6 qualification weapon must reproduce its solo forecast before the nati
   entry.equipped=9;
   assert.equal(api.wear({change,guard}),true);
 });
+
+test('a worn ninth tier keeps training available after the last prerequisite has finished',async t=>{
+  const {state}=setup(t);
+  const member=(id,position)=>({id,name:id,position,element:'fire',constellation:4});
+  const other={best:9,equipped:9};
+  Object.assign(state,{battlePhase:'result',resultTimer:9,battleTimer:0,damageClockSeconds:80,
+    fever:{charge:123,battles:0},challengeProgress:{stages:{}},equipment:{byUnit:{}},
+    units:{a:member('a',0),b:member('b',1)},itemInventory:{attack_up:0,crit_mult_up:0},
+    room:{},achievements:{earned:{}},satellite:{byUnit:{a:{best:10,equipped:13},b:other},raid:{best:3}}});
+  const angel=order=>({order,unitId:'angel-'+((order-1)%10+1),rematch:order>10,
+    members:order>10?7:1,damage:order/20,total:order*10});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,
+    async()=>new Map([['a',100000],['b',1]]),()=>({}),()=>new Map(),null,
+    (_,u)=>u.id==='a'?5000:95,n=>({defeated:n>=100?10:9}),angel,()=>true);
+  const cooling=await api.forecast({},false);
+  assert.equal(cooling.trainingPending,true);
+  assert.equal(cooling.training,undefined);
+  const ready=await api.forecast();
+  assert.equal(ready.candidates.length,0);
+  assert.equal(ready.training,true);
+  other.equipped=8;
+  assert.equal((await api.forecast()).training,undefined);
+  other.equipped=9;
+  state.satellite.raid.best=4;
+  assert.equal((await api.forecast()).training,undefined);
+});

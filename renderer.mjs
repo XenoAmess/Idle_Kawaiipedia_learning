@@ -1322,6 +1322,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const sim = await simulation([],samples);
     if (!sim) return null;
     const candidates = [],watch=[];
+    let wornNine=false;
     if (soloReach && satelliteProgress && satelliteAngel && startSoloBattle) {
       const top = sim.units.sort((a,b) => b.dps-a.dps).slice(0,24);
       for (const {id,name,dps} of top) {
@@ -1330,6 +1331,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         const entry = state.satellite.byUnit[id];
         const best = entry?.best || 0;
         if ((entry?.equipped || 0) !== best || best >= 10) continue;
+        if (best===9) wornNine=true;
         const predicted = Math.round(soloReach(state,u,getBaseStats(u)));
         const tier = satelliteProgress(predicted).defeated;
         // A nine-roll median above the threshold can still lose most
@@ -1354,7 +1356,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       planRaid(state,satelliteAngel,{...lead,share:lead.dps*30/sim.damage},candidates,
         id=>soloReach(state,state.units[id],getBaseStats(state.units[id])));
     const won=state.satellite?.raid?.best;
-    const training=assess && !path && (won===2 || won===3) && candidates.some(c=>c.tier===9);
+    // A worn ninth tier is no longer a promotion candidate, but can
+    // still need a new price for the final qualification.
+    const trainingDue=!path && (won===2 || won===3) &&
+      (wornNine || candidates.some(c=>c.tier===9));
+    const training=assess && trainingDue;
     const snapshot=assess && (watch.length || path?.route.kind==='qualify' || training) ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
     if (stable && training && won===3 && lead && rateRoom(state.units[lead.id],true)===0)
@@ -1366,6 +1372,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
       ...(path?{path}:{}),...(watch.length?{watch}:{}),...(training?{training}:{}),
+      ...(!assess && trainingDue?{trainingPending:true}:{}),
       ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
   }
   return { snapshot, click, simulation, swap, forecast, dose, doseReceipt, combatSnapshot, powerInputs, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };

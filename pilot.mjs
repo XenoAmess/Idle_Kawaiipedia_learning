@@ -21,7 +21,7 @@ import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { qualificationMiss,soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
+import { nextSoloForecast,qualificationMiss,soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -447,7 +447,7 @@ async function run(expected,onReady,progress) {
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length,
               ...(sim.path?{raid:sim.path.route.kind,unit:sim.path.name,need:sim.path.route.need,
                 members:sim.path.route.members.length,raidGain:sim.path.route.gain}:{})});
-            forecastAt = now + (sim ? 300000 : 15000);
+            forecastAt = nextSoloForecast(sim,now,policy.lastSolo);
             const watch=sim?.watch?.filter(u=>u.retryAt!==undefined ||
               now-(policy.soloAt[u.id] ?? -Infinity)>=3600000);
             // An ally's personal gain may be negligible. Publish the route

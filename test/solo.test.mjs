@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { soloPhaseReady } from '../raid-plan.mjs';
 import { Evidence } from '../evidence.mjs';
-import { qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,worthSolo } from '../solo-chance.mjs';
+import { nextSoloForecast,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -214,4 +214,12 @@ test('free seven-member preparations use only idle openings before a dose or ref
     change(p.raid);
     assert.equal(get(),undefined);
   }
+});
+
+test('revisit a skipped preparation at the end of the solo cooldown',()=>{
+  const sim={trainingPending:true};
+  assert.equal(nextSoloForecast(sim,181000,0),240000);
+  assert.equal(nextSoloForecast(sim,240000,0),540000);
+  assert.equal(nextSoloForecast(null,181000,0),196000);
+  assert.equal(nextSoloForecast({},181000,0),481000);
 });
