@@ -58,3 +58,39 @@ test('pair throughput needs two distinct verified debits in a single uninterrupt
   assert.equal(skipped.spent,132);
   assert.deepEqual(skipped.pairs.skipped,{'short settlement':1,expired:1});
 });
+
+test('track per-item stalls and count pricing methods only on unique confirmed batches',()=>{
+  const deferred=(time,reason)=>({event:'elixir-deferred',time:at(time),item:e.item,reason});
+  const paid={...e,amount:50,before:{...e.before,stock:50},after:{...e.after,stock:0,used:660},
+    stock:50,used:610,share:.999,observedShare:.999,smallGain:30,secondGain:220,
+    gain:500,screen:500,rivalGain:1,batchReview:{perUnitRivals:true},
+    curve:{step:3,middle:25,gain:[30,250,500],screen:[30,250,500]}};
+  const missed=deferred(12000,'insufficient evidence');
+  const report=auditElixirs([deferred(9000,'Elixir settlement expired'),paid,missed,
+    {...paid,time:at(13000)},{...paid,time:at(14000),verified:false},
+    {...missed,item:'crit_rate_up',time:at(15000)}],status,0);
+  const row=report.rows.attack_up;
+  assert.equal(row.expired,1);
+  assert.equal(row.insufficient,1);
+  assert.equal(row.skippedSinceLast,1);
+  assert.equal(report.rows.crit_rate_up.skippedSinceLast,1);
+  assert.equal(row.perUnitBatches,1);
+  assert.equal(row.compactBatches,1);
+  const recovery=auditElixirs([{...paid,curve:undefined}],status,0).rows.attack_up;
+  assert.equal(recovery.spent,50);
+  assert.equal(recovery.perUnitBatches,0);
+  assert.equal(recovery.compactBatches,0);
+});
+
+test('only attribute a critical batch to matched counters when its three prices still agree',()=>{
+  const capped={id:'lead',room:0,rate:80,native:[1000000,999000,300],
+    rounds:Array(3).fill([1000000,999000,300])};
+  const trials=['a','b','c'].map((id,i)=>({id,amount:48,expectedGain:30,screen:30-i,gain:30-i}));
+  const curve={perUnit:true,trials,capped,intervals:[.1,.1,.1]};
+  const paid={...e,...trials[0],curve,item:'crit_rate_up',used:610,stock:136,
+    share:.0003,observedShare:.0003,after:{...e.after,stock:88,used:658}};
+  const count=row=>auditElixirs([row],status,0).rows.crit_rate_up.perUnitBatches;
+  assert.equal(count(paid),1);
+  assert.equal(count({...paid,curve:{...curve,perUnit:false}}),0);
+  assert.equal(count({...paid,curve:{...curve,trials:trials.slice(1)}}),0);
+});

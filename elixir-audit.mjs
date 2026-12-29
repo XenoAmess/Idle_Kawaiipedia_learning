@@ -5,6 +5,8 @@ import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {kinds} from './elixir-flow.mjs';
 import {median} from './rounds.mjs';
+import {confirmedPowerBatch} from './power-batch.mjs';
+import {confirmedRateBatch} from './rate-batch.mjs';
 
 function receipt(e) {
   const {item,amount,before,after}=e;
@@ -36,7 +38,8 @@ export function auditElixirs(events,snapshot,since) {
   const end=Date.parse(snapshot.time);
   if (!Number.isFinite(since) || !(end>since)) throw new Error('Select a time before the snapshot');
   const rows=Object.fromEntries(kinds.map(k=>[k,{stock:snapshot.items[k],spent:0,batches:0,
-    largest:0,skipped:0,screenHits:0}]));
+    largest:0,skipped:0,skippedSinceLast:0,expired:0,insufficient:0,
+    screenHits:0,perUnitBatches:0,compactBatches:0}]));
   const seen=new Set(),cost=[],audits=[],skips={};
   let first=Infinity,duplicates=0,invalid=0,confirmed=0;
   const pairs={confirmed:0,bottles:0,secondBottles:0,skipped:{},unmatched:0};
@@ -59,8 +62,12 @@ export function auditElixirs(events,snapshot,since) {
       if (e.accepted) confirmed++;
     }
     if (e.event==='elixir-deferred' && kinds.includes(e.item)) {
-      rows[e.item].skipped++;
+      const row=rows[e.item];
+      row.skipped++;
+      row.skippedSinceLast++;
       const reason=e.reason || 'unknown';
+      if (reason==='Elixir settlement expired') row.expired++;
+      if (reason==='insufficient evidence') row.insufficient++;
       skips[reason]=(skips[reason]||0)+1;
     }
     if (e.event!=='elixir') continue;
@@ -85,6 +92,14 @@ export function auditElixirs(events,snapshot,since) {
     const item=rows[e.item];
     item.spent+=e.amount;
     item.batches++;
+    item.skippedSinceLast=0;
+    // Count a pricing method only on its own verified batch. An unpriced
+    // recovery or a three-bottle fallback still counts as consumption.
+    if (e.curve?.perUnit===true && e.curve.trials && confirmedRateBatch(e)) item.perUnitBatches++;
+    if (e.batchReview?.perUnitRivals===true && e.curve?.step!=null && confirmedPowerBatch(e)) {
+      item.perUnitBatches++;
+      if (e.curve.middle!=null) item.compactBatches++;
+    }
     item.largest=Math.max(item.largest,e.amount);
     if (e.prescreen?.saved>0) item.screenHits++;
     item.last=e.time;

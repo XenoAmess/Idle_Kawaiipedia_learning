@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间，已验证暴击率逐人核算实际发药。攻击、暴伤复用同轮首段，部署后用 node elixir-audit.mjs 30 核对核销，在本地事件查看 batchReview.perUnitRivals、curve.middle、elapsed 与过期。用 node health.mjs 核对守护，长期验证由本机累计。
+上海时间 2026-12-29 09:43:13 已热重载，含 e8adcb2 的游玩逻辑，后续仅更新按需报告与文档。逐人核算暴击率 2×192 瓶和暴伤 50 瓶已实证，攻击药的简化报价通过副本压力测试。下次维护先用 node health.mjs 与 node elixir-audit.mjs 60 检查 perUnitBatches、compactBatches、expired、skippedSinceLast。长时稳定性、本地核销继续自动累计，不安排模型巡检。
 
 ## 实时核对
 
