@@ -383,6 +383,19 @@ export class Policy {
     if (this.readyToAdvance(s,now)) return { ...act('challenge',s.nextSeal), advance:true,
       ...(now-this.lastAdvance<900000?{earlyRetry:true}:{}) };
     if ((reserveDose && !refill) || this.advanceWindow(s,now)?.collect) return;
+    // One real solo can qualify a support for the next shared tier.
+    // The rematch itself requires a new forecast and fresh member list.
+    const raid=this.raid,route=raid?.route;
+    if (route && this.forecast && !holdBuild && !reserveDose && !refill && !s.skillActive &&
+        !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
+        s.items?.attack_up===0 && s.items.crit_mult_up===0 && raid.epoch===s.epoch &&
+        now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
+        now-this.lastSolo>=(route.kind==='rematch'?45000:240000) &&
+        now-(this.soloAt[route.kind==='rematch'?'raid/'+raid.tier:raid.id]??-Infinity)>=3600000) {
+      const {formation,equipped,progress,levels,endTick}=s;
+      return {...act('solo',raid.id,2500),prediction:raid,
+        guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
+    }
     if (gearDue) {
       // A bulk change would discard all three results and the fresh price.
       const supply=s.supply20 && !nearRecruit(s,55) && s.canChallenge;
@@ -427,6 +440,7 @@ export class Policy {
   done(s, request, success, now) {
     this.next = now + request.after;
     if (!success) {
+      if (request.prediction?.route) this.raid=undefined;
       if (++this.failures >= 3) {
         this.job = null;
         this.next = now + 60000;
@@ -454,7 +468,9 @@ export class Policy {
     }
     if (action === 'solo') {
       this.lastSolo = now;
-      this.soloAt[value] = now;
+      const key=request.prediction?.route?.kind==='rematch'?'raid/'+request.prediction.tier:value;
+      this.soloAt[key] = now;
+      this.raid=undefined;
       this.forecast = null;
       this.candidates = [];
     }

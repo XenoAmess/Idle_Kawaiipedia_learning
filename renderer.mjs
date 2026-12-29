@@ -4,6 +4,7 @@ import { slotImpact,stickerFloor } from './board-layout.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedAuditFailure,speedBatchReady } from './speed-batch.mjs';
+import { raidPath } from './raid-plan.mjs';
 import { worthSolo } from './solo-chance.mjs';
 import { battleSeal,firstClear } from './seals.mjs';
 
@@ -16,7 +17,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -509,9 +510,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       endTick: Math.round((Math.round(state.damageClockSeconds * 60) + Math.round(state.battleTimer * 60))/6),
       battleLeft: state.battleTimer, skillActive: !!state.skillRun,
       resultLeft: state.resultTimer, satelliteCount: Object.keys(state.satellite?.byUnit || {}).length,
-      solo: state.soloRun?.result && !state.soloRun.raid ? {
+      solo: state.soloRun?.result && state.soloRun.raid ? {
+        id:state.soloRun.unitId,raid:true,damage:Math.round(state.soloRun.result.totalDamage),
+        before:state.soloRun.result.previousBest,best:state.satellite.raid?.best,
+        equipped:state.satellite.byUnit[state.soloRun.unitId]?.equipped,
+        joined:state.soloRun.result.joined?.length,members:state.soloRun.result.members
+      } : state.soloRun?.result ? {
         id:state.soloRun.unitId, damage:Math.round(state.soloRun.result.totalDamage),
         before:state.soloRun.result.previousBest, best:state.soloRun.result.best,
+        ...(state.soloRun.result.qualified===true?{qualified:true}:{}),
         equipped:state.satellite.byUnit[state.soloRun.unitId]?.equipped
       } : null,
       enemyRare: state.currentEnemy?.rare, reelBoost: state.battleReelBoost,
@@ -638,6 +645,28 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           state.fever.charge > 1750 || invitations().some(r => r.usable)) return false;
       const u = state.units[value];
       if (!u?.constellation || !Object.hasOwn(state.units,value)) return false;
+      const route=request.prediction?.route;
+      if (route) {
+        const now=snapshot(),p=request.prediction;
+        if (!satelliteAngel || !request.guard || route.leader!==request.guard.leader ||
+            p.id!==value || now.resultLeft<4 || now.waiting?.some(([,sec])=>sec<=40) ||
+            ['formation','equipped','progress','levels','endTick'].some(k=>request.guard[k]!==now[k])) return false;
+        const price=id=>soloReach(state,state.units[id],getBaseStats(state.units[id]));
+        const contenders=route.contenders??[];
+        if (!Array.isArray(contenders) || contenders.length>30 ||
+            !contenders.every(id=>state.units[id]?.constellation>0)) return false;
+        const options=contenders.map(id=>{
+          const damage=price(id);
+          return {id,tier:satelliteProgress(damage).defeated,predicted:Math.round(damage),
+            best:state.satellite.byUnit[id]?.best||0};
+        });
+        const fresh=planRaid(state,satelliteAngel,{id:route.leader,share:route.share},options,price);
+        if (!fresh || fresh.id!==value || fresh.best!==p.best || fresh.tier!==p.tier ||
+            fresh.route.kind!==route.kind || fresh.route.hp!==route.hp || fresh.route.won!==route.won ||
+            fresh.route.need!==route.need || JSON.stringify(fresh.route.members)!==JSON.stringify(route.members) ||
+            lock.epoch!==epoch || blocked() || screen()!=='home') return false;
+        return startSoloBattle(value,route.kind==='rematch')===true;
+      }
       const current = state.satellite.byUnit[value];
       if ((current?.best || 0) !== (current?.equipped || 0)) return false;
       const reach=soloReach(state,u,getBaseStats(u));
@@ -1266,10 +1295,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
+    const lead=sim.units[0];
+    const path=lead && soloReach && startSoloBattle && satelliteAngel && satelliteProgress &&
+      planRaid(state,satelliteAngel,{...lead,share:lead.dps*30/sim.damage},candidates,
+        id=>soloReach(state,state.units[id],getBaseStats(state.units[id])));
     const snapshot=watch.length ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
-      ...(watch.length?{watch}:{}),
+      ...(path?{path}:{}),...(watch.length?{watch}:{}),
       ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
   }
   return { snapshot, click, simulation, swap, forecast, dose, doseReceipt, combatSnapshot, powerInputs, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
@@ -1767,7 +1800,7 @@ export async function bind(cdp) {
   }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids);}`
+    functionDeclaration: `function(...args){const ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   // The screen object is replaced on each open. Read its current binding

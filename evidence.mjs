@@ -135,9 +135,17 @@ export class Evidence {
           change.inventoryConfirmed = Object.entries(totals).every(([key,n])=>s.items[key]-prev.items[key]===n);
         }
       }
-      if (action === 'solo' && s.mode === 'solo' && s.solo?.id === value)
-        change = { ...s.solo, forecast:prediction.predicted, targetTier:prediction.tier,
-          improved:s.solo.equipped > s.solo.before };
+      if (action === 'solo' && s.mode === 'solo' && s.solo?.id === value &&
+          !!s.solo.raid===(prediction.route?.kind==='rematch')) {
+        if (s.solo.raid) {
+          const {route}=prediction;
+          change={...s.solo,targetTier:prediction.tier,improved:s.solo.best>s.solo.before,
+            verified:s.solo.before===route.won && s.solo.members===route.members.length &&
+              s.solo.best>=prediction.tier && s.solo.equipped===10+s.solo.best};
+        } else change = { ...s.solo, forecast:prediction.predicted, targetTier:prediction.tier,
+          improved:s.solo.equipped > s.solo.before,
+          ...(prediction.route?{qualified:s.solo.qualified===true && s.solo.best===10 && s.solo.equipped===10+prediction.route.won}:{}) };
+      }
       if (change) {
         events.push({ ...event, result: 'observed', ...change });
         return false;

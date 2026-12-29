@@ -405,7 +405,10 @@ async function run(expected,onReady,progress) {
             const sim = await api.forecast(misses);
             policy.forecast = sim?.damage ?? null;
             policy.candidates = sim?.candidates ?? [];
-            if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length});
+            policy.raid=sim?.path ? {...sim.path,epoch:s.epoch,at:now} : undefined;
+            if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length,
+              ...(sim.path?{raid:sim.path.route.kind,unit:sim.path.name,need:sim.path.route.need,
+                members:sim.path.route.members.length,raidGain:sim.path.route.gain}:{})});
             forecastAt = now + (sim ? 300000 : 15000);
             const watch=sim?.watch?.filter(u=>u.retryAt!==undefined ||
               now-(policy.soloAt[u.id] ?? -Infinity)>=3600000);

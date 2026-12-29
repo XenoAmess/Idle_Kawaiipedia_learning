@@ -1282,3 +1282,69 @@ test('restored bulk gear can only cancel, recruitment still needs an actionable 
     assert.equal(p.decide({...invite,stage},3500),undefined);
   assert.equal(p.decide({...invite,stage:'cards',offers:[{id:'a'}]},3500).action,'recruit');
 });
+
+test('qualify a low-damage ally and recheck membership, manual loadout and combat state before rematch',async t=>{
+  const f=setup(t),state=f.state,started=[];
+  const member=(id,position)=>({id,name:id,position,element:'fire',constellation:4});
+  const first={best:10,equipped:10};
+  Object.assign(state,{battlePhase:'result',resultTimer:9,battleTimer:0,damageClockSeconds:80,
+    fever:{charge:123,battles:0},challengeProgress:{stages:{}},equipment:{byUnit:{}},
+    units:{a:member('a',0),b:member('b',1)},itemInventory:{attack_up:0,crit_mult_up:0},
+    room:{},achievements:{earned:{}},satellite:{byUnit:{a:first},raid:{best:0}}});
+  const angel=order=>({order,unitId:'angel-'+((order-1)%10+1),rematch:order>10,
+    members:order>10?order-9:1,damage:order/20,total:order*10});
+  let price=220;
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,
+    async()=>new Map([['a',100000],['b',1]]),()=>({}),()=>new Map(),null,
+    (_,u)=>u.id==='a'?500:price,n=>({defeated:n>=100?10:9}),angel,
+    (id,raid)=>{started.push([id,raid]);return true;});
+  const p=new Policy();
+  const load=async at=>{
+    const sim=await api.forecast();
+    p.raid={...sim.path,epoch:0,at};p.forecast=sim.damage;
+    return p.raid;
+  };
+  const plan=await load(5000),s=api.snapshot();
+  assert.ok(plan.gain<.002 && plan.route.gain>.03);
+  assert.equal(plan.route.kind,'qualify');
+  const request=p.decide(s,5010);
+  assert.equal(request.action,'solo');
+  for(const diff of [{focused:true},{paused:true},{mode:'solo'},{skillActive:true}])
+    assert.equal(p.decide({...s,...diff},5011),undefined);
+  assert.equal(p.decide(s,5011,true),undefined);
+  assert.notEqual(p.decide(s,5011,false,true)?.action,'solo');
+  assert.notEqual(p.decide(s,305001)?.action,'solo');
+  first.equipped=8;
+  assert.equal(api.click(request),false);
+  first.equipped=10;
+  price=99;
+  assert.equal(api.click(request),false);
+  price=220;
+  assert.equal(api.click(request),true);
+  p.done(s,request,true,5020);
+  assert.equal(p.raid,undefined);
+  state.satellite.byUnit.b={best:10,equipped:10};
+  assert.equal(api.click(request),false);
+  const next=await load(40000),again=api.snapshot();
+  assert.equal(next.route.kind,'rematch');
+  assert.notEqual(p.decide(again,42000)?.action,'solo');
+  const raid=p.decide(again,51000);
+  assert.equal(raid.action,'solo');
+  assert.equal(raid.value,'a');
+  state.satellite.byUnit.b.best=9;
+  assert.equal(api.click(raid),false);
+  state.satellite.byUnit.b.best=10;
+  assert.equal(api.click({...raid,guard:{...raid.guard,levels:999}}),false);
+  assert.equal(api.click(raid),true);
+  p.done(again,raid,true,51000);
+  assert.equal(p.soloAt['raid/1'],51000);
+  state.battleMode='solo';
+  state.satellite.raid.best=1;
+  first.equipped=11;
+  state.soloRun={raid:true,unitId:'a',result:{members:2,joined:['angel-1'],previousBest:0,totalDamage:310}};
+  assert.deepEqual(api.snapshot().solo,{raid:true,id:'a',members:2,before:0,best:1,equipped:11,joined:1,damage:310});
+  state.battleMode='normal';
+  f.focus();
+  assert.equal(api.click(raid),false);
+  assert.deepEqual(started,[['b',false],['a',true]]);
+});

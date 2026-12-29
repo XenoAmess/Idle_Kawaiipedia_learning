@@ -12,7 +12,7 @@ export function soloMisses(events,soloAt,now) {
       const at=soloAt[id],delta=Date.parse(event.time)-at;
       delete misses[id];
       pending.delete(id);
-      if (p?.id===id && p.retryAt===undefined && p.best>=1 && p.tier===p.best+1 &&
+      if (p?.id===id && !p.route && p.retryAt===undefined && p.best>=1 && p.tier===p.best+1 &&
           delta>=0 && delta<2000 && now-at>=240000 && now-at<3600000)
         pending.set(id,{at,best:p.best});
     } else if (event.event==='outcome' && event.action==='solo') {

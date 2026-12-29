@@ -17,7 +17,7 @@ test('only the latest observed failed promotion can earn one early retry',()=>{
   assert.deepEqual(misses([a,b]),{A:{at:1000,best:6}});
   for (const change of [{result:'unknown'},{id:'B'},{best:7},{improved:true},{equipped:5},{time:time(93000)}])
     assert.deepEqual(misses([a,{...b,...change}]),{});
-  for (const change of [{success:false},{time:time(4000)},{prediction:{...candidate,retryAt:50}}])
+  for (const change of [{success:false},{time:time(4000)},{prediction:{...candidate,retryAt:50}},{prediction:{...candidate,route:{kind:'qualify'}}}])
     assert.deepEqual(misses([{...a,...change},b]),{});
   for (const now of [240999,3601000]) assert.deepEqual(misses([a,b],now),{});
 });

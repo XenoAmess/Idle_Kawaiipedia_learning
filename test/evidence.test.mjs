@@ -200,3 +200,23 @@ test('both protected owners are excluded from reversal probes and expected gear 
   evidence.expect(s,request,20);
   assert.deepEqual(evidence.pending[0].selected,['c']);
 });
+
+test('qualification needs a native unlock and rematch needs matching party, tier and worn bonus',()=>{
+  const report=(solo,kind='rematch',diff={})=>{
+    const e=new Evidence(),s={epoch:3,mode:'solo'};
+    const prediction={route:{kind,won:1,members:['a','b','c']},tier:kind==='rematch'?2:10};
+    e.expect(s,{action:'solo',value:'a',prediction},0);
+    return e.update({...s,solo,...diff},20200)[0];
+  };
+  const raid={id:'a',raid:true,before:1,best:2,members:3,equipped:12,joined:1};
+  assert.equal(report(raid).verified,true);
+  for (const diff of [{before:0},{best:1},{equipped:10},{members:2}])
+    assert.equal(report({...raid,...diff}).verified,false);
+  assert.equal(report(raid,'qualify'),undefined);
+  assert.equal(report(raid,'rematch',{epoch:4}).result,'interrupted');
+  const ally={id:'a',qualified:true,before:4,best:10,equipped:11};
+  assert.equal(report(ally),undefined);
+  assert.equal(report(ally,'qualify').qualified,true);
+  for (const diff of [{best:9},{qualified:false},{equipped:10}])
+    assert.equal(report({...ally,...diff},'qualify').qualified,false);
+});
