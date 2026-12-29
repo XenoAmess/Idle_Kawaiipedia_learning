@@ -5,6 +5,8 @@ import { retryQualified,worthSolo } from './solo-chance.mjs';
 import { battleSeal,firstClear } from './seals.mjs';
 import { matchSealPrediction } from './seal-audit.mjs';
 
+const sealDamage=(native,observed,weight)=>Math.round(native*(1-weight)+observed*weight);
+
 // Estimate shared progress per remaining fight, including the rematch.
 // Charge every contender's worse half against the route without assuming
 // independent wins. The current selector and the live click recheck the team.
@@ -187,6 +189,13 @@ export class Policy {
     // Once all five rounds are present use exactly the same eligibility
     // threshold as readyToAdvance, including during a delayed UI refresh.
     if (!((missing?this.forecast:this.estimate())>=s.nextHp*0.95)) return;
+    // With three or four completed rounds, even unlimited future hits
+    // cannot lift the median of five above the third smallest known hit.
+    // Release the reservation only. Do not reset the samples or start a run.
+    if (missing>0 && missing<=2) {
+      const ceiling=this.damage.toSorted((a,b)=>a-b)[2];
+      if (sealDamage(this.forecast,3*ceiling,.3)<s.nextHp*.95) return;
+    }
     // A repeat would lock out any new challenge for the next three minutes.
     if (remaining>180000) return;
     // Gear and consumables reset all samples, including the ones already
@@ -296,8 +305,8 @@ export class Policy {
     if (!native) return {native,rounds,observed,weight:1,estimate:observed};
     const weight=Math.min(5,rounds)*0.06;
     return {native,rounds,observed,weight,
-      estimate:Math.round(native*(1-weight)+observed*weight),
-      fixedWeight:Math.round(native*0.7+observed*0.3)};
+      estimate:sealDamage(native,observed,weight),
+      fixedWeight:sealDamage(native,observed,.3)};
   }
   estimate() {
     return this.sealEstimate().estimate;

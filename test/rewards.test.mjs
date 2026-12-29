@@ -686,3 +686,44 @@ test('a fast intake history with only leftovers cannot repeatedly reset a feasib
   const p=Object.assign(new Policy(),{forecast,damage:[...damage,1.797e22,7.976e22]});
   assert.ok(p.estimate()>=state.nextHp*.95);
 });
+
+test('release the supply window once no fifth-round median could reach the first clear',()=>{
+  const now=210000;
+  const state={...s,nextSeal:36,nextHp:2.048e24,nextGenerated:true,supply20:true,
+    items:{attack_up:0,crit_rate_up:0,crit_mult_up:0,speed_up:26},
+    seals:Array.from({length:36},(_,i)=>i<35?[5,2e24]:[0,0])};
+  const p=Object.assign(new Policy(),{lastSeal:0,forecast:2.0468322010344098e24,
+    ratios:Array(12).fill(.7),damage:[4.076137967044463e23,4.091296108070386e23]});
+  assert.equal(p.advanceWindow(state,now).missing,3);
+  p.damage.push(5.611973294933135e23);
+  const previous=p.damage.slice();
+  assert.equal(p.advanceWindow(state,now),undefined);
+  assert.ok(p.pricing(state,now).some(q=>q.bundle));
+  assert.deepEqual(p.damage,previous);
+  p.damage.push(1e26);
+  assert.equal(p.advanceWindow(state,now),undefined);
+  p.damage.push(1e26);
+  assert.equal(p.readyToAdvance(state,now),false);
+  p.damage=[4e23,5e23,9e23];
+  assert.equal(p.advanceWindow(state,now).missing,2);
+  p.damage.push(8e23);
+  assert.equal(p.advanceWindow(state,now).missing,1);
+  p.damage.push(7e23);
+  assert.equal(p.readyToAdvance(state,now),true);
+});
+
+test('the reservation ceiling agrees with completing the series with arbitrarily high hits',()=>{
+  const state={...s,nextHp:1000,seals:repeat.map(()=>[1]).concat([[0,0]])};
+  const p=Object.assign(new Policy(),{lastSeal:0});
+  // Include ties and rounding at the first-clear threshold.
+  const values=[1,277,278,316,317,1000];
+  for (const forecast of [950,1000,1200]) for (const length of [3,4]) {
+    p.forecast=forecast;
+    for (let i=0;i<values.length**length;i++) {
+      p.damage=Array.from({length},(_,j)=>values[Math.floor(i/values.length**j)%values.length]);
+      const reserved=!!p.advanceWindow(state,210000);
+      while (p.damage.length<5) p.damage.push(1e6);
+      assert.equal(reserved,p.readyToAdvance(state,210000));
+    }
+  }
+});
