@@ -1,0 +1,95 @@
+// Shared with the renderer. Only a currently attainable five-member
+// promotion with no outstanding prerequisite can justify diverting stock.
+export function verifiedTraining(proof,s,now) {
+  const p=proof?.plan;
+  if (!p || s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
+      s.phase!=='result' || !(s.resultLeft>=4) || s.skillActive || s.fever?.running ||
+      s.fever?.ready || !(s.fever?.charge<1650) || s.invites?.length ||
+      s.waiting?.some(([,sec])=>sec<=35) || !Number.isSafeInteger(proof.at) ||
+      now<proof.at || now-proof.at>120000 || proof.epoch!==s.epoch ||
+      ['formation','progress','equipped'].some(k=>!s[k] || s[k]!==proof[k]) ||
+      proof.revision!==s.collection?.revision || proof.star!==s.collection?.starRevision ||
+      p.won!==2 || p.need!==5 || !Array.isArray(p.members) || !p.members.includes(p.lead) ||
+      !Array.isArray(p.picks) || p.picks.length<1 || p.picks.length>2 ||
+      p.picks.length+p.members.length!==p.need ||
+      new Set([...p.members,...p.picks.map(q=>q?.id)]).size!==p.need ||
+      !(p.base>0 && p.alternative>=p.base && Number.isFinite(p.upgraded) &&
+        p.gain>=.01 && Math.abs(p.gain-(p.upgraded/p.alternative-1))<1e-12)) return false;
+  let speed=0,mult=0,probability=1;
+  for (const q of p.picks) {
+    const check=q?.check;
+    if (!q?.id || q.prep || !Number.isInteger(q.best) || q.best<0 || q.best>=10 ||
+        !(q.rank>0 && s.ranks?.[q.id]===q.rank) || ![0,1].includes(q.speed) ||
+        !Number.isSafeInteger(q.mult) || q.mult<0 || (q.speed && q.mult) ||
+        !Number.isSafeInteger(q.speedUsed) || q.speedUsed<0 ||
+        !Number.isSafeInteger(q.multUsed) || q.multUsed<0 ||
+        (q.speed && q.speedUsed!==0) || (q.mult && q.multUsed+q.mult>150) ||
+        check?.n!==2048 || !Array.isArray(check.hits) || check.hits.length!==2 ||
+        !check.hits.every(n=>Number.isInteger(n)&&n>=922&&n<=1024)) return false;
+    speed+=q.speed;
+    mult+=q.mult;
+    probability*=Math.min(...check.hits)/1024;
+  }
+  // Discount the unlock by the weaker half of each independent solo.
+  return speed===p.speed && mult===p.mult && speed<=1 && mult<=150 &&
+    p.base+probability*(p.upgraded-p.base)>=p.alternative*1.01;
+}
+
+export function trainingPlan(proof,s,item,now,spent={}) {
+  if (!['speed_up','crit_mult_up'].includes(item) || !verifiedTraining(proof,s,now)) return;
+  const speed=item==='speed_up',max=speed?1:150;
+  for (const key of ['speed_up','crit_mult_up']) {
+    const prior=spent[key],field=key==='speed_up'?'speed':'mult';
+    if (!prior) continue;
+    if (!(Number.isSafeInteger(prior.amount) && prior.amount>0) ||
+        proof.plan.picks.some(q=>q[field] && q.id!==prior.id) ||
+        prior.amount+proof.plan[field]>(field==='speed'?1:150)) return;
+  }
+  const q=proof.plan.picks.find(q=>speed?q.speed:q.mult);
+  if (!q || !Number.isSafeInteger(s.items?.[item])) return;
+  const used=speed?q.speedUsed:q.multUsed;
+  const amount=Math.min(speed?1:q.mult,50,s.items[item]);
+  if (amount<1 || amount+used>max) return;
+  return {id:q.id,name:q.name,item,amount,used,training:true,conditionalGain:proof.plan.gain};
+}
+
+export function noteTraining(saved,pending) {
+  if (!pending.training) return;
+  const {item,id,amount}=pending;
+  const spent=saved.raidSpend??={};
+  spent[item]={id,amount:(spent[item]?.amount??0)+amount};
+}
+
+// Called synchronously inside the ordinary renderer dose transaction.
+// Project the complete remaining plan using the game's own stat getter,
+// and compare its reaches again before allowing even a single bottle.
+export function confirmTrainingDose(plan,s,state,now,verify,angel,price,stats) {
+  const proof=plan?.proof,sat=state.satellite;
+  if (!plan?.training || !verify(proof,s,now) || !angel || !price || !stats ||
+      sat?.raid?.best!==2 || !sat.byUnit || !['speed_up','crit_mult_up'].includes(plan.item)) return false;
+  const p=proof.plan,next=angel(13);
+  if (!next?.rematch || next.members!==5 || !(next.total>0) || next.total!==p.hp) return false;
+  const excluded=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));
+  if (excluded.has(undefined) || excluded.size!==10) return false;
+  const members=Object.keys(sat.byUnit).filter(id=>!excluded.has(id) &&
+    sat.byUnit[id].best===10 && state.units[id]?.constellation>0).sort();
+  if (JSON.stringify(members)!==JSON.stringify(p.members) || sat.byUnit[p.lead]?.equipped!==12 ||
+      !(price(state,state.units[p.lead],stats(state.units[p.lead]))>=4*p.hp)) return false;
+  for (const q of p.picks) {
+    const u=state.units[q.id],uses=u?.permanentItemUses,entry=sat.byUnit[q.id];
+    if (excluded.has(q.id) || !uses || u.id!==q.id || u.constellation!==q.rank ||
+        uses.speed_up!==q.speedUsed || uses.crit_mult_up!==q.multUsed ||
+        (entry?.best??0)!==q.best || (entry?.equipped??0)!==q.best) return false;
+    const copy={...u,permanentItemUses:{...uses,speed_up:q.speedUsed+q.speed,
+      crit_mult_up:q.multUsed+q.mult}};
+    const projected=stats(copy),before=stats(u);
+    if (projected.speed!==before.speed+q.speed ||
+        !(Math.abs(projected.critMult-before.critMult-q.mult/100)<1e-8) ||
+        !(q.check.native>=angel(10)?.total) ||
+        Math.round(price(state,copy,projected))!==q.check.native) return false;
+  }
+  const q=p.picks.find(x=>x.id===plan.id);
+  if (!q || !(plan.amount>=1)) return false;
+  return plan.item==='speed_up' ? q.speed===1 && plan.amount===1 && plan.used===0 :
+    q.mult>0 && plan.used===q.multUsed && plan.amount===Math.min(50,plan.stock,q.mult);
+}

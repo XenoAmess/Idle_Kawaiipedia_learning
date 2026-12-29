@@ -409,6 +409,7 @@ async function run(expected,onReady,progress) {
             const path=sim?.path,qualifying=path?.route.kind==='qualify';
             const raid=path && {...path,epoch:s.epoch,at:now};
             policy.raid=qualifying ? undefined : raid;
+            policy.training=undefined;
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length,
               ...(sim.path?{raid:sim.path.route.kind,unit:sim.path.name,need:sim.path.route.need,
                 members:sim.path.route.members.length,raidGain:sim.path.route.gain}:{})});
@@ -439,6 +440,12 @@ async function run(expected,onReady,progress) {
                   if (sim.training) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,...training});
                     policy.raid=trainingBattle(training,s.epoch,now);
+                    if (training && !policy.raid) {
+                      forecastAt=Math.min(forecastAt,now+110000);
+                      const {epoch,formation,progress,equipped,collection}=s;
+                      policy.training={epoch,formation,progress,equipped,at:now,plan:training,
+                        revision:collection.revision,star:collection.starRevision};
+                    }
                   }
                   if (reviewPath) {
                     logEvent({event:'qualification-odds',name:path.name,accepted:false,...qualification});
@@ -479,7 +486,8 @@ async function run(expected,onReady,progress) {
               } catch { logEvent({event:'speed-batch-invalid'}); }
             }
             const before=dosing.rounds;
-            const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),hints);
+            const training=policy.training?.plan.base===policy.forecast ? policy.training : undefined;
+            const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),hints,training);
             if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
             if (event?.event==='elixir-deferred' && event.item==='speed_up') {
               scout.refreshIfStale(s,now);
@@ -513,7 +521,7 @@ async function run(expected,onReady,progress) {
               forecastAt = 0;
               outcomes.push({...event,action:'elixir',result:event.verified?'observed':'unconfirmed'});
               const pairStarted=performance.now();
-              const pair=await dosing.pairPower(api,s,event,before,()=>fs.existsSync(stop));
+              const pair=await dosing.pairPower(api,s,event,before,()=>fs.existsSync(stop),training);
               if (pair) {
                 logEvent({...pair,elapsed:Math.round(performance.now()-pairStarted)});
                 if (pair.event==='elixir')

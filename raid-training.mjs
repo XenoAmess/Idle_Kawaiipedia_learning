@@ -77,7 +77,8 @@ function findStep(engine,snapshot,id) {
     // viable clear. Most tier-nine allies never clear within the budget.
     const prep=direct ? undefined : confirm(world,stats[id],angels[8].total);
     if (!direct && !reliableStep(prep)) continue;
-    return {id,name:u.name,best,speed,mult,...(direct?{}:{prep}),check};
+    return {id,name:u.name,best,speed,mult,rank:u.constellation,
+      speedUsed:uses.speed_up,multUsed:uses.crit_mult_up,...(direct?{}:{prep}),check};
   }
 }
 

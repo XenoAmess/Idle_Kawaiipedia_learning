@@ -1,3 +1,4 @@
+import { trainingPlan,noteTraining } from './training-dose.mjs';
 import { randomUUID } from 'node:crypto';
 import { compareElixirs,rivalFor,screenPower } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
@@ -304,6 +305,7 @@ export class Dosing {
     delete this.saved.study;
     this.rounds=[];
     this.followup=undefined;
+    noteTraining(this.saved,p);
     this.saved.recent={...p,verified:true,field,before,after};
     this.saved.last=now;
     this.saved.quickDoses=0;
@@ -312,7 +314,7 @@ export class Dosing {
     (this.saved.usedAt??={})[item]=now;
     if (p.promoted) this.saved.promotedAt=now;
     this.persist(this.saved);
-    return {event:'elixir',...info,verified,field,before,after};
+    return {event:'elixir',...info,...(p.training?{training:true}:{}),verified,field,before,after};
   }
   track(s,pid,now) {
     if (this.saved.pending) return;
@@ -551,9 +553,16 @@ export class Dosing {
       return {event:'elixir-screen',item,endTick:s.endTick,ready:false,reason:err.message.slice(0,120)};
     }
   }
-  async attempt(api, s, now, stopped = () => false, speedHints = []) {
+  async attempt(api, s, now, stopped = () => false, speedHints = [], training) {
     let item = this.pick(s,now);
     if (!item || !api.canDose || stopped()) return;
+    const assist=!this.saved.pending && !this.saved.study && this.rounds.length>=3 &&
+      trainingPlan(training,s,item,now,this.saved.raidSpend);
+    if (assist) {
+      this.next=now+12000;
+      return this.commitDose(api,s,now,assist,{stock:s.items[item],baseline:training.plan.base},
+        {training,accelerated:backlog(s,this.saved,now),stopped});
+    }
     speedHints=speedHints.filter(h=>!h.blocks || (matchesSpeedProof(h,s,now) &&
       !s.waiting?.some(([,sec])=>sec<=30) && !(this.saved.usedAt?.speed_up>=h.captured)));
     const finalSpeed=this.finalSpeed(s,now);
@@ -624,10 +633,14 @@ export class Dosing {
   // Price the second item from scratch *after* the first verified dose.
   // Only an attack or multiplier curve can follow. Never reuse critical
   // windows, speed proofs or prices from before the change.
-  async pairPower(api,opening,first,rounds,stopped) {
+  async pairPower(api,opening,first,rounds,stopped,training) {
     const {study,recent,flow,last}=this.saved;
     const now=Date.now();
-    if (!api.canDose || !first?.verified || !first.backlog || first.paired || first.after?.stock!==0 ||
+    // Reprice after the attack dose rather than spending reserved
+    // multiplier bottles in the second half of a same-owner pair.
+    if (first?.verified && first.item==='attack_up' &&
+        trainingPlan(training,opening,'crit_mult_up',now,this.saved.raidSpend)) return;
+    if (!api.canDose || !first?.verified || first.training || !first.backlog || first.paired || first.after?.stock!==0 ||
         !(first.amount>=20 && first.observedShare>=.98 && first.share>=.98) ||
         this.saved.pending || !study || study.after.length || study.pair ||
         !flow || flow.epoch!==opening.epoch || !(now>=last && now-last<1000) ||
@@ -664,12 +677,12 @@ export class Dosing {
       return skip('unconfirmed second batch',review);
     return this.commitDose(api,s,now,plan,comparison,{paired,accelerated:true,stopped});
   }
-  async commitDose(api,s,now,plan,comparison,{early,promoted=false,accelerated,paired,stopped}) {
+  async commitDose(api,s,now,plan,comparison,{early,promoted=false,accelerated,paired,stopped,training}) {
     const {item}=plan;
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
     const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
-      token:randomUUID(),epoch,name:plan.name,promoted,...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
+      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
     this.recheck=0;
@@ -680,6 +693,7 @@ export class Dosing {
       return {event:'elixir-deferred',item,endTick,reason:'stopped before submission'};
     }
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
+      ...(training?{proof:training}:{}),
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,
@@ -696,6 +710,7 @@ export class Dosing {
       this.saved.rotationVersion = 1;
       this.saved.attackStreak = item==='attack_up' ? (this.saved.attackStreak || 0)+1 : 0;
       (this.saved.usedAt ??= {})[item] = this.saved.last;
+      noteTraining(this.saved,pending);
       this.saved.recent = {...pending,name:plan.name,beforeShare:plan.observedShare,
         verified:true,field:result.field,before:result.before,after:result.after};
       if (paired) {
