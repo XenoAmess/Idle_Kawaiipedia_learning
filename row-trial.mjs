@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {attach,local,profile} from './game.mjs';
 import {bind} from './renderer.mjs';
-import {rowVariant} from './row-audit.mjs';
+import {hasFrameSignal,rowVariant} from './row-audit.mjs';
 import {sameForecast} from './replay.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
 import {withPilotLock} from './worker-lock.mjs';
@@ -56,7 +56,7 @@ function matchingAudits(record,other) {
     r.native?.length===4 && [[30,40],[10,160],[30,160],[60,160]].every(([seconds,samples],i)=>{
       const g=r.native[i];
       return g?.seconds===seconds && g.samples===samples && Number.isFinite(g.gain) && g.gain>0;
-    }) && Array.isArray(r.frames) && r.frames.length===2 && r.frames.every(h=>
+    }) && hasFrameSignal(r.frames) && r.frames.every(h=>
       h?.samples===r.holdout.samples && Number.isInteger(h.wins) && h.wins>h.samples/2 && h.wins<=h.samples &&
       Number.isFinite(h.gain) && Number.isFinite(h.standardError) && h.standardError>=0 && h.gain>2*h.standardError &&
       Array.isArray(h.halves) && h.halves.length===2 && h.halves.every(x=>Number.isFinite(x) && x>0));

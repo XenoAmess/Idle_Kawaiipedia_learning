@@ -151,6 +151,23 @@ test('one worker per layout sees the full holdout and both must supply complete 
   }
 });
 
+test('reject paired round-off even when native forecasts and all individual pairs win',async()=>{
+  const {state}=fixture();
+  const source={world:state,rows:[],reference:{damage:100,dps:{}}};
+  const plan={positions:{4:5,5:4},elements:{},rows:0};
+  const check=gain=>auditRows(source,plan,{seedStart:9000,samples:96},(snapshot,task)=>
+    task(async request=>{
+      const trial=snapshot!==source;
+      if (!request.frames) return {damage:trial?100.12:100,dps:{}};
+      const hits=x=>Array(96).fill(trial?100*(1+x):100);
+      return {seedStart:9000,firstTen:hits(7.09e-14),results:hits(gain)};
+    }));
+  const tiny=await check(8.23e-14);
+  assert.ok(tiny.frames.every(h=>h.wins===96 && h.gain>2*h.standardError));
+  assert.equal(tiny.eligible,false);
+  assert.equal((await check(.00011)).eligible,true);
+});
+
 test('audit a shortlist on one common control and reject partial or duplicate comparisons',async()=>{
   const {state}=fixture();
   const source={world:state,rows:[],reference:{damage:100,dps:{}}};
@@ -231,7 +248,8 @@ test('two complete independent audits of the very same support changes are neces
   assert.equal(confirmedPairs(record),undefined);
   for (const edit of [o=>o.guard.epoch++,o=>o.before[0].element='wind',o=>o.after[1].position++,
     o=>o.holdout.seedStart++,o=>o.holdout.samples=48,o=>o.eligible=false,o=>o.native[2].gain=-.01,
-    o=>o.frames[1].wins=64,o=>o.frames[0].halves[1]=0,o=>o.frames[0].standardError=.02]) {
+    o=>o.frames[1].wins=64,o=>o.frames[0].halves[1]=0,o=>o.frames[0].standardError=.02,
+    o=>o.frames.forEach(h=>Object.assign(h,{gain:8e-14,standardError:1e-14}))]) {
     const test=structuredClone(old);
     edit(test);
     assert.equal(confirmedPairs(record,test),undefined);

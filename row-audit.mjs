@@ -46,6 +46,14 @@ export function pairedFrames(before,after,seedStart) {
   return {...summary,worst:ranked[0],best:ranked.at(-1)};
 }
 
+const minSignal=.0001;
+
+// Small consistent round-off errors can win most pairs and exceed 2 SE.
+export function hasFrameSignal(frames) {
+  return Array.isArray(frames) && frames.length===2 &&
+    frames.some(h=>Number.isFinite(h?.gain) && h.gain>=minSignal);
+}
+
 const layoutKey=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
 
 // Divide a native shortlist into independent frame comparisons. If the
@@ -57,7 +65,7 @@ export function auditCandidates(results) {
   // Live application later requires 0.1% at every comparison. Still
   // allow a tenfold improvement on recheck, or a single strong horizon.
   const ranked=results.filter(p=>[10,30,60].every(n=>Number.isFinite(p.gains?.[n+'s@160']) &&
-    p.gains[n+'s@160']>0) && [10,30,60].some(n=>p.gains[n+'s@160']>=.0001)).sort((a,b)=>score(b)-score(a)).filter(p=>{
+    p.gains[n+'s@160']>0) && [10,30,60].some(n=>p.gains[n+'s@160']>=minSignal)).sort((a,b)=>score(b)-score(a)).filter(p=>{
       const key=layoutKey(p);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -142,7 +150,7 @@ export async function auditRowGroup(source,plans,options={},workers=withReplayWo
     const {next,before,after}=variants[index];
     const native=horizons.map(([seconds,samples],i)=>({seconds,samples,gain:b.damage[i]/a.damage[i]-1}));
     const frames=['firstTen','results'].map(k=>pairedFrames(a[k],b[k],holdout.seedStart));
-    const eligible=native.every(x=>x.gain>0) && frames.every(x=>x.halves.every(v=>v>0) &&
+    const eligible=native.every(x=>x.gain>0) && hasFrameSignal(frames) && frames.every(x=>x.halves.every(v=>v>0) &&
       x.wins>holdout.samples/2 && x.gain>2*x.standardError);
     return {time:source.time,guard,from:source.rows.length,to:next.rows.length,native,holdout,frames,eligible,before,after};
   });

@@ -732,7 +732,7 @@ test('a restart between passing and confirming repeats both audits without inher
   async function finish(f,at) {
     const {snapshot,source,seedStart}=f.sent.at(-1);
     f.child.emit('message',{source,time:snapshot.time,results:[{time:snapshot.time,eligible:true,
-      guard:{epoch:f.s.epoch,formation:f.s.formation},holdout:{samples:96,seedStart},
+      guard:{epoch:f.s.epoch,formation:f.s.formation},holdout:{samples:96,seedStart},frames:[{gain:.001},{gain:.003}],
       before:[{id:'a',element:'water'}],after:[{id:'a',element:'wind'}]}]});
     f.child.emit('exit',0);
     await f.poll(at,false);
@@ -745,7 +745,8 @@ test('a restart between passing and confirming repeats both audits without inher
   assert.equal(files['row-audit'].confirmationDue,true);
   assert.equal(a.watch.queue.confirmations.length,1);
   report.confirmations=a.watch.queue.confirmations;
-  for (const invalid of [{confirmationDue:false},{time:'invalid'},{results:[]}]) {
+  for (const invalid of [{confirmationDue:false},{time:'invalid'},{results:[]},
+    {results:[{...files['row-audit'].results[0],frames:[{gain:7e-14},{gain:8e-14}]}]}]) {
     const f=trial();
     f.watch.resume(321,f.s,87000,()=>{},k=>k==='row-audit'?{...files[k],...invalid}:files[k]);
     assert.equal(f.watch.queue,undefined);

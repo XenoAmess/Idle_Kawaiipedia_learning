@@ -14,7 +14,7 @@ import {supportPlans,extraSupports,indirectSpeedPlans,equippedReach} from './sup
 import {loadEstimator} from './replay.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {ReplayGate,withReplayWorkers} from './replay-worker.mjs';
-import {auditCandidates,auditShortlist,auditRowGroup} from './row-audit.mjs';
+import {auditCandidates,auditShortlist,auditRowGroup,hasFrameSignal} from './row-audit.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
@@ -238,7 +238,7 @@ export class FormationWatch {
       // Recover nominations only. Both audits need fresh controls and seeds.
       const retry=audited && audit.confirmationDue===true &&
         Date.parse(audit.time)>=Date.parse(report.time) && Date.parse(audit.time)<=now &&
-        Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true &&
+        Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true && hasFrameSignal(r.frames) &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation &&
           r.before?.length && r.holdout?.samples>=96);
       if (audited && !retry && !report.deferredEarlier) return;
