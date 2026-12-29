@@ -18,8 +18,8 @@ const free=s=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='norm
   !s.fever.running && !nearRecruit(s);
 
 // Filling unlocked slots takes priority over score thresholds. Use the
-// central damage estimate for a vacancy. Once full, require consensus
-// and material improvement before replacing an existing lineup.
+// central damage estimate for a vacancy. Protect working rotations from
+// churn, but a spent queue has no active guarantee to interrupt.
 export function huntPlan(reviews,ids,search) {
   if (!Array.isArray(reviews) || reviews.length!==3) return;
   const {best,required,capacity}=reviews[1];
@@ -30,7 +30,10 @@ export function huntPlan(reviews,ids,search) {
   const retained=ids.filter(id=>best.ids.includes(id));
   const next=[...retained,...best.ids.filter(id=>!ids.includes(id))];
   const goal=best.search || (next.includes(search?.id)?search:null);
-  const threshold=same(ids,next) && !search ? 1 : 1.03;
+  const exhausted=!search && best.search && next.includes(best.search.id) &&
+    reviews.every(r=>r.current.queue?.length===0 && !r.current.search &&
+      same(goalOf(r.best.queue?.[0]),best.search));
+  const threshold=(same(ids,next) && !search) || exhausted ? 1 : 1.03;
   if (same(ids,next) && same(goal,search)) return;
   if (ids.length===required && !reviews.every(r=>same(r.best.ids,best.ids) &&
       same(r.best.search,best.search) && r.current.score>=0 && r.best.score>r.current.score*threshold)) return;
@@ -55,7 +58,11 @@ export class HuntController {
   constructor(saved,persist) {
     this.saved=saved;
     this.persist=persist;
-    this.next=saved?.queue || saved?.manualUntil ? (saved.next || 0) : 0;
+    // One fresh valuation for an old empty rotation that was subject to
+    // the 3% cutoff. A manual hold and an unresolved write always win.
+    const reprice=saved?.queue?.length===0 && !saved.search && !saved.pending &&
+      !saved.manualUntil && !saved.checkedEmpty;
+    this.next=!reprice && (saved?.queue || saved?.manualUntil) ? (saved.next || 0) : 0;
   }
   record(state) {
     this.persist(state);
@@ -177,7 +184,7 @@ export class HuntController {
         this.next=0;
       } else {
         this.next=at+1800000;
-        this.record({...this.saved,next:this.next,queue:[]});
+        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true});
       }
     });
     child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));

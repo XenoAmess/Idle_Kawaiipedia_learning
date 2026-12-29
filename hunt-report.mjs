@@ -45,7 +45,7 @@ export function huntReport(events,collection,saved) {
   if (capacity) lines.push('原生上限 '+capacity+' 位，本次要求 '+r.required+' 位，较短组合仅供对照。');
   lines.push(row(capacity?'满位方案':'历史方案',best),'低、中、高伤害下的估值变化 '+r.margins.map(pct).join(' / '));
   const action=events.slice(index+1).find(e=>['hunt-selected','hunt-deferred','hunt-observed','hunt-error'].includes(e.event));
-  if (!r.plan) lines.push('保持原组合。满位后换人需三档同解且各提升超过 3%。');
+  if (!r.plan) lines.push('保持原组合。换人需三档同解，有保底时各提升超过 3%，无可轮换首件且可重新开启保底时各档均须提升。');
   else if (action?.event==='hunt-selected') lines.push(action.verified?
     '已核验保存 '+action.targets.join('、'):'保存未核验，已暂停自动调整。');
   else lines.push(action?'未确认切换 '+(action.reason || action.message || action.event):'有新建议，尚无保存回执。');

@@ -342,3 +342,26 @@ test('only an unchanged in-flight or ready collection quote postpones gear, for 
     assert.equal(h.holdGear(end,50000),false);
   }
 });
+
+test('an exhausted full rotation may reactivate a collectible when every forecast improves',()=>{
+  const ids=['a','b','c'],goal={id:'d',kind:'sacrament'},queue=[{...goal,turns:4}];
+  const reports=[1.013,.997,.986].map(gain=>({capacity:3,required:3,current:{ids,score:100,search:null,queue:[]},
+    best:{ids:['d','b','a'],search:goal,queue,score:100+gain}}));
+  const plan=reviews=>searchPlan(reviews,{ids,search:null});
+  assert.deepEqual(plan(reports),{next:['a','b','d'],goal,queue});
+  for(const alter of [r=>r.best.score=100,r=>r.best.score=99,r=>r.best.queue=[],
+    r=>r.current.queue=[{id:'a',kind:'star'}],r=>r.best.ids=['a','b','e'],
+    r=>r.best.search={id:'a',kind:'lamp'},r=>delete r.current.queue]){
+    const copy=structuredClone(reports);
+    alter(copy[2]);
+    assert.equal(plan(copy),undefined);
+  }
+  assert.equal(huntPlan(reports,ids,{id:'a',kind:'relic'}),undefined);
+});
+
+test('refresh a legacy exhausted cooldown only once and never void manual grace or a pending save',()=>{
+  const spent={ids:['a','b','c'],capacity:3,search:null,queue:[],next:1800000,manualUntil:0};
+  assert.equal(new HuntController(spent,()=>{}).next,0);
+  for(const diff of [{checkedEmpty:true},{pending:{}},{manualUntil:1800000},{search:{id:'a',kind:'star'}}])
+    assert.equal(new HuntController({...spent,...diff},()=>{}).next,1800000);
+});
