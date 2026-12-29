@@ -286,3 +286,27 @@ test('partial, conflicting or interrupted battle evidence cannot persist a star 
     assert.deepEqual(f.count(),[0,0]);
   }
 });
+
+test('use spare result time before capped critical quotes or during a confirmed supply wait',()=>{
+  const {worker,s,rounds}=spareBattle();
+  const stock={attack_up:0,crit_mult_up:0,crit_rate_up:110};
+  Object.assign(s,{phase:'result',resultLeft:9.5,rateCapped:'a',items:stock});
+  rounds.forEach(r=>r.rateCapped='a');
+  const check=(state=s,rows=rounds,wait)=>worker.opening(state,500,rows,'crit_rate_up',wait);
+  assert.equal(check(),'before-rate');
+  assert.equal(check({...s,resultLeft:8},rounds,8500),'supply-wait');
+  assert.equal(check(s,rounds,3900),undefined);
+  assert.equal(check({...s,resultLeft:7},rounds,8500),undefined);
+  assert.equal(check(s,rounds.slice(1)),undefined);
+  assert.equal(check(s,[...rounds.slice(1),{...rounds[0],rateCapped:'b'}]),undefined);
+  for(const item of ['speed_up','crit_mult_up','attack_up',null])
+    assert.equal(worker.opening(s,500,rounds,item),undefined);
+  for (const diff of [{resultLeft:8.5},{phase:'battle'},{focused:true},{invites:[2]},{rateCapped:null},
+    ...[{crit_rate_up:192},{crit_rate_up:6},{attack_up:1},{crit_mult_up:4}].map(x=>({items:{...stock,...x}}))])
+    assert.equal(check({...s,...diff}),undefined);
+  worker.next=501;
+  assert.equal(check(),undefined);
+  worker.next=0;
+  worker.observe({starId:'b'});
+  assert.equal(check(s,rounds,8000),undefined);
+});

@@ -114,6 +114,22 @@ export class StarFocus {
       return {event:'star-preserved',selected:c.star};
     }
   }
+  // Use an already idle cooldown or the start of a low-priority
+  // critical quote. No power stack or imminent restock may lose its slot.
+  opening(s,now,rounds,item,waitMs) {
+    const state=this.saved;
+    if (!state?.expected || state.manual || state.pending || state.expected!==s.collection?.starId ||
+        now<this.next || !ready(s) || !(rounds?.length>=3) || !item) return;
+    if (waitMs!==undefined) {
+      if (Number.isFinite(waitMs) && waitMs>=4000 && s.resultLeft>=7.5) return 'supply-wait';
+      return;
+    }
+    const carry=s.rateCapped;
+    if (item==='crit_rate_up' && s.resultLeft>=9 && s.items?.crit_rate_up>=12 &&
+        s.items.crit_rate_up<192 && s.items.attack_up===0 && s.items.crit_mult_up===0 &&
+        carry && rounds.slice(-3).every(r=>r.rateCapped===carry && r.damage>0 &&
+          r.byUnit?.[carry]>=r.damage*.9999 && r.byUnit[carry]<=r.damage)) return 'before-rate';
+  }
   async attempt(api,s,now,stopped,rounds,{holdOnly=false}={}) {
     const state=this.saved;
     if (!state || state.manual || state.pending || !state.expected ||

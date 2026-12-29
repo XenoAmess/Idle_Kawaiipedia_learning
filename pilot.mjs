@@ -299,6 +299,21 @@ async function run(expected,onReady,progress) {
             }
           }
           let success = false, nextDose;
+          if (!req && reserve && !gearReview && !policy.job && !advance && !batch &&
+              !dosing.saved.study && !dosing.saved.pending && !s.platePlan && !placing &&
+              !refill && api.elixirControl && performance.now()-started<300 && !fs.existsSync(stop)) {
+            const window=stars.opening(s,now,dosing.rounds,dosing.pick(s,now),
+              waitSupply ? policy.lastSeal+180000-now : undefined);
+            if (window) {
+              try {
+                const choice=await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);
+                logEvent({...(choice??{event:'star-deferred',reason:'interrupted'}),window,
+                  elapsed:Math.round(performance.now()-started)});
+              } catch (error) { logEvent({event:'collection-error',message:error.message.slice(0,120)}); }
+              journal.record(s,policy,null,false,now,outcomes,queue());
+              continue; // Re-read control, pricing, clocks, and stock after a star comparison.
+            }
+          }
           if (req && !fs.existsSync(stop)) {
             if (req.action==='recruit' && !s.fever.running && s.offers.length>1 && s.offers.length<=3) {
               const begin=performance.now();
