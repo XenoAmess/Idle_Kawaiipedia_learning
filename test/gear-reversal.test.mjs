@@ -13,15 +13,16 @@ function fixture() {
   const owner={items,equipped:{weapon:'a'}};
   const state={units:{x:{id:'x',name:'Example',constellation:2}},equipment:{byUnit:{x:owner}}};
   const context={support:Array.from({length:28},(_,i)=>i),supportRate:2};
-  const calls=[],gains=[.01,.04218,-.06735];
+  const calls=[],blocks=[],gains=[.01,.04218,-.06735];
   const control={snapshot:()=>snapshot,click:(req,omit)=>{calls.push([req.action,omit]);return true;}};
   const run=()=>checkedRecommendation.call(control,request,[pair],screen,state,()=>context,(_equipment,_units,place)=>{
     const {support,supportRate}=place();
     assert.equal(supportRate,2);
+    if (support.length===7) return [{...row,gain:blocks[support[0]/7]}];
     const index=support.length===28?0:support[0]===0?1:2;
     return [{...row,gain:gains[index]}];
   });
-  return {request,snapshot,pair,row,screen,items,owner,context,gains,run,calls};
+  return {request,snapshot,pair,row,screen,items,owner,context,gains,run,calls,blocks};
 }
 
 test('hold only an exact recent reverse when the two support windows favor different weapons',()=>{
@@ -74,5 +75,24 @@ test('preserve only an exact single-slot measured reversal while the review is f
     const result=f.run();
     assert.deepEqual(result.omitted,edit==='none'?['x']:[]);
     assert.equal(result.action,'equip');
+  }
+});
+test('only a repeated pair uses seven-sample blocks to detect hidden disagreement',()=>{
+  for (const [blocks,hold] of [
+    [[.06,-.004,.03,-.002],true],
+    [[.05,-.02,.01,.04],true],
+    [[.02,-.001,.01,.04],false],
+    [[.01,.02,.01,.04],false],
+    [[.01,.02,.01,NaN],false]
+  ]) {
+    const f=fixture();
+    f.pair.repeated=true;
+    f.gains.splice(0,3,.015,.01,.02);
+    f.blocks.push(...blocks);
+    const r=f.run();
+    assert.equal(r.checks[0].hold,hold);
+    assert.deepEqual(r.omitted,hold?['x']:[]);
+    assert.equal(r.checks[0].blocks?.length,Number.isFinite(blocks[3])?4:undefined);
+    assert.equal(f.context.support.length,28);
   }
 });

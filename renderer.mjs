@@ -1812,7 +1812,18 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
     };
     const gains=[score(samples),score(samples.slice(0,14)),score(samples.slice(14))];
     if (!gains.every(Number.isFinite)) continue;
-    checks.push({id,name:unit.name,gains,hold:gains[1]*gains[2]<0});
+    const check={id,name:unit.name,gains,hold:gains[1]*gains[2]<0};
+    // After an observed A-B-A cycle the two halves can still hide
+    // disagreement. Do not penalize one small dissenting block.
+    if (change.repeated && !check.hold) {
+      const blocks=[0,7,14,21].map(i=>score(samples.slice(i,i+7)));
+      if (blocks.every(Number.isFinite)) {
+        check.blocks=blocks;
+        check.hold=gains[0]<=0 || blocks.filter(g=>g<=0).length>=2 ||
+          Math.min(...blocks)<=-gains[0];
+      }
+    }
+    checks.push(check);
   }
   const omitted=checks.filter(c=>c.hold).map(c=>c.id);
   const keep=ids.some(id=>id!==request.omitOwner && id!==request.omitPartner && !request.omitInactive?.includes(id) && !omitted.includes(id));

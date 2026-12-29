@@ -245,3 +245,25 @@ test('training does not claim a qualification or spend the later qualifying cool
   assert.equal(p.soloAt.a,undefined);
   assert.equal(p.soloAt['train/a'],1000);
 });
+
+test('extend review only after observing a complete weapon round trip in this control period',()=>{
+  const x={id:'x',slot:'weapon',from:'a',to:'f'},back={...x,from:'f',to:'a'};
+  const at=3600100,request={action:'equip',bestUnits:['x']};
+  const s={epoch:1,worn:{x:{weapon:'a'}}};
+  const history=[x,back].map((v,i)=>({time:new Date(i?at:100).toISOString(),event:'outcome',
+    action:'equip',result:'observed',slots:[v],pid:9,epoch:1}));
+  const last=at+1800000,e=new Evidence();
+  e.resume(history,9,s,last);
+  assert.deepEqual(e.recentWeapons(s,request,last),[
+    {unitId:'x',slot:'weapon',from:'a',to:'f',repeated:true}]);
+  assert.deepEqual(e.recentWeapons(s,request,last+1),[]);
+  for (const change of [{pid:10},{result:'interrupted'},{epoch:2},{time:new Date(99).toISOString()},
+    {slots:[{...x,to:'other'}]}]) {
+    const probe=new Evidence();
+    probe.resume([{...history[0],...change},history[1]],9,s,last-1);
+    assert.deepEqual(probe.recentWeapons(s,request,last),[]);
+  }
+  e.noteGear([{...x,to:'new'}],1,last+100);
+  s.worn.x.weapon='new';
+  assert.deepEqual(e.recentWeapons(s,request,last+120),[{unitId:'x',slot:'weapon',from:'new',to:'a'}]);
+});

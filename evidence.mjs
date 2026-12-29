@@ -2,6 +2,8 @@ import { battleSeal } from './seals.mjs';
 
 const timed = action => action==='start' || action==='solo';
 const gearWindow=15*60000;
+const repeatWindow=30*60000;
+const pairHistory=60*60000;
 
 // Count a change only when selected rows and actual occupied slots agree,
 // including the case where both recommendations belong to one character.
@@ -40,9 +42,10 @@ export class Evidence {
       const {id,slot,from,to}=item;
       const key=id+'/'+slot;
       const prior=this.recentGear.get(key);
-      this.recentGear.set(key,{epoch,from,to,at});
-      if (prior && epoch===prior.epoch && prior.from===to && prior.to===from &&
-          at>prior.at && at-prior.at<=gearWindow)
+      const reversed=!!(prior && epoch===prior.epoch && prior.from===to && prior.to===from &&
+        at>prior.at && at-prior.at<=pairHistory);
+      this.recentGear.set(key,{epoch,from,to,at,reversed});
+      if (reversed && at-prior.at<=gearWindow)
         return {...item,reversedAfterMs:at-prior.at};
       return {id,slot,from,to};
     });
@@ -55,7 +58,7 @@ export class Evidence {
       if (e.event!=='outcome' || e.action!=='equip' || e.result!=='observed' ||
           e.pid!==pid || e.epoch!==s.epoch || !Array.isArray(e.slots)) continue;
       const at=Date.parse(e.time);
-      if (now>=at && now-at<=gearWindow) this.noteGear(e.slots,s.epoch,at);
+      if (now>=at && now-at<=pairHistory+repeatWindow) this.noteGear(e.slots,s.epoch,at);
     }
     for (let i=events.length-1;i>=0;i--) {
       const e=events[i];
@@ -86,8 +89,9 @@ export class Evidence {
       if (id===request.omitOwner || id===request.omitPartner || request.omitInactive?.includes(id) || ids.indexOf(id)!==ids.lastIndexOf(id)) continue;
       const last=this.recentGear.get(id+'/weapon');
       if (last?.epoch===s.epoch && last?.from && last.to===s.worn?.[id]?.weapon &&
-          now>last.at && now-last.at<=gearWindow)
-        candidates.push({unitId:id,slot:'weapon',from:last.to,to:last.from});
+          now>last.at && now-last.at<=(last.reversed?repeatWindow:gearWindow))
+        candidates.push({unitId:id,slot:'weapon',from:last.to,to:last.from,
+          ...(last.reversed?{repeated:true}:{})});
     }
     return candidates;
   }
