@@ -172,7 +172,8 @@ async function run(expected,onReady,progress) {
             logEvent({event,raised,stock:s.items.crit_rate_up});
           }
           dosing.rateWaitUntil=tenScout.rateWait(s,now);
-          dosing.powerWaitUntil=tenScout.powerWait(s,now);
+          dosing.powerWaitUntil=tenScout.powerWait(s,now,
+            policy.training?.plan.base===policy.forecast ? policy.training : undefined);
           updateMap(s.collection,pins.saved,now);
           if (recheck) {
             logEvent({event:'challenge-recheck',reason:recheck.reason,endTick:recheck.endTick,

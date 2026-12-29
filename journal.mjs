@@ -63,7 +63,7 @@ export function elixirReport(s,dosing,review,proposal,now,advance,policy,gate={}
       s.view==='home' && !s.skillActive && !s.invites.length && kinds.some(k=>items[k]>0)) {
     const seconds=until=>Math.ceil((until-now)/1000);
     for (const item of kinds) if (items[item]>0 && dosing.powerWaitUntil?.[item]>now)
-      reasons.push(potionNames[item]+'等待十人训练重新估价，最多 '+seconds(dosing.powerWaitUntil[item])+' 秒');
+      reasons.push(potionNames[item]+'等待团队战训练复核，最多 '+seconds(dosing.powerWaitUntil[item])+' 秒');
     for (const item of kinds) if (items[item]>0 && dosing.hold[item]>now)
       reasons.push(potionNames[item]+(item==='speed_up' && dosing.missingSpeedUntil===dosing.hold[item]
         ? '药现场比价间隔剩余 ' : '药暂缓复核，剩余 ')+seconds(dosing.hold[item])+' 秒');

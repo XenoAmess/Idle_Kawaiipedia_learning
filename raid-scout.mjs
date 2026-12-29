@@ -182,7 +182,8 @@ export class TenScout {
   reservePower(s,now,proof,cost,pricing=false) {
     const available=s.items?.crit_rate_up,need=cost.rate;
     const valid=n=>Number.isSafeInteger(n) && n>=0;
-    if (valid(available) && valid(need) && s.fever?.charge<1650 &&
+    const late=proof?.plan?.need===13 && proof.plan.won===5 && this.targets?.won===5;
+    if (valid(available) && valid(need) && (s.fever?.charge<1650 || (late && s.fever?.charge<1800)) &&
         !s.fever.running && !s.fever.ready && !s.invites?.length &&
         !s.waiting?.some(([,left])=>left<=35)) {
       const items={};
@@ -202,8 +203,34 @@ export class TenScout {
       }
     }
   }
-  powerWait(s,now) {
+  powerWait(s,now,proof) {
     const r=this.powerReview;
+    // The dose guard closes before FEVER. Keep only stacks whose loss
+    // would add a full stage-20 run, including the other power deficit.
+    // A revision refresh may bridge that boundary only inside its
+    // original short hold. It can never extend an expired price.
+    if (s.fever?.charge>=1650) {
+      const refreshing=r && r.targets===this.targets && now>=this.powerWindow && now<r.until;
+      const price=proof || (refreshing && r.proof),p=price?.plan;
+      if (p?.need!==13 || p.won!==5 || this.targets?.won!==5 || this.epoch!==s.epoch ||
+          s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.invites?.length ||
+          s.fever.ready || s.fever.running || !(s.fever.charge<1800) ||
+          this.lead!==p.lead || s.rateCapped!==p.lead || !Number.isSafeInteger(price.at) ||
+          !(now>=price.at && now-price.at<120000) ||
+          ['epoch','formation','equipped','progress'].some(k=>s[k]==null || price[k]!==s[k]) ||
+          (proof && (price.revision!==s.collection?.revision || price.star!==s.collection?.starRevision))) return;
+      const keys=['rate','attack','mult'];
+      const valid=n=>Number.isSafeInteger(n) && n>=0;
+      if (!keys.every(k=>valid(s.items?.[fields[k]]) && valid(p.cost?.[k]))) return;
+      const refills=Math.ceil(Math.max(0,...keys.map(k=>p.cost[k]-s.items[fields[k]]))/50);
+      const until=Math.min(price.at+120000,proof?Infinity:r.until);
+      const held={};
+      for (const k of ['attack','mult']) {
+        const item=fields[k];
+        if (Math.ceil(p.cost[k]/50)>refills && (proof || r.items[item]===s.items[item])) held[item]=until;
+      }
+      return Object.keys(held).length ? held : undefined;
+    }
     if (!r || r.targets!==this.targets || !(now>=this.powerWindow && now<r.until) ||
         s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
         s.fever?.ready || s.fever?.running || !(s.fever?.charge<1650) ||

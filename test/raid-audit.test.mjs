@@ -1063,3 +1063,37 @@ test('a reload can still cut the last rate-only request after the paid route dro
   assert.equal(h.permanentItemUses.crit_rate_up,555);
   assert.ok(refined.tested<=6);
 });
+
+test('a tier sixteen price crossing 1650 keeps only the stacks that save a refill',()=>{
+  const scout=new TenScout(),common={epoch:80,formation:'f',progress:'p',equipped:'e'};
+  Object.assign(scout,{targets:{won:5,lead:'a'},epoch:80,lead:'a',started:100});
+  const p={won:5,need:13,lead:'a',rank:963,cost:{attack:125,mult:150,rate:145},
+    picks:[{id:'h',rank:267}]};
+  const proof={...common,at:1000,revision:1097,star:12,plan:p};
+  const s={...common,fever:{charge:1649},mode:'normal',view:'home',rateCapped:'a',ranks:{a:963,h:267},
+    items:{attack_up:50,crit_mult_up:50,crit_rate_up:52},
+    collection:{revision:1098,starRevision:12}};
+  assert.ok(scout.refreshTraining(s,10000,proof));
+  s.fever.charge=1650;
+  const holds=until=>({attack_up:until,crit_mult_up:until});
+  assert.deepEqual(scout.powerWait(s,11000),holds(30000));
+  assert.equal(scout.powerWait(s,30000),undefined);
+  assert.equal(scout.powerWait(s,11000,proof),undefined);
+  scout.reviewed(scout.targets);
+  const fresh={...proof,at:22000,revision:1098};
+  assert.deepEqual(scout.powerWait(s,31000,fresh),holds(142000));
+  assert.equal(scout.powerWait(s,142000,fresh),undefined);
+  const power=items=>scout.powerWait({...s,items:{...s.items,...items}},33000,fresh);
+  assert.equal(power({crit_rate_up:0}),undefined);
+  assert.equal(power({crit_mult_up:0}),undefined);
+  assert.deepEqual(power({attack_up:25}),holds(142000));
+  assert.equal(power({attack_up:24}),undefined);
+  assert.equal(power({crit_rate_up:NaN}),undefined);
+  for(const diff of [{focused:true},{paused:true},{epoch:81},{mode:'challenge'},{progress:'x'},
+    {rateCapped:'h'},{fever:{charge:1799,ready:true}},{fever:{charge:1650,running:true}}])
+    assert.equal(scout.powerWait({...s,...diff},31000,fresh),undefined);
+  const smaller={...fresh,plan:{...p,cost:{...p.cost,mult:100}}};
+  assert.deepEqual(scout.powerWait(s,31000,smaller),{attack_up:142000});
+  scout.targets={won:4};
+  assert.equal(scout.powerWait(s,31000,fresh),undefined);
+});
