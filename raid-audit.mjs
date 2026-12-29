@@ -33,11 +33,13 @@ function promote(engine,s,lead,won,need) {
       w.satellite.byUnit[lead].equipped!==11+won) throw Error('Raid projection failed');
 }
 
+const nextSize=new Map([[4,10],[5,13],[6,16]]);
+
 export async function tenControl(engine,source,{samples=40,spent}={}) {
   const snapshot=structuredClone(source),lead=snapshot.rateCapped;
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const w=snapshot.world,won=w.satellite?.raid?.best;
-  if (![3,4,5].includes(won) || engine.satelliteDefinition().base!==10 ||
+  if ((won!==3 && !nextSize.has(won)) || engine.satelliteDefinition().base!==10 ||
       !lead || !source.reference || !sameForecast(source.reference,await measure(snapshot)))
     throw Error('Need a matched late raid forecast and a capped carry');
   if (won===3) {
@@ -54,14 +56,15 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   }
   const members=engine.raidMemberIds(w.satellite);
   const base=won===3 ? await measure(snapshot) : source.reference;
-  const current=won===3?4:won,need=current===4?10:13;
+  const current=won===3?4:won,need=nextSize.get(current);
   const {angels}=engine.satelliteDefinition(),next=angels[10+current],old=angels[9+current];
   if (!next?.rematch || next.order!==11+current || next.members!==need || !(next.total>0) ||
       !(old?.damage>0 && next.damage>old.damage) || members.length<need-3 || members.length>=need ||
       new Set(members).size!==members.length || !members.includes(lead) ||
       w.satellite.byUnit[lead]?.equipped!==10+current || !(base.dps[lead]*30>=base.damage*.999999 && base.damage>0))
     throw Error(current===4?'Need seven to nine members with a dominant carry wearing tier fourteen':
-      'Need ten to twelve members with a dominant carry wearing tier fifteen');
+      current===5?'Need ten to twelve members with a dominant carry wearing tier fifteen':
+      'Need thirteen to fifteen members with a dominant carry wearing tier sixteen');
   return {snapshot,base:base.damage,lead,won:current,need,missing:need-members.length,projectedSeven:won===3,samples};
 }
 
@@ -105,7 +108,7 @@ export async function auditTen(engine,control,offers) {
   const {angels}=engine.satelliteDefinition();
   const cost={rate:0,mult:0,speed:0,attack:0},allies=[];
   let loss=0;
-  if (![4,5].includes(won) || need!==(won===4?10:13) || w.satellite.raid.best!==won ||
+  if (!nextSize.has(won) || need!==nextSize.get(won) || w.satellite.raid.best!==won ||
       angels[10+won]?.members!==need || w.satellite.byUnit[lead]?.equipped!==10+won ||
       offers.length!==need-members.size || offers.length!==control.missing || !offers.length || offers.length>3)
     throw Error('Provide exactly the missing members for the current rematch');

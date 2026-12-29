@@ -1097,3 +1097,61 @@ test('a tier sixteen price crossing 1650 keeps only the stacks that save a refil
   scout.targets={won:4};
   assert.equal(scout.powerWait(s,31000,fresh),undefined);
 });
+
+function sixteenFixture() {
+  const f=thirteenFixture(),{snapshot,engine}=f,w=snapshot.world;
+  for (const id of 'nop') {
+    w.units[id]={...structuredClone(w.units.a),id,name:id};
+    w.satellite.byUnit[id]={best:10,equipped:16};
+    snapshot.stats[id]={...snapshot.stats.a};
+  }
+  for (const entry of Object.values(w.satellite.byUnit)) entry.equipped=16;
+  w.satellite.raid.best=6;
+  snapshot.reference={damage:318000,dps:{a:10600}};
+  engine.satelliteDefinition().angels.push({order:17,total:170,members:16,damage:.85,rematch:true});
+  const qualify=engine.commitSatelliteResult;
+  engine.commitSatelliteResult=(w,...args)=>{
+    const r=qualify(w,...args);
+    if (r.qualified) r.equipped=16;
+    return r;
+  };
+  engine.raidStageLimit=n=>n>=16?7:6;
+  engine.commitRaidResult=(w,ids,damage,at,limit)=>{
+    if (ids.length!==16 || damage!==170 || limit!==7) return;
+    w.satellite.byUnit.a.equipped=17;
+    return w.satellite.raid={best:7};
+  };
+  return f;
+}
+
+test('estimate tier seventeen with 13 to 15 qualified members, never promote the source',async()=>{
+  const {engine,snapshot,offers}=sixteenFixture();
+  for(let n=3;n>0;n--){
+    const prior=structuredClone(snapshot);
+    const control=await tenControl(engine,snapshot);
+    assert.deepEqual([control.won,control.need,control.missing],[6,16,n]);
+    const audit=await auditTen(engine,control,offers.slice(0,n));
+    assert.ok(audit.passes);
+    assert.equal(audit.upgraded,327000);
+    assert.equal(audit.alternative>audit.base,n>1);
+    assert.ok(audit.allies.every(x=>x.steps.every(y=>y.hits.length===4)));
+    assert.deepEqual(snapshot,prior);
+    engine.commitSatelliteResult(snapshot.world,offers[n-1].name,120);
+  }
+  await assert.rejects(tenControl(engine,snapshot),/thirteen to fifteen/);
+});
+
+test('a tier seventeen forecast rejects wrong stages, incomplete checks and unqualified members',async()=>{
+  const {engine,snapshot,offers}=sixteenFixture(),control=await tenControl(engine,snapshot);
+  for (const patch of [{won:5},{need:13},{missing:2}])
+    await assert.rejects(auditTen(engine,{...control,...patch},offers));
+  engine.commitSatelliteResult=thirteenFixture().engine.commitSatelliteResult;
+  assert.equal((await auditTen(engine,control,offers)).reason,'qualification unavailable');
+  engine.satelliteDefinition().angels[16].members=13;
+  await assert.rejects(tenControl(engine,snapshot),/thirteen to fifteen/);
+  engine.satelliteDefinition().angels[16].members=16;
+  snapshot.world.satellite.byUnit.a.equipped=15;
+  await assert.rejects(tenControl(engine,snapshot),/thirteen to fifteen/);
+  snapshot.world.satellite.raid.best=7;
+  await assert.rejects(tenControl(engine,snapshot),/late raid forecast/);
+});
