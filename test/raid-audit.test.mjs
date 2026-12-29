@@ -787,3 +787,60 @@ test('hold only pack-saving power for a stale ten-person price and release it pr
   scout.observe({...s,focused:true},79000);
   assert.equal(scout.powerWait(s,80000),undefined);
 });
+
+function thirteenFixture() {
+  const f=fixture(),{snapshot,engine}=f,w=snapshot.world;
+  for (const id of 'klm') {
+    w.units[id]={...structuredClone(w.units.a),id,name:id};
+    w.satellite.byUnit[id]={best:10,equipped:15};
+    snapshot.stats[id]={...snapshot.stats.a};
+  }
+  for (const entry of Object.values(w.satellite.byUnit)) entry.equipped=15;
+  w.satellite.raid.best=5;
+  snapshot.reference={damage:309000,dps:{a:10300}};
+  engine.satelliteDefinition().angels.push({order:16,total:160,members:13,damage:.8,rematch:true});
+  const qualify=engine.commitSatelliteResult;
+  engine.commitSatelliteResult=(w,...args)=>{
+    const r=qualify(w,...args);
+    if (r.qualified) r.equipped=15;
+    return r;
+  };
+  engine.raidStageLimit=n=>n>=13?6:5;
+  engine.commitRaidResult=(w,ids,damage,at,limit)=>{
+    if (ids.length!==13 || damage!==160 || limit!==6) return;
+    w.satellite.byUnit.a.equipped=16;
+    return w.satellite.raid={best:6};
+  };
+  return f;
+}
+
+test('price tier sixteen from ten real members, then shrink to the last two and last one',async()=>{
+  const {engine,snapshot}=thirteenFixture();
+  for (const n of [3,2,1]) {
+    const prior=structuredClone(snapshot);
+    const control=await tenControl(engine,snapshot);
+    assert.deepEqual([control.won,control.need,control.missing],[5,13,n]);
+    const result=await searchTen(engine,control);
+    assert.equal(result.best.offers.length,n);
+    assert.equal(result.best.base,309000);
+    assert.equal(result.best.upgraded,318000);
+    assert.equal(result.best.alternative,309000);
+    assert.ok(result.best.expected>.029);
+    assert.deepEqual(snapshot,prior);
+    engine.commitSatelliteResult(snapshot.world,result.best.offers[0].name,120);
+  }
+  await assert.rejects(tenControl(engine,snapshot),/ten to twelve/);
+});
+
+test('reject mixed tier, leader, party size and stale native qualification in a thirteen-member audit',async()=>{
+  const {engine,snapshot,offers}=thirteenFixture(),control=await tenControl(engine,snapshot);
+  for (const patch of [{won:4},{need:10},{missing:2}])
+    await assert.rejects(auditTen(engine,{...control,...patch},offers));
+  snapshot.world.satellite.byUnit.a.equipped=14;
+  await assert.rejects(tenControl(engine,snapshot),/ten to twelve/);
+  snapshot.world.satellite.byUnit.a.equipped=15;
+  engine.commitSatelliteResult=fixture().engine.commitSatelliteResult;
+  assert.equal((await auditTen(engine,control,offers)).reason,'qualification unavailable');
+  engine.satelliteDefinition().angels[15].members=10;
+  await assert.rejects(tenControl(engine,snapshot),/ten to twelve/);
+});

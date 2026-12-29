@@ -205,7 +205,8 @@ export async function auditShortlist(groups,rank,audit) {
 
 export async function searchTen(engine,control,{limit=6,spent}={}) {
   const {world:w}=control.snapshot,{angels}=engine.satelliteDefinition();
-  const gain=(angels[14].damage-angels[13].damage)/(1+angels[13].damage);
+  const next=angels[10+control.won],old=angels[9+control.won];
+  const gain=(next.damage-old.damage)/(1+old.damage);
   // Preserve roster order for tied scores. When every slot is already
   // bound, an outsider cannot appear in any admissible shortlist.
   const budget=tenBudget(control,spent);
@@ -229,7 +230,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend:undefined;
   const engine=await loadEstimator({solo:true});
   const control=await tenControl(engine,source,{spent:spent?.seven});
-  const {results,...summary}=await searchTen(engine,control,{spent:spent?.ten});
+  const {results,...summary}=await searchTen(engine,control,{spent:control.won===5?spent?.thirteen:spent?.ten});
   console.log(JSON.stringify({...summary,alternatives:results.map(r=>({
     offers:r.offers,passes:r.passes,reason:r.reason,expected:r.expected,packs:r.packs
   }))},null,2));
