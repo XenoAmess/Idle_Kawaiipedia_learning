@@ -100,7 +100,7 @@ export class TenScout {
   reviewed(targets) {
     if (targets && targets===this.targets) this.waitUntil=0;
   }
-  request(snapshot,samples,s,now,log) {
+  request(snapshot,samples,s,now,log,spent) {
     if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||
         s.view!=='home' || snapshot.world.satellite.raid?.best!==4 || !snapshot.rateCapped) return;
     if (now<this.next) {
@@ -138,7 +138,7 @@ export class TenScout {
       this.next=at+(this.targets?1800000:600000);
       log({event:'raid-search',elapsed:at-now,loaded:!!this.targets,summary:msg.summary});
     });
-    try { child.send({snapshot,samples}); }
+    try { child.send({snapshot,samples,spent}); }
     catch (error) { return fail(error); }
     log({event:'raid-search-start'});
   }
@@ -146,11 +146,11 @@ export class TenScout {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  analysisChild(async ({snapshot,samples})=>{
+  analysisChild(async ({snapshot,samples,spent})=>{
     if (snapshot.world.satellite.raid.best!==4) throw Error('Need an actual tier-fourteen promotion');
     const engine=await loadEstimator({solo:true});
     const control=await tenControl(engine,snapshot,{samples});
-    const {best,results,...counts}=await searchTen(engine,control);
+    const {best,results,...counts}=await searchTen(engine,control,{spent});
     return {targets:tenTargets(control,best),summary:{...counts,offers:best?.offers,
       packs:best?.packs,expected:best?.expected}};
   });

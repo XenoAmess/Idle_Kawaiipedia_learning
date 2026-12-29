@@ -477,7 +477,7 @@ async function run(expected,onReady,progress) {
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
                 const ten=sim.training && snapshot.world.satellite?.raid?.best===4;
-                const targets=ten ? tenScout.request(snapshot,samples,s,now,logEvent) : undefined;
+                const targets=ten ? tenScout.request(snapshot,samples,s,now,logEvent,dosing.saved.raidSpend?.ten) : undefined;
                 if (ten && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
                 if (!ten || targets || watch?.length) soloOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,

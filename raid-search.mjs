@@ -10,9 +10,11 @@ import {loadEstimator} from './replay.mjs';
 import {qualificationScores} from './raid-training.mjs';
 import {tenControl,auditTen} from './raid-audit.mjs';
 
-function grid(limit,spacing) {
-  const values=[];
-  for (let n=0;n<limit;n+=spacing) values.push(n);
+function grid(limit,spacing,used=0) {
+  // Align interior probes to cumulative consumption. Always include both
+  // remaining endpoints, even immediately after a partial receipt.
+  const values=limit>0?[0]:[];
+  for (let n=spacing-used%spacing;n<limit;n+=spacing) values.push(n);
   return [...values,limit];
 }
 
@@ -55,7 +57,8 @@ export function screenAlly(engine,control,u) {
     return {name:u.name,attack,mult,rate,loss};
   }
   const options=[];
-  const rates=grid(max,100);
+  if (!Number.isSafeInteger(uses.crit_rate_up) || uses.crit_rate_up<0) return [];
+  const rates=grid(max,100,uses.crit_rate_up);
   // The endpoints probe two kinds of investment, not a proof that an
   // excluded unit cannot qualify with a different allocation.
   const axes=[[200,0],[0,150]].filter(([a,b])=>trial(a,b,max,false));
@@ -75,7 +78,7 @@ export function screenAlly(engine,control,u) {
 
 // Sort approximate costs only to decide what deserves a full comparison.
 // A candidate can occur at most once, irrespective of dose variants.
-export function rankTen(control,groups,gain,limit=6) {
+export function rankTen(control,groups,gain,limit=6,spent={}) {
   const {snapshot,lead,missing=3}=control,unit=snapshot.world.units[lead],base=snapshot.stats[lead];
   const shortlist=[],names=new Set();
   const byValue=(a,b)=>b.score-a.score || a.packs-b.packs;
@@ -85,12 +88,25 @@ export function rankTen(control,groups,gain,limit=6) {
     throw Error('Invalid search settings');
   const uses=unit.permanentItemUses;
   const attackUnit=permanentStats({...unit,permanentItemUses:{...uses,attack_up:uses.attack_up+1}}).attack/base.attack-1;
+  // Apply the same ownership and total bounds as the dose validator
+  // before shortlisting. An unaffordable route must not crowd out a valid one.
+  let remaining=4000;
+  const required=new Set();
+  for (const [id,n] of Object.entries(spent.crit_rate_up??{})) {
+    if (!Number.isSafeInteger(n) || n<=0 || (remaining-=n)<0) return [];
+    if (snapshot.world.satellite.byUnit[id]?.best===10) continue;
+    const owner=snapshot.world.units[id];
+    if (!owner?.name || !(owner.permanentItemUses?.crit_rate_up>=n)) return [];
+    required.add(owner.name);
+  }
   const line=[];
   function visit(from,rate,attack,mult,loss) {
+    if (rate>remaining || attack>300 || mult>150) return;
     const alt=(1+attackUnit*attack)*(1+mult/(100*base.critMult));
     const margin=(1+Math.max(0,1-loss)*gain)/alt-1;
     if (margin<.01) return;
     if (line.length===missing) {
+      for (const name of required) if (!names.has(name)) return;
       const packs=Math.ceil(Math.max(rate,attack,mult)/50);
       const score=margin/Math.max(1,packs);
       const offers=line.map(({name,rate,attack,mult})=>({name,rate,attack,mult,speed:0}));
@@ -119,11 +135,11 @@ export function rankTen(control,groups,gain,limit=6) {
   return shortlist.map(row=>row.offers);
 }
 
-export async function searchTen(engine,control,{limit=6}={}) {
+export async function searchTen(engine,control,{limit=6,spent}={}) {
   const {world:w}=control.snapshot,{angels}=engine.satelliteDefinition();
   const gain=(angels[14].damage-angels[13].damage)/(1+angels[13].damage);
   const groups=Object.values(w.units).map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
-  const shortlist=rankTen(control,groups,gain,limit),results=[];
+  const shortlist=rankTen(control,groups,gain,limit,spent),results=[];
   for (const offers of shortlist) {
     const result=await auditTen(engine,control,offers);
     results.push({offers,...result});
@@ -138,10 +154,10 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   const source=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
   const ledger=path.join(local,'doses.json');
-  const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend?.seven:undefined;
+  const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend:undefined;
   const engine=await loadEstimator({solo:true});
-  const control=await tenControl(engine,source,{spent});
-  const {results,...summary}=await searchTen(engine,control);
+  const control=await tenControl(engine,source,{spent:spent?.seven});
+  const {results,...summary}=await searchTen(engine,control,{spent:spent?.ten});
   console.log(JSON.stringify({...summary,alternatives:results.map(r=>({
     offers:r.offers,passes:r.passes,reason:r.reason,expected:r.expected,packs:r.packs
   }))},null,2));

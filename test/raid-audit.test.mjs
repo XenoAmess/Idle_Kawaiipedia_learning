@@ -328,3 +328,31 @@ test('a search protects only capped surplus and wakes exactly one safe forecast 
   assert.equal(pick(),'crit_rate_up');
   assert.equal(scout.observe(s,now),undefined);
 });
+
+test('a partial receipt keeps cumulative probes and a free qualification remains free',async()=>{
+  const {engine,snapshot}=fixture(),control=await tenControl(engine,snapshot);
+  const h=control.snapshot.world.units.h;
+  engine.soloReach=engine.soloFight=(world,u)=>u.permanentItemUses.crit_rate_up>=2100?120:0;
+  for (const paid of [0,73,123,2000,2027,2100,2110]) {
+    h.permanentItemUses.crit_rate_up=paid;
+    control.snapshot.stats.h.critRate=20+paid/50;
+    assert.deepEqual(screenAlly(engine,control,h),
+      [{name:'h',attack:0,mult:0,rate:Math.max(0,2100-paid),loss:0}]);
+  }
+  h.permanentItemUses.crit_rate_up=-1;
+  assert.deepEqual(screenAlly(engine,control,h),[]);
+});
+
+test('spent owners and remaining total constrain the shortlist before the full audit',async()=>{
+  const {engine,snapshot}=fixture(),control=await tenControl(engine,snapshot);
+  const groups=['h','i','j','k'].map((name,i)=>[{name,rate:i===0?1977:800,attack:0,mult:0,loss:0}]);
+  const ranked=spent=>rankTen(control,groups,.03,1,{crit_rate_up:spent});
+  assert.deepEqual(ranked({})[0].map(p=>p.name),['i','j','k']);
+  assert.deepEqual(ranked({h:123}),[]);
+  control.snapshot.world.units.h.permanentItemUses.crit_rate_up=123;
+  assert.deepEqual(ranked({h:123})[0].map(p=>p.name),['h','i','j']);
+  assert.equal(ranked({h:123,a:300}).length,1);
+  assert.deepEqual(ranked({h:123,a:301}),[]);
+  for (const spent of [{h:0},{h:124},{h:-1},{a:4001},{unknown:1}])
+    assert.deepEqual(ranked(spent),[]);
+});
