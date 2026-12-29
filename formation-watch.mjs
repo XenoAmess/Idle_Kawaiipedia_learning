@@ -108,14 +108,23 @@ export function splitRepairs(fill) {
   return {singles,others};
 }
 
+// Only widen the expensive two-sample sweep on machines that can spare
+// a worker per eight logical CPUs. Keep a single gate across all lanes.
+export function formationWorkers(groups,cpus=os.availableParallelism()) {
+  if (!groups.some(group=>group.length>500) || cpus<32) return 2;
+  return 4;
+}
+
 export async function analyzeFormation(data,notify,gate) {
   const engine=await loadEstimator({combat:true});
   const {support,equipped,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data),engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
+  const groups=[paired,singles,doubles,plans,equipped,donors,mixed,earlier];
+  const workers=formationWorkers(groups);
   const results=await withReplayWorkers(data,async send=>{
     const passed=[];
-    for (const group of [paired,singles,doubles,plans,equipped,donors,mixed,earlier]) {
+    for (const group of groups) {
       if (!group.length) continue;
       const results=await screenRepairs(data,group,send);
       passed.push(...results);
@@ -123,8 +132,8 @@ export async function analyzeFormation(data,notify,gate) {
         doubles:doubles.length,fill:fill.length,results});
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
-  },{count:2,gate});
-  return {time:data.time,roster:Object.keys(data.world.units).length,active:data.rows.length,
+  },{count:workers,gate});
+  return {time:data.time,workers,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,paired:paired.length,results};
 }
@@ -271,6 +280,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
+          workers:report.workers,elapsed:now-Date.parse(report.time),
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
           mixed:report.mixed,earlier:report.earlier,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});

@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间。已隔离阵容长任务与收集续选，并限制自动换装打断报价。热重载后用 node hunt-report.mjs 核对当前满位与真实保底，核对 hunt-review-start、hunt-deferred、hunt-selected。随后分析阵容回放耗时与消耗品调度。
+2026-12-29 10:17:49 上海时间，已安全交接含收集并发、换装让位与大型阵容 4 线程逻辑的版本。用 node hunt-report.mjs 核对实机保存，查看 row-review 的 workers、elapsed、row-paused 与速度复核实际用时。长期稳定性由本机累计。
 
 ## 实时核对
 

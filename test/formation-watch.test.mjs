@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,reviewPlans,splitRepairs} from '../formation-watch.mjs';
+import {FormationWatch,reviewPlans,splitRepairs,formationWorkers} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -574,4 +574,13 @@ test('interrupt one poll delay on acknowledgement, cancellation or child exit',a
     assert.equal(f.watch.wake,undefined);
     if(stage==='timeout') assert.equal(f.watch.reserveSpeed(true,()=>{}),false);
   }
+});
+
+test('use at most four low-priority workers and only widen the expensive sweep with spare CPUs',()=>{
+  const large=[Array(15625),Array(40)];
+  assert.equal(formationWorkers([Array(500),Array(1)],32),2);
+  assert.equal(formationWorkers(large,16),2);
+  assert.equal(formationWorkers(large,32),4);
+  assert.equal(formationWorkers(large,128),4);
+  assert.equal(formationWorkers([],32),2);
 });
