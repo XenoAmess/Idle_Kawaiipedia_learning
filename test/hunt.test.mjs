@@ -20,12 +20,12 @@ function fixture() {
     ()=>3,()=>['star','pin'],(state,u)=>u.id==='c'?'c':null);
   const req={action:'append',kind:'',ids,id:'c',epoch:1,endTick:20,search,star:'a',capacity:3};
   let calls=0;
-  const commit=async request=>manageHunt.call({snapshot:()=>s},state,(id,kind)=>{
+  const commit=async (request,canHunt=(_w,u)=>u.constellation>0)=>manageHunt.call({snapshot:()=>s},state,(id,kind)=>{
     calls++;
     if (kind) state.collectionSearch.target={unitId:id,kind};
     else state.equipment.extraTargetUnitIds.push(id);
     return true;
-  },()=>{},async()=>{},request,()=>3,()=>['star','pin'],targets,()=>false);
+  },()=>{},async()=>{},request,()=>3,()=>['star','pin'],targets,canHunt);
   const sim={epoch:1,units:[{id:'d',dps:9},{id:'c',dps:5},{id:'b',dps:1}],damage:450};
   return {s,c,sim,state,profile,commit,req,calls:()=>calls};
 }
@@ -125,7 +125,7 @@ test('replace a target and its guarantee via native callbacks, only after identi
       (k,v)=>{calls.push('add');return add(state,k,v);},()=>calls.push('change'),
       async()=>{calls.push('save');return failure!=='save';},
       {...req,action:'optimize',id:'a',next:failure==='short'?['a','c']:['a','c','d'],goal:{id:'c',kind:'star'}},
-      ()=>3,()=>failure==='owned'?[]:['star'],targets,()=>false,
+      ()=>3,()=>failure==='owned'?[]:['star'],targets,(_w,u)=>u.constellation>0,
       k=>{calls.push('drop');return drop(state,k);},add,drop);
     if (failure==='none' || failure==='save') {
       assert.equal(r.verified,failure==='none');
@@ -434,5 +434,46 @@ test('replace a single unusable board guarantee only when ordinary drops alone c
     const next=structuredClone(reviews);
     edit(next[1]);
     assert.equal(choose(next,boards),undefined);
+  }
+});
+
+test('only selected special units join the native encounter pool and unowned ones stay out',async()=>{
+  const {state,s,c,req,commit,calls}=fixture();
+  c.boards=[];
+  state.units.d.constellation=0;
+  const pools=[];
+  const profile=()=>encounterProfile.call({snapshot:()=>s},state,{},
+    ()=>[state.equipment.targetUnitId,...state.equipment.extraTargetUnitIds],u=>u,id=>['c','d'].includes(id),
+    ()=>'a',()=>null,()=>[],pool=>{
+      pools.push(pool.map(u=>u.id));
+      return pool.map(()=>1/pool.length);
+    },'economy',undefined,{1:100},()=>1,null,null,null,null,1,[],()=>3,()=>['star'],()=>null,
+    (_w,u)=>u.constellation>0);
+  const p=profile();
+  assert.deepEqual(p.listed.map(u=>[u.id,u.targetOnly,u.eligible]),[['a',false,true],['b',false,true],['c',true,true]]);
+  assert.deepEqual(p.baseline,[.5,.5,0]);
+  assert.equal(await commit(req,(_w,u)=>u.id!=='c'),null);
+  assert.equal(calls(),0);
+  assert.equal((await commit(req)).verified,true);
+  assert.deepEqual(profile().baseline,[1/3,1/3,1/3]);
+  assert.deepEqual(pools,[['a','b'],['a','b','c']]);
+});
+
+test('a new candidate pool reprices full schedules once without discarding progress or manual control',()=>{
+  const {c}=fixture();
+  c.huntLimit=2;
+  const saved={ids:c.huntIds,capacity:2,search:{id:'b',kind:'star'},next:999,
+    roster:3,queue:[{id:'b',kind:'star',turns:1}],remaining:4};
+  for (const diff of [{},{pricedRoster:2}]) {
+    const h=new HuntController({...saved,...diff},()=>{});
+    assert.equal(h.observe(c,1,3).reason,'candidate pool changed');
+    assert.equal(h.next,0);
+    assert.equal(h.saved.remaining,4);
+    assert.equal(h.observe(c,2,3),undefined);
+  }
+  for (const diff of [{pricedRoster:3},{manualUntil:999},{pending:{}}]) {
+    const h=new HuntController({...saved,...diff},()=>{});
+    assert.equal(h.observe(c,1,3),undefined);
+    assert.equal(h.next,999);
   }
 });

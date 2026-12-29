@@ -107,6 +107,15 @@ export class HuntController {
     if (prev.pending) return;
     if (same(ids,prev.ids) && same(search,prev.search)) {
       if (prev.capacity===capacity && (ids.length===capacity || prev.roster===roster)) {
+        // A new recruit can compete even for a full roster. Reprice
+        // schedules made before target-only entries were considered too.
+        if (prev.queue && Number.isSafeInteger(roster) && prev.pricedRoster!==roster &&
+            prev.next>now && !(prev.manualUntil>now)) {
+          this.close();
+          this.next=0;
+          this.record({...prev,next:0});
+          return {event:'hunt-reprice',reason:'candidate pool changed',roster};
+        }
         if (!prev.queue && !prev.manualUntil && prev.next>now && !this.next) {
           this.record({...prev,next:0});
           return {event:'hunt-reprice',reason:'missing per-target schedule'};
@@ -192,7 +201,8 @@ export class HuntController {
     m.reference={damage:r.damage,dps:Object.fromEntries(r.units.map(u=>[u.id,u.dps]))};
     const child=this.child=this.spawn();
     const quote=this.pricing={key:key(s),at:now};
-    log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length,...(formationBusy?{duringFormation:true}:{})});
+    log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length,
+      targetOnly:p.listed.filter(u=>u.targetOnly).length,...(formationBusy?{duringFormation:true}:{})});
     child.once('message',report=>{
       if (this.child!==child) return;
       this.pricing=undefined;
@@ -212,7 +222,7 @@ export class HuntController {
         this.next=0;
       } else {
         this.next=at+1800000;
-        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true});
+        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,pricedRoster:s.roster});
       }
     });
     child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));
@@ -225,7 +235,8 @@ export class HuntController {
     this.ready=undefined;
     const nextReview=rotate?state.next:now+1800000;
     const active=queue?.find(x=>x.id===goal?.id && x.kind===goal?.kind);
-    const updated={ids:next,search:goal,next:nextReview,capacity:c.huntLimit,roster:s.roster,
+    const updated={ids:next,search:goal,next:nextReview,capacity:c.huntLimit,roster:s.roster ?? state.roster,
+      pricedRoster:rotate?state.pricedRoster:(s.roster ?? state.roster),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
     if (same(next,state.ids) && same(goal,state.search)) {
       if (active && sameQueue(queue,state.queue) && Number.isSafeInteger(state.remaining))

@@ -174,7 +174,7 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
   const required=Math.min(capacity,eligible.length);
   if (!required || ids.length>required) throw Error('Missing eligible hunt targets');
   const groups=[...Map.groupBy(eligible,u=>
-    u.id===star || u.id===cd ? 'id/'+u.id : 'rare/'+u.rare+'/'+!!u.pick).values()];
+    u.id===star || u.id===cd ? 'id/'+u.id : 'rare/'+u.rare+'/'+!!u.pick+'/'+!!u.targetOnly).values()];
   const checked=list=>{
     const a=odds(list);
     if (a.length!==rows.length || a.some(x=>!(x>=0 && x<=1)) ||
@@ -249,8 +249,17 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
   return {current,best,bySize,patterns,combinations,capacity,required};
 }
 
+export function huntOdds(e,p,ids) {
+  const included=u=>!u.targetOnly || ids.includes(u.id);
+  const pool=p.listed.filter(included);
+  const odds=e.stars.starEncounterProbabilities(pool,p.weights,ids,p.star,p.cd);
+  if (odds.length!==pool.length) throw Error('Invalid native encounter pool');
+  let i=0;
+  return p.listed.map(u=>included(u)?odds[i++]:0);
+}
+
 export function compareHunts(e,p,values,damage) {
-  const odds=ids=>e.stars.starEncounterProbabilities(p.listed,p.weights,ids,p.star,p.cd);
+  const odds=ids=>huntOdds(e,p,ids);
   const native=odds(p.hunted);
   if (native.length!==p.baseline.length || native.some((n,i)=>Math.abs(n-p.baseline[i])>1e-12))
     throw Error('Live encounter mismatch');

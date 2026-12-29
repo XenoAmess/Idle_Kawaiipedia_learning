@@ -1412,15 +1412,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
 }
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
-export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,roomCd,weights,probabilities,compareStars=false,
-    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier,observed=[],nativeLimit,available,zenithTier) {
+export function encounterProfile(state,spawn,targets,meetings,isSpecial,starUnit,roomCd,weights,probabilities,compareStars=false,
+    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier,observed=[],nativeLimit,available,zenithTier,canHunt=(_w,u)=>u.constellation>0) {
   const s=this.snapshot();
   if (s.focused || s.paused || s.view!=='home' || s.mode!=='normal') return null;
   const hunted=targets(),star=starUnit(state),cd=roomCd(state);
   const search=s.collection?.search;
   const units=Object.values(state.units);
   function distribution(unlocked,chosen=star) {
-    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
+    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isSpecial(u.id)));
     const odds=probabilities(pool,weights(spawn,unlocked),hunted,chosen,cd);
     if (odds.length!==pool.length || !odds.every(v=>Number.isFinite(v) && v>=0 && v<=1) ||
         Math.abs(odds.reduce((a,b)=>a+b,0)-1)>1e-9) throw new Error('Invalid encounter probabilities');
@@ -1442,20 +1442,29 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
     if (JSON.stringify(hunted)!==JSON.stringify(raw) || new Set(raw).size!==raw.length ||
         hunted.length>capacity || (compareStars==='slots' && hunted.length===capacity) ||
         (search && !hunted.includes(search.id))) return null;
-    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
+    // The native hunt selector admits recruited special units. Only
+    // selected ones enter a particular encounter pool. Align all tables
+    // to one roster, leaving absent units at exactly zero.
+    const eligible=u=>u.constellation>0 && unlocked.includes(u.rare) && canHunt(state,u);
+    const pool=meetings(units.filter(u=>hunted.includes(u.id) || eligible(u) ||
+      (unlocked.includes(u.rare) && !isSpecial(u.id))));
+    const hidden=new Set(pool.filter(u=>isSpecial(u.id)).map(u=>u.id));
     const first=pool.findIndex(u=>u.id===hunted[0]);
     const goal=search ? pool.findIndex(u=>u.id===search.id) : -1;
     if ((hunted.length && first<0) || (search && goal<0)) return null;
     const table=ids=>{
-      const odds=probabilities(pool,weights(spawn,unlocked),ids,star,cd);
-      if (odds.length!==pool.length || !odds.every(p=>Number.isFinite(p) && p>=0 && p<=1) ||
+      const included=u=>!hidden.has(u.id) || ids.includes(u.id);
+      const active=pool.filter(included);
+      const odds=probabilities(active,weights(spawn,unlocked),ids,star,cd);
+      if (odds.length!==active.length || !odds.every(p=>Number.isFinite(p) && p>=0 && p<=1) ||
           Math.abs(odds.reduce((a,b)=>a+b,0)-1)>1e-9) throw new Error('Invalid encounter probabilities');
-      return odds;
+      let i=0;
+      return pool.map(u=>included(u)?odds[i++]:0);
     };
     const baseline=table([...hunted]);
     if (compareStars==='economy') {
       const listed=pool.map(u=>({id:u.id,name:u.name,rare:u.rare,hp:hp[u.rare],
-        eligible:u.constellation>0 && !isAngel(u.id) && unlocked.includes(u.rare),
+        eligible:eligible(u),targetOnly:hidden.has(u.id),
         raised:!!state.zenith?.units?.[u.id],tier:zenithTier(state,u),
         missing:available(state,u).map(kind=>({kind,wins:state.collectionSearch.progress[kind+':'+u.id] || 0}))}));
       return {capacity,hunted,star,cd,listed,baseline,search,weights:weights(spawn,unlocked),
@@ -1472,7 +1481,7 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
     if (active.some(u=>!(u.chance>0))) return null;
     const options=[];
     for (const [i,u] of pool.entries()) {
-      if (hunted.length===capacity || hunted.includes(u.id) || !(u.constellation>0) || isAngel(u.id)) continue;
+      if (hunted.length===capacity || hunted.includes(u.id) || !eligible(u)) continue;
       const odds=table([...hunted,u.id]);
       options.push({id:u.id,name:u.name,rare:u.rare,first:odds[first] ?? 0,before:baseline[i],after:odds[i],
         stars:state.stars?.byUnit?.[u.id]?.count || 0,tier:tiers[i],
@@ -1483,7 +1492,7 @@ export function encounterProfile(state,spawn,targets,meetings,isAngel,starUnit,r
       searchChance:search?baseline[goal]:null,options};
   }
   if (compareStars) {
-    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isAngel(u.id)));
+    const pool=meetings(units.filter(u=>hunted.includes(u.id) || unlocked.includes(u.rare) && !isSpecial(u.id)));
     const listed=pool.map(u=>({id:u.id,name:u.name,count:state.stars?.byUnit?.[u.id]?.count || 0}));
     const choices=[...new Set([star,...listed.filter(u=>u.count>0 && u.count<200 &&
       state.units[u.id].constellation>0 && unlocked.includes(state.units[u.id].rare)).map(u=>u.id)])];
@@ -1558,7 +1567,7 @@ export async function changeStar(state,select,onSelect,targets,active,req) {
 
 // The native selector evicts the oldest entry on overflow. Check the raw
 // order and the effective targets inside the same turn as the callback.
-export async function manageHunt(state,setHunt,onChange,save,req,limit,available,targets,isAngel,stopHunt,set,remove) {
+export async function manageHunt(state,setHunt,onChange,save,req,limit,available,targets,canHunt,stopHunt,set,remove) {
   const s=this.snapshot(),{action,id,kind,ids,search,epoch,endTick,star,capacity}=req;
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const raw=()=>[state.equipment.targetUnitId,...(state.equipment.extraTargetUnitIds || [])].filter(Boolean);
@@ -1569,16 +1578,16 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
       !(s.resultLeft>=3) || s.invites.length || s.waiting?.some(([,n])=>n<=40) ||
       !same(ids,raw()) || !same(ids,targets(state)) || capacity!==limit(state) ||
       !same(search,s.collection?.search) || (target && !ids.includes(target.unitId)) ||
-      star!==state.stars.selectedUnitId || !(unit?.constellation>0) || isAngel(id)) return null;
+      star!==state.stars.selectedUnitId || !(unit?.constellation>0) || !canHunt(state,unit)) return null;
   if (action==='optimize') {
     const {next,goal,boardRevision,starRevision}=req;
-    const eligible=Object.values(state.units).filter(u=>u.constellation>0 && !isAngel(u.id) &&
+    const eligible=Object.values(state.units).filter(u=>u.constellation>0 && canHunt(state,u) &&
       state.unlockedRares.includes(u.rare)).length;
     if (s.collection.revision!==boardRevision || s.collection.starRevision!==starRevision ||
         !Array.isArray(next) || next.length!==Math.min(capacity,eligible) || next[0]!==id ||
         new Set(next).size!==next.length || !same(next,[...ids.filter(k=>next.includes(k)),
           ...next.filter(k=>!ids.includes(k))]) ||
-        next.some(k=>!(state.units[k]?.constellation>0) || isAngel(k) ||
+        next.some(k=>!(state.units[k]?.constellation>0) || !canHunt(state,state.units[k]) ||
           !state.unlockedRares.includes(state.units[k].rare)) ||
         (goal && (!next.includes(goal.id) || !available(state,state.units[goal.id]).includes(goal.kind))) ||
         (target && !goal && next.includes(target.unitId))) return null;
@@ -1977,7 +1986,7 @@ export async function bind(cdp) {
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
         functionDeclaration:(request.action?manageHunt:selectSearch).toString(),
         arguments:[...inputs,{value:request},...(request.action?huntInputs(
-          ['huntSlotLimit','availableCollectionSearches','equipmentHuntTargets','isAngelUnit']):[]),...transition],
+          ['huntSlotLimit','availableCollectionSearches','equipmentHuntTargets','canHunt']):[]),...transition],
         returnByValue:true,userGesture:false,awaitPromise:true});
       if (reply.exceptionDetails) throw new Error('Check the collection target before retrying');
       return reply.result.value;
@@ -2013,7 +2022,7 @@ export async function bind(cdp) {
     encounters: async (compareStars=false,referenceDamage,observed=[]) => {
       const picker=vars.find(p=>p.name==='pickStarEncounter')?.value;
       const stars=picker?.objectId ? await moduleVars(picker) : [];
-      const entries=['gameState','SPAWN_WEIGHTS','getEquipmentTargetUnitIds','firstMeetings','isAngelUnit',
+      const entries=['gameState','SPAWN_WEIGHTS','getEquipmentTargetUnitIds','firstMeetings','isSpecialUnit',
         'activeStarUnitId','roomCdEncounter','huntEncounterWeights','starEncounterProbabilities'];
       const resolve=name=>{
         const objectId=[...vars,...stars].find(p=>p.name===name)?.value?.objectId;
@@ -2023,12 +2032,12 @@ export async function bind(cdp) {
       const inputs=[...entries.map(resolve),{value:compareStars}];
       if (compareStars==='hunt' || compareStars==='slots') {
         inputs.push(...Array.from({length:9},()=>({value:null})),
-          ...huntInputs(['huntSlotLimit','availableCollectionSearches','zenithEnemyTier']));
+          ...huntInputs(['huntSlotLimit','availableCollectionSearches','zenithEnemyTier','canHunt']));
       } else if (compareStars==='economy') {
         const multiplier=vars.find(p=>p.name==='EQUIPMENT_TARGET_DROP_MULTIPLIER')?.value?.value;
         inputs.push({value:null},resolve('ENEMY_HP'),resolve('totalQualityBonus'),
           ...Array.from({length:4},()=>({value:null})),{value:multiplier},{value:[]},
-          ...huntInputs(['huntSlotLimit','availableCollectionSearches','zenithEnemyTier']));
+          ...huntInputs(['huntSlotLimit','availableCollectionSearches','zenithEnemyTier','canHunt']));
       } else if (compareStars && referenceDamage!==undefined) {
         const multiplier=vars.find(p=>p.name==='EQUIPMENT_TARGET_DROP_MULTIPLIER')?.value?.value;
         inputs.push({value:referenceDamage},...['ENEMY_HP','totalQualityBonus','starQualityBonus',

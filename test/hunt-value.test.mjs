@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {optimizeHunts,pityBonus,dropValues,huntRolls} from '../hunt-value.mjs';
+import {optimizeHunts,pityBonus,dropValues,huntRolls,huntOdds} from '../hunt-value.mjs';
 
 test('truncated first-copy expectation includes natural drops exactly once',()=>{
   assert.equal(pityBonus(0,250),1/250);
@@ -14,10 +14,14 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
     const rows=Array.from({length:10},(_,i)=>({id:i+1,rare:i%3,name:String(i),eligible:i!==7,
       on:Math.abs(Math.sin(i+seed)),off:Math.abs(Math.cos(i+seed))*.1,
       searches:i===seed%5?[]:[{id:i+1,kind:'star',bonus:i===seed%10?1:.01}]}));
-    const odds=ids=>{
-      const weights=rows.map(u=>(4-u.rare)*(ids.includes(u.id)?8:1)*(u.id===1?2:u.id===5?1.5:1));
+    for (const u of rows) u.targetOnly=seed%2===1 && [2,4,5,9].includes(u.id);
+    const stars={starEncounterProbabilities(pool,_,ids,star,cd) {
+      const weights=pool.map(u=>(4-u.rare)*(ids.includes(u.id)?8:1)*(u.id===star?2:u.id===cd?1.5:1)/
+        pool.filter(v=>v.rare===u.rare).length);
       return weights.map(x=>x/weights.reduce((a,b)=>a+b));
-    };
+    }};
+    const odds=ids=>huntOdds({stars},{listed:rows,star:1,cd:5},ids);
+    assert.ok(odds([1,3]).every((n,i)=>!rows[i].targetOnly || n===0));
     const {best,bySize,combinations}=optimizeHunts(rows,3,odds,{ids:[1,3],star:1,cd:5});
     const exhaustive=[0,0,0,0];
     for (let mask=1;mask<1024;mask++) {
