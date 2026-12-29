@@ -9,6 +9,12 @@ const roundsPerTurn=6;
 const goalOf=x=>x?{id:x.id,kind:x.kind}:null;
 const selected=(queue,goal)=>queue.findIndex(x=>x.id===goal?.id && x.kind===goal?.kind);
 const emptyPairs=s=>s?.worn && Object.values(s.worn).filter(x=>!x?.weapon && !x?.jewel).length;
+const poolChange=(prev,s,roster=s?.roster)=>{
+  if (!prev.queue || !Number.isSafeInteger(roster)) return;
+  const empty=emptyPairs(s);
+  if (empty!==undefined && empty!==(prev.emptyPairs ?? 0)) return 'empty equipment slots changed';
+  if (prev.pricedRoster!==roster) return 'candidate pool changed';
+};
 const sameQueue=(a,b)=>same(a?.map(goalOf),b?.map(goalOf));
 const target=c=>c.search ? {id:c.search.id,kind:c.search.kind} : null;
 const key=s=>JSON.stringify([s.epoch,s.formation,s.equipped,s.roster,s.zenith?.raised,
@@ -110,15 +116,12 @@ export class HuntController {
       if (prev.capacity===capacity && (ids.length===capacity || prev.roster===roster)) {
         // A new recruit can compete even for a full roster. Reprice
         // schedules made before target-only entries were considered too.
-        const empty=emptyPairs(s);
-        const gearChanged=empty!==undefined && empty!==(prev.emptyPairs ?? 0);
-        if (prev.queue && Number.isSafeInteger(roster) && (prev.pricedRoster!==roster || gearChanged) &&
-            prev.next>now && !(prev.manualUntil>now)) {
+        const reason=poolChange(prev,s,roster);
+        if (reason && prev.next>now && !(prev.manualUntil>now)) {
           this.close();
           this.next=0;
           this.record({...prev,next:0});
-          return {event:'hunt-reprice',reason:gearChanged?'empty equipment slots changed':'candidate pool changed',
-            roster,emptyPairs:empty};
+          return {event:'hunt-reprice',reason,roster,emptyPairs:emptyPairs(s)};
         }
         if (!prev.queue && !prev.manualUntil && prev.next>now && !this.next) {
           this.record({...prev,next:0});
@@ -189,8 +192,9 @@ export class HuntController {
     }
     // A formation replay can occupy many battles. Only routine repricing
     // of a functioning full lineup can wait for it. Never delay a vacancy,
-    // a spent rotation, a ready save, or the next search after a drop.
+    // a spent rotation, a ready save, or a newly acquired first kit.
     if (formationBusy && state.ids.length===state.capacity && state.search && state.remaining!==0 &&
+        !poolChange(state,s) &&
         !fullBoardSearch(s.collection.boards,state.search,state.queue)) return;
     if (s.phase!=='battle' || !(s.battleLeft>=5)) return;
     this.next=now+60000;

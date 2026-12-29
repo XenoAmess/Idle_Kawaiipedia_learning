@@ -502,3 +502,27 @@ test('an auto-equipped first item immediately retires the one-time quote without
   assert.equal(restart.observe(c,5,2,s),undefined);
   assert.deepEqual(restart.saved.queue,queue);
 });
+
+test('an obsolete full quote can run alongside formation after a restart, a routine review cannot',async()=>{
+  for (const reason of ['new','acquired','legacy','routine','manual','pending','focus','changed']) {
+    const {s,c}=fixture();
+    s.roster=c.huntLimit=2;
+    s.phase='battle';
+    s.battleLeft=8;
+    s.worn={a:{weapon:'w'},b:{jewel:reason==='acquired'?'j':null}};
+    const saved={ids:c.huntIds,capacity:2,search:{id:'b',kind:'star'},next:reason==='routine'?1:500,
+      roster:2,pricedRoster:reason==='new'?1:2,queue:[{id:'b',kind:'star',turns:1}],remaining:4};
+    if (reason==='acquired' || reason==='routine') saved.emptyPairs=1;
+    if (reason==='manual') saved.manualUntil=500;
+    if (reason==='pending') saved.pending={};
+    if (reason==='focus') s.focused=true;
+    const h=new HuntController(saved,()=>{});
+    h.observe(c,10,2,s);
+    const resumed=new HuntController(h.saved,()=>{});
+    if (reason==='changed') c.huntIds=['b','a'];
+    let calls=0;
+    const api={encounters:async()=>{calls++;return null;}};
+    for (const at of [11,12]) await resumed.poll(api,s,at,()=>{},()=>false,true);
+    assert.equal(calls,Number(['new','acquired','legacy'].includes(reason)),reason);
+  }
+});
