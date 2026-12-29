@@ -170,15 +170,19 @@ function splitTrials(baseline,rounds,carry,stock) {
   // saturation. Choose by expected total gain per settlement, then do
   // three equal live comparisons at that size, never mix their returns.
   let best;
-  for (const amount of [192,96,48]) {
+  const tiers=stock<48 ? new Set([stock,24,12]) : [192,96,48];
+  for (const amount of tiers) {
     if (amount>stock) continue;
     const index=Math.log2(amount/3);
     const pool=[];
     for (const unit of ranked) {
       if (!(unit.rateRoom>=amount && (100-unit.base.critRate)*50+1e-7>=amount)) continue;
       const quotes=recent.map(r=>r.settledRates?.[unit.id]);
-      const intervals=recent.map((r,i)=>r.rateCurves?.[unit.id]?.[index] ??
-        (quotes[i]?.primary??quotes[i])?.[index]);
+      // A growing inventory may leave older quotes for different counts.
+      // Never scale those prices or use a fractional index into a curve.
+      const intervals=Number.isInteger(index) ? recent.map((r,i)=>r.rateCurves?.[unit.id]?.[index] ??
+        (quotes[i]?.primary??quotes[i])?.[index]) :
+        quotes.map(q=>q?.stack?.amount===amount ? q.stack.gain : undefined);
       if (!intervals.every(v=>Number.isFinite(v) && v>0)) continue;
       const expectedGain=Math.round(unit.dps*30*(intervals.reduce((a,b)=>a+b,0)/3));
       pool.push({unit,intervals,expectedGain,windows:recent.filter(r=>r.rateCurves?.[unit.id]?.[index]!=null).length});
@@ -224,7 +228,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   let start,control;
   const stock = first.items[item];
   const rate = item === 'crit_rate_up';
-  const split=rate && first.rateCapped && stock>=48 && api.elixirPanels && allowPower && limit===3 &&
+  const split=rate && first.rateCapped && (stock>=48 || (stock>=12 && api.elixirControl)) &&
+    api.elixirPanels && allowPower && limit===3 &&
     resultTick!=null && rounds.length>=3 &&
     rounds.every(r=>r.rateCapped===first.rateCapped && r.byUnit[first.rateCapped]>=r.damage*.99);
   const power=allowPower && limit===3 && stock>=4 && api.elixirPanels &&

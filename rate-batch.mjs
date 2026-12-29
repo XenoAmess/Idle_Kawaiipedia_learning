@@ -27,7 +27,9 @@ export function confirmedRateBatch(plan) {
   }
   if (trials!=null) {
     const intervals=curve.intervals;
-    if (!dominantRate || ![48,96,192].includes(amount) || !Number.isSafeInteger(stock) || stock<amount ||
+    const residual=stock<48 && curve.perUnit===true && amount>=12 &&
+      (amount===stock || amount===24 || amount===12);
+    if (!dominantRate || (!residual && ![48,96,192].includes(amount)) || !Number.isSafeInteger(stock) || stock<amount ||
         !Number.isSafeInteger(used) || used<0 || !Array.isArray(intervals) || intervals.length!==3 ||
         !intervals.every(v=>Number.isFinite(v) && v>0) ||
         expectedGain!==Math.round(capped.native[2]*(intervals.reduce((a,b)=>a+b,0)/3)) ||

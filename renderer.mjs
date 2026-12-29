@@ -241,13 +241,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (damage>=total*0.8) for (let n=24;n<=limit;n*=2) sizes.push(n);
     else if (split) for (let n=24;n<=Math.min(limit,192);n*=2) sizes.push(n);
     const primary=sizes.map(price);
-    if (damage<total*.8 || limit<36) return tails.length?{primary,tails}:primary;
+    // A small residual can be odd. Quote that exact count once at
+    // settlement, independently of the indexed doubling series.
+    const stack=split && state.battlePhase==='result' && stock<48 && stock<=limit && stock>=12 &&
+      !sizes.includes(stock) ? {amount:stock,gain:price(stock)} : undefined;
+    if (damage<total*.8 || limit<36) return stack ? {primary,tails,stack} : tails.length?{primary,tails}:primary;
     const series=start=>{
       const values=[];
       for (let n=start;n<=limit;n*=2) values.push(price(n));
       return values;
     };
-    const result={primary,midpoints:series(9),...(tails.length?{tails}:{})};
+    const result={primary,midpoints:series(9),...(tails.length?{tails}:{}),...(stack?{stack}:{})};
     // For a 48 -> 96 gap, measure 60 and 84 with their halves and quarters.
     if (damage>=total*.9 && limit>=60) result.lower=series(15);
     if (damage>=total*.9 && limit>=84) result.upper=series(21);
@@ -463,7 +467,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       damageOf(rateCapped)<=total ? rateCapped : undefined;
     const supply20=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up<=26;
     const supply20Extra=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up>26;
-    const splitRate=rateCapped && damageOf(rateCapped)>=total*.99 && state.itemInventory?.crit_rate_up>=48;
+    const splitRate=rateCapped && damageOf(rateCapped)>=total*.99 && state.itemInventory?.crit_rate_up>=12;
     const rateTotal=rateCapped?total-damageOf(rateCapped):total;
     return {
       view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,doseTicket:lock.doseTicket,

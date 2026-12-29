@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {observe} from '../renderer.mjs';
 import {compareElixirs,screenPower} from '../elixirs.mjs';
 import {selectRecipient} from '../dosing.mjs';
+import {confirmedRateBatch} from '../rate-batch.mjs';
 
 test('read the first eight samples and all forty in order from one hypothetical trial',async t=>{
   globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
@@ -196,6 +197,43 @@ test('price small critical gains against matched counters, including all teammat
     p=>p.damage*=2,p=>delete p.counters]) {
     api.elixirPanels=async()=>{const p=panel(changes.b);corrupt(p);return p;};
     await assert.rejects(run(),/Incomplete per-unit/);
+  }
+});
+
+test('use three matching stack quotes below 48, otherwise fall back to a measured tier',async()=>{
+  const guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  const s={epoch:8,endTick:100,items:{},mode:'normal',phase:'result',
+    resultLeft:8,view:'home',fever:{},rateCapped:'a'};
+  const byUnit={a:999000,b:450,c:300,d:250};
+  const units=Object.entries(byUnit).map(([id,dps])=>({id,dps,rateRoom:id==='a'?0:400,
+    base:{critRate:40,critMult:5},uses:{crit_rate_up:0}}));
+  const panel=(p={})=>{
+    const counters={},delta=p.amount ? Math.round(byUnit[p.id]*30*.001*p.amount) : 0;
+    for (const n of [8,40]) counters[n]=units.map(({id,dps})=>[id,(30*dps+(id===p.id?delta:0))*n]);
+    return {epoch:8,units,prefixDps:units.map(u=>u.dps),damage:3e7+delta,screen:3e7+delta,counters};
+  };
+  for (const [stock,previous,amount] of [[12,12,12],[17,17,17],[24,24,24],[44,44,44],
+      [47,47,47],[47,44,24],[18,17,12]]) {
+    s.items.crit_rate_up=stock;
+    const rounds=[previous,stock,stock].map(n=>{
+      const quote={primary:[.003,.006,.012,...(n>=24?[.024]:[])],stack:{amount:n,gain:n*.001}};
+      return {byUnit,damage:1e6,rateCapped:'a',settledRates:{b:quote,c:quote,d:quote}};
+    });
+    const calls=[];
+    const api={read:async()=>s,elixirControl:async()=>panel(),
+      elixirPanels:async (p,_,tick,detailed)=>{
+        assert.equal(detailed,true);
+        calls.push(p.amount);
+        return panel(p);
+      }};
+    const {finalists}=await compareElixirs(api,'crit_rate_up',3,rounds,true,[],true);
+    const best=selectRecipient(finalists,rounds);
+    assert.deepEqual(calls,[amount,amount,amount]);
+    assert.equal(best.id,'b');
+    assert.ok(guard(best));
+    assert.equal(guard({...best,curve:{...best.curve,perUnit:false}}),false);
+    assert.equal(guard({...best,stock:48}),false);
+    if (![12,24].includes(amount)) assert.equal(guard({...best,stock:stock+1}),false);
   }
 });
 

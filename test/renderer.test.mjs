@@ -973,6 +973,11 @@ test('only a permanently capped carry can leave the critical denominator, never 
   assert.equal(s.contributions.a,990);
   assert.equal(s.rateCurves.b.primary.length,5);
   assert.equal(s.rateCurves.a,undefined);
+  state.itemInventory.crit_rate_up=43;
+  const quote=api.snapshot().rateCurves.b;
+  assert.equal(quote.stack.amount,43);
+  assert.ok(quote.stack.gain>quote.primary[3] && quote.stack.gain<quote.primary[4]);
+  state.itemInventory.crit_rate_up=24;
   const capped={id:'a',rate:100,native:[3000000,2970000,27000],rounds:Array(3).fill([1000,990,9])};
   const curve={capped,step:6,screen:[60,120,240],gain:[60,120,240],
     intervals:Array(3).fill([3,6,12,24].map(n=>n/2700))};
