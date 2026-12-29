@@ -86,6 +86,25 @@ function backlogHead(order,s,saved,now) {
   return s.items[second]-added>=4 ? second : first;
 }
 
+// A battle screen ranks the same three-bottle probes even when the
+// settlement adds more stock. Refresh only the ID list's inventory guard
+// on a verified credit. compareElixirs still rebuilds the entire live pool,
+// quantities, trial prices and curves from the settlement.
+function creditScreen(screen,s,prior,flow,now) {
+  if (!screen || !prior || !flow || flow===prior || flow.last!==now || prior.pid!==flow.pid ||
+      s.phase!=='result' || s.mode!=='normal' || s.view!=='home' || s.focused || s.paused ||
+      s.fever?.running || s.fever?.ready || s.skillActive || s.invites?.length ||
+      s.epoch!==prior.epoch || s.epoch!==flow.epoch ||
+      ['epoch','endTick','roster','formation','equipped','progress'].some(k=>s[k]===undefined || screen[k]!==s[k])) return;
+  const {item,stock}=screen,after=s.items[item];
+  if (!['attack_up','crit_mult_up'].includes(item) || screen.refill ||
+      !Number.isSafeInteger(stock) || stock<24 || !(after>stock && after<=192) ||
+      stock!==prior.stock[item] || after!==flow.stock[item] ||
+      !flow.changes.some(x=>x.item===item && x.at===now && x.count===after-stock)) return;
+  screen.refill=after-stock;
+  screen.stock=after;
+}
+
 // Only the two speculative ID lists may cross a verified first dose.
 // The next live control still has to reproduce the full ranked pool.
 // Never transfer an amount to spend, a panel, or a damage estimate.
@@ -111,7 +130,7 @@ export function pairedIdentities(prepared,opening,first,s,item) {
       first.id!==prepared.ids[0] || first.item!==prepared.item || first.amount!==prepared.stock) return;
   const {epoch,formation,equipped,endTick,roster,progress}=s;
   return {epoch,formation,equipped,endTick,roster,progress,item,stock:next.stock,
-    ids:next.ids,pool:next.pool,elapsed:next.elapsed,...(speed?{afterSpeed:true}:{})};
+    ids:next.ids,pool:next.pool,elapsed:next.elapsed,...(next.refill?{refill:next.refill}:{}),...(speed?{afterSpeed:true}:{})};
 }
 
 async function settlementExpired(api,s,error) {
@@ -364,6 +383,8 @@ export class Dosing {
     if (this.saved.pending) return;
     const flow=observeSupply(this.saved.flow,s,pid,now);
     if (flow!==this.saved.flow) {
+      creditScreen(this.prepared,s,this.saved.flow,flow,now);
+      creditScreen(this.prepared?.pair,s,this.saved.flow,flow,now);
       this.saved.flow=flow;
       this.persist(this.saved);
     }

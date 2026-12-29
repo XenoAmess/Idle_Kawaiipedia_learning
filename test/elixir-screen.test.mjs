@@ -221,3 +221,49 @@ test('allow the two power screens extra battle time only when both stacks can fo
     }
   }
 });
+
+test('a same-settlement credit keeps the ID screen but prices and debits the new stock',async()=>{
+  const {api,d,calls}=fixture();
+  const battle={...s,items:{attack_up:50,crit_mult_up:0,crit_rate_up:0,speed_up:0}};
+  api.state=battle;
+  d.track(battle,9,41000);
+  assert.equal((await d.prepare(api,battle,42000,()=>false)).ready,true);
+  const ids=d.prepared.ids.slice();
+  const at={...result,items:{...battle.items,attack_up:52}};
+  api.state=at;
+  d.record(at,{event:'round',damage:100});
+  d.track(at,9,52000);
+  assert.equal(d.prepared.refill,2);
+  assert.deepEqual(d.prepared.ids,ids);
+  calls.length=0;
+  const receipt=await d.attempt(api,at,52000);
+  assert.equal(receipt.verified,true);
+  assert.equal(receipt.prescreen.refill,2);
+  assert.equal(receipt.before.stock,52);
+  assert.equal(receipt.amount,52);
+  assert.equal(receipt.after.stock,0);
+  for (const samples of [8,40]) {
+    const fresh=calls.filter(([n,id])=>n===samples && id==='a').map(c=>c[2]);
+    assert.deepEqual(fresh,[3,13,26,52]);
+  }
+});
+
+test('credit either screened stack only with a continuous ledger and unchanged opening',async()=>{
+  const battle={...s,items:{attack_up:50,crit_mult_up:50,crit_rate_up:0,speed_up:0}};
+  for (const diff of [null,{phase:'battle'},{epoch:3},{focused:true},{paused:true},{endTick:200},
+    {progress:'changed'},{equipped:'changed'},{roster:6},{formation:'moved'},{fever:{running:true}},
+    {pid:7},{stock:193},{stock:49},{stock:50},{debit:true},{reset:true}]) {
+    const {api,d}=fixture();
+    api.state=battle;
+    api.previewPower=assert.fail;
+    if(!diff?.reset) d.track(battle,9,41000);
+    const event=await d.prepare(api,battle,42000,()=>false);
+    assert.ok(event.pair.ready);
+    const next={...battle,phase:'result',...diff,items:{...battle.items,
+      [event.pair.item]:diff?.stock??52,[event.item]:diff?.debit?49:50}};
+    d.track(next,diff?.pid??9,52000);
+    assert.equal(d.prepared.pair.stock,diff?50:52);
+    assert.equal(d.prepared.stock,50);
+    assert.equal(d.prepared.pair.refill,diff?undefined:2);
+  }
+});

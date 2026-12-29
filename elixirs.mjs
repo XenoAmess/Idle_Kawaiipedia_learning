@@ -321,7 +321,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       plans.length===prepared.pool.length && plans.every((p,i)=>p.id===prepared.pool[i])) {
     const shortlist=plans.filter(p=>prepared.ids.includes(p.id));
     if (shortlist.length===3) {
-      prescreen={elapsed:prepared.elapsed,saved:plans.length-shortlist.length};
+      prescreen={elapsed:prepared.elapsed,saved:plans.length-shortlist.length,
+        ...(prepared.refill?{refill:prepared.refill}:{})};
       plans=shortlist;
     }
   }
