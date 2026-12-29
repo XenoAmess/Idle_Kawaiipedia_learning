@@ -130,6 +130,8 @@ async function run(expected,onReady,progress) {
         }
         policy.reviewMiss(history,attachedPid);
         formations.resume(attachedPid,initial,Date.now(),logEvent,undefined,history);
+        const reprice=hunts.resume(initial,history,Date.now());
+        if (reprice) logEvent(reprice);
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
         let plateTick;
         evidence.resume(history,attachedPid,initial,Date.now());

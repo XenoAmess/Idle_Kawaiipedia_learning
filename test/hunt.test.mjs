@@ -606,3 +606,69 @@ test('a vacant slot or spent guarantee can reprice a stale build once without ap
     } else assert.equal(h.next,now+60000);
   }
 });
+
+test('split high margins get one early fresh price, with no target or pity writes',async()=>{
+  const {s,c,sim}=fixture();
+  c.huntLimit=2;
+  Object.assign(s,{phase:'battle',battleLeft:8});
+  const h=new HuntController(null,()=>{});
+  h.observe(c,1,3);
+  const queue=[{id:'b',kind:'star',turns:4}];
+  Object.assign(h.saved,{queue,remaining:17});
+  const events=[],child=new EventEmitter();
+  let quotes=0;
+  child.send=()=>{quotes++};
+  h.spawn=()=>child;
+  const api={read:async()=>s,capture:async()=>({}),simulate:async()=>sim,
+    encounters:async()=>({capacity:2,hunted:c.huntIds,search:c.search,listed:[]}),
+    selectSearch:()=>assert.fail('divided finalists')};
+  const poll=(at,busy=false)=>h.poll(api,s,at,e=>events.push(e),()=>false,busy);
+  const current={ids:c.huntIds,score:1,queue,search:h.saved.search};
+  const review=id=>({current,best:{ids:['a',id],score:1.2,search:{id,kind:'pin'}},capacity:2,required:2});
+  const finish=()=>{
+    child.emit('message',{reviews:['c','d','c'].map(review)});
+    child.emit('exit');
+  };
+  await poll(100);
+  finish();
+  await poll(200);
+  assert.equal(events.find(e=>e.event==='hunt-review').split.length,3);
+  const saved=structuredClone(h.saved);
+  assert.equal(saved.remaining,17);
+  assert.equal(saved.next,180200);
+  assert.equal(saved.recheck,true);
+  await poll(180199,true);
+  s.focused=true;
+  await poll(180200,true);
+  assert.equal(quotes,1);
+  s.focused=false;
+  await poll(180201,true);
+  assert.equal(quotes,2);
+  finish();
+  await poll(180202);
+  assert.equal(h.saved.next,1980202);
+  assert.equal(h.saved.recheck,false);
+  assert.equal(h.saved.remaining,17);
+  assert.equal(c.search.wins,25);
+});
+
+test('recover one interrupted disagreement timer only for its exact unchanged schedule',()=>{
+  const {s,c}=fixture();
+  c.huntLimit=2;
+  const ids=c.huntIds,search={id:'b',kind:'star'},queue=[{...search,turns:4}];
+  const saved={capacity:2,ids,search,queue,next:1900000};
+  const review={time:new Date(90000).toISOString(),event:'hunt-review',required:2,capacity:2,
+    current:{ids,search},best:{ids:['a','c']},margins:[.18,.2,.21]};
+  const schedule={time:new Date(100014).toISOString(),event:'hunt-schedule',queue};
+  const restore=(state,patch={},record=schedule,game=s)=>{
+    const h=new HuntController({...saved,...state},()=>{});
+    return h.resume(game,[{...review,...patch},record],400000);
+  };
+  assert.equal(restore().next,280000);
+  for (const state of [{pending:{}},{manualUntil:500000},{recheck:true},{recheck:false},{next:1905000}])
+    assert.equal(restore(state),undefined);
+  for (const patch of [{plan:{}},{required:1},{margins:[.4,.03,.4]},{margins:[.5,.4,NaN]},
+      {current:{ids:['b','a'],search}}]) assert.equal(restore({},patch),undefined);
+  assert.equal(restore({}, {},{...schedule,queue:[]}),undefined);
+  assert.equal(restore({}, {},schedule,{...s,focused:true}),undefined);
+});

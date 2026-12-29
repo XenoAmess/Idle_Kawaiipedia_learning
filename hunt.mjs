@@ -82,6 +82,17 @@ export function searchPlan(reviews,state,boards) {
   return {next,goal,queue};
 }
 
+// Three large improvements can still disagree on the winner. A retry
+// may only advance pricing, never choose the names from an old report.
+function splitReview(report,state) {
+  return !state.recheck && !state.manualUntil && !state.pending && state.search &&
+    state.ids.length===state.capacity && report?.required===state.capacity &&
+    report.capacity===state.capacity && !report.plan && same(report.current?.ids,state.ids) &&
+    same(report.current.search,state.search) && report.best?.ids?.length===state.capacity &&
+    !same(report.best.ids,state.ids) && report.margins?.length===3 &&
+    report.margins.every(m=>Number.isFinite(m) && m>.03);
+}
+
 export class HuntController {
   constructor(saved,persist) {
     this.saved=saved;
@@ -91,6 +102,23 @@ export class HuntController {
     const reprice=saved?.queue?.length===0 && !saved.search && !saved.pending &&
       !saved.manualUntil && !saved.checkedEmpty;
     this.next=!reprice && (saved?.queue || saved?.manualUntil) ? (saved.next || 0) : 0;
+  }
+  // An unchanged schedule saved before the retry marker was introduced
+  // can use the same bounded retry after reattachment.
+  resume(s,history,now) {
+    const state=this.saved;
+    if (!state || state.recheck!==undefined || !state.queue?.length || !(state.next>now) ||
+        !free(s) || !same(state.ids,s.collection.huntIds) || !same(state.search,target(s.collection)) ||
+        state.capacity!==s.collection.huntLimit) return;
+    const events=history.filter(e=>e.event.startsWith('hunt-'));
+    const schedule=events.at(-1),review=events.at(-2);
+    const at=state.next-1800000;
+    if (schedule?.event!=='hunt-schedule' || review?.event!=='hunt-review' ||
+        !(now>=at && Math.abs(Date.parse(schedule.time)-at)<1000 && Date.parse(review.time)<=at &&
+          at-Date.parse(review.time)<600000) || !same(schedule.queue,state.queue) || !splitReview(review,state)) return;
+    this.next=at+180000;
+    this.record({...state,next:this.next,recheck:true});
+    return {event:'hunt-reprice',reason:'split valuation',next:this.next};
   }
   record(state) {
     this.persist(state);
@@ -205,7 +233,7 @@ export class HuntController {
     // A formation replay can occupy many battles. Only routine repricing
     // of a functioning full lineup can wait for it. Never delay a vacancy,
     // a spent rotation, a ready save, or a newly acquired first kit.
-    if (formationBusy && state.ids.length===state.capacity && state.search && state.remaining!==0 &&
+    if (formationBusy && !state.recheck && state.ids.length===state.capacity && state.search && state.remaining!==0 &&
         !poolChange(state,s) &&
         !fullBoardSearch(s.collection.boards,state.search,state.queue)) return;
     if (s.phase!=='battle' || !(s.battleLeft>=5)) return;
@@ -238,14 +266,16 @@ export class HuntController {
       const choice=plan && !same(plan.next,this.saved.ids)?reviews[1].best:reviews[1].current;
       const q6Pursuit=(choice.targets ?? []).filter(t=>t.jewel>0).map(t=>t.id);
       const change=plan && (!same(plan.next,this.saved.ids) || !same(plan.goal,this.saved.search));
-      log({event:'hunt-review',...reviews[1],tiers,workers,fallback,fever,plan:change?plan:undefined,elapsed:at-now,
-        margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)});
+      const summary={event:'hunt-review',...reviews[1],tiers,workers,fallback,fever,plan:change?plan:undefined,elapsed:at-now,
+        margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)};
+      const recheck=!!(plan && splitReview(summary,this.saved));
+      log({...summary,...(recheck?{split:reviews.map(r=>({ids:r.best.ids,search:r.best.search}))}:{})});
       if (plan) {
-        this.ready={...quote,plan:{...plan,q6Pursuit}};
+        this.ready={...quote,plan:{...plan,q6Pursuit,recheck}};
         this.next=0;
       } else {
         this.next=at+1800000;
-        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,
+        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,recheck:false,
           pricedRoster:s.roster,emptyPairs:emptyPairs(s),q6Pursuit});
       }
     });
@@ -257,9 +287,10 @@ export class HuntController {
   async apply(api,s,now,plan) {
     const {next,goal,queue,rotate}=plan,c=s.collection,state=this.saved;
     this.ready=undefined;
-    const nextReview=rotate?state.next:now+1800000;
+    const recheck=rotate?state.recheck:!!plan.recheck;
+    const nextReview=rotate?state.next:now+(recheck?180000:1800000);
     const active=queue?.find(x=>x.id===goal?.id && x.kind===goal?.kind);
-    const updated={ids:next,search:goal,next:nextReview,capacity:c.huntLimit,roster:s.roster ?? state.roster,
+    const updated={ids:next,search:goal,next:nextReview,recheck,capacity:c.huntLimit,roster:s.roster ?? state.roster,
       pricedRoster:rotate?state.pricedRoster:(s.roster ?? state.roster),
       emptyPairs:rotate?state.emptyPairs:emptyPairs(s),
       q6Pursuit:rotate?state.q6Pursuit:(plan.q6Pursuit ?? []),
