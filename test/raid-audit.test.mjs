@@ -127,6 +127,47 @@ test('evaluate only missing members as real qualifications arrive, stop at ten',
   await assert.rejects(tenControl(engine,snapshot),/seven to nine/);
 });
 
+test('fully committed slots skip unrelated trials without changing the final audits',async()=>{
+  const {engine,snapshot}=fixture(),w=snapshot.world;
+  w.units.k={...structuredClone(w.units.h),id:'k',name:'k'};
+  snapshot.stats.k={...snapshot.stats.h};
+  const spent={crit_rate_up:{h:10,i:30,j:20},crit_mult_up:{h:5}};
+  for (const [key,ledger] of Object.entries(spent)) {
+    for (const [id,n] of Object.entries(ledger)) {
+      w.units[id].permanentItemUses[key]=n;
+      Object.assign(snapshot.stats[id],permanentStats(w.units[id]));
+    }
+  }
+  const control=await tenControl(engine,snapshot);
+  const all=Object.values(w.units).map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
+  const ranked=rankTen(control,all,.03,6,spent);
+  const checked=new Set(),hit=engine.soloReach;
+  engine.soloReach=(w,u,s)=>{checked.add(u.id);return hit(w,u,s)};
+  const search=()=>searchTen(engine,control,{spent});
+  const full=await search();
+  assert.equal(full.passed,1);
+  assert.deepEqual(full.results.map(r=>r.offers),ranked);
+  assert.equal(checked.has('k'),false);
+  assert.equal(full.best.allies[0].steps[0].hits.length,4);
+  delete spent.crit_rate_up.j;
+  assert.equal((await search()).candidates,4);
+  assert.ok(checked.has('k'));
+  spent.crit_rate_up.j=20;
+  engine.commitSatelliteResult(snapshot.world,'j',120);
+  Object.assign(control,await tenControl(engine,snapshot));
+  checked.clear();
+  assert.equal((await search()).candidates,2);
+  assert.equal(checked.has('k'),false);
+  control.snapshot.world.units.k.name='h';
+  checked.clear();
+  assert.equal((await search()).tested,0);
+  assert.equal(checked.size,0);
+  control.snapshot.world.units.k.name='k';
+  spent.crit_rate_up.h=11;
+  assert.equal((await search()).tested,0);
+  assert.equal(checked.size,0);
+});
+
 test('a quick frame pass cannot nominate a route rejected by the separate final blocks',async()=>{
   const {engine,snapshot}=fixture();
   const original=engine.soloFight;

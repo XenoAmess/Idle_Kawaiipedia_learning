@@ -77,6 +77,26 @@ export function screenAlly(engine,control,u) {
     t.mult<=q.mult && t.rate<=q.rate && t.loss<=q.loss));
 }
 
+// A paid ally occupies a slot until actually qualified. Spending on the
+// same ally across items only binds one slot, even after a partial dose.
+function tenBudget({snapshot,missing=3},spent={}) {
+  const units=Object.values(snapshot.world.units);
+  const remaining={crit_rate_up:4000,attack_up:300,crit_mult_up:150},required=new Set();
+  for (const key of Object.keys(remaining)) {
+    for (const [id,n] of Object.entries(spent[key]??{})) {
+      if (!Number.isSafeInteger(n) || n<=0 || (remaining[key]-=n)<0) return;
+      if (snapshot.world.satellite.byUnit[id]?.best===10) continue;
+      const owner=snapshot.world.units[id];
+      if (!owner?.name || !(owner.permanentItemUses?.[key]>=n)) return;
+      if (!required.has(owner.name) &&
+          units.filter(u=>u.constellation>0 && u.name===owner.name).length!==1) return;
+      if (owner.id!==id || !(owner.constellation>0)) return;
+      required.add(owner.name);
+    }
+  }
+  if (required.size<=missing) return {remaining,required};
+}
+
 // Sort approximate costs only to decide what deserves a full comparison.
 // A candidate can occur at most once, irrespective of dose variants.
 export function rankTen(control,groups,gain,limit=6,spent={}) {
@@ -89,18 +109,9 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
     throw Error('Invalid search settings');
   const uses=unit.permanentItemUses;
   const attackUnit=permanentStats({...unit,permanentItemUses:{...uses,attack_up:uses.attack_up+1}}).attack/base.attack-1;
-  // Apply the same ownership and total bounds as the dose validator
-  // before shortlisting. An unaffordable route must not crowd out a valid one.
-  const remaining={crit_rate_up:4000,attack_up:300,crit_mult_up:150},required=new Set();
-  for (const key of Object.keys(remaining)) {
-    for (const [id,n] of Object.entries(spent[key]??{})) {
-      if (!Number.isSafeInteger(n) || n<=0 || (remaining[key]-=n)<0) return [];
-      if (snapshot.world.satellite.byUnit[id]?.best===10) continue;
-      const owner=snapshot.world.units[id];
-      if (!owner?.name || !(owner.permanentItemUses?.[key]>=n)) return [];
-      required.add(owner.name);
-    }
-  }
+  const budget=tenBudget(control,spent);
+  if (!budget) return [];
+  const {remaining,required}=budget;
   const line=[];
   function visit(from,rate,attack,mult,loss) {
     if (rate>remaining.crit_rate_up || attack>remaining.attack_up || mult>remaining.crit_mult_up) return;
@@ -169,7 +180,12 @@ export async function auditShortlist(groups,rank,audit) {
 export async function searchTen(engine,control,{limit=6,spent}={}) {
   const {world:w}=control.snapshot,{angels}=engine.satelliteDefinition();
   const gain=(angels[14].damage-angels[13].damage)/(1+angels[13].damage);
-  const groups=Object.values(w.units).map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
+  // Preserve roster order for tied scores. When every slot is already
+  // bound, an outsider cannot appear in any admissible shortlist.
+  const budget=tenBudget(control,spent);
+  const pool=budget ? Object.values(w.units).filter(u=>
+    budget.required.size<(control.missing??3) || budget.required.has(u.name)) : [];
+  const groups=pool.map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
   const results=await auditShortlist(groups,rows=>rankTen(control,rows,gain,limit,spent),
     offers=>auditTen(engine,control,offers));
   const passed=results.filter(r=>r.passes);
