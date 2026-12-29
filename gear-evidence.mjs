@@ -20,6 +20,17 @@ function build(snapshot) {
     milestones:Object.keys(w.achievements.earned||{}).filter(k=>w.achievements.earned[k]).sort()};
 }
 
+export function provenGearPanels({native,blocks}={}) {
+  const passes=h=>h?.samples===160 && Number.isFinite(h.gain) && h.gain>=.01 &&
+    Number.isFinite(h.standardError) && h.standardError>=0 && h.gain>2*h.standardError &&
+    Number.isInteger(h.wins) && h.wins>80 && h.wins<=160 && Array.isArray(h.halves) &&
+    h.halves.length===2 && h.halves.every(v=>Number.isFinite(v) && v>0);
+  return Array.isArray(native) && native.length===3 && native.every(g=>Number.isFinite(g) && g>=.01) &&
+    Array.isArray(blocks) && blocks.length===2 && blocks.every((b,i)=>
+      Number.isSafeInteger(b?.seedStart) && b.seedStart>=(i?blocks[0].seedStart+160:256) &&
+      Number.isSafeInteger(b.seedStart+160) && passes(b.short) && passes(b.full));
+}
+
 export function gearEvidence(data) {
   const {panels,pairs}=data??{};
   if (!Array.isArray(panels) || panels.length!==3 || !Array.isArray(pairs) || pairs.length!==2 ||
@@ -38,8 +49,7 @@ export function gearEvidence(data) {
     return {seedStart,short:pairedDamage(pair[0].firstTen,pair[1].firstTen),
       full:pairedDamage(pair[0].results,pair[1].results)};
   });
-  const passes=h=>h.gain>=0.01 && h.gain>2*h.standardError && h.wins>80 && h.halves.every(v=>v>0);
-  return {native,blocks,eligible:native.every(g=>g>=0.01) && blocks.every(b=>passes(b.short) && passes(b.full))};
+  return {native,blocks,eligible:provenGearPanels({native,blocks})};
 }
 
 // The game computes only a small live control. The current roster and

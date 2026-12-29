@@ -177,3 +177,43 @@ test('do not submit an empty set after excluding both inactive and protected own
   req.bestUnits.push('y');
   assert.deepEqual(filterTrial(req,record,req),{...req,omitOwner:'x'});
 });
+
+test('only a fully evidenced first term may reconfirm a 1–2 percent advantage for one renewal',async()=>{
+  const opening={...state(),phase:'battle',battleLeft:9,endTick:50,worn:{x:{weapon:'b'}}};
+  const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
+  const trial={...record,at:1,until:1800001,samples:160,
+    estimates:[10,30].map(seconds=>({seconds,before:1000,after:1015})),
+    evidence:{eligible:true,native:[.015,.016,.015],blocks:[300,460].map(seedStart=>({
+      seedStart,short:horizon,full:horizon}))}};
+  let current=1015;
+  const api={canWear:true,read:async()=>opening,wear:()=>assert.fail(),
+    simulate:async(_,samples,_e,_p,seconds,g)=>({epoch:4,damage:g?1000:samples===80?1015:current})};
+  const run=(t,at)=>reviewRetention(t,api,opening,at,()=>false,()=>at+2);
+  const first=await run(trial,1700000);
+  assert.equal(first.review.samples,80);
+  assert.equal(first.review.renew,false);
+  const pending={...trial,...first};
+  assert.equal(monitorTrial(pending,opening,1800002),undefined);
+  assert.equal(await run(pending,1750000),undefined);
+  opening.endTick++;
+  for (const change of [p=>p.evidence.blocks.pop(),p=>p.evidence.blocks[0].short.wins=80,
+    p=>p.evidence.blocks[1].seedStart--,p=>p.evidence.native[0]=.009,p=>p.estimates[0].after=1009,
+    p=>p.review.estimates[0].current=1009,p=>p.status='expired',p=>p.at--,p=>p.review.epoch++]) {
+    const weak=structuredClone(pending);
+    change(weak);
+    assert.equal(await run(weak,1800002),undefined);
+  }
+  current=1009;
+  assert.equal((await run(pending,1800002)).review.renew,false);
+  current=1015;
+  const result=await run(pending,1800002);
+  assert.equal(result.review.samples,160);
+  assert.equal(result.review.renew,true);
+  assert.equal(result.until,3600004);
+  const renewed={...trial,...result};
+  opening.endTick++;
+  const again=await run(renewed,3500000);
+  assert.equal(again.review.renew,false);
+  opening.endTick++;
+  assert.equal(await run({...renewed,...again},3500050),undefined);
+});

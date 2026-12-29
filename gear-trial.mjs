@@ -9,7 +9,7 @@ import { attach,local,profile } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
 import { nearRecruit } from './rounds.mjs';
-import { confirmGearEvidence, priceGear } from './gear-evidence.mjs';
+import { confirmGearEvidence, priceGear, provenGearPanels } from './gear-evidence.mjs';
 
 const file=path.join(local,'gear-trial.json');
 export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
@@ -19,16 +19,29 @@ export function saveTrial(data) {
 
 const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
 
+// The first renewal of a frame-tested item can use its original margin.
+// The ordinary protection returns on the next cycle, or if any record
+// is missing. This comparison never equips an item.
+function retentionMargin(trial) {
+  return trial?.status==='active' && trial.samples===160 && trial.at+1800000===trial.until &&
+    trial.review?.samples===80 && trial.evidence?.eligible && provenGearPanels(trial.evidence) &&
+    trial.estimates?.length===2 && [10,30].every((seconds,i)=>{
+      const p=trial.estimates[i];
+      return p?.seconds===seconds && Number.isFinite(p.after) && p.before>0 && p.after>=1.01*p.before;
+    }) ? 1.01 : 1.02;
+}
+
 // A short-field gain below the entry threshold can still justify keeping
 // the equipped item. Permit one larger check only after two positive margins.
 export function confirmRetention(trial,now) {
   const r=trial?.review;
+  const margin=retentionMargin(trial);
   return !!(r && ['active','expired'].includes(trial.status) && r.until===trial.until &&
     now>=r.at && now<trial.until+180000 && r.renew===false && !r.confirmed &&
     r.estimates?.length===2 && [10,30].every((seconds,i)=>{
       const e=r.estimates[i];
       return e?.seconds===seconds && Number.isFinite(e.current) && e.prior>0 &&
-        e.current>=1.02*e.prior;
+        e.current>=margin*e.prior;
     }));
 }
 
@@ -79,7 +92,9 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   if (!valid(first) || !(first.battleLeft>=8) || (confirm && first.endTick===trial.review.endTick)) return;
   const estimates=[];
   const samples=confirm?160:80;
-  for (const [seconds,minimum] of [[10,confirm?1.02:1.05],[30,1.02]]) {
+  const margin=confirm ? retentionMargin(trial) : 1.02;
+  if (margin===1.01 && trial.review.epoch!==first.epoch) return;
+  for (const [seconds,minimum] of [[10,confirm?margin:1.05],[30,margin]]) {
     const damage=[];
     for (const gear of [null,change]) {
       const result=await api.simulate([],samples,null,null,seconds,gear,first.favoriteTimes);
@@ -95,7 +110,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   const renew=estimates.every(t=>t.pass);
   const until=renew?at+1800000:trial.until;
   return {until,...(renew?{status:'active'}:{}),
-    review:{at,until:trial.until,renew,estimates,samples,confirmed:confirm,endTick:first.endTick}};
+    review:{at,until:trial.until,renew,estimates,samples,confirmed:confirm,endTick:first.endTick,epoch:first.epoch}};
 }
 
 // Manual research command only. Require evidence that a recent automatic
