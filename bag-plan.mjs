@@ -10,8 +10,8 @@ export function bagPlan(e,id,owner,reportOnly=false) {
       all.some(i=>!i?.instanceId || i.ownerUnitId!==id || i.autoSalvage || i.reforge?.pending) ||
       new Set(all.map(i=>i.instanceId)).size!==all.length) return;
   const saved=new Set(owner.sets.flatMap(set=>[set?.weapon,set?.jewel]));
-  const pool=e.bulkSalvageCandidates(state,[id],[1,2,3,4]).map(x=>x.item)
-    .filter(i=>Number.isInteger(i.quality) && i.quality>=1 && i.quality<=4 &&
+  const pool=e.bulkSalvageCandidates(state,[id],[1,2,3,4,5]).map(x=>x.item)
+    .filter(i=>Number.isInteger(i.quality) && i.quality>=1 && i.quality<=5 &&
       ['weapon','jewel'].includes(i.slot) && !saved.has(i.instanceId) && !i.locked && !i.legacy && !i.reforge &&
       i.source==='battle' && !i.specialEffect && !i.secondSpecialEffect &&
       !i.extraSpecialEffects?.length && i.signature==null && !i.firstSpecial &&
@@ -25,16 +25,22 @@ export function bagPlan(e,id,owner,reportOnly=false) {
   // Signed overflow matters when a signature entered a full inbox.
   const total=e.equipmentFreeSpace({byUnit:{}},id);
   if (!Number.isSafeInteger(total) || total<32 || cap!==Math.max(0,total-all.length)) return;
+  const fallback=pool.filter(i=>i.quality===5);
+  const coveredQ5=fallback.filter(i=>pairs.has(i.instanceId)).length;
+  const coveredLow=pairs.size-coveredQ5;
   // A target report never returns item IDs or a committable plan, even
   // under pressure. New drops can change both the count and dominance.
   if (reportOnly===true) {
     const high=all.filter(i=>i.quality>=5).length;
-    return {used:all.length,free:cap,high,protectedOrOther:all.length-high-pool.length,
-      ordinary:pool.length,covered:pairs.size,uncovered:pool.length-pairs.size,
+    const ordinary=pool.length-fallback.length;
+    return {used:all.length,free:cap,high,protectedOrOther:all.length-high-ordinary,
+      ordinary,covered:coveredLow,uncovered:ordinary-coveredLow,ordinaryQ5:fallback.length,coveredQ5,
       spaceUpperBound:Math.max(0,total-all.length+pairs.size)};
   }
   const need=32+all.length-total;
   if (need<=0) return;
+  // A single rehearsal keeps every witness alive across both tiers.
+  // Ordinary Q5 can fill only the shortfall after all lower qualities.
   const ids=pool.filter(i=>pairs.has(i.instanceId))
     .sort((a,b)=>a.quality-b.quality || a.createdAt-b.createdAt)
     .slice(0,need).map(i=>i.instanceId);
@@ -49,7 +55,7 @@ export function bagPlan(e,id,owner,reportOnly=false) {
     const a=byId.get(k),b=byId.get(ids[index]);
     return !a || a.quality<b.quality || a.slot!==b.slot || a.baseType!==b.baseType || removed.has(k) || !e.equipmentDominates(a,b) || e.equipmentDominates(b,a);
   })) throw Error('No retained witness');
-  return {id,used:all.length,free:cap,suspended:owner.suspended,eligible:pairs.size,ids,witnesses};
+  return {id,used:all.length,free:cap,suspended:owner.suspended,eligible:pairs.size,coveredLow,q5:Math.max(0,ids.length-coveredLow),ids,witnesses};
 }
 
 export function bagWindow(s) {
@@ -94,7 +100,12 @@ export async function bagStep(state,e,req,planFor,allowed) {
   if (req.commit && !same(plan,req.commit)) return null;
   const items=e.getEquipmentItems(eq,id),drop=new Set(ids);
   const expected=items.filter(i=>!drop.has(i.instanceId));
-  const qualities=items.filter(i=>drop.has(i.instanceId)).map(i=>i.quality);
+  const grades=new Map(items.map(i=>[i.instanceId,i.quality]));
+  const qualities=ids.map(k=>grades.get(k));
+  const low=Math.min(plan.coveredLow,ids.length);
+  if (!Number.isSafeInteger(low) || low<0 || plan.q5!==ids.length-low ||
+      qualities.some((q,i)=>!Number.isInteger(q) || (i<low ? q<1 || q>4 : q!==5)))
+    throw Error('Unexpected bag tiers');
   const trial=structuredClone({byUnit:{[id]:owner},ledger:eq.ledger,reforgeCrystals:eq.reforgeCrystals});
   const preview=e.salvageEquipment(trial,id,ids);
   const freeAfter=e.equipmentFreeSpace(trial,id);
@@ -114,7 +125,7 @@ export async function bagStep(state,e,req,planFor,allowed) {
   if (level===e.MAX_LEVEL) balance=e.getManaRequirement(level);
   if (req.steady && level!==unit.constellation) return req.commit?null:{id,name,wouldLevel:true};
   const summary={id,name,count:ids.length,used,freeAfter,baseMana:mana,credit,level,
-    highest:Math.max(...qualities),suspended:owner.suspended};
+    highest:Math.max(...qualities),q5:plan.q5,suspended:owner.suspended};
   if (!req.commit) return {plan,summary};
   if (!same(summary,req.summary) || !current()) return null;
 

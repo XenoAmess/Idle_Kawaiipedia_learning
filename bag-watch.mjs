@@ -83,8 +83,14 @@ export class BagWatch {
     const {plan,summary}=offer;
     if ((target && plan.id!==target) || plan.id!==summary.id || skip.includes(plan.id) || !plan.ids.length ||
         protect.some(c=>c.unitId===plan.id && (plan.ids.includes(c.from) || plan.ids.includes(c.to))) ||
-        summary.count!==plan.ids.length || summary.highest>4 || summary.freeAfter>32 ||
-        plan.free>4 || plan.witnesses.length!==plan.ids.length) throw Error('Unexpected bag plan');
+        summary.count!==plan.ids.length || !Number.isInteger(summary.highest) ||
+        summary.highest<1 || summary.highest>5 || (summary.highest===5)!==(summary.q5>0) ||
+        !Number.isSafeInteger(plan.coveredLow) || plan.coveredLow<0 || plan.q5!==summary.q5 ||
+        summary.q5!==Math.max(0,summary.count-plan.coveredLow) ||
+        !Number.isSafeInteger(summary.freeAfter) || summary.freeAfter>32 ||
+        !Number.isSafeInteger(plan.free) || plan.free<0 || plan.free>4 || summary.freeAfter<plan.free ||
+        plan.witnesses.length!==plan.ids.length || plan.witnesses.some(k=>plan.ids.includes(k)))
+      throw Error('Unexpected bag plan');
     const intent={...req,commit:plan,summary};
     this.save({last,pending:intent});
     // An exception, timeout or crash leaves the exact intent on disk.

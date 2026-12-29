@@ -10,7 +10,7 @@ function example(n=224) {
   const owner={items:list.slice(0,192),inbox:list.slice(192),sets:[null],equipped:{weapon:'111'},suspended:16};
   const all=({byUnit},id)=>byUnit[id]?[...byUnit[id].items,...byUnit[id].inbox]:[];
   const e={
-    getEquipmentItems:all,createEquipmentState:()=>({byUnit:{}}),
+    getEquipmentItems:all,createEquipmentState:()=>({byUnit:{},ledger:{mana:0,salvaged:0}}),
     equipmentFreeSpace:(s,id)=>Math.max(0,224-all(s,id).length),
     equipmentDominates:(a,b)=>a.score>=b.score,
     bulkSalvageCandidates:(s,[id])=>all(s,id).map(item=>({item})),
@@ -263,7 +263,7 @@ test('target inventory counts never produce a removal plan, including under pres
     const source=structuredClone(owner);
     const summary=bagPlan(e,'a',owner,true);
     assert.deepEqual(summary,{used:n,free:Math.max(224-n,0),high:1,protectedOrOther:4,
-      ordinary:n-5,covered:n-6,uncovered:1,spaceUpperBound:218});
+      ordinary:n-5,covered:n-6,uncovered:1,ordinaryQ5:1,coveredQ5:0,spaceUpperBound:218});
     assert.equal(summary.ids,undefined);
     assert.equal(summary.witnesses,undefined);
     if(n===198){
@@ -329,4 +329,79 @@ test('skip multiple cooling or unverified targets but retain trial, manual and p
   assert.equal(watch.urgentTarget(s,1e6,trials),'c');
   assert.equal(await watch.poll(api,s,1e6,trials,()=>{},()=>false,false,'a'),false);
   assert.deepEqual(calls,[]);
+});
+
+test('ordinary Q5 fills only the gap after Q1–4 even when a lower witness is itself replaced',async()=>{
+  for(const low of [0,4,31,32,50]) {
+    const t=setup(),{owner,e}=t;
+    const all=e.getEquipmentItems(t.state.equipment,'a');
+    all.forEach((v,i)=>v.quality=i<low?4:5);
+    const plan=bagPlan(e,'a',owner),before=structuredClone(owner);
+    const copy=auditBag(e,'a',owner);
+    assert.deepEqual(before,owner);
+    assert.equal(plan.coveredLow,low);
+    assert.equal(copy.q5,Math.max(0,32-low));
+    assert.equal(copy.freeAfter,32);
+    assert.deepEqual(plan.ids,all.slice(0,32).map(v=>v.instanceId));
+    assert.ok(plan.witnesses.every(id=>Number(id)>=32));
+    assert.equal(await t.poll(),true);
+    assert.equal(t.calls.filter(k=>k==='live').length,1);
+    assert.equal(t.events[0].q5,copy.q5);
+    assert.equal(t.events[0].highest,low>=32?4:5);
+    assert.equal(t.events[0].verified,true);
+    assert.equal(t.journal.at(-1).pending,undefined);
+  }
+});
+
+test('a partial Q5 fallback protects special and saved gear, ties and all Q6',async()=>{
+  const t=setup(),{owner,e}=t;
+  const all=e.getEquipmentItems(t.state.equipment,'a');
+  all.forEach((v,i)=>{v.quality=5;if(i>=20)v.baseType='sole-'+i;});
+  const protectedItems=[{locked:true},{quality:6},{legacy:true},{reforge:{}},{signature:0},
+    {specialEffect:'x'},{secondSpecialEffect:'x'},{extraSpecialEffects:['x']},
+    {firstSpecial:true},{source:'reel'},{score:19},{slot:'jewel'}];
+  protectedItems.forEach((diff,i)=>Object.assign(all[i],diff));
+  owner.sets=[{weapon:'12',jewel:'13'}];
+  owner.equipped.weapon='14';
+  const plan=bagPlan(e,'a',owner);
+  assert.deepEqual(plan.ids,['15','16','17','18']);
+  assert.equal(plan.q5,4);
+  assert.equal(await t.poll(),true);
+  assert.equal(t.events[0].q5,4);
+  assert.equal(t.events[0].verified,true);
+  assert.equal(t.events[0].freeAfter,4);
+});
+
+test('cancel Q5 if a new low tier becomes available, protection changes or the proposal lies',async()=>{
+  for(const fault of ['new low','lock','retained','highest','count','quality','tier order','crystals']) {
+    const t=setup(),{e,owner,api}=t;
+    const all=e.getEquipmentItems(t.state.equipment,'a');
+    all.forEach(i=>i.quality=5);
+    const step=api.bagStep;
+    api.bagStep=async req=>{
+      if(req.commit && fault==='new low') all[50].quality=3;
+      if(req.commit && fault==='lock') all[2].locked=true;
+      const offer=await step(req);
+      if(fault==='highest') offer.summary.highest=6;
+      if(fault==='count') offer.summary.q5--;
+      if(fault==='retained') offer.plan.witnesses[0]=offer.plan.ids[1];
+      return offer;
+    };
+    if(fault==='quality' || fault==='tier order'){
+      if(fault==='tier order') all[0].quality=4;
+      api.bagStep=req=>bagStep.call({snapshot:()=>t.s},t.state,e,req,(...args)=>{
+        const plan=bagPlan(...args);
+        if(fault==='quality')all[0].quality=6;
+        else plan.ids.reverse();
+        return plan;
+      },bagWindow);
+    }
+    if(fault==='crystals'){
+      const salvage=e.salvageEquipment;
+      e.salvageEquipment=(...args)=>({...salvage(...args),crystals:1});
+    }
+    if(['new low','lock'].includes(fault)) assert.equal(await t.poll(),false);
+    else await assert.rejects(t.poll(),/bag/);
+    assert.deepEqual(t.calls,[]);
+  }
 });
