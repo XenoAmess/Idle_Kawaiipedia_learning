@@ -276,20 +276,33 @@ export function selectRecipient(finalists, rounds) {
 // Tiny team gains can survive all per-unit tests, even on a large lot.
 // Preserve stock that a recently verified ten-member route could still
 // use. This guard can defer an ordinary dose only, never approve one.
-export function secondaryDelay(s,plan,baseline,training,now,spent) {
+export function secondaryDelay(s,plan,baseline,training,now,spent,qualification) {
   const stock=s.items?.crit_rate_up;
   if (!s.rateCapped || !(stock>=48 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
   if (plan.amount<=3) return 'waiting for measured secondary batch';
   const p=training?.plan;
-  if (p?.need!==10 || p.won!==4 || p.lead!==s.rateCapped || training.epoch!==s.epoch ||
-      !(now>=training.at && now-training.at<120000 && p.expected>=.01) ||
-      !Number.isSafeInteger(plan.amount) || !Number.isSafeInteger(stock) || plan.amount>stock) return;
+  const trained=p?.need===10 && p.won===4 && p.lead===s.rateCapped && training.epoch===s.epoch &&
+    now>=training.at && now-training.at<120000 && p.expected>=.01;
+  // A preparation can reach tier ten outright. A native path then
+  // replaces training while the remaining contenders await frame checks.
+  // This hint may defer a dose. It never grants permission to fight.
+  const q=qualification,r=q?.route;
+  const qualifying=r?.kind==='qualify' && r.need===10 && r.won===4 && r.leader===s.rateCapped &&
+    q.epoch===s.epoch && now>=q.at && now-q.at<120000 &&
+    ['formation','progress','equipped'].every(k=>s[k] && q[k]===s[k]) &&
+    Number.isFinite(r.gain) && r.gain>=.01 && r.hp>0 && Number.isFinite(r.solo) && r.solo>=4*r.hp &&
+    Array.isArray(r.members) && r.members.length>=7 && r.members.length<10 && r.members.includes(r.leader) &&
+    Array.isArray(r.contenders) && r.contenders.length===10-r.members.length &&
+    r.contenders[0]===q.id && new Set([...r.members,...r.contenders]).size===10;
+  if ((!trained && !qualifying) || !Number.isSafeInteger(plan.amount) ||
+      !Number.isSafeInteger(stock) || plan.amount>stock) return;
   let remaining=4000;
   for (const n of Object.values(spent?.ten?.crit_rate_up??{})) {
     if (!Number.isSafeInteger(n) || n<=0) return;
     remaining-=n;
   }
-  if (stock-plan.amount<remaining) return 'preserving rate for ten-member training';
+  if (stock-plan.amount<remaining) return trained?'preserving rate for ten-member training':
+    'preserving rate for ten-member qualification';
 }
 
 export class Dosing {
@@ -735,9 +748,10 @@ export class Dosing {
       return {event:'elixir-deferred',item,reason:'early repeat not confirmed'};
     }
     const secondary=item==='crit_rate_up' &&
-      secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend);
+      secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend,this.qualification);
     if (secondary) {
-      this.hold[item]=now+180000;
+      this.hold[item]=secondary==='preserving rate for ten-member qualification' ?
+        this.qualification.at+120000 : now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped};
       return {event:'elixir-deferred',item,reason:secondary};
     }

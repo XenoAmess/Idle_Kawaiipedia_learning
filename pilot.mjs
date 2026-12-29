@@ -453,6 +453,7 @@ async function run(expected,onReady,progress) {
               logEvent({event:'seal-recovery',endTick:s.endTick,success});
             }
             if (success && req.action === 'solo') {
+              dosing.qualification=undefined;
               policy.damage = [];
               forecastAt = now + 35000;
             }
@@ -489,6 +490,8 @@ async function run(expected,onReady,progress) {
             policy.candidates = sim?.candidates ?? [];
             const path=sim?.path,qualifying=path?.route.kind==='qualify';
             const raid=path && {...path,epoch:s.epoch,at:now};
+            dosing.qualification=qualifying ?
+              {...raid,formation:s.formation,progress:s.progress,equipped:s.equipped} : undefined;
             policy.raid=qualifying ? undefined : raid;
             policy.training=undefined;
             weaponOffer=undefined;

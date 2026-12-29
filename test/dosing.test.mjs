@@ -986,3 +986,24 @@ test('a large expired power quote may reserve CPU for one matching opening only'
     assert.equal(d.powerRetryWindow({...next,endTick:300},38000),undefined);
   }
 });
+
+test('a recent ten-member qualification bridges the training gap after a direct tier-ten clear',()=>{
+  const build={formation:'rows',progress:'trained',equipped:'gear',epoch:60};
+  const state={...build,rateCapped:'a',items:{crit_rate_up:206}};
+  const plan={share:2e-13,amount:192,expectedGain:1.604e14};
+  const spent={ten:{crit_rate_up:{x:1856,y:506,z:200}}};
+  const route={kind:'qualify',need:10,won:4,leader:'a',members:[...'abcdefgh'],contenders:['i','j'],
+    hp:96e9,solo:3.32e17,gain:.0294};
+  const q={...build,id:'i',at:1000,route};
+  const run=(proof=q,s=state,t=52000,dose=plan)=>secondaryDelay(s,dose,1.141e28,undefined,t,spent,proof);
+  assert.equal(run(),'preserving rate for ten-member qualification');
+  for(const diff of [{epoch:61},{formation:'moved'},{progress:'changed'},{equipped:'new'},{id:'j'}])
+    assert.equal(run({...q,...diff}),undefined);
+  for(const delta of [{kind:'rematch'},{need:7},{won:5},{leader:'b'},{members:[...'abcdefg']},
+      {contenders:['i','a']},{contenders:['i','i']},{contenders:[]},{gain:.009},{solo:3*route.hp}])
+    assert.equal(run({...q,route:{...route,...delta}}),undefined);
+  assert.equal(run(q,state,999),undefined);
+  assert.equal(run(q,state,121000),undefined);
+  assert.equal(run(q,{...state,items:{crit_rate_up:1630}}),undefined);
+  assert.equal(run(q,state,52000,{...plan,expectedGain:2e22}),undefined);
+});
