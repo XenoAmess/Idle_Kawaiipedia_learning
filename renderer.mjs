@@ -823,6 +823,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.fever.running || s.fever.ready || s.fever.charge>=1750 ||
         ['levels','formation','equipped','progress','gear','endTick','epoch'].some(k=>s[k]!==guard[k]) ||
         guard.epoch!==lock.epoch || blocked()) return false;
+    if (guard.qualify!==undefined) {
+      const id=change.unitId,unit=state.units[id],entry=state.satellite?.byUnit?.[id];
+      const next=owner.items.find(t=>t.instanceId===change.to);
+      if (!soloReach || !satelliteAngel || !getBaseStats || change.slot!=='weapon' || next?.quality!==6 ||
+          state.satellite?.raid?.best!==2 || entry?.best!==9 || entry.equipped!==9 ||
+          !(guard.qualify>=satelliteAngel(10)?.total)) return false;
+      const trial={...owner,equipped:{...owner.equipped,weapon:change.to}};
+      const equipment={...state.equipment,byUnit:{...state.equipment.byUnit,[id]:trial}};
+      if (Math.round(soloReach({...state,equipment},unit,getBaseStats(unit)))!==guard.qualify ||
+          guard.epoch!==lock.epoch || blocked() || screen()!=='home') return false;
+    }
     const changed=wearPlan([change]);
     return changed.length===1 && changed[0]===change.unitId &&
       state.equipment.byUnit[change.unitId].equipped[change.slot]===change.to;

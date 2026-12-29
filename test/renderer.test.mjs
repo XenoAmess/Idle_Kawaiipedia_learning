@@ -1408,3 +1408,30 @@ test('claim only unlocked, ready angels once through their native handler after 
   assert.equal(api.click(req),false);
   assert.deepEqual(called,['x','refresh']);
 });
+
+test('a Q6 qualification weapon must reproduce its solo forecast before the native wear',t=>{
+  const {state}=setup(t);
+  const owner={equipped:{weapon:'old'},items:['old','next'].map(instanceId=>({
+    instanceId,slot:'weapon',ownerUnitId:'x',quality:6
+  }))};
+  const entry={best:9,equipped:9};
+  Object.assign(state,{units:{x:{id:'x',constellation:1}},equipment:{byUnit:{x:owner}},
+    satellite:{raid:{best:2},byUnit:{x:entry}},challengeProgress:{stages:{}},
+    fever:{charge:10},battlePhase:'result',resultTimer:8,battleTimer:0,damageClockSeconds:1});
+  const args=[state,()=>[],null,()=>false,()=>null,()=>1,null,()=>({}),null,null,
+    w=>w.equipment.byUnit.x.equipped.weapon==='next'?200:100,null,
+    order=>({order,total:150})];
+  args.length=25;
+  const change={unitId:'x',slot:'weapon',from:'old',to:'next'};
+  const api=observe(...args,()=>{
+    assert.equal(owner.equipped.weapon,'old');
+    owner.equipped.weapon='next';
+    return ['x'];
+  });
+  const guard={...api.snapshot(),reviewedSix:true,qualify:200};
+  assert.equal(api.wear({change,guard:{...guard,qualify:190}}),false);
+  entry.equipped=8;
+  assert.equal(api.wear({change,guard}),false);
+  entry.equipped=9;
+  assert.equal(api.wear({change,guard}),true);
+});

@@ -1,3 +1,4 @@
+import {fitWeapon} from './qualification-gear.mjs';
 import {recordHealth} from './health.mjs';
 import {writeState} from './state-file.mjs';
 import {missingReceipt} from './elixir-audit.mjs';
@@ -56,6 +57,12 @@ async function run(expected,onReady,progress) {
   const hunts=new HuntController(fs.existsSync(huntFile)?JSON.parse(fs.readFileSync(huntFile)):null,
     state=>writeState(huntFile,state,{flush:true}));
   let trial = readTrial();
+  const weaponFile=file('qualification-gear.json');
+  let lastWeapon=fs.existsSync(weaponFile)?JSON.parse(fs.readFileSync(weaponFile,'utf8')):null;
+  const saveWeapon=record=>{
+    writeState(weaponFile,record,{flush:true});
+    lastWeapon=record;
+  };
   const speedFile=file('speed-batch.json');
   const journal = new Journal();
   const checkpoint = file('cooldowns.json');
@@ -97,6 +104,7 @@ async function run(expected,onReady,progress) {
       const projection=new SealProjection();
       try {
         const evidence = new Evidence();
+        let weaponOffer;
         let forecastAt = 0;
         let lastFormation;
         let lastEquipment;
@@ -272,6 +280,18 @@ async function run(expected,onReady,progress) {
               !batch && !gearReview && !speedReview.child && !zenith.child && !hunts.child &&
               !gearWatch.child && !scout.child && !fs.existsSync(stop) && performance.now()-started<300 &&
               await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop),trial)) continue;
+          if (weaponOffer && policy.forecast===weaponOffer.before && !policy.job && !placing && !advance &&
+              !dosing.saved.pending && !dosing.saved.study && !batch && !gearReview && !speedReview.child &&
+              !zenith.child && !hunts.child && !gearWatch.child && !scout.child && performance.now()-started<300) {
+            const event=await fitWeapon(api,s,weaponOffer,now,trial,lastWeapon,saveWeapon,()=>fs.existsSync(stop));
+            if (event) {
+              logEvent(event);
+              weaponOffer=undefined;
+              policy.forecast=null;
+              forecastAt=0;
+              continue;
+            }
+          }
           const reserve = gearReview || (api.canDose && (holdBoard || dosing.reserve(s,now)));
           recheck=policy.challengePoll(s,now,dosing.saved,reserve && !gearReview && api.canStart,sample,recheck);
           if (recheck) {
@@ -285,7 +305,9 @@ async function run(expected,onReady,progress) {
             policy.supplySoon(s,now,dosing.saved);
           const refill=supplyDue?'supply':!!(reserve && !gearReview && api.canStart && policy.refillWindow(s,now,dosing.saved));
           const holdBuild=gearReview || protectStudy(dosing.saved.study,s);
-          const holdGear=hunts.holdGear(s,now);
+          const holdGear=hunts.holdGear(s,now) || !!(lastWeapon?.verified && lastWeapon.epoch===s.epoch &&
+            now>=lastWeapon.at && now-lastWeapon.at<240000 && lastWeapon.at>policy.lastSolo &&
+            s.worn?.[lastWeapon.id]?.weapon===lastWeapon.change.to);
           let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
@@ -419,6 +441,7 @@ async function run(expected,onReady,progress) {
             const raid=path && {...path,epoch:s.epoch,at:now};
             policy.raid=qualifying ? undefined : raid;
             policy.training=undefined;
+            weaponOffer=undefined;
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length,
               ...(sim.path?{raid:sim.path.route.kind,unit:sim.path.name,need:sim.path.route.need,
                 members:sim.path.route.members.length,raidGain:sim.path.route.gain}:{})});
@@ -450,6 +473,8 @@ async function run(expected,onReady,progress) {
                   .then(({evaluated,qualification,training,gear})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
                   if (gear) {
+                    const {epoch,formation,equipped,progress,levels}=s;
+                    weaponOffer={...gear,epoch,formation,equipped,progress,levels,at:now};
                     logEvent({event:'qualification-gear',...gear});
                     forecastAt=Math.min(forecastAt,now+110000);
                   }
