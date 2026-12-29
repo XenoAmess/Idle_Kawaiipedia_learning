@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
+import {FormationWatch,strongSwap,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -774,4 +774,31 @@ test('a restart between passing and confirming repeats both audits without inher
   assert.equal(c.watch.candidate,undefined);
   assert.equal(c.watch.queue,undefined);
   assert.equal(c.watch.earlierOnly,true);
+});
+
+test('a strong swap interrupted after equipment checks only restarts independent audits',async()=>{
+  const files=await interruptedReview(),time=new Date(63000).toISOString();
+  const r={time,eligible:true,holdout:{samples:96},guard:{epoch:1,formation:'0:water'},
+    before:[{id:'a'},{id:'b'}],after:[{id:'a'},{id:'b'}],from:48,to:48,
+    native:Array.from({length:4},()=>({gain:.014})),frames:[{gain:.075},{gain:.065}]};
+  files['row-audit']={time,results:[r],confirmationDue:false,source:files['row-review'].time};
+  const check={event:'gear-row-check',pick:time};
+  const boot=history=>{
+    const {watch,s}=trial();
+    watch.resume(321,s,70000,()=>{},k=>files[k],history);
+    assert.equal(watch.candidate,undefined);
+    return watch.queue;
+  };
+  assert.ok(strongSwap(r));
+  assert.deepEqual(boot([check]),{time:files['row-review'].time,results:files['row-review'].results});
+  for(const history of [[],[{...check,pick:'other'}],[check,{event:'row-applied'}],
+    [check,{event:'row-deferred'}]]) assert.equal(boot(history),undefined);
+  for(const edit of [p=>p.eligible=false,p=>p.before.pop(),p=>p.to++,p=>p.holdout.samples=48,
+    p=>p.frames[0].gain=.019,p=>p.native[1].gain=.009,p=>p.native[0].gain=Infinity]){
+    const bad=structuredClone(r);
+    edit(bad);
+    assert.equal(strongSwap(bad),false);
+    files['row-audit'].results=[bad];
+    assert.equal(boot([check]),undefined);
+  }
 });

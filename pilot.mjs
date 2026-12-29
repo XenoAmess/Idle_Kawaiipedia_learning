@@ -30,7 +30,7 @@ import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
 import { GearWatch } from './gear-watch.mjs';
 import { Zenith } from './zenith.mjs';
-import { FormationWatch } from './formation-watch.mjs';
+import { FormationWatch, strongSwap } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 import { SealProjection } from './seal-projection.mjs';
 
@@ -114,7 +114,7 @@ async function run(expected,onReady,progress) {
           history.push(launch);
         }
         policy.reviewMiss(history,attachedPid);
-        formations.resume(attachedPid,initial,Date.now(),logEvent);
+        formations.resume(attachedPid,initial,Date.now(),logEvent,undefined,history);
         const rounds = new RoundTracker(history,attachedPid,Date.now(),initial);
         let plateTick;
         evidence.resume(history,attachedPid,initial,Date.now());
@@ -263,6 +263,15 @@ async function run(expected,onReady,progress) {
             elixirStatus:queue().reasons });
           if (!published && !statusBlocked) logEvent({event:'status-deferred'});
           statusBlocked=!published;
+          // Two independent, high-margin support audits can justify using
+          // one opening ahead of a routine refill. No unfinished study,
+          // challenge, manual operation or other review is interrupted.
+          const swap=formations.candidate;
+          if (strongSwap(swap) && strongSwap(swap.confirmation) && !policy.job && !placing &&
+              !advance && !s.angelReady && !dosing.saved.pending && !dosing.saved.study &&
+              !batch && !gearReview && !speedReview.child && !zenith.child && !hunts.child &&
+              !gearWatch.child && !scout.child && !fs.existsSync(stop) && performance.now()-started<300 &&
+              await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop),trial)) continue;
           const reserve = gearReview || (api.canDose && (holdBoard || dosing.reserve(s,now)));
           recheck=policy.challengePoll(s,now,dosing.saved,reserve && !gearReview && api.canStart,sample,recheck);
           if (recheck) {

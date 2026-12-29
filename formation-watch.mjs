@@ -200,6 +200,15 @@ const readLocal=name=>{
   if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file,'utf8'));
 };
 
+// A material support swap can lose every opening to routine restocking.
+// Admit one final live comparison, never a write based on these scores alone.
+export function strongSwap(r) {
+  return !!(r?.eligible===true && Number.isSafeInteger(r.from) && r.from===r.to && r.before?.length===2 && r.after?.length===2 &&
+    r.holdout?.samples>=96 && Array.isArray(r.frames) && r.frames.length===2 &&
+    r.frames.every(h=>Number.isFinite(h?.gain) && h.gain>=.02) &&
+    Array.isArray(r.native) && r.native.length===4 && r.native.every(h=>Number.isFinite(h?.gain) && h.gain>=.01));
+}
+
 // Observe stable, unattended rounds only. A shortlist has no write path
 // to the game. A fresh independent row audit and settlement are required.
 export class FormationWatch {
@@ -209,7 +218,7 @@ export class FormationWatch {
   }
   // An interrupted sweep can finish its original offline nominations.
   // A finished shortlist takes a fresh live control for every audit.
-  resume(pid,s,now,log,read=readLocal) {
+  resume(pid,s,now,log,read=readLocal,history=[]) {
     this.pid=pid;
     if (!Number.isSafeInteger(pid) || pid<1 || this.child || this.queue || s.focused || s.paused) return;
     try {
@@ -236,7 +245,12 @@ export class FormationWatch {
       const audited=audit?.source===report.time;
       // A first pass can be on disk while the second pass is interrupted.
       // Recover nominations only. Both audits need fresh controls and seeds.
-      const retry=audited && audit.confirmationDue===true &&
+      // A restart after a pair's equipment checks but before its final
+      // comparison also loses the in-memory nomination. Never restore a write.
+      const checked=audited && audit.confirmationDue===false &&
+        Array.isArray(audit.results) && audit.results.some(strongSwap) &&
+        history.findLast(e=>['gear-row-check','row-deferred','row-applied'].includes(e.event))?.pick===audit.time;
+      const retry=audited && (audit.confirmationDue===true || checked) &&
         Date.parse(audit.time)>=Date.parse(report.time) && Date.parse(audit.time)<=now &&
         Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true && hasFrameSignal(r.frames) &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation &&
