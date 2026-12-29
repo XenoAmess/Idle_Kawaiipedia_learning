@@ -10,7 +10,7 @@ import {autoRows} from './row-trial.mjs';
 import {permitsRowReview} from './gear-trial.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
-import {supportPlans,extraSupports,indirectSpeedPlans,equippedReach} from './support.mjs';
+import {supportPlans,indirectSpeedPlans,equippedReach} from './support.mjs';
 import {loadEstimator} from './replay.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {ReplayGate,withReplayWorkers} from './replay-worker.mjs';
@@ -66,11 +66,25 @@ export function reviewPlans(data,partners=[],engine) {
   const recent=p=>p.swaps[0].some(id=>line(data.world.units[id])>=last-1);
   const basic=supportPlans(all,dps,fixed);
   const support=basic.filter(recent);
-  const equipped=engine ? extraSupports(data,engine,fixed,basic) : [];
+  // Basic plans are screened only for recent arrivals. An older plan
+  // that still reaches a leader with the worn kit must not disappear
+  // simply because its base skill reaches that leader too.
+  const reach=engine && equippedReach(data,engine);
+  const equipped=[],established=[];
+  if (reach) {
+    const ordinary=new Set(basic.map(arrangement));
+    const seen=new Set(support.map(arrangement));
+    for (const p of supportPlans(all,dps,fixed,reach)) {
+      const key=arrangement(p);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      (ordinary.has(key)?established:equipped).push(p);
+    }
+  }
   if (engine && all.length>=250) {
-    const known=new Set([...support,...equipped].map(arrangement));
+    const known=new Set([...support,...equipped,...established].map(arrangement));
     // Include secondary buffers that accelerate casts on the lead row.
-    const extra=indirectSpeedPlans(all,dps,equippedReach(data,engine))
+    const extra=indirectSpeedPlans(all,dps,reach)
       .filter(p=>p.swaps.flat().every(id=>!fixed.includes(id)) && !known.has(arrangement(p)))
       .sort((a,b)=>b.helps.length-a.helps.length);
     equipped.push(...extra.slice(0,24));
@@ -120,7 +134,7 @@ export function reviewPlans(data,partners=[],engine) {
   const paired=end>0 ? pairedRepairs(all,new Set([...frozen,...protectedIds]),end-1,end) : [];
   const older=all.length>=250 && full ? olderRepairs(all,data.rows,forTarget,[last,gap],
     [...fill,...donors,...mixed,...earlier,...paired]) : [];
-  return {support,equipped,choices,fill,donors,mixed,earlier,paired,older};
+  return {support,equipped,established,choices,fill,donors,mixed,earlier,paired,older};
 }
 
 export function splitRepairs(fill) {
@@ -148,18 +162,18 @@ export function formationWorkers(groups,cpus=os.availableParallelism()) {
 
 // Finish the cheap groups before a large older-row sweep. A strong
 // support nominee can then take fresh independent audits immediately.
-export function earlySupport(results,rows) {
+export function earlySupport(results,rows,minimum=.01) {
   return auditCandidates(results).some(p=>p.rows===rows && p.swaps?.length===1 &&
     Object.keys(p.positions).length===2 && Object.keys(p.elements).every(id=>p.swaps[0].includes(id)) &&
-    [10,30,60].every(seconds=>p.gains[seconds+'s@160']>=.01) && p.gains['10s@80']>=.001);
+    [10,30,60].every(seconds=>p.gains[seconds+'s@160']>=minimum) && p.gains['10s@80']>=.001);
 }
 
 export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=false) {
   const engine=await loadEstimator({combat:true});
-  const {support,equipped,choices,fill,donors,mixed,earlier,paired,older}=reviewPlans(data,priorPartners(data),engine);
+  const {support,equipped,established,choices,fill,donors,mixed,earlier,paired,older}=reviewPlans(data,priorPartners(data),engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
-  const groups=earlierOnly ? [earlier] : [paired,singles,doubles,plans,equipped,donors,mixed,older,earlier];
+  const groups=earlierOnly ? [earlier] : [paired,singles,doubles,plans,equipped,established,donors,mixed,older,earlier];
   let deferredEarlier=false;
   const workers=formationWorkers(groups);
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
@@ -169,8 +183,10 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
     const passed=[];
     for (const group of groups) {
       if (!group.length) continue;
-      if (group===earlier && group===largest && sweep && !checkpoint && !earlierOnly &&
-          earlySupport(passed,data.rows.length)) {
+      // A large, consistent gain may also preempt a resumed coarse
+      // sweep. Only the nomination goes to fresh independent audits.
+      if (group===earlier && group===largest && sweep && !earlierOnly &&
+          earlySupport(passed,data.rows.length,checkpoint?.damages?.length ? .10 : .01)) {
         deferredEarlier=true;
         break;
       }
@@ -182,7 +198,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:workers,gate});
   return {time:data.time,workers,reused:sweep?.reused,deferredEarlier,earlierOnly,roster:Object.keys(data.world.units).length,active:data.rows.length,
-    support:support.length,equipped:equipped.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
+    support:support.length,equipped:equipped.length,established:established.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,older:older.length,paired:paired.length,results};
 }
 
@@ -412,6 +428,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
+          established:report.established,
           workers:report.workers,reused:report.reused,elapsed:now-Date.parse(report.time),
           deferredEarlier:report.deferredEarlier,earlierOnly:report.earlierOnly,
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,

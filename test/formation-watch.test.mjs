@@ -877,3 +877,32 @@ test('a gear change keeps only a current passing audit, bounds retries and disca
     assert.equal(f.watch.candidate.confirmation.holdout.seedStart,retained?91000:110000);
   }
 });
+
+test('screen old supports with live reach and both element switches without duplicating recent or gear-only plans',()=>{
+  const units=Array.from({length:20},(_,position)=>{
+    const element=position<5?'fire':'water';
+    return {position,id:String(position),name:'u'+position,element,
+      elementOptions:[0,8].includes(position)?['fire','water']:[element],
+      trait:{target:[8,18].includes(position)?'right':'self'}};
+  });
+  const dps=Object.fromEntries(units.map(u=>[u.id,[1,4].includes(u.position)?500:10]));
+  const data={world:{units,equipment:{}},reference:{dps},rows:[0,1,2,3].map(i=>[i,{}])};
+  const engine={getEquipmentModifiers:(_,id)=>id,getEquipmentAbilityProfile:u=>[u.trait.target],
+    abilityReachTokens:p=>p,equipmentTargetPositions:(from,tokens)=>tokens.map(k=>k==='right'?from+1:from)};
+  const has=plans=>plans.find(p=>p.names.join(',')==='u0,u8');
+  const result=reviewPlans(data,[],engine);
+  assert.deepEqual(has(result.established).elements,{0:'water',8:'fire'});
+  assert.equal(has(result.established).rows,4);
+  assert.equal(has(result.support),undefined);
+  assert.equal(has(result.equipped),undefined);
+  assert.equal(has(reviewPlans(data,['8'],engine).established),undefined);
+  assert.equal(has(reviewPlans(data,[],{...engine,equipmentTargetPositions:()=>[]}).established),undefined);
+  assert.equal(has(reviewPlans(data).established),undefined);
+  const keys=[...result.support,...result.equipped,...result.established].map(p=>JSON.stringify([p.swaps,p.elements]));
+  assert.equal(new Set(keys).size,keys.length);
+  const pick=has(result.established);
+  pick.gains={'10s@80':.1,'10s@160':.11,'30s@160':.3,'60s@160':.09};
+  assert.equal(earlySupport([pick],4,.1),false);
+  pick.gains['60s@160']=.1;
+  assert.equal(earlySupport([pick],4,.1),true);
+});
