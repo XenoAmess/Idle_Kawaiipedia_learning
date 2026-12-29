@@ -46,7 +46,7 @@ export function verifiedTraining(proof,s,now,item,report) {
     // multiplier is the longer leg, spending another pack on the leader
     // first can delay qualification. Each transaction still needs a new quote.
     if (item==='crit_mult_up') {
-      if (!mult || rate>mult || (rate>0 && !s.supply20 && !s.supply20Extra)) return false;
+      if (!mult || rate>mult || (rate>0 && s.stage20Pack!==true)) return false;
     } else if (item!==undefined && (item!=='crit_rate_up' || !rate)) return false;
     const expected=(p.base+probability*(p.upgraded-p.base))/p.alternative-1;
     const valid=s.rateCapped===p.lead && p.speed===0 && rate===p.rate && rate<=1500 &&

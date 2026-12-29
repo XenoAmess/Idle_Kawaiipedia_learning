@@ -1126,6 +1126,16 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
   const launch=directChallenge({action:'challenge',view:'home',epoch:0,value:20,prediction,
     launchForecast:3.4e16},api.snapshot());
   assert.ok(api.snapshot().supply20);
+  Object.assign(items,{attack_up:150,crit_mult_up:150,crit_rate_up:54,speed_up:113});
+  const fresh=api.snapshot();
+  assert.equal(fresh.stage20Pack,true);
+  assert.equal(fresh.supply20,false);
+  assert.equal(fresh.supply20Extra,false);
+  assert.equal(api.click(launch),false);
+  rewards[1].count--;
+  assert.equal(api.snapshot().stage20Pack,false);
+  rewards[1].count++;
+  for (const k of Object.keys(items)) items[k]=0;
   for(const diff of [{value:11},{value:21},{prediction:null},{prediction:{...prediction,gain:.009}},
     {prediction:{...prediction,bundle:false}},{epoch:1},{guard:{}},{advance:true}])
     assert.equal(api.click({...launch,...diff}),false);
@@ -1135,6 +1145,7 @@ test('stage 20 supply uses only the verified four-item table and a fresh direct 
     items[k]=0;
   }
   stages[20].cleared=false;
+  assert.equal(api.snapshot().stage20Pack,false);
   assert.equal(api.click(launch),false);
   stages[20].cleared=true;
   rewards[3].count--;

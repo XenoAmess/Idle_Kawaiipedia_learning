@@ -249,12 +249,14 @@ test('overlap the last equal pack requirements only with a verified stage 20 sup
   };
   setRate(300);
   assert.equal(get('crit_mult_up'),undefined);
-  for (const key of ['supply20','supply20Extra']) {
-    s[key]=true;
+  for (const stock of [50,150]) {
+    s.items.crit_mult_up=stock;
+    s.supply20=s.supply20Extra=false;
+    s.stage20Pack=true;
     const power=get('crit_mult_up');
     assert.equal(power.amount,50);
     assert.equal(get('crit_rate_up').amount,96);
-    const request={...power,stock:66,proof};
+    const request={...power,stock,proof};
     assert.ok(validate(request));
     assert.equal(validate({...request,item:'speed_up'}),false);
     setRate(301);
@@ -262,7 +264,7 @@ test('overlap the last equal pack requirements only with a verified stage 20 sup
     assert.equal(validate(request),false);
     setRate(299);
     assert.ok(validate(request));
-    s[key]=false;
+    s.stage20Pack=false;
     assert.equal(validate(request),false);
     assert.equal(get('crit_mult_up'),undefined);
     assert.ok(get('crit_rate_up'));

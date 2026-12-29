@@ -438,14 +438,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const nextStage=challenge(next);
     const supply=next>20 && startChallenge && challenge(20);
     const cleared=state.challengeProgress?.stages?.[20];
-    const supplyTable=!!(supply && supply.id===20 && supply.hp===2e15 &&
+    const stage20Pack=!!(supply && supply.id===20 && supply.hp===2e15 &&
       cleared?.cleared && cleared.clearCount>=1 && cleared.bestDamage>=supply.hp &&
       inherited(supply.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
-      inherited(supply.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]) &&
+      inherited(supply.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]));
+    // A full inventory prevents another launch, but the equal recurring
+    // rewards still determine how fast the training stocks replenish.
+    const supplyTable=stage20Pack &&
       ['attack_up','crit_rate_up','crit_mult_up','speed_up'].every(k=>{
         const n=state.itemInventory?.[k];
         return Number.isSafeInteger(n) && n>=0 && (k==='speed_up' || k==='crit_rate_up' || n<=6);
-      }));
+      });
     const nextGenerated=next>20 && nextStage?.id===next && nextStage.generated===true &&
       inherited(nextStage.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
       inherited(nextStage.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]);
@@ -593,7 +596,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         raised:Object.keys(state.zenith.units||{}).length,announced:state.zenith.told,
         foes:state.zenith.foes||0,tier:state.battleZenithTier,
         elapsed:Math.floor(state.totalPlayTimeSeconds-state.zenith.since)} : undefined,
-      nextSeal: next, nextHp: nextStage?.hp, nextGenerated, supply20, supply20Extra, surplusCarry,
+      nextSeal: next, nextHp: nextStage?.hp, nextGenerated, stage20Pack, supply20, supply20Extra, surplusCarry,
       battleStage: state.battleMode==='challenge' ? state.challengeRun?.stage?.id : undefined,
       lastLaunch:lock.lastLaunch?.epoch===lock.epoch ? lock.lastLaunch : undefined,
       challengeResult: state.challengeRun?.result ? {
