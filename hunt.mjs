@@ -179,9 +179,18 @@ export class HuntController {
     }
     if (this.ready) {
       if (this.ready.key!==key(s) || now-this.ready.at>600000) {
+        // A fresh formation can invalidate a finished quote while the
+        // guarantee is empty. Retry once at the next safe opening. Never
+        // reuse a stale target, skip manual grace or loop on repeated drift.
+        const {at,epoch,plan}=this.ready;
+        const missing=(!state.search && plan.goal) ||
+          (state.ids.length<state.capacity && plan.next.length>state.ids.length);
+        const urgent=missing && Number.isSafeInteger(epoch) && epoch===s.epoch &&
+          now>=at && now-at<120000 && !(state.manualUntil>now) && !(now<this.emptyRetryAt);
         this.ready=undefined;
-        this.next=now+60000;
-        log({event:'hunt-deferred',reason:'build or control changed'});
+        this.next=urgent?0:now+60000;
+        if (urgent) this.emptyRetryAt=now+120000;
+        log({event:'hunt-deferred',reason:'build or control changed',...(urgent?{retryEmpty:true}:{})});
         return;
       }
       const {plan}=this.ready;
@@ -211,7 +220,7 @@ export class HuntController {
         key(end)!==key(s) || end.levels!==s.levels || end.endTick!==s.endTick || stopped()) return;
     m.reference={damage:r.damage,dps:Object.fromEntries(r.units.map(u=>[u.id,u.dps]))};
     const child=this.child=this.spawn();
-    const quote=this.pricing={key:key(s),at:now};
+    const quote=this.pricing={key:key(s),at:now,epoch:s.epoch};
     log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length,
       targetOnly:p.listed.filter(u=>u.targetOnly).length,firstGear:p.listed.filter(u=>u.firstGear).length,
       ...(formationBusy?{duringFormation:true}:{})});

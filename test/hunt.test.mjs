@@ -567,3 +567,42 @@ test('first Q6 jewel valuation requires an open bag, a lower worn jewel and no Q
     assert.equal(profile().listed[0].seekJewel,false);
   }
 });
+
+test('a vacant slot or spent guarantee can reprice a stale build once without applying it',async()=>{
+  for (const reason of ['empty','vacancy','full','manual','takeover','old','no goal']) {
+    const {s,c}=fixture();
+    if (reason!=='vacancy') c.huntLimit=2;
+    if (!['vacancy','full'].includes(reason)) c.search=null;
+    const h=new HuntController(null,()=>{});
+    h.observe(c,500,2);
+    if (reason==='manual') h.saved.manualUntil=999999;
+    const plan={next:reason==='vacancy'?[...c.huntIds,'c']:c.huntIds,
+      goal:reason==='no goal'?null:{id:'a',kind:'lamp'}};
+    const stale={at:500,key:'old formation',epoch:reason==='takeover'?0:s.epoch,plan};
+    const now=reason==='old'?120500:2000;
+    let reads=0;
+    const api={encounters:async()=>{reads++;return null;},selectSearch:()=>assert.fail('stale search'),
+      manageHunt:()=>assert.fail('stale lineup')};
+    const log=[],poll=at=>h.poll(api,s,at,e=>log.push(e),()=>false);
+    h.ready=stale;
+    await poll(now);
+    const urgent=['empty','vacancy'].includes(reason);
+    assert.equal(!!log[0].retryEmpty,urgent);
+    assert.equal(h.ready,undefined);
+    s.phase='battle';
+    s.battleLeft=9;
+    s.focused=true;
+    await poll(now+3000);
+    assert.equal(reads,0);
+    s.focused=false;
+    if (reason==='empty') {
+      await poll(now+4000);
+      assert.equal(reads,1);
+    } else if (urgent) {
+      h.ready=stale;
+      await poll(now+4000);
+      assert.equal(log.at(-1).retryEmpty,undefined);
+      assert.equal(h.next,now+64000);
+    } else assert.equal(h.next,now+60000);
+  }
+});
