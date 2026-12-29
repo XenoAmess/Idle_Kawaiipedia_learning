@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {raidPath} from '../raid-plan.mjs';
+import {raidPath,soloRoster} from '../raid-plan.mjs';
 
 const angel=order=>({order,rematch:order>10,unitId:'angel'+order,
   total:order*100,damage:order*.05,members:[2,3,5][order-11]});
@@ -45,4 +45,30 @@ test('reject uncertain unlocks, manual wearing, weak leaders, and unknown satell
   delete s.satellite.byUnit.c;
   s.satellite.raid.best=10;
   assert.equal(quote(),undefined);
+});
+
+test('an ally outside the ordinary top 24 can complete a real qualification route',()=>{
+  const s=model(),sat=s.satellite;
+  sat.byUnit.d={best:9,equipped:9};
+  const ranked=['a','b','c',...Array.from({length:24},(_,i)=>'f'+i),'d','e'].map(id=>({id}));
+  const quote=rows=>raidPath(s,angel,lead,rows.map(({id})=>({id,best:sat.byUnit[id]?.best??0,
+    tier:10,predicted:id==='d'?1600:1500})),()=>6000);
+  const pool=Function('return ('+soloRoster.toString()+')')();
+  const actual=pool(ranked,sat);
+  assert.deepEqual(actual,[...ranked.slice(0,24),{id:'d'}]);
+  assert.equal(quote(ranked.slice(0,24)),undefined);
+  assert.deepEqual(quote(actual).route.contenders,['d','c']);
+  sat.byUnit.d.equipped=8;
+  assert.deepEqual(pool(ranked,sat),ranked.slice(0,24));
+});
+
+test('also examine a paid direct qualifier without using targets from another stage',()=>{
+  const ranked=Array.from({length:30},(_,i)=>({id:'u'+i}));
+  const sat={raid:{best:6},byUnit:{u25:{best:10,equipped:16},u26:{best:8,equipped:7}}};
+  const check=(won,ids)=>soloRoster(ranked,sat,{won,ids}).slice(24);
+  assert.deepEqual(check(6,['u25','u26','u29']),[{id:'u29'}]);
+  assert.deepEqual(check(6,['u28','u28','u1']),[{id:'u28'}]);
+  assert.deepEqual(check(5,['u29']),[]);
+  assert.deepEqual(check(6,['u27','u28','u29','u30']),[]);
+  assert.deepEqual(check(6,null),[]);
 });

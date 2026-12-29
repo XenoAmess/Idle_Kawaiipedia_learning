@@ -8,6 +8,19 @@ export function lateParty(p) {
   return sizes.has(p?.won) && p.need===lateSize(p.won);
 }
 
+// Ordinary damage is not a qualification ranking. Preserve the leader
+// order, then also examine ninth-tier owners and the current training
+// candidates, including those that can skip straight to tier ten.
+export function soloRoster(ranked,sat,training) {
+  const targets=training?.won===sat?.raid?.best && [4,5,6].includes(training?.won) &&
+    Array.isArray(training.ids) && training.ids.length<=3 ? new Set(training.ids) : new Set();
+  return ranked.filter(({id},i)=>{
+    if (i<24) return true;
+    const entry=sat?.byUnit?.[id],best=entry?.best??0;
+    return best===(entry?.equipped??0) && (best===9 || (best<9 && targets.has(id)));
+  });
+}
+
 // Shared with the live renderer. Qualification and a rematch are distinct
 // battles. Never count the projected rematch bonus as a solo reward.
 export function raidPath(state,angel,lead,options,reach) {

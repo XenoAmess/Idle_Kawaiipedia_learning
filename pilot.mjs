@@ -516,7 +516,9 @@ async function run(expected,onReady,progress) {
             const misses=soloMisses(recent,policy.soloAt,now);
             const retry=favoriteRetry?.pending && favoriteRetry.tick===s.endTick;
             const avoidMinute=Number.isSafeInteger(s.endTick) && s.endTick!==minuteWake?.tick && !s.fever.ready;
-            const sim = await api.forecast(misses,canReview || repriceOnly,avoidMinute);
+            const trainingIds=tenScout.targets && {won:tenScout.targets.won,
+              ids:tenScout.targets.owners.map(q=>q.id)};
+            const sim = await api.forecast(misses,canReview || repriceOnly,avoidMinute,trainingIds);
             if (sim?.minuteWait) {
               forecastAt=Date.now()+sim.minuteWait;
               minuteWake={tick:s.endTick,at:forecastAt};

@@ -8,7 +8,7 @@ import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedAuditFailure,speedBatchReady } from './speed-batch.mjs';
 import {tenTrainingDose} from './ten-dose.mjs';
 import { verifiedTraining,confirmTrainingDose } from './training-dose.mjs';
-import { raidPath,trainingReady,soloPhaseReady } from './raid-plan.mjs';
+import { raidPath,trainingReady,soloPhaseReady,soloRoster } from './raid-plan.mjs';
 import { worthSolo } from './solo-chance.mjs';
 import { battleSeal,firstClear } from './seals.mjs';
 
@@ -22,7 +22,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
   allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit,canTrain=trainingReady,verifyTraining=verifiedTraining,confirmTraining=confirmTrainingDose,phaseReady=soloPhaseReady,tenRequest=tenTrainingDose,nativeBagSpace,
-  rates,chance,targetMultiplier,readRoll=zenithRoll) {
+  rates,chance,targetMultiplier,readRoll=zenithRoll,soloPool=soloRoster) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -1400,7 +1400,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return report;
   }
-  async function forecast(misses={},assess=true,avoidMinute=false) {
+  async function forecast(misses={},assess=true,avoidMinute=false,trainingIds) {
     // A minute arriving in the middle of a forecast invalidates it.
     // Return to the pilot instead of sleeping or forecasting future stats.
     if (avoidMinute && assess && plateGrowth && !blocked() && screen()==='home' &&
@@ -1416,14 +1416,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     const samples=24;
     // Capture before starting the async estimator. The game may change
-    // favorite time or settle a battle while checking the 24 solo leaders.
+    // favorite time or settle a battle while checking the solo candidates.
     const initial=soloReach && startSoloBattle ? JSON.stringify(combatSnapshot()) : null;
     const sim = await simulation([],samples);
     if (!sim) return null;
     const candidates = [],watch=[];
     let wornNine=false;
     if (soloReach && satelliteProgress && satelliteAngel && startSoloBattle) {
-      const top = sim.units.sort((a,b) => b.dps-a.dps).slice(0,24);
+      const top=soloPool(sim.units.sort((a,b)=>b.dps-a.dps),state.satellite,trainingIds);
       for (const {id,name,dps} of top) {
         if (lock.epoch !== sim.epoch || blocked() || screen() !== 'home') return null;
         const u = state.units[id];
@@ -2076,7 +2076,7 @@ export async function bind(cdp) {
   }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const target=args.pop(),chance=args.pop(),rates=args.pop(),space=args.pop(),refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()},space,rates,chance,target,${zenithRoll.toString()});}`
+    functionDeclaration: `function(...args){const target=args.pop(),chance=args.pop(),rates=args.pop(),space=args.pop(),refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()},space,rates,chance,target,${zenithRoll.toString()},${soloRoster.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   // The screen object is replaced on each open. Read its current binding
@@ -2301,9 +2301,9 @@ export async function bind(cdp) {
     plate: request=>call(function (input) {return this.plate(input);},request),
     doseReceipt: (token,cancel) => call(function (input) { return this.doseReceipt(input); }, {token,cancel}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
-    forecast: (misses={},assess=true,avoidMinute=false) => call(function (v) {
-      return this.forecast(v.misses,v.assess,v.avoidMinute);
-    },{misses,assess,avoidMinute}),
+    forecast: (misses={},assess=true,avoidMinute=false,trainingIds) => call(function (v) {
+      return this.forecast(v.misses,v.assess,v.avoidMinute,v.trainingIds);
+    },{misses,assess,avoidMinute,trainingIds}),
     previewPower: factory?.objectId ? async (first,plans,stock,trace)=>{
       const {previewPower,powerSession}=await import('./power-preview.mjs');
       quote??=powerSession();
