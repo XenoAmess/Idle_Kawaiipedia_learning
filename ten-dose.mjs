@@ -3,7 +3,7 @@
 export function tenRatePlan(snapshot,quote) {
   const {world:w,rateCapped:lead}=snapshot,sat=w.satellite;
   if (!lead || sat?.raid?.best!==4 || !quote?.passes || quote.projectedSeven ||
-      quote.base!==snapshot.reference?.damage || !(quote.cost?.rate>0) ||
+      quote.base!==snapshot.reference?.damage || !Number.isSafeInteger(quote.cost?.rate) || quote.cost.rate<0 ||
       quote.cost.speed!==0 || !Array.isArray(quote.offers) ||
       quote.offers.length!==quote.allies?.length) return;
   const picks=[];

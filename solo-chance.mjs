@@ -2,6 +2,7 @@ import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {changeGear,loadEstimator,replay,sameForecast} from './replay.mjs';
 import {tenRatePlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
+import {tenPreparation} from './raid-audit.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
 import {battleHz} from './battle-clock.mjs';
@@ -207,6 +208,8 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
     if (targets) {
       checked.tenQuote=await repriceTen(engine,snapshot,samples,targets);
       checked.training=tenRatePlan(snapshot,checked.tenQuote);
+      const prep=tenPreparation(engine,snapshot,checked.training);
+      if (prep) checked.training.preparation=prep;
     }
     return checked;
   }

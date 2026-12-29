@@ -7,7 +7,9 @@ import {Dosing} from '../dosing.mjs';
 import {trainingPlan,noteTraining} from '../training-dose.mjs';
 import {reviewSolo} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
-import {auditTen,tenControl} from '../raid-audit.mjs';
+import {auditTen,tenControl,tenPreparation} from '../raid-audit.mjs';
+import {trainingReady} from '../raid-plan.mjs';
+import {trainingBattle} from '../raid-training.mjs';
 import {rankTen,screenAlly,searchTen} from '../raid-search.mjs';
 
 function fixture() {
@@ -355,4 +357,45 @@ test('spent owners and remaining total constrain the shortlist before the full a
   assert.deepEqual(ranked({h:123,a:301}),[]);
   for (const spent of [{h:0},{h:124},{h:-1},{a:4001},{unknown:1}])
     assert.deepEqual(ranked(spent),[]);
+});
+
+test('a real ninth-tier attempt must pass on current stats independently of projected training',async()=>{
+  const {engine,snapshot}=fixture(),state=snapshot.world;
+  const {angels}=engine.satelliteDefinition(),angel=i=>angels[i-1];
+  for (const a of angels) a.unitId='angel'+a.order;
+  const price=id=>engine.soloReach(state,state.units[id],snapshot.stats[id]);
+  const offers=['h','i','j'].map(name=>({name,rate:name==='h'?200:0,mult:0,attack:0,speed:0}));
+  const control=await tenControl(engine,snapshot);
+  const targets=tenTargets(control,{...await auditTen(engine,control,offers),offers});
+  const {training}=await reviewSolo(engine,{snapshot,watch:[],samples:40,training:true,targets});
+  const battle=trainingBattle(training,56,1000);
+  assert.equal(training.cost.rate,200);
+  assert.equal(battle.id,'h');
+  assert.equal(battle.predicted,95);
+  assert.equal(battle.prep.n,4096);
+  assert.equal(trainingReady(battle,state,angel,price),true);
+  for (const change of [p=>p.rank++,p=>p.prep.hits[2]--,p=>p.prep.hits.pop(),p=>p.prep.n=2048,
+    p=>p.route.members.pop(),p=>p.route.expected=.009,p=>p.route.hp++,p=>p.route.need=7]) {
+    const copy=structuredClone(battle);
+    change(copy);
+    assert.equal(trainingReady(copy,state,angel,price),false);
+  }
+  assert.equal(trainingReady(battle,state,angel,id=>id==='h'?96:price(id)),false);
+  const only={...training,picks:training.picks.filter(p=>p.id==='h')};
+  const old=engine.soloFight;
+  engine.soloFight=(w,u,s,seed,opt)=>seed==='preparation:58002'?0:old(w,u,s,seed,opt);
+  assert.equal(tenPreparation(engine,snapshot,only),undefined);
+  engine.soloFight=old;
+  const reach=engine.soloReach;
+  engine.soloReach=(w,u,s)=>u.id==='h' && !u.permanentItemUses.crit_rate_up?80:reach(w,u,s);
+  assert.equal(tenPreparation(engine,snapshot,only),undefined);
+  engine.soloReach=reach;
+  state.satellite.byUnit.h={best:9,equipped:9};
+  assert.equal(trainingReady(battle,state,angel,price),false);
+  assert.equal(tenPreparation(engine,snapshot,only),undefined);
+  state.units.h.permanentItemUses.crit_rate_up=200;
+  snapshot.stats.h.critRate+=4;
+  const after=await reviewSolo(engine,{snapshot,watch:[],samples:40,training:true,targets});
+  assert.equal(after.training.cost.rate,0);
+  assert.equal(trainingBattle(after.training,56,9000).id,'i');
 });

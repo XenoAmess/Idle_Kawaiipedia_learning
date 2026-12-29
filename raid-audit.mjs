@@ -69,6 +69,24 @@ function auditStage(engine,s,id,goal) {
   return {native:first.native,hits,lower:Math.min(...hits)/1024};
 }
 
+// A projected ninth-tier clear may rely on thousands of future doses.
+// Test the current stats separately before proposing a real preparation.
+export function tenPreparation(engine,source,plan) {
+  if (plan?.won!==4 || plan.need!==10 || source.world.satellite.raid?.best!==4 ||
+      !plan.picks?.length || plan.lead!==source.rateCapped || plan.base!==source.reference?.damage ||
+      !(plan.expected>=.01 && plan.expected<=plan.upgraded/plan.alternative-1)) return;
+  const {angels}=engine.satelliteDefinition(),w=source.world;
+  for (const p of plan.picks) {
+    const u=w.units[p.id],entry=w.satellite.byUnit[p.id];
+    if (p.best>=9 || p.steps?.[0]?.tier!==9 || p.steps[1]?.tier!==10 ||
+        !u || u.constellation!==p.rank || (entry?.best??0)!==p.best ||
+        (entry?.equipped??0)!==p.best || engine.isAngelUnit(p.id)) continue;
+    const check=auditStage(engine,source,p.id,angels[8].total);
+    if (check?.lower===1 && check.native<angels[9].total)
+      return {id:p.id,prep:{n:4096,hits:check.hits,native:check.native}};
+  }
+}
+
 // Each candidate is an additional stock allocation from this snapshot.
 // Qualification at tier ten can be direct or require a real ninth-tier
 // clear first. Charge misses at either step to the entire party.

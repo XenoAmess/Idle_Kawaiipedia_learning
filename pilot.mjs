@@ -439,9 +439,12 @@ async function run(expected,onReady,progress) {
           } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
             const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
+            // The solo cooldown still applies to battles. A known ten-member
+            // route can reprice surplus immediately after a preparation.
+            const repriceOnly=!canReview && !s.invites.length && !!tenScout.targets;
             const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
             const misses=soloMisses(recent,policy.soloAt,now);
-            const sim = await api.forecast(misses,canReview);
+            const sim = await api.forecast(misses,canReview || repriceOnly);
             policy.forecast = sim?.damage ?? null;
             policy.candidates = sim?.candidates ?? [];
             const path=sim?.path,qualifying=path?.route.kind==='qualify';
@@ -453,7 +456,7 @@ async function run(expected,onReady,progress) {
               ...(sim.path?{raid:sim.path.route.kind,unit:sim.path.name,need:sim.path.route.need,
                 members:sim.path.route.members.length,raidGain:sim.path.route.gain}:{})});
             forecastAt = nextSoloForecast(sim,now,policy.lastSolo);
-            const watch=sim?.watch?.filter(u=>u.retryAt!==undefined ||
+            const watch=repriceOnly ? [] : sim?.watch?.filter(u=>u.retryAt!==undefined ||
               now-(policy.soloAt[u.id] ?? -Infinity)>=3600000);
             // An ally's personal gain may be negligible. Publish the route
             // only after all missing members pass the independent full clear.
@@ -463,7 +466,9 @@ async function run(expected,onReady,progress) {
             const reviewPath=qualifying && canReview && now>=reviewAt ? path : undefined;
             if (qualifying && !reviewPath)
               forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
-            if (canReview && (watch?.length || reviewPath || sim?.training)) {
+            const repriceTen=repriceOnly && sim?.training &&
+              (!sim.snapshot || sim.snapshot.world.satellite?.raid?.best===4);
+            if (repriceTen || (canReview && (watch?.length || reviewPath || sim?.training))) {
               const {snapshot}=sim;
               if (!snapshot) {
                 const delay=soloSnapshotRetry(s);
@@ -500,7 +505,7 @@ async function run(expected,onReady,progress) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
                       ...(reviewPath?{reason:'qualification-odds'}:{}),...training});
                     policy.raid=trainingBattle(training,s.epoch,now);
-                    if (training && !policy.raid) {
+                    if (training && (!policy.raid || training.need===10)) {
                       forecastAt=Math.min(forecastAt,now+110000);
                       const {epoch,formation,progress,equipped,collection}=s;
                       policy.training={epoch,formation,progress,equipped,at:now,plan:training,

@@ -213,6 +213,17 @@ export async function compareTraining(engine,snapshot,samples=24,spent) {
 }
 
 export function trainingBattle(plan,epoch,at) {
+  if (plan?.need===10) {
+    const {preparation,lead:leader,hp,won,need,members,expected}=plan;
+    const pick=preparation && plan.picks.find(p=>p.id===preparation.id);
+    const prep=preparation?.prep,gain=plan.upgraded/plan.alternative-1;
+    if (!pick || won!==4 || pick.best>=9 || pick.steps?.[0]?.tier!==9 ||
+        !(expected>=.01 && expected<=gain && Number.isFinite(gain)) ||
+        prep?.n!==4096 || prep.hits?.length!==4 || !prep.hits.every(n=>n===1024)) return;
+    const {id,name,best,rank}=pick;
+    return {id,name,best,rank,prep,tier:9,predicted:prep.native,epoch,at,
+      route:{kind:'train',leader,hp,won,need,members,gain,expected}};
+  }
   const pick=plan?.picks.find(p=>p.prep);
   if (!pick || !reliableStep(pick.prep) || !reliableStep(pick.check) || !(plan.gain>=.01)) return;
   const {id,name,best,prep}=pick,{lead:leader,hp,won,need,members,gain}=plan;
