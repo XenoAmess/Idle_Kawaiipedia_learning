@@ -1323,6 +1323,14 @@ test('qualify a low-damage ally and recheck membership, manual loadout and comba
   request.prediction.qualification={accepted:true,checks:[{id:'b',native:220}]};
   assert.equal(api.click(request),false);
   price=220;
+  request.prediction.qualification.checks[0].blocked=[3900,3950];
+  state.traitClockMs=62797950;
+  assert.equal(api.snapshot().soloClock,62797950);
+  assert.equal(p.decide(api.snapshot(),5012)?.action,'solo');
+  state.traitClockMs=62807950;
+  assert.notEqual(p.decide(api.snapshot(),5013)?.action,'solo');
+  assert.equal(api.click(request),false);
+  state.traitClockMs=62817950;
   assert.equal(api.click(request),true);
   p.done(s,request,true,5020);
   assert.equal(p.raid,undefined);

@@ -2,6 +2,7 @@ import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {changeGear,loadEstimator,replay,sameForecast} from './replay.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
+import {battleHz} from './battle-clock.mjs';
 
 // A late snapshot can cross the settlement twice if retried exactly
 // one normal cycle later. Aim one second into the next battle.
@@ -97,10 +98,29 @@ export function qualifyOdds(engine,snapshot,path) {
   for (const id of ids) {
     const u=snapshot.world.units[id];
     if (!u || u.id!==id || !(u.constellation>0)) return;
-    const result=soloTrials(engine,snapshot,u,{samples,seedStart});
+    const sig=id===path.id && engine.getEquipmentModifiers?.(snapshot.world.equipment,id)?.weaponSignature;
+    const periodMs=sig?.kind==='oathsword' && sig.seconds===4 ? 4000 : undefined;
+    const result=soloTrials(engine,snapshot,u,{samples,seedStart,periodMs});
     if (!result || !(result.native>=goal) ||
         (id===path.id && (result.native!==path.predicted || result.best!==path.best))) return;
-    checks.push({id,name:u.name,native:result.native,clears:result.clears,median:result.median});
+    // Normal ten-second battles alternate two starting phases. A 97%
+    // overall clear rate can still be zero at the present settlement.
+    const blocked=[];
+    if (periodMs && result.clears.every(n=>n>=192)) {
+      for (const {phase,total,clears} of result.phases) {
+        if (clears || total<6) continue;
+        let missed=0;
+        for (let i=0;i<32;i++) {
+          const d=engine.soloFight(snapshot.world,u,snapshot.stats[id],engine.seededRandom('phase:'+phase+':'+i),
+            {seconds:engine.satelliteDefinition().duration,goal,step:1/battleHz,startMs:phase});
+          if (!Number.isFinite(d) || d>=goal) break;
+          missed++;
+        }
+        if (missed===32) blocked.push(phase);
+      }
+    }
+    checks.push({id,name:u.name,native:result.native,clears:result.clears,median:result.median,
+      ...(blocked.length?{blocked:blocked.sort((a,b)=>a-b)}:{})});
   }
   return {goal,samples,seedStart,checks,accepted:checks.every(c=>c.clears.every(n=>n>=192))};
 }

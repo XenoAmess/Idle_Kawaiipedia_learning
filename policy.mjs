@@ -1,3 +1,4 @@
+import { soloPhaseReady } from './raid-plan.mjs';
 import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets,worthPack } from './rewards.mjs';
 import { retryQualified,worthSolo } from './solo-chance.mjs';
@@ -437,7 +438,7 @@ export class Policy {
       power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0);
     if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
-        stockOk && raid.epoch===s.epoch &&
+        stockOk && raid.epoch===s.epoch && soloPhaseReady(raid,s.soloClock) &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
         now-this.lastSolo>=(rematch?15000:240000) &&
         (now-(this.soloAt[rematch?'raid/'+raid.tier:train?'train/'+raid.id:raid.id]??-Infinity)>=3600000 ||

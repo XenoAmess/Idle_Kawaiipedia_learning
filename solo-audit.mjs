@@ -32,7 +32,7 @@ export function soloCost(events) {
   return {normal,observed:gaps.length,gap,cost:normal>0 && gap>normal ? gap-normal : null};
 }
 
-export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cost,seedStart=0}={}) {
+export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cost,seedStart=0,periodMs}={}) {
   if (!Number.isSafeInteger(seedStart) || seedStart<0 || !Number.isSafeInteger(samples+seedStart) || samples<2 || samples%2 || !(step>0 && Number.isFinite(step)))
     throw new Error('Expected two equal sample groups and a positive time step');
   const {world,stats,reference}=snapshot;
@@ -46,13 +46,22 @@ export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cos
   const need=angels[best].total,goal=angels[base-1].total;
   const native=Math.round(engine.soloReach(world,unit,stats[unit.id]));
   const halves=[0,0],clears=[0,0],damages=[];
+  const phases=new Map();
   let sum=0;
   for (let i=0;i<samples;i++) {
     const rng=engine.seededRandom('audit:solo:'+(seedStart+i));
-    const damage=engine.soloFight(world,unit,stats[unit.id],rng,{seconds:duration,goal,step,startMs:soloStartMs(seedStart+i)});
+    const startMs=soloStartMs(seedStart+i);
+    const damage=engine.soloFight(world,unit,stats[unit.id],rng,{seconds:duration,goal,step,startMs});
     if (!Number.isFinite(damage) || damage<0) throw new Error('Invalid solo damage');
     damages.push(damage);
     const tier=engine.satelliteProgress(damage).defeated;
+    if (periodMs) {
+      const phase=startMs%periodMs;
+      const row=phases.get(phase)??{phase,total:0,clears:0};
+      row.total++;
+      if (tier>=base) row.clears++;
+      phases.set(phase,row);
+    }
     if (tier>=base) clears[i<samples/2 ? 0 : 1]++;
     if (tier<=best) continue;
     halves[i<samples/2 ? 0 : 1]++;
@@ -60,6 +69,7 @@ export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cos
   }
   const gain=sum/samples;
   return {name:unit.name,best,need,share,native,median:Math.round(median(damages)),
+    ...(periodMs?{phases:[...phases.values()]}:{}),
     max:Math.round(Math.max(...damages)),samples,halves,clears,hits:halves[0]+halves[1],
     gain,paybackSeconds:gain>0 && cost>0 ? Math.round(cost/gain) : null};
 }

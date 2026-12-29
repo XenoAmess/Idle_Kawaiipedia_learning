@@ -58,3 +58,14 @@ export function trainingReady(p,state,angel,price) {
     price(r.leader)>=4*r.hp && Math.round(price(p.id))===p.predicted &&
     p.predicted>=angel(9)?.total && p.predicted<angel(10)?.total;
 }
+
+// Use the actual combat clock. The ordinary settlement key rounds a
+// pair of 50 ms ticks to one number and cannot distinguish these starts.
+export function soloPhaseReady(p,clock) {
+  const first=p?.qualification?.checks?.[0];
+  if (first?.blocked===undefined) return true;
+  return p.route?.kind==='qualify' && p.id===first.id && p.qualification.accepted===true &&
+    Number.isSafeInteger(clock) && clock>=0 && clock%50===0 && Array.isArray(first.blocked) &&
+    first.blocked.every(ms=>Number.isSafeInteger(ms) && ms>=0 && ms<4000 && ms%50===0) &&
+    !first.blocked.includes(clock%4000);
+}

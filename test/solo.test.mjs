@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
+import { soloPhaseReady } from '../raid-plan.mjs';
 import { Evidence } from '../evidence.mjs';
 import { qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,worthSolo } from '../solo-chance.mjs';
 
@@ -98,6 +99,19 @@ test('qualification requires full clears in both frame samples for every missing
   const report=qualifyOdds(engine,snapshot,path);
   assert.equal(report.accepted,true);
   assert.deepEqual(report.checks.map(c=>c.clears),[[256,256],[192,192]]);
+  const timing={...engine,
+    getEquipmentModifiers:()=>({weaponSignature:{kind:'oathsword',seconds:4}}),
+    soloFight:(_,u,s,i,{startMs})=>u.id==='a' && startMs%4000>=3900?90:120};
+  const qualification=qualifyOdds(timing,snapshot,path);
+  assert.equal(qualification.accepted,true);
+  assert.deepEqual(qualification.checks[0].blocked,[3900,3950]);
+  const guarded={...path,qualification};
+  assert.equal(soloPhaseReady(guarded,62797950),true);
+  for(const clock of [undefined,-50,3951,62807950,62807900]) assert.equal(soloPhaseReady(guarded,clock),false);
+  const recover={...timing,seededRandom:key=>key.startsWith('phase:'),
+    soloFight:(w,u,s,extra,opt)=>extra?120:timing.soloFight(w,u,s,extra,opt)};
+  assert.equal(qualifyOdds(recover,snapshot,path).checks[0].blocked,undefined);
+  assert.equal(qualifyOdds({...timing,getEquipmentModifiers:undefined},snapshot,path).checks[0].blocked,undefined);
   for(const soloFight of [()=>0,()=>90,(_,u,s,i)=>u.id==='b'||i<447?120:90])
     assert.equal(qualifyOdds({...engine,soloFight},snapshot,path).accepted,false);
   assert.equal(qualifyOdds(engine,snapshot,{...path,predicted:121}),undefined);
