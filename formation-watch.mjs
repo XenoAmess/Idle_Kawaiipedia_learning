@@ -169,6 +169,21 @@ export function earlySupport(results,rows,minimum=.01) {
     [10,30,60].every(seconds=>p.gains[seconds+'s@160']>=minimum) && p.gains['10s@80']>=.001);
 }
 
+// Native panels start at the same deterministic seed on one immutable
+// snapshot. Only unmodified controls from this search share the result.
+// Do not cache even an empty proposal, a frame check or a different build.
+export function formationControls(measure) {
+  const panels=new Map();
+  return options=>{
+    const {seconds,samples,swaps,elements,...other}=options;
+    if (swaps!==undefined || elements!==undefined || Object.keys(other).length ||
+        ![10,30,60].includes(seconds) || ![2,8,40,80,160].includes(samples)) return measure(options);
+    const key=seconds+'s@'+samples;
+    if (!panels.has(key)) panels.set(key,measure(options));
+    return panels.get(key);
+  };
+}
+
 export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=false) {
   const engine=await loadEstimator({combat:true});
   const partners=priorPartners(data);
@@ -181,7 +196,8 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
   const sweep=notify && largest.length>=1024 ? {checkpoint,save:progress=>
     notify({time:data.time,progress})} : undefined;
-  const results=await withReplayWorkers(data,async send=>{
+  const results=await withReplayWorkers(data,async measure=>{
+    const send=formationControls(measure);
     const passed=[];
     for (const group of groups) {
       if (!group.length) continue;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,strongSwap,canPriceSwap,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
+import {FormationWatch,formationControls,strongSwap,canPriceSwap,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -1053,4 +1053,36 @@ test('an early pause acknowledgement is usable at the opening only while the sam
   f.child.emit('message',{yielded:hold});
   assert.equal(f.watch.reserveSpeed(true,log),false);
   assert.notEqual(f.sent.at(-1).hold,hold);
+});
+
+test('one immutable search shares only identical native control panels',async()=>{
+  const calls=[];
+  const measure=async q=>{calls.push(q);return {damage:calls.length}};
+  const send=formationControls(measure);
+  const base={seconds:30,samples:40};
+  const results=await Promise.all([send(base),send({...base,swaps:undefined,elements:undefined})]);
+  assert.deepEqual(results,[{damage:1},{damage:1}]);
+  for(const patch of [{seconds:10},{samples:160},{seconds:60,samples:8}]){
+    const n=calls.length;
+    const x={...base,...patch};
+    assert.equal((await send(x)).damage,n+1);
+    assert.equal((await send(x)).damage,n+1);
+  }
+  for(const extra of [{swaps:[]},{elements:{}},{elements:{a:'fire'}},{swaps:[['a','b']]},
+      {frames:true},{gear:{}},{speedId:'x'},{seedStart:16},{samples:17}]){
+    const n=calls.length;
+    const x={...base,...extra};
+    assert.equal((await send(x)).damage,n+1);
+    assert.equal((await send(x)).damage,n+2);
+  }
+  assert.equal((await send(base)).damage,1);
+  assert.notEqual((await formationControls(measure)(base)).damage,1);
+});
+
+test('a failed control aborts its own search without contaminating the next one',async()=>{
+  const q={seconds:10,samples:160};
+  const bad=formationControls(async()=>{throw Error('worker exit')});
+  await assert.rejects(bad(q),/worker exit/);
+  const fresh=formationControls(async()=>({damage:500}));
+  assert.equal((await fresh(q)).damage,500);
 });
