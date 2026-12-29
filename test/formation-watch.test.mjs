@@ -1314,6 +1314,22 @@ test('extend only a substantial deferred coarse prefix, with a fixed deadline an
   }
   assert.equal(restore({...progress,earlierOnly:false}).watch.sweep,undefined);
   assert.equal(restore(progress,45*60000+1).watch.sweep,undefined);
+  const late=75*60000,now=50000+late;
+  const additional={...checkpoint,total:15625,signature:'b'.repeat(64)};
+  const dual={...progress,savedAt:now-300000,checkpoint:{...checkpoint,
+    damages:Array(checkpoint.total).fill(30),additional:[additional]}};
+  const multi=restore(dual,late);
+  assert.equal(multi.watch.sweep,dual);
+  await multi.poll(now);
+  assert.equal(multi.sent[0].checkpoint,dual.checkpoint);
+  assert.equal(multi.watch.candidate,undefined);
+  assert.equal(restore({...dual,savedAt:now},late+1).watch.sweep,undefined);
+  for (const bad of [{savedAt:now+1},{savedAt:now-300001},{savedAt:undefined},
+    {checkpoint:{...checkpoint,additional:[additional]}},
+    {checkpoint:{...dual.checkpoint,additional:[checkpoint]}},
+    {checkpoint:{...dual.checkpoint,additional:[{...additional,digest:'bad'}]}},
+    {checkpoint:{...dual.checkpoint,additional:undefined}}])
+    assert.equal(restore({...dual,...bad},late).watch.sweep,undefined);
   const delayed=restore();
   await delayed.poll(50001+45*60000);
   assert.equal(delayed.sent[0].checkpoint,undefined);

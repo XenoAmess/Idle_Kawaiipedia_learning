@@ -201,6 +201,24 @@ export function formationOrder({support,choices,others,paired,singles,doubles,eq
   return {groups:earlierOnly?deferred:[...first,...deferred],deferred,legacy};
 }
 
+// Retain the original single-group file format at the top level. A
+// shorter sibling can finish before the primary group starts. Match
+// lengths only to route a block, never as proof of matching inputs.
+export function repairSweeps(groups,checkpoint,save) {
+  const ordered=groups.filter(g=>g.length>=1024).sort((a,b)=>b.length-a.length);
+  const {additional,...first}=checkpoint??{};
+  const prior=[first,...(Array.isArray(additional)?additional:[])];
+  const blocks=ordered.map(g=>{
+    const i=prior.findIndex(p=>p?.total===g.length);
+    return i>=0 ? prior.splice(i,1)[0] : undefined;
+  });
+  return new Map(ordered.map((g,i)=>[g,{checkpoint:blocks[i],save:progress=>{
+    blocks[i]=progress;
+    const [primary,...rest]=blocks.filter(Boolean);
+    save(rest.length ? {...primary,additional:rest} : primary);
+  }}]));
+}
+
 export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=false) {
   const engine=await loadEstimator({combat:true});
   const partners=priorPartners(data);
@@ -211,8 +229,8 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
   let deferredEarlier=false,jointChecked=0,jointPairs=0;
   const workers=formationWorkers(groups);
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
-  const sweep=notify && largest.length>=1024 ? {checkpoint,save:progress=>
-    notify({time:data.time,progress})} : undefined;
+  const sweeps=notify ? repairSweeps(groups,checkpoint,progress=>notify({time:data.time,progress})) : new Map();
+  const sweep=sweeps.get(largest);
   const results=await withReplayWorkers(data,async measure=>{
     const send=formationControls(measure);
     const passed=[];
@@ -225,7 +243,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
         deferredEarlier=true;
         break;
       }
-      const results=await screenRepairs(data,group,send,group===largest?sweep:undefined,group===older);
+      const results=await screenRepairs(data,group,send,sweeps.get(group),group===older);
       passed.push(...results);
       if (group===established && notify && data.rows.length && Object.keys(data.world.units).length>=250) {
         const trials=gearTrials(readTrial());
@@ -253,7 +271,8 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
       return true;
     });
   },{count:workers,gate});
-  return {time:data.time,workers,reused:sweep?.reused,deferredEarlier,earlierOnly,jointChecked,jointPairs,roster:Object.keys(data.world.units).length,active:data.rows.length,
+  const coarse=sweeps.size>1 ? [...sweeps].map(([g,s])=>({total:g.length,reused:s.reused})) : undefined;
+  return {time:data.time,workers,reused:sweep?.reused,coarse,deferredEarlier,earlierOnly,jointChecked,jointPairs,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,established:established.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,older:older.length,paired:paired.length,results};
 }
@@ -306,13 +325,21 @@ export function canPriceSwap(s,pick,study) {
 // coarseSweep revalidates the digest, plan signature and two prices.
 function resumableSweep(progress,now) {
   const age=now-Date.parse(progress.time);
-  if (!(age>=0 && age<=45*60000)) return false;
+  if (!(age>=0 && age<=75*60000)) return false;
   if (age<=15*60000) return true;
-  const {total,damages,signature,digest}=progress.checkpoint??{};
-  return progress.earlierOnly===true && Number.isSafeInteger(total) && total>=32768 &&
-    Array.isArray(damages) && damages.length>=total/4 && damages.length<=total &&
-    (damages.length%1024===0 || damages.length===total) &&
-    [signature,digest].every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key));
+  const block=b=>Number.isSafeInteger(b?.total) && b.total>=1024 &&
+    Array.isArray(b.damages) && b.damages.length>=1024 && b.damages.length<=b.total &&
+    (b.damages.length%1024===0 || b.damages.length===b.total) &&
+    [b.signature,b.digest].every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key));
+  const first=progress.checkpoint;
+  if (progress.earlierOnly!==true || !block(first) || first.total<32768 ||
+      first.damages.length<first.total/4) return false;
+  if (age<=45*60000) return true;
+  // Only an active second large sweep may extend recovery beyond 45
+  // minutes. Never refresh the original snapshot's absolute deadline.
+  return first.damages.length===first.total && Array.isArray(first.additional) &&
+    first.additional.some(b=>block(b) && b.signature!==first.signature && b.total>=8192) &&
+    Number.isSafeInteger(progress.savedAt) && progress.savedAt<=now && now-progress.savedAt<=300000;
 }
 
 // Observe stable, unattended rounds only. A shortlist has no write path
@@ -632,7 +659,7 @@ export class FormationWatch {
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
           established:report.established,jointChecked:report.jointChecked,jointPairs:report.jointPairs,
-          workers:report.workers,reused:report.reused,elapsed:now-Date.parse(report.time),
+          workers:report.workers,reused:report.reused,coarse:report.coarse,elapsed:now-Date.parse(report.time),
           deferredEarlier:report.deferredEarlier,earlierOnly:report.earlierOnly,
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
           mixed:report.mixed,earlier:report.earlier,older:report.older,paired:report.paired,passed:report.results.length,shortlisted:finalists.length,
@@ -724,7 +751,7 @@ export class FormationWatch {
         }
         if (report.progress) {
           if (this.pid) try {
-            this.save('row-progress',{time:data.time,pid:this.pid,epoch:s.epoch,roster:s.roster,
+            this.save('row-progress',{time:data.time,savedAt:Date.now(),pid:this.pid,epoch:s.epoch,roster:s.roster,
               layout,effects:this.effects,snapshot:data,checkpoint:report.progress,earlierOnly});
           } catch (e) { log({event:'row-checkpoint-error',message:e.message.slice(0,120)}); }
           return;

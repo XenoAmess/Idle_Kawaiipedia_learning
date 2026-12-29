@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {elementRows} from '../elements.mjs';
 import {repairs,screenRepairs,shortlist} from '../row-repair.mjs';
+import {repairSweeps} from '../formation-watch.mjs';
 import {trialFile} from '../row-trial.mjs';
 
 function team() {
@@ -207,4 +208,40 @@ test('a two-person support opening uses exactly its settlement panel and a match
   assert.ok(Math.abs(gains['10s@80']-.02)<1e-10);
   assert.equal(gains['10s@40'],undefined);
   assert.ok(gains['10s@160']>0 && gains['60s@160']>0);
+});
+
+test('recover each large group independently, rerun long panels and quarantine a changed order or corrupted sibling',async()=>{
+  const reference={damage:1000,dps:{}};
+  const first=Array.from({length:2051},(_,i)=>({i,swaps:[['a',String(i)]]}));
+  const second=Array.from({length:1234},(_,i)=>({i,swaps:[['b',String(i)]]}));
+  async function run(checkpoint,groups=[first,second]) {
+    const saved=[],long=[],results=[],calls={a:0,b:0};
+    const sweeps=repairSweeps([...groups,Array(500)],checkpoint,p=>saved.push(structuredClone(p)));
+    assert.equal(sweeps.size,2);
+    for (const plans of groups) results.push(await screenRepairs({reference},plans,async ({swaps,samples,seconds})=>{
+      if (!swaps) return reference;
+      const [key,i]=swaps[0];
+      if (samples===2) calls[key]++;
+      else long.push([key,i,samples,seconds]);
+      return {damage:1200+Number(i)%50};
+    },sweeps.get(plans)));
+    return {calls,long,results,saved};
+  }
+  const original=await run(),full=original.saved.at(-1);
+  assert.equal(full.damages.length,first.length);
+  assert.equal(full.additional[0].damages.length,second.length);
+  const cut=original.saved.at(-2);
+  const resumed=await run(cut);
+  assert.deepEqual(resumed.calls,{a:2,b:2+second.length-1024});
+  assert.deepEqual(resumed.results,original.results);
+  assert.deepEqual(resumed.long,original.long);
+  assert.deepEqual((await run(original.saved[2])).calls,{a:2,b:second.length});
+  assert.deepEqual((await run(full,[second,first])).calls,{a:2,b:2});
+  assert.deepEqual((await run(full,[first,second.toReversed()])).calls,{a:2,b:second.length});
+  const damaged=structuredClone(full);
+  damaged.additional[0].damages[111]++;
+  assert.deepEqual((await run(damaged)).calls,{a:2,b:second.length});
+  const reverse=await run(undefined,[second,first]);
+  assert.equal(reverse.saved[0].total,second.length);
+  assert.deepEqual((await run(reverse.saved[1])).calls,{a:first.length,b:2});
 });
