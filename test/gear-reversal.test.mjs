@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {checkedRecommendation} from '../renderer.mjs';
+
+function fixture() {
+  const request={action:'equip',view:'bulk',bestUnits:['x','y'],epoch:5};
+  const snapshot={...request,mode:'normal'};
+  const pair={unitId:'x',slot:'weapon',from:'a',to:'b'};
+  const node={dataset:{unit:'x'},getAttribute:()=> 'true'};
+  const row={...pair,ability:false,losesOwn:false,node};
+  const screen={rows:[row],chosen:new Set([row]),root:{contains:n=>n===node}};
+  const items=['a','b'].map(instanceId=>({instanceId,slot:'weapon',quality:4,ownerUnitId:'x'}));
+  const owner={items,equipped:{weapon:'a'}};
+  const state={units:{x:{id:'x',name:'Example',constellation:2}},equipment:{byUnit:{x:owner}}};
+  const context={support:Array.from({length:28},(_,i)=>i),supportRate:2};
+  const calls=[],gains=[.01,.04218,-.06735];
+  const control={snapshot:()=>snapshot,click:(req,omit)=>{calls.push([req.action,omit]);return true;}};
+  const run=()=>checkedRecommendation.call(control,request,[pair],screen,state,()=>context,(_equipment,_units,place)=>{
+    const {support,supportRate}=place();
+    assert.equal(supportRate,2);
+    const index=support.length===28?0:support[0]===0?1:2;
+    return [{...row,gain:gains[index]}];
+  });
+  return {request,snapshot,pair,row,screen,items,owner,context,gains,run,calls};
+}
+
+test('hold only an exact recent reverse when the two support windows favor different weapons',()=>{
+  const f=fixture();
+  const r=f.run();
+  assert.deepEqual(f.calls,[['equip',['x']]]);
+  assert.deepEqual(r.checks,[{id:'x',name:'Example',gains:f.gains,hold:true}]);
+  assert.equal(f.context.support.length,28);
+  for(const patch of [{omitOwner:'y'},{omitInactive:['y']}]) {
+    const g=fixture();
+    Object.assign(g.request,patch);
+    assert.equal(g.run().action,'cancel');
+    assert.deepEqual(g.calls,[['cancel',['x']]]);
+  }
+});
+
+test('exclude neither new items nor stable, coupled, unsupported or signature recommendations',()=>{
+  for (const change of [f=>f.row.to='new',f=>f.owner.equipped.weapon='other',
+    f=>f.row.slot='jewel',f=>f.row.ability=true,f=>f.row.losesOwn=true,f=>f.items[0].locked=true,
+    f=>f.items[1].quality=7,f=>f.screen.chosen.clear(),f=>f.screen.root.contains=()=>false,
+    f=>f.row.node.dataset.unit='y',f=>f.context.support.pop(),f=>f.request.bestUnits.push('x'),
+    f=>f.gains[1]=NaN,f=>f.gains[2]=.015,f=>f.gains[1]=-.01]) {
+    const f=fixture();
+    change(f);
+    assert.deepEqual(f.run().omitted,[]);
+    assert.deepEqual(f.calls,[['equip',[]]]);
+  }
+});
+
+test('do not submit anything across a takeover or a changing recommendation list',()=>{
+  for (const diff of [{focused:true},{paused:true},{epoch:6},{mode:'challenge'},{view:'gear'},{bestUnits:['y']}]) {
+    const f=fixture();
+    Object.assign(f.snapshot,diff);
+    assert.equal(f.run().success,false);
+    assert.equal(f.calls.length,0);
+  }
+});

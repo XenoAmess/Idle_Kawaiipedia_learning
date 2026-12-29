@@ -332,7 +332,14 @@ async function run(expected,onReady,progress) {
               }
               if (fs.existsSync(stop)) break;
             }
-            success = await api.click(req);
+            const prior=evidence.recentWeapons(s,req,now);
+            const checked=prior.length ? await api.checkWeapons?.(req,prior,()=>fs.existsSync(stop)) : undefined;
+            if (checked) {
+              success=checked.success;
+              if (checked.action) req={...req,action:checked.action,omitUnstable:checked.omitted};
+              if (checked.checks?.length) logEvent({event:'gear-reversal-check',success,
+                checks:checked.checks,held:checked.omitted.length});
+            } else success = !fs.existsSync(stop) && await api.click(req);
             const forecast=policy.estimate();
             if (success) evidence.expect(s, req, now, forecast);
             policy.done(s, req, success, Date.now());
@@ -346,8 +353,9 @@ async function run(expected,onReady,progress) {
             }
             if (success && ['start','back','solo'].includes(req.action)) persistPolicy();
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
-              ...(req.omitInactive?.length?{inactiveRows:req.omitInactive.length,
-                selectedRows:req.bestUnits.filter(id=>id!==req.omitOwner && !req.omitInactive.includes(id)).length}:{}),
+              ...(req.omitInactive?.length || req.omitUnstable?.length?{inactiveRows:req.omitInactive?.length??0,
+                selectedRows:req.action==='cancel'?0:req.bestUnits.filter(id=>id!==req.omitOwner &&
+                  !req.omitInactive?.includes(id) && !req.omitUnstable?.includes(id)).length}:{}),
               ...(req.earlyRetry?{earlyRetry:true}:{}),
               sealEstimate:success && req.action==='start'?policy.sealEstimate():undefined,
               receipt:success?battleReceipt(attachedPid,s,req,forecast):undefined });

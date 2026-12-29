@@ -547,7 +547,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
 
   // Synchronous guard for buttons and native handlers. No input events on the OS.
-  function click(request) {
+  function click(request,unstable=[]) {
     const { action, value, view, epoch } = request;
     if (view==='seals' && (!ownsSelector() || state.battlePhase!=='result' || state.skillRun)) return false;
     if (request.resumeMenu!==undefined) {
@@ -666,7 +666,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         const omitted=request.omitInactive??[];
         if (!Array.isArray(omitted) || inactive.length!==omitted.length ||
             inactive.some((id,i)=>id!==omitted[i])) return false;
-        const owners=new Set(inactive);
+        if (!Array.isArray(unstable) || unstable.some(id=>!ids.includes(id) ||
+            ids.indexOf(id)!==ids.lastIndexOf(id))) return false;
+        const owners=new Set([...inactive,...unstable]);
         if (request.omitOwner!==undefined) {
           if (!ids.includes(request.omitOwner)) return false;
           owners.add(request.omitOwner);
@@ -1578,6 +1580,44 @@ export async function zenithAction(state,tier,can,write,reach,refund,sync,dirty,
   return {verified,returned,opened:result.opened,remaining:z.stock[q.tier],name:u.name};
 }
 
+// Called in the renderer in the same synchronous turn as click(). Never
+// use localized labels to infer the proposed slot or the two instance IDs.
+export function checkedRecommendation(request,recent,screen,state,placeOf,outlook) {
+  const s=this.snapshot();
+  if (request.action!=='equip' || s.paused || s.focused || s.epoch!==request.epoch ||
+      s.view!=='bulk' || s.mode!=='normal' || !Array.isArray(request.bestUnits) ||
+      JSON.stringify(s.bestUnits)!==JSON.stringify(request.bestUnits)) return {success:false};
+  const checks=[];
+  const ids=request.bestUnits;
+  for (const change of recent) {
+    const {unitId:id,slot,from,to}=change;
+    const unit=state.units[id],owner=state.equipment.byUnit[id];
+    if (slot!=='weapon' || !from || !to || from===to || !ids.includes(id) ||
+        ids.indexOf(id)!==ids.lastIndexOf(id) || id===request.omitOwner ||
+        request.omitInactive?.includes(id) || !(unit?.constellation>0) || owner?.equipped?.weapon!==from ||
+        ![from,to].every(key=>owner.items?.some(x=>x.instanceId===key && x.ownerUnitId===id &&
+          x.slot===slot && x.quality>=1 && x.quality<=5 && !x.legacy && !x.locked))) continue;
+    const row=screen?.rows?.find(x=>x.unitId===id && x.slot===slot && x.from===from && x.to===to);
+    if (!row || row.losesOwn || row.ability!==false || !screen.chosen?.has(row) ||
+        !screen.root?.contains(row.node) || row.node?.dataset?.unit!==id ||
+        row.node.getAttribute('aria-checked')!=='true') continue;
+    const context=placeOf(unit),samples=context?.support;
+    if (!Array.isArray(samples) || samples.length!==28) continue;
+    const score=support=>{
+      const [r]=outlook(state.equipment,[unit],()=>({...context,support}),[change]);
+      return r?.unitId===id && r.slot===slot && r.from===from && r.to===to &&
+        r.ability===false && !r.losesOwn ? r.gain : null;
+    };
+    const gains=[score(samples),score(samples.slice(0,14)),score(samples.slice(14))];
+    if (!gains.every(Number.isFinite)) continue;
+    checks.push({id,name:unit.name,gains,hold:gains[1]*gains[2]<0});
+  }
+  const omitted=checks.filter(c=>c.hold).map(c=>c.id);
+  const keep=ids.some(id=>id!==request.omitOwner && !request.omitInactive?.includes(id) && !omitted.includes(id));
+  const action=keep?'equip':'cancel';
+  return {action,checks,omitted,success:this.click({...request,action},omitted)};
+}
+
 export async function bind(cdp) {
   const props = object => cdp.send('Runtime.getProperties', { objectId: object.objectId, ownProperties: true });
   const f = await cdp.send('Runtime.evaluate', { expression: 'window.__astralAudioDiagnostics' });
@@ -1678,6 +1718,29 @@ export async function bind(cdp) {
     functionDeclaration: `function(...args){const ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids);}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
+  // The screen object is replaced on each open. Read its current binding
+  // only for possible reversals, then release the temporary UI references.
+  const best=gearVars.find(p=>p.name==='bestGear')?.value;
+  const show=best?.objectId && (await props(best)).result.find(p=>p.name==='show')?.value;
+  const place=gearVars.find(p=>p.name==='placeOf')?.value;
+  const outlook=refresh?.objectId && (await moduleVars(refresh)).find(p=>p.name==='gearOutlook')?.value;
+  const checkWeapons=show?.objectId && place?.objectId && outlook?.objectId ? async(request,recent,stopped)=>{
+    const objectGroup='pilot-recommendation-'+result.result.objectId;
+    try {
+      const handle=await cdp.send('Runtime.callFunctionOn',{objectId:show.objectId,
+        functionDeclaration:'function(){ return this; }',objectGroup,userGesture:false});
+      const scopes=(await props(handle.result)).internalProperties?.find(p=>p.name==='[[Scopes]]');
+      const block=scopes && (await props(scopes.value)).result.find(p=>p.value.description==='Block (createBestGearScreen)');
+      const screen=block && (await props(block.value)).result.find(p=>p.name==='S')?.value;
+      if (!screen?.objectId || stopped?.()) return;
+      const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:checkedRecommendation.toString(),arguments:[{value:request},{value:recent},
+          {objectId:screen.objectId},args[0],{objectId:place.objectId},{objectId:outlook.objectId}],
+        returnByValue:true,userGesture:false});
+      if (reply.exceptionDetails || !reply.result.value) throw Error('Check guarded gear submission');
+      return reply.result.value;
+    } finally { await cdp.send('Runtime.releaseObjectGroup',{objectGroup}).catch(()=>{}); }
+  } : undefined;
   async function call(fn, value) {
     const reply = await cdp.send('Runtime.callFunctionOn', {
       objectId: result.result.objectId, functionDeclaration: fn.toString(),
@@ -1687,6 +1750,7 @@ export async function bind(cdp) {
     return reply.result.value;
   }
   return {
+    checkWeapons,
     read: refill => call(function (input) { return this.snapshot(input); },refill),
     selectStar: async request=>{
       const vault=vars.find(p=>p.name==='starVault')?.value;

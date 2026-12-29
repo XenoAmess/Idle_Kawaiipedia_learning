@@ -76,9 +76,25 @@ export class Evidence {
     }
   }
 
-  expect(s, { action, value, prediction, bestUnits, omitInactive, omitOwner }, now, forecast) {
+  // Only a verified, still worn weapon from the same control period can
+  // be a reversal. Never veto a new item, or split a paired recommendation.
+  recentWeapons(s,request,now) {
+    const ids=request?.bestUnits;
+    if (request?.action!=='equip' || !Array.isArray(ids)) return [];
+    const candidates=[];
+    for (const id of ids) {
+      if (id===request.omitOwner || request.omitInactive?.includes(id) || ids.indexOf(id)!==ids.lastIndexOf(id)) continue;
+      const last=this.recentGear.get(id+'/weapon');
+      if (last?.epoch===s.epoch && last?.from && last.to===s.worn?.[id]?.weapon &&
+          now>last.at && now-last.at<=gearWindow)
+        candidates.push({unitId:id,slot:'weapon',from:last.to,to:last.from});
+    }
+    return candidates;
+  }
+
+  expect(s, { action, value, prediction, bestUnits, omitInactive, omitOwner, omitUnstable }, now, forecast) {
     const selected=action==='equip' && Array.isArray(bestUnits) ?
-      bestUnits.filter(id=>id!==omitOwner && !omitInactive?.includes(id)) : undefined;
+      bestUnits.filter(id=>id!==omitOwner && !omitInactive?.includes(id) && !omitUnstable?.includes(id)) : undefined;
     if (['equip','recruit','fever','start','collect','solo'].includes(action))
       this.pending.push({ action, value, now, s, forecast, prediction,selected });
   }

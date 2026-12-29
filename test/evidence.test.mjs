@@ -174,3 +174,16 @@ test('a recovered direct launch observes only its exact live stage, including ea
     assert.deepEqual(tracker.update(result,34000),[]);
   }
 });
+
+test('only request a support check on a single still worn weapon in the same control period',()=>{
+  const e=new Evidence(),request={action:'equip',bestUnits:['x','y']};
+  e.noteGear([{id:'x',slot:'weapon',from:'a',to:'f'}],1,100);
+  assert.deepEqual(e.recentWeapons(beforeGear,request,900100),[{unitId:'x',slot:'weapon',from:'f',to:'a'}]);
+  for (const patch of [{omitOwner:'x'},{action:'cancel'},{omitInactive:['x']},{bestUnits:['x','x']}])
+    assert.deepEqual(e.recentWeapons(beforeGear,{...request,...patch},200),[]);
+  for (const [s,at] of [[beforeGear,900101],[beforeGear,100],[afterGear,300],[{...beforeGear,epoch:3},200]])
+    assert.deepEqual(e.recentWeapons(s,request,at),[]);
+  e.expect(beforeGear,{...request,omitUnstable:['x']},500);
+  const changed={...beforeGear,equipped:'third',worn:{...beforeGear.worn,y:{weapon:'fresh'}}};
+  assert.deepEqual(e.update(changed,1000)[0].slots,[{id:'y',slot:'weapon',from:'p',to:'fresh'}]);
+});
