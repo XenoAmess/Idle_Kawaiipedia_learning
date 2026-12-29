@@ -1,0 +1,108 @@
+// Each proposed removal has a strictly stronger, retained witness.
+// The collection screen's own protection omits references in saved sets.
+export function bagPlan(e,id,owner) {
+  if (!id || !Array.isArray(owner?.items) || !Array.isArray(owner.inbox) ||
+      !Array.isArray(owner.sets) || !owner.equipped || owner.pending) return;
+  const state={byUnit:{[id]:owner}};
+  const all=e.getEquipmentItems(state,id);
+  const cap=e.equipmentFreeSpace(state,id);
+  if (!Number.isSafeInteger(cap) || cap<0 || cap>4 ||
+      all.some(i=>!i?.instanceId || i.ownerUnitId!==id || i.autoSalvage || i.reforge?.pending) ||
+      new Set(all.map(i=>i.instanceId)).size!==all.length) return;
+  const saved=new Set(owner.sets.flatMap(set=>[set?.weapon,set?.jewel]));
+  const pool=e.bulkSalvageCandidates(state,[id],[1,2,3,4]).map(x=>x.item)
+    .filter(i=>Number.isInteger(i.quality) && i.quality>=1 && i.quality<=4 &&
+      ['weapon','jewel'].includes(i.slot) && !saved.has(i.instanceId) && !i.locked && !i.legacy && !i.reforge &&
+      i.source==='battle' && !i.specialEffect && !i.secondSpecialEffect &&
+      !i.extraSpecialEffects?.length && i.signature==null && !i.firstSpecial &&
+      !Object.values(owner.equipped).includes(i.instanceId));
+  const pairs=new Map();
+  for (const item of pool) {
+    const better=all.find(k=>k!==item && k.slot===item.slot && k.quality>=item.quality &&
+      k.baseType===item.baseType && e.equipmentDominates(k,item) && !e.equipmentDominates(item,k));
+    if (better) pairs.set(item.instanceId,better.instanceId);
+  }
+  // Signed overflow matters when a signature entered a full inbox.
+  const total=e.equipmentFreeSpace({byUnit:{}},id);
+  if (!Number.isSafeInteger(total) || total<32 || cap!==Math.max(0,total-all.length)) return;
+  const need=32+all.length-total;
+  if (need<=0) return;
+  const ids=pool.filter(i=>pairs.has(i.instanceId))
+    .sort((a,b)=>a.quality-b.quality || a.createdAt-b.createdAt)
+    .slice(0,need).map(i=>i.instanceId);
+  const removed=new Set(ids);
+  const witnesses=ids.map(k=>{
+    let to=pairs.get(k);
+    for (let n=0;removed.has(to) && n<ids.length;n++) to=pairs.get(to);
+    return to;
+  });
+  const byId=new Map(all.map(i=>[i.instanceId,i]));
+  if (witnesses.some((k,index)=>{
+    const a=byId.get(k),b=byId.get(ids[index]);
+    return !a || a.quality<b.quality || a.slot!==b.slot || a.baseType!==b.baseType || removed.has(k) || !e.equipmentDominates(a,b) || e.equipmentDominates(b,a);
+  })) throw Error('No retained witness');
+  return {id,used:all.length,free:cap,suspended:owner.suspended,eligible:pairs.size,ids,witnesses};
+}
+
+export function bagWindow(s) {
+  return !s.paused && !s.focused && !s.skillActive && !s.fever.running && !s.fever.ready &&
+    s.fever.charge<1750 && s.view==='home' && s.mode==='normal' && s.phase==='result' &&
+    s.resultLeft>=3 && !s.invites.length && !s.waiting?.some(([,n])=>n<=40);
+}
+
+// Runs twice in the game. A proposal is read-only. Only the identical,
+// locally journalled plan may reach the UI's original mutation callbacks.
+export async function bagStep(state,e,req,planFor,allowed) {
+  const current=()=>{
+    const s=this.snapshot();
+    return allowed(s) && s.epoch===req.epoch && s.endTick===req.endTick && s;
+  };
+  const s=current();
+  if (!s) return null;
+  const eq=state.equipment;
+  const priority=id=>id===s.collection.starId?2:s.collection.huntIds.includes(id)?1:0;
+  const unit=Object.values(state.units).filter(u=>u.constellation>0 && eq.byUnit[u.id] &&
+    !req.skip.includes(u.id) && e.equipmentFreeSpace(eq,u.id)<=4)
+    .sort((a,b)=>priority(b.id)-priority(a.id) || eq.byUnit[b.id].suspended-eq.byUnit[a.id].suspended)[0];
+  if (!unit) return null;
+  const {id,name}=unit,owner=eq.byUnit[id];
+  const plan=planFor(e,id,owner);
+  if (!plan?.ids.length) return req.commit?null:{id,name,blocked:true};
+  const {ids,witnesses,used}=plan;
+  const same=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+  if (req.commit && !same(plan,req.commit)) return null;
+  const items=e.getEquipmentItems(eq,id),drop=new Set(ids);
+  const expected=items.filter(i=>!drop.has(i.instanceId));
+  const qualities=items.filter(i=>drop.has(i.instanceId)).map(i=>i.quality);
+  const trial=structuredClone({byUnit:{[id]:owner},ledger:eq.ledger,reforgeCrystals:eq.reforgeCrystals});
+  const preview=e.salvageEquipment(trial,id,ids);
+  const freeAfter=e.equipmentFreeSpace(trial,id);
+  const left=trial.byUnit[id],mana=preview.mana;
+  if (drop.size!==ids.length || preview.count!==ids.length || preview.crystals!==0 ||
+      !Number.isSafeInteger(mana) || mana<=0 || !same(preview.ids.toSorted(),ids.toSorted()) ||
+      !same(e.getEquipmentItems(trial,id),expected) || witnesses.some(w=>!expected.some(i=>i.instanceId===w)) ||
+      !same(left.sets,owner.sets) || !same(left.equipped,owner.equipped) ||
+      trial.ledger.salvaged!==eq.ledger.salvaged+ids.length || trial.ledger.mana!==eq.ledger.mana+mana ||
+      freeAfter<plan.free || freeAfter>32 || used!==expected.length+ids.length) throw Error('Unsafe bag rehearsal');
+  const credit=e.collectionManaAmount(mana,state);
+  let level=unit.constellation,balance=unit.mana+credit;
+  if (!Number.isSafeInteger(level) || !Number.isSafeInteger(e.MAX_LEVEL) || level>e.MAX_LEVEL ||
+      !Number.isFinite(balance) || !(credit>0)) throw Error('Unexpected mana input');
+  while (level<e.MAX_LEVEL && balance>=e.getManaRequirement(level))
+    balance-=e.getManaRequirement(level++);
+  if (level===e.MAX_LEVEL) balance=e.getManaRequirement(level);
+  const summary={id,name,count:ids.length,used,freeAfter,baseMana:mana,credit,level,
+    highest:Math.max(...qualities),suspended:owner.suspended};
+  if (!req.commit) return {plan,summary};
+  if (!same(summary,req.summary) || !current()) return null;
+
+  const receipt=e.salvageEquipment(eq,id,ids);
+  e.addMana(unit,receipt.mana);
+  e.onChange();
+  const matches=()=>same(eq.byUnit[id],left) && same(eq.ledger,trial.ledger) &&
+    eq.reforgeCrystals===trial.reforgeCrystals && e.equipmentFreeSpace(eq,id)===freeAfter &&
+    unit.constellation===level && unit.mana===balance;
+  const exact=same(receipt,preview) && matches();
+  const saved=await e.save();
+  return {...summary,saved,verified:saved===true && exact && matches()};
+}

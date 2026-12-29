@@ -1,3 +1,4 @@
+import {bagPlan,bagStep,bagWindow} from './bag-plan.mjs';
 import { worthPack } from './rewards.mjs';
 import { combatCounts } from './combat-counts.mjs';
 import { slotImpact,stickerFloor } from './board-layout.mjs';
@@ -1979,8 +1980,41 @@ export async function bind(cdp) {
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || 'Snapshot error');
     return reply.result.value;
   }
+  let bagInputs;
+  async function bagBindings() {
+    const scope=scopes && (await props(scopes.value)).result.find(p=>
+      p.value.description==='Closure (createEquipmentUI)');
+    if (!scope || !refresh?.objectId) throw Error('Equipment UI unavailable');
+    const ui=(await props(scope.value)).result;
+    const inventory=await moduleVars(refresh);
+    const salvage=inventory.find(p=>p.name==='salvageEquipment')?.value;
+    if (!salvage?.objectId) throw Error('Equipment handler unavailable');
+    const native=await moduleVars(salvage);
+    const inputs=[];
+    for (const [list,names] of [[vars,['gameState','getManaRequirement','collectionManaAmount','MAX_LEVEL']],
+        [ui,['addMana','onChange','save']],[native,['getEquipmentItems','equipmentFreeSpace',
+          'bulkSalvageCandidates','equipmentDominates','salvageEquipment']]]) {
+      for (const name of names) {
+        const v=list.find(p=>p.name===name)?.value;
+        if (!v?.objectId && !(name==='MAX_LEVEL' && Number.isSafeInteger(v?.value)))
+          throw Error('Missing bag callback '+name);
+        inputs.push([name,v.objectId?{objectId:v.objectId}:{value:v.value}]);
+      }
+    }
+    const args=inputs.map(([name])=>name);
+    return {arguments:inputs.map(([,v])=>v),functionDeclaration:
+      `function(${args},req){return (${bagStep}).call(this,gameState,{${args.slice(1)}},req,${bagPlan},${bagWindow})}`};
+  }
   return {
     checkGear,
+    bagStep: async request=>{
+      bagInputs??=await bagBindings();
+      const r=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:bagInputs.functionDeclaration,arguments:[...bagInputs.arguments,{value:request}],
+        returnByValue:true,userGesture:false,awaitPromise:true});
+      if (r.exceptionDetails) throw Error('Bag check failed '+r.exceptionDetails.exception?.description?.split('\n')[0]);
+      return r.result.value;
+    },
     fullBags: async()=>{
       const inputs=['gameState','equipmentFreeSpace'].map(name=>{
         const objectId=vars.find(p=>p.name===name)?.value?.objectId;

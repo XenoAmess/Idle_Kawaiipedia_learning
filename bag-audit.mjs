@@ -3,51 +3,8 @@ import {attach} from './game.mjs';
 import {bind} from './renderer.mjs';
 import {loadEstimator} from './replay.mjs';
 
-// Each proposed removal has a strictly stronger, retained witness.
-// The collection screen's own protection omits references in saved sets.
-export function bagPlan(e,id,owner) {
-  if (!id || !Array.isArray(owner?.items) || !Array.isArray(owner.inbox) ||
-      !Array.isArray(owner.sets) || !owner.equipped || owner.pending) return;
-  const state={byUnit:{[id]:owner}};
-  const all=e.getEquipmentItems(state,id);
-  const cap=e.equipmentFreeSpace(state,id);
-  if (!Number.isSafeInteger(cap) || cap<0 || cap>4 ||
-      all.some(i=>!i?.instanceId || i.ownerUnitId!==id || i.autoSalvage || i.reforge?.pending) ||
-      new Set(all.map(i=>i.instanceId)).size!==all.length) return;
-  const saved=new Set(owner.sets.flatMap(set=>[set?.weapon,set?.jewel]));
-  const pool=e.bulkSalvageCandidates(state,[id],[1,2,3,4]).map(x=>x.item)
-    .filter(i=>Number.isInteger(i.quality) && i.quality>=1 && i.quality<=4 &&
-      ['weapon','jewel'].includes(i.slot) && !saved.has(i.instanceId) && !i.locked && !i.legacy && !i.reforge &&
-      i.source==='battle' && !i.specialEffect && !i.secondSpecialEffect &&
-      !i.extraSpecialEffects?.length && i.signature==null && !i.firstSpecial &&
-      !Object.values(owner.equipped).includes(i.instanceId));
-  const pairs=new Map();
-  for (const item of pool) {
-    const better=all.find(k=>k!==item && k.slot===item.slot && k.quality>=item.quality &&
-      k.baseType===item.baseType && e.equipmentDominates(k,item) && !e.equipmentDominates(item,k));
-    if (better) pairs.set(item.instanceId,better.instanceId);
-  }
-  // Signed overflow matters when a signature entered a full inbox.
-  const total=e.equipmentFreeSpace({byUnit:{}},id);
-  if (!Number.isSafeInteger(total) || total<32 || cap!==Math.max(0,total-all.length)) return;
-  const need=32+all.length-total;
-  if (need<=0) return;
-  const ids=pool.filter(i=>pairs.has(i.instanceId))
-    .sort((a,b)=>a.quality-b.quality || a.createdAt-b.createdAt)
-    .slice(0,need).map(i=>i.instanceId);
-  const removed=new Set(ids);
-  const witnesses=ids.map(k=>{
-    let to=pairs.get(k);
-    for (let n=0;removed.has(to) && n<ids.length;n++) to=pairs.get(to);
-    return to;
-  });
-  const byId=new Map(all.map(i=>[i.instanceId,i]));
-  if (witnesses.some((k,index)=>{
-    const a=byId.get(k),b=byId.get(ids[index]);
-    return !a || removed.has(k) || !e.equipmentDominates(a,b) || e.equipmentDominates(b,a);
-  })) throw Error('No retained witness');
-  return {id,used:all.length,free:cap,suspended:owner.suspended,eligible:pairs.size,ids,witnesses};
-}
+import {bagPlan} from './bag-plan.mjs';
+export {bagPlan};
 
 // Only ever run the full mutation on a private rehearsal copy here.
 export function auditBag(e,id,owner) {

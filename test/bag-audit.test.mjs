@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {bagStep,bagWindow} from '../bag-plan.mjs';
+import {BagWatch} from '../bag-watch.mjs';
 import {bagPlan,auditBag} from '../bag-audit.mjs';
 
 function example(n=224) {
@@ -63,4 +65,89 @@ test('stop a rehearsal if an unrelated item or a saved set changes',()=>{
   };
   assert.throws(()=>auditBag(e,'a',owner),/Unexpected bag/);
   assert.deepEqual(owner.sets,[null]);
+});
+
+function setup() {
+  const {owner,e}=example();
+  const s={epoch:1,endTick:85,fever:{charge:15},view:'home',mode:'normal',phase:'result',resultLeft:7,
+    invites:[],collection:{starId:'a',huntIds:['a']}};
+  const state={units:{a:{id:'a',name:'A',constellation:4,mana:2}},
+    equipment:{ledger:{mana:10,salvaged:5},reforgeCrystals:6,byUnit:{a:owner}}};
+  const salvage=e.salvageEquipment;
+  const calls=[],journal=[],events=[];
+  Object.assign(e,{
+    MAX_LEVEL:999,getManaRequirement:()=>200,collectionManaAmount:m=>m*1.5,
+    salvageEquipment(eq,id,ids){
+      const r=salvage(eq,id,ids);
+      eq.ledger.mana+=r.mana;
+      eq.ledger.salvaged+=r.count;
+      if (eq===state.equipment) calls.push('live');
+      return r;
+    },
+    addMana(u,m){
+      calls.push('credit');
+      u.mana+=m*1.5;
+      if (u.mana>=200) {u.mana-=200; u.constellation++;}
+    },
+    onChange(){calls.push('change');},
+    async save(){calls.push('save');return true;}
+  });
+  const api={bagStep:req=>bagStep.call({snapshot:()=>s},state,e,req,bagPlan,bagWindow)};
+  const save=v=>journal.push(structuredClone(v));
+  const watch=new BagWatch({},save);
+  const poll=(trials=[],controller=watch)=>controller.poll(api,s,1e6,trials,v=>events.push(v),()=>false);
+  return {s,state,owner,e,api,watch,save,poll,calls,journal,events};
+}
+
+test('one live removal after rehearsal, across a mana level, verifies and clears the intent',async()=>{
+  const {state,poll,calls,journal,events}=setup();
+  assert.ok(await poll());
+  assert.equal(journal[0].pending.commit.ids.length,32);
+  assert.deepEqual(calls,['live','credit','change','save']);
+  assert.equal(events[0].verified,true);
+  assert.equal(journal[1].last.freeAfter,32);
+  assert.equal(journal[1].pending,undefined);
+  assert.equal(state.units.a.constellation,5);
+  assert.equal(state.units.a.mana,42);
+  assert.equal(state.equipment.ledger.mana,170);
+  assert.equal(await poll(),false);
+});
+
+test('abort when control, equipment protection or the settlement changes after planning',async()=>{
+  for (const change of [({s})=>s.focused=true,({s})=>s.paused=true,({s})=>s.epoch++,
+      ({s})=>s.endTick++,({s})=>s.resultLeft=2,({s})=>s.fever.ready=true,
+      ({owner})=>owner.sets.push({weapon:'0'}),({owner})=>owner.items[0].locked=true,
+      ({owner})=>owner.inbox.pop(),({owner})=>owner.items[0].specialEffect={id:5}]) {
+    const t=setup(),step=t.api.bagStep;
+    t.api.bagStep=req=>{if(req.commit) change(t);return step(req);};
+    assert.equal(await t.poll(),false);
+    assert.deepEqual(t.calls,[]);
+    assert.equal(t.journal.at(-1).pending,undefined);
+  }
+  for (const status of ['active','pending']) {
+    const t=setup();
+    assert.equal(await t.poll([{status,change:{unitId:'a'}}]),false);
+    assert.deepEqual(t.calls,[]);
+  }
+});
+
+test('an ambiguous or mismatched receipt never retries after a restart',async()=>{
+  for (const mode of ['offline','wrong-credit','timeout','saved-set']) {
+    const t=setup();
+    t.e.save=async()=>{
+      if(mode==='timeout') throw Error('Timeout');
+      if(mode==='saved-set') t.owner.sets=[];
+      if(mode==='wrong-credit') t.state.units.a.mana++;
+      return mode!=='offline';
+    };
+    if (mode==='timeout') await assert.rejects(()=>t.poll(),/Timeout/);
+    else {
+      assert.ok(await t.poll());
+      assert.equal(t.events.at(-1).verified,false);
+    }
+    assert.ok(t.journal.at(-1).pending);
+    assert.equal(await t.poll([],new BagWatch(t.journal.at(-1),t.save)),false);
+    assert.equal(t.events.at(-1).event,'bag-unconfirmed');
+    assert.equal(t.calls.filter(c=>c==='live').length,1);
+  }
 });

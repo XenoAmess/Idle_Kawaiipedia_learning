@@ -30,6 +30,7 @@ import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, gearTrials, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, rowCheckNeeded, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
+import {BagWatch} from './bag-watch.mjs';
 import { GearWatch } from './gear-watch.mjs';
 import { Zenith } from './zenith.mjs';
 import { FormationWatch, strongSwap, canPriceSwap } from './formation-watch.mjs';
@@ -57,6 +58,9 @@ async function run(expected,onReady,progress) {
   const huntFile=file('hunts.json');
   const hunts=new HuntController(fs.existsSync(huntFile)?JSON.parse(fs.readFileSync(huntFile)):null,
     state=>writeState(huntFile,state,{flush:true}));
+  const bagFile=file('bags.json');
+  const bags=new BagWatch(fs.existsSync(bagFile)?JSON.parse(fs.readFileSync(bagFile)): {},
+    state=>writeState(bagFile,state,{flush:true}));
   let trial = readTrial();
   const weaponFile=file('qualification-gear.json');
   let lastWeapon=fs.existsSync(weaponFile)?JSON.parse(fs.readFileSync(weaponFile,'utf8')):null;
@@ -617,6 +621,13 @@ async function run(expected,onReady,progress) {
               !speedReview.child && performance.now()-started<300) {
             try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop),!!formations.child,advance); }
             catch (error) { logEvent({event:'hunt-error',message:error.message.slice(0,120)}); }
+          }
+          if (idle && !reviewed && !reserve && !advance && !placing && !dosing.saved.pending &&
+              !dosing.saved.study && !zenith.child && !speedReview.child && !batch && performance.now()-started<300) {
+            try {
+              reviewed=await bags.poll(api,s,now,gearTrials(trial),logEvent,()=>fs.existsSync(stop));
+              if (reviewed) forecastAt=0;
+            } catch (error) { logEvent({event:'bag-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
               !speedReview.child && !zenith.child && !hunts.child && !gearWatch.child && !scout.child &&
