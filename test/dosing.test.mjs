@@ -774,6 +774,13 @@ test('the last reviewed speed stack can use the third result before a board chan
   }
   d.saved={quickDoses:2,last,flow,usedAt};
   assert.equal(d.pick(team,now-7000),undefined);
+  for (const [n,id,expected] of [[4,'a','speed_up'],[6,'a','speed_up'],[7,'a'],[4,'b'],[4,undefined]]) {
+    const dust={...team,rateCapped:id,items:{...team.items,crit_rate_up:n}};
+    assert.equal(d.pick(dust,now),undefined);
+    d.saved.flow={...flow,stock:dust.items};
+    assert.equal(d.pick(dust,now),expected);
+    d.saved.flow=flow;
+  }
   assert.equal(d.pick(team,now),'speed_up');
   const api={canDose:true,read:async()=>team,simulate:async(_,n,p)=>({epoch:3,damage:p?1040:1000,
     units:[{...unit,pos:1,dps:20,uses:{speed_up:1109},base:{speed:1319}}]}),
@@ -855,7 +862,7 @@ test('an unclaimed dose can be cancelled across a rebind without accepting late 
   }
 });
 
-test('one saturated-carry supply pair can lead minor critical gains without moving a speed turn',()=>{
+test('a saturated carry can price a fresh power pair while preserving an approved speed turn',()=>{
   const now=1000000,at=now-78000;
   const stock={crit_rate_up:104,attack_up:56,crit_mult_up:50,speed_up:39};
   const state={...s,rateCapped:'a',items:stock};
@@ -880,7 +887,10 @@ test('one saturated-carry supply pair can lead minor critical gains without movi
   assert.equal(tiny.pick(recent,now),'crit_rate_up');
   const live=make();
   live.auditingSpeed=39;
+  assert.equal(live.pick(state,now),'attack_up');
+  live.speedProof={};
   assert.equal(live.pick(state,now),'speed_up');
+  live.speedProof=undefined;
   live.saved.usedAt.speed_up=2.5;
   live.saved.usedAt.crit_mult_up=2.75;
   assert.equal(live.pick(state,now),'crit_mult_up');
@@ -913,4 +923,20 @@ test('one saturated-carry supply pair can lead minor critical gains without movi
     if (d.saved.usedAt.speed_up===1) d.hold.speed_up=now+60000;
     assert.equal(d.pick(input,now),'crit_rate_up',String(edit));
   }
+});
+
+test('a pending speed lot can retain all bottles until the frame decision',async()=>{
+  const now=1000000,only={...s,items:{speed_up:49}};
+  const d=ready();
+  d.auditingSpeed=49;
+  assert.equal(d.due(only,now),'speed_up');
+  assert.equal(d.pick(only,now),undefined);
+  assert.equal(d.pick({...only,items:{speed_up:51}},now),undefined);
+  assert.equal(d.pick({...only,items:{speed_up:48}},now),'speed_up');
+  const result=await d.attempt({canDose:true,simulate:assert.fail},only,now,()=>false,[{id:'a'}]);
+  assert.equal(result,undefined);
+  assert.equal(d.hold.speed_up,undefined);
+  assert.equal(d.saved.pending,undefined);
+  d.auditingSpeed=undefined;
+  assert.equal(d.pick(only,now+1),'speed_up');
 });

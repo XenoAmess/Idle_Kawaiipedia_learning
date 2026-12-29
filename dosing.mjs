@@ -401,9 +401,13 @@ export class Dosing {
         now<this.hold.speed_up || s.waiting?.some(([,sec])=>sec<=30) ||
         usedAt?.speed_up>=proof.captured || !matchesSpeedProof(proof,s,now)) return false;
     const debits=flow.changes.filter(e=>e.count<0).slice(-3);
+    const rate=s.items.crit_rate_up;
+    const remainder=proof.id===s.rateCapped && Number.isSafeInteger(rate) && rate>0 && rate<=6 &&
+      debits.at(-1)?.item==='crit_rate_up';
     return debits.length===3 && debits.at(-1).at===last &&
       rotation.every(k=>flow.stock[k]===s.items[k] && (k==='speed_up' ||
-        (s.items[k]===0 && debits.some(e=>e.item===k && e.count<=-20 && e.at===usedAt?.[k] &&
+        ((s.items[k]===0 || (k==='crit_rate_up' && remainder)) &&
+          debits.some(e=>e.item===k && e.count<=-20 && e.at===usedAt?.[k] &&
           e.at<=last && now-e.at<240000))));
   }
   interval(s,now) {
@@ -457,7 +461,14 @@ export class Dosing {
   }
   pick(s, now) {
     if (this.rounds.length < 3 || s.resultLeft < 6) return;
-    return this.due(s,now);
+    const item=this.due(s,now);
+    // A single speed dose can invalidate the running frame check even
+    // if the remaining stock still covers it. Use the same fallback as
+    // the prescreen, without holding the next approved speed turn.
+    if (item==='speed_up' && !this.speedProof && Number.isSafeInteger(this.auditingSpeed) &&
+        this.auditingSpeed>=20 && s.items.speed_up>=this.auditingSpeed)
+      return this.due(s,now,0,true);
+    return item;
   }
   protectsAdvance(s,advance,forecast,damage=[],preview=false) {
     // Test the median with every missing round set to zero. For a
