@@ -89,18 +89,28 @@ function backlogHead(order,s,saved,now) {
 // The next live control still has to reproduce the full ranked pool.
 // Never transfer an amount to spend, a panel, or a damage estimate.
 export function pairedIdentities(prepared,opening,first,s,item) {
-  const next=prepared?.pair;
-  if (!next || !first.verified || !first.prescreen || !first.batchReview?.parallel?.midpoint ||
-      first.id!==prepared.ids[0] || first.id!==next.ids[0] ||
-      first.item!==prepared.item || first.item===item || next.item!==item ||
-      first.amount!==prepared.stock || first.after?.stock!==0 || s.items[first.item]!==0 ||
+  const speed=first.item==='speed_up';
+  const next=speed && item===prepared?.item ? prepared : prepared?.pair;
+  if (!next || !first.verified || first.id!==next.ids?.[0] || first.item===item || next.item!==item ||
+      first.after?.stock!==0 || s.items[first.item]!==0 ||
       next.stock!==s.items[item] || next.stock!==opening.items[item] ||
       opening.progress===s.progress || next.progress!==opening.progress || prepared.progress!==opening.progress ||
       ['epoch','formation','equipped','endTick','roster'].some(k=>
         next[k]!==opening[k] || prepared[k]!==opening[k] || s[k]!==opening[k])) return;
+  if (speed) {
+    const {speedProof:p,before,after,amount}=first;
+    if (!p || !Number.isSafeInteger(p.used) || !Number.isFinite(p.speed) ||
+        !['attack_up','crit_mult_up'].includes(item) || !(next.stock>=24) ||
+        !Number.isSafeInteger(amount) || amount<20 || amount!==opening.items.speed_up ||
+        first.endTick!==opening.endTick || p.id!==first.id || p.epoch!==opening.epoch ||
+        p.formation!==opening.formation || p.amount!==amount || before?.stock!==amount ||
+        before.used!==p.used || before.stat!==p.speed || after.used!==before.used+amount ||
+        after.stat!==before.stat+amount) return;
+  } else if (!first.prescreen || !first.batchReview?.parallel?.midpoint ||
+      first.id!==prepared.ids[0] || first.item!==prepared.item || first.amount!==prepared.stock) return;
   const {epoch,formation,equipped,endTick,roster,progress}=s;
   return {epoch,formation,equipped,endTick,roster,progress,item,stock:next.stock,
-    ids:next.ids,pool:next.pool,elapsed:next.elapsed};
+    ids:next.ids,pool:next.pool,elapsed:next.elapsed,...(speed?{afterSpeed:true}:{})};
 }
 
 async function settlementExpired(api,s,error) {
@@ -541,6 +551,11 @@ export class Dosing {
     // settlement. Screen only the fallback IDs, never change the rotation.
     const behindSpeed=head==='speed_up' && !speedReady;
     let item=behindSpeed ? this.due(result,now,ahead,true) : head;
+    // A ready speed batch may finish with enough time for a fresh power
+    // quote. Screen the largest stack pairPower would consider, IDs only.
+    const speedPair=head==='speed_up' && speedReady && api.previewPower && s.items.speed_up>=20;
+    if (speedPair) item=['attack_up','crit_mult_up'].filter(k=>s.items[k]>=24 && !(now+ahead<this.hold[k]))
+      .sort((a,b)=>s.items[b]-s.items[a])[0];
     const timing={};
     // Only plan a read-only fallback. The real reservation still has to
     // pass the current training guards after the ordinary round ends.
@@ -555,7 +570,7 @@ export class Dosing {
       const start=performance.now(),report={};
       this.prepared=await screenPower(api,s,item,stopped,report);
       const other=item==='attack_up'?'crit_mult_up':'attack_up';
-      if (this.prepared && api.previewPower && !stopped() &&
+      if (!speedPair && this.prepared && api.previewPower && !stopped() &&
           [item,other].every(k=>Number.isSafeInteger(s.items[k]) && s.items[k]>=24) &&
           s.battleLeft-(performance.now()-start)/1000>=5) {
         const pair={};
@@ -568,7 +583,7 @@ export class Dosing {
         report.pair={item:other,ready:!!this.prepared.pair,elapsed:this.prepared.pair?.elapsed,...pair};
       }
       return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,...report,
-        ...(behindSpeed?{behindSpeed}:{}),...(timing.reserveRate?{behindTraining:true}:{}),elapsed:this.prepared?.elapsed??Math.round(performance.now()-start)};
+        ...(behindSpeed?{behindSpeed}:{}),...(speedPair?{speedPair:true}:{}),...(timing.reserveRate?{behindTraining:true}:{}),elapsed:this.prepared?.elapsed??Math.round(performance.now()-start)};
     } catch (err) {
       return {event:'elixir-screen',item,endTick:s.endTick,ready:false,reason:err.message.slice(0,120)};
     }

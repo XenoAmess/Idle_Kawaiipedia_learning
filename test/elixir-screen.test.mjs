@@ -163,3 +163,37 @@ test('finish a slow single-stack preview early in battle, keep the shorter budge
     } else assert.equal(report.reason,'time budget');
   }
 });
+
+test('a settled speed dose passes only screened power identities to a new live comparison',async()=>{
+  const {d,calls,api}=fixture();
+  d.saved.usedAt={speed_up:1,attack_up:3,crit_mult_up:2,crit_rate_up:4};
+  const state={...s,items:{speed_up:39,attack_up:50,crit_mult_up:48}};
+  api.state=state;
+  api.previewPower=()=>assert.fail('no speculative prices');
+  const preview=await d.prepare(api,state,42000,()=>false,true);
+  assert.equal(preview?.speedPair,true);
+  assert.equal(preview.item,'attack_up');
+  assert.equal(calls.length,6);
+  const opening={...state,phase:'result',levels:19};
+  const first={item:'speed_up',verified:true,id:'a',endTick:s.endTick,amount:39,
+    speedProof:{id:'a',amount:39,epoch:s.epoch,formation:s.formation,used:2050,speed:2270},
+    before:{stock:39,used:2050,stat:2270},after:{stock:0,used:2089,stat:2309}};
+  const current={...opening,progress:'new',items:{...state.items,speed_up:0}};
+  const data={opening,first,current,screen:{...d.prepared,damage:123}};
+  const transfer=x=>pairedIdentities(x.screen,x.opening,x.first,x.current,'attack_up');
+  const hint=transfer(data);
+  assert.equal(hint.afterSpeed,true);
+  assert.equal(hint.progress,'new');
+  assert.equal(hint.damage,undefined);
+  assert.deepEqual(hint.ids,d.prepared.ids);
+  assert.deepEqual(transfer({...data,screen:{...d.prepared,item:'crit_mult_up',pair:data.screen}}),hint);
+  for(const change of [x=>x.first.verified=false,x=>x.first.endTick++,x=>x.first.speedProof.amount++,
+      x=>x.first.id='b',x=>x.first.before.stock++,x=>x.first.after.stat++,x=>x.first.after.used++,
+      x=>x.first.speedProof.epoch++,x=>x.first.speedProof.formation='new',x=>x.opening.items.speed_up++,
+      x=>x.current.items.speed_up++,x=>x.current.items.attack_up++,x=>x.current.equipped='new',
+      x=>x.screen.progress='new',x=>delete x.first.speedProof]) {
+    const copy=structuredClone(data);
+    change(copy);
+    assert.equal(transfer(copy),undefined);
+  }
+});

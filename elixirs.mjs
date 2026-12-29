@@ -269,7 +269,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // prices if the final shortlist or the dominant unit changes.
   const screened=pairedPower && currentScreen;
   const fullCheck=pairedPower && !quartersPower && os.availableParallelism()>=20 &&
-    (secondPower ? screened && stock<=96 && first.items[other]===0 : first.resultLeft>=8);
+    (secondPower ? screened && stock<=96 && (first.items[other]===0 ||
+      (prepared.afterSpeed && first.items.speed_up===0)) : first.resultLeft>=8);
   const begin=performance.now();
   const preview=async ids=>{
     try {
@@ -384,7 +385,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const match=copy && samePanels(actual,copy.panels[checkFull?4:0],baseline.units.length) &&
         (!checkFull || (await sample(8,carry)).damage===copy.panels[0]?.screen);
       parallel={status:match?'matched':copy?'mismatch':order?'unavailable':'shortlist changed',
-        elapsed:copy?.elapsed,early:!!early,checked:check.amount,...timing};
+        elapsed:copy?.elapsed,early:!!early,checked:check.amount,...timing,
+        ...(screened && prepared.afterSpeed?{afterSpeed:true}:{})};
       if (match) {
         if (checkFull) {
           full={id:carry.id,amount:stock,result:actual};

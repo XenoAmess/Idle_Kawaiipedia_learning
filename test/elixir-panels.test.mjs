@@ -358,6 +358,23 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.equal(leader.batchReview.rivalGain,33000);
       }
     }
+    // A verified speed receipt can leave both stacks untouched. Even at
+    // the observed 2.7 s remaining, require both live checks to match.
+    s.items[other]=50;
+    s.items.speed_up=0;
+    for (const fault of [false,'small','full']) {
+      let reads=0;
+      full=true;drift=fault;priced=[];carry=[];order=[];
+      api.read=async()=>({...s,resultLeft:reads++?2.7:6.75});
+      const q=await compareElixirs(api,item,3,rounds,true,[],true,0,{...prepared,afterSpeed:true},true);
+      const review=q.finalists.find(x=>x.id==='a').batchReview;
+      assert.equal(review.parallel.afterSpeed,true);
+      assert.equal(review.parallel.checked,50);
+      assert.equal(review.started,!fault);
+      assert.deepEqual(order,['preview','control']);
+      if (!fault) assert.equal(selectRecipient(q.finalists,rounds).amount,50);
+    }
+    delete s.items.speed_up;
     api.read=readPair;
     s.resultLeft=9;
     s.items[other]=0;
