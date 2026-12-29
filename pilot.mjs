@@ -251,7 +251,7 @@ async function run(expected,onReady,progress) {
           const holdBoard=speedReview.holdBoard(s,now,batch);
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,waitingPin);
           const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy,
-            {placing,wait:speedSlot.wait,gearReview});
+            {placing,wait:speedSlot.wait,powerUntil:speedSlot.powerUntil,gearReview});
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
             ...publicState, connectedAt, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
             elixirStatus:queue().reasons });

@@ -440,3 +440,36 @@ test('a verified dose invalidates the previous restock quote before the third re
     assert.equal(out.events.length,0);
   }
 });
+
+test('postpone a fresh small refill until power pricing without reserving unrelated work',()=>{
+  const now=1000000,at=now-30000,used=now-400000;
+  const fixture=stock=>{
+    const state={...s,items:{speed_up:stock,attack_up:50,crit_mult_up:52}};
+    const changes=[{item:'speed_up',at:used,count:-39},
+      ...(stock>=26?[{item:'speed_up',count:13,at:used+60000}]:[]),
+      {item:'speed_up',count:13,at},{item:'attack_up',count:50,at},{item:'crit_mult_up',count:50,at}];
+    return {state,saved:{usedAt:{speed_up:used},flow:{epoch:8,stock:{...state.items},changes}}};
+  };
+  const run=({state,saved},time=now,proof,placing)=>speedWindowPlan(state,saved,undefined,time,0,proof,placing);
+  for(const n of [13,26]){
+    const f=fixture(n);
+    assert.deepEqual(run(f),{wait:true,reserved:false,powerUntil:at+75000});
+    assert.equal(run(f,at+75000).wait,false);
+    assert.equal(run(f,at-1).wait,false);
+    assert.equal(run(f,now,{captured:now-100,amount:n}).wait,false);
+    assert.equal(run(f,now,null,true).wait,false);
+  }
+  assert.equal(run(fixture(39)).wait,false);
+  for(const edit of [
+    f=>f.state.epoch++,f=>f.saved.flow.stock.speed_up--,f=>f.state.fever={charge:1600},
+    f=>f.state.waiting=[[5,20]],f=>f.saved.usedAt.speed_up++,
+    f=>f.saved.flow.changes[0].count=-26,f=>f.saved.flow.changes[1].count=12,
+    f=>f.saved.flow.changes.at(-1).at--,f=>f.saved.flow.changes.at(-1).count=23,
+    f=>f.state.items.attack_up=f.saved.flow.stock.attack_up=0,
+    f=>f.saved.flow.changes.push({item:'attack_up',count:-40,at:at+200})
+  ]) {
+    const data=fixture(26);
+    edit(data);
+    assert.equal(run(data).wait,false);
+  }
+});

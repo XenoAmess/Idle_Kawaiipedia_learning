@@ -18,6 +18,27 @@ export function speedTarget(stock,rate=0) {
   return stock-amount<minimum ? stock : amount;
 }
 
+// The failed 26-bottle price used for another stage-20 refill expires
+// on a power dose. Delay only a fresh, smaller refill while both power
+// stacks await comparison. Never reuse a failure to nominate or refill.
+function pendingPower(s,saved,now) {
+  const {flow,usedAt}=saved,stock=s.items?.speed_up;
+  const used=usedAt?.speed_up;
+  if (![13,26].includes(stock) || !Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch ||
+      !(s.fever?.charge<1600) || nearRecruit(s,220) || !Number.isFinite(used) ||
+      !(now>used && now-used<900000) || !Array.isArray(flow.changes) ||
+      !['speed_up','attack_up','crit_mult_up'].every(k=>s.items[k]===flow.stock?.[k] &&
+        Number.isSafeInteger(s.items[k]) && (k==='speed_up' || s.items[k]>=24)) ||
+      !flow.changes.some(e=>e.at===used && e.item==='speed_up' && e.count<=-39)) return;
+  const incoming=flow.changes.filter(e=>e.item==='speed_up' && e.at>used);
+  const at=incoming.at(-1)?.at;
+  if (!(now>=at && now-at<75000) || incoming.length*13!==stock ||
+      !incoming.every(e=>e.count===13 && e.at<=at)) return;
+  if (['attack_up','crit_mult_up'].every(k=>
+    flow.changes.some(e=>e.at===at && e.item===k && e.count>=24) &&
+    !flow.changes.some(e=>e.at>=at && e.item===k && e.count<0))) return at+75000;
+}
+
 // A nomination cannot grow after capture. Under sustained simultaneous
 // drops, price the stock closer to the next turn. Reserve at least the
 // measured audit duration in a busy four-item rotation.
@@ -44,7 +65,8 @@ export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch,placing=
   // nomination and consumption if more speed stock is already waiting.
   const reserved=wait || (placing && s.items.speed_up>=2 && !nearRecruit(s,120)) || !!(batch && now-batch.captured<360000 &&
     (busy || s.items.speed_up-batch.amount>=2));
-  return {wait,reserved};
+  const powerUntil=!batch && !placing && !wait && pendingPower(s,saved,now);
+  return powerUntil ? {wait:true,reserved,powerUntil} : {wait,reserved};
 }
 
 const free=s=>s.view==='home' && s.mode==='normal' && s.phase==='battle' && !s.paused && !s.focused &&

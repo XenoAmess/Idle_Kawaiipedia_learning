@@ -87,6 +87,7 @@ export function elixirReport(s,dosing,review,proposal,now,advance,policy,gate={}
     // other three items or change the cooldown for a rejected live quote.
     if (nearRecruit(s,120)) reasons.push('速度审核等候临近的招募，避免阵容变更后作废');
     else if (s.fever.charge>=1680) reasons.push('速度审核等待本轮 FEVER 结束');
+    else if (gate.powerUntil>now) reasons.push('小批速度药等同包主力药比价，最多再等 '+Math.ceil((gate.powerUntil-now)/1000)+' 秒');
     else if (gate.wait) reasons.push('四类药持续入库，等待合并下一批速度药');
     else if (gate.placing) reasons.push('速度审核等候下一次徽章或贴纸比价');
     else if (review.next>now) reasons.push('速度审核重试间隔剩余 '+Math.ceil((review.next-now)/1000)+' 秒');
