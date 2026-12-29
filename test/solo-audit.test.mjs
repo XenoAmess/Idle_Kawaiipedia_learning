@@ -31,7 +31,9 @@ const engine={
   satelliteDefinition:()=>({base:3,duration:20,angels:[1,2,3].map(i=>({total:i*10,damage:i*.1}))}),
   soloReach:()=>18,seededRandom:key=>Number(key.split(':').at(-1)),
   soloFight:(world,u,stats,i,options)=>{
-    assert.deepEqual(options,{seconds:20,goal:30,step:1/20});
+    const {startMs,...inputs}=options;
+    assert.equal(startMs%50,0);
+    assert.deepEqual(inputs,{seconds:20,goal:30,step:1/20});
     return [30,10,20,21][i];
   },
   satelliteProgress:value=>({defeated:Math.floor(value/10)})
@@ -62,4 +64,27 @@ test('offset the live candidate audit away from exploratory seeds',()=>{
   soloTrials(capture,snapshot({best:1,equipped:1}),unit,{samples:4,seedStart:512});
   assert.deepEqual(keys,['audit:solo:512','audit:solo:513','audit:solo:514','audit:solo:515']);
   assert.throws(()=>soloTrials(engine,snapshot(),unit,{seedStart:-2}));
+});
+
+test('a late first strike cannot always cash a five-second signature at the end of solo',()=>{
+  const late={...engine,soloFight:(w,u,stats,i,{startMs})=>
+    Math.floor((startMs+19650)/5000)===Math.floor((startMs+20000)/5000)?19:30};
+  const result=soloTrials(late,snapshot(),unit,{samples:800});
+  assert.deepEqual(result.clears,[28,28]);
+});
+
+test('offset both solo clocks only inside the frame VM and fail closed on format changes',async()=>{
+  const {soloFrameSource}=await import('../replay.mjs');
+  const {soloStartMs}=await import('../battle-clock.mjs');
+  const phases=Array.from({length:400},(_,i)=>soloStartMs(i));
+  assert.equal(new Set(phases).size,400);
+  for(const n of [4000,5000])
+    assert.equal(new Set(phases.map(ms=>ms%n)).size,n/50);
+  const input='function fight({step:step=SOLO_ALL.step}){const surgeAt=nextAbilitySurgeAt(0,random),nowMs=tick*step*1e3}';
+  const patched=soloFrameSource(input);
+  assert.match(patched,/startMs=0/);
+  assert.match(patched,/nextAbilitySurgeAt\(startMs,random\)/);
+  assert.match(patched,/nowMs=startMs\+tick/);
+  for (const invalid of [input+input,input.replace('tick','turn'),input.replace('(0,','(1,'),patched])
+    assert.throws(()=>soloFrameSource(invalid),/Unsupported/);
 });

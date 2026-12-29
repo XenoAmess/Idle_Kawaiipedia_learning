@@ -1,5 +1,5 @@
 import {recentEvents} from './event-log.mjs';
-import {battleHz} from './battle-clock.mjs';
+import {battleHz,soloStartMs} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +49,7 @@ export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cos
   let sum=0;
   for (let i=0;i<samples;i++) {
     const rng=engine.seededRandom('audit:solo:'+(seedStart+i));
-    const damage=engine.soloFight(world,unit,stats[unit.id],rng,{seconds:duration,goal,step});
+    const damage=engine.soloFight(world,unit,stats[unit.id],rng,{seconds:duration,goal,step,startMs:soloStartMs(seedStart+i)});
     if (!Number.isFinite(damage) || damage<0) throw new Error('Invalid solo damage');
     damages.push(damage);
     const tier=engine.satelliteProgress(damage).defeated;

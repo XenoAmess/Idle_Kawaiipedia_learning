@@ -1,4 +1,4 @@
-import {battleHz} from './battle-clock.mjs';
+import {battleHz,soloStartMs} from './battle-clock.mjs';
 import {replay,sameForecast} from './replay.mjs';
 
 // Only price the observed jump from three members to five. All changes
@@ -27,7 +27,7 @@ function scores(engine,world,u,stats,goal,start,n) {
   if (!(native>=goal && Number.isFinite(native))) return;
   for(let i=0;i<n;i++) {
     const d=engine.soloFight(world,u,stats,engine.seededRandom('preparation:'+(start+i)),
-      {seconds:duration,goal,step:1/battleHz});
+      {seconds:duration,goal,step:1/battleHz,startMs:soloStartMs(start+i)});
     if (Number.isFinite(d) && d>=goal) hits[i<n/2?0:1]++;
   }
   return {native,hits,n};

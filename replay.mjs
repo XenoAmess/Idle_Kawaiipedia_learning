@@ -12,6 +12,22 @@ import { writeFormationMap } from './formation-map.mjs';
 
 const snapshotFile=path.join(local,'combat.json');
 
+// The bulk estimator starts its clock at zero. Live signature effects
+// see the running combat clock, even in a new solo. Shift only the two
+// time origins in the private VM. Default zero preserves native controls.
+export function soloFrameSource(source) {
+  const changes=[
+    [/\bstep:step=SOLO_ALL\.step\}\)/g,'step:step=SOLO_ALL.step,startMs=0})'],
+    [/\bsurgeAt=nextAbilitySurgeAt\(0,random\)/g,'surgeAt=nextAbilitySurgeAt(startMs,random)'],
+    [/\bnowMs=tick\*step\*1e3\b/g,'nowMs=startMs+tick*step*1e3']
+  ];
+  for (const [pattern,value] of changes) {
+    if ([...source.matchAll(pattern)].length!==1) throw new Error('Unsupported solo clock');
+    source=source.replace(pattern,value);
+  }
+  return source;
+}
+
 // Only in the private frame replay VM. Unknown game versions fall back
 // to the accessor implementation. Do not scale currentSpeed itself:
 // other abilities read that value without a time step.
@@ -66,7 +82,8 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
           "\nexport {satelliteDefinition,satelliteProgress,satelliteAngel,commitSatelliteResult,commitRaidResult,raidMemberIds,raidStageLimit,isAngelUnit} from './satellite.js';";
       }
       const source=a.get(id);
-      const body=frames && id==='src/renderer/systems/offline.js'?frameSource(source):source;
+      const body=frames && id==='src/renderer/systems/offline.js'?frameSource(source):
+        solo && id==='src/renderer/systems/satellite-all.js'?soloFrameSource(source):source;
       modules.set(id,new vm.SourceTextModule(body+extra,{context,identifier:id}));
     }
     return modules.get(id);
