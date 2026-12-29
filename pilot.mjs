@@ -112,7 +112,7 @@ async function run(expected,onReady,progress) {
       try {
         const evidence = new Evidence();
         let weaponOffer;
-        let forecastAt = 0, favoriteRetry, minuteTick, heldSpeedUntil;
+        let forecastAt = 0, favoriteRetry, minuteWake, heldSpeedUntil;
         let lastFormation;
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
@@ -513,11 +513,11 @@ async function run(expected,onReady,progress) {
             const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
             const misses=soloMisses(recent,policy.soloAt,now);
             const retry=favoriteRetry?.pending && favoriteRetry.tick===s.endTick;
-            const avoidMinute=Number.isSafeInteger(s.endTick) && s.endTick!==minuteTick && !s.fever.ready;
+            const avoidMinute=Number.isSafeInteger(s.endTick) && s.endTick!==minuteWake?.tick && !s.fever.ready;
             const sim = await api.forecast(misses,canReview || repriceOnly,avoidMinute);
             if (sim?.minuteWait) {
-              minuteTick=s.endTick;
               forecastAt=Date.now()+sim.minuteWait;
+              minuteWake={tick:s.endTick,at:forecastAt};
               logEvent({event:'solo-minute-wait',phase:s.phase,delay:sim.minuteWait,endTick:s.endTick});
               continue;
             }
@@ -813,7 +813,9 @@ async function run(expected,onReady,progress) {
           }
           journal.record(s, policy, req, success, now, outcomes,queue());
           healthy();
-          const delay=pollDelay(publicState,performance.now()-started,!!policy.job,nextDose,heldTraining);
+          const untilMinute=minuteWake?.tick===s.endTick && minuteWake?.at===forecastAt && now<forecastAt ?
+            forecastAt-Date.now() : undefined;
+          const delay=pollDelay(publicState,performance.now()-started,!!policy.job,nextDose,heldTraining,untilMinute);
           if (wantsSpeed && !available) await formations.waitForSpeed(delay);
           else await sleep(delay);
         }

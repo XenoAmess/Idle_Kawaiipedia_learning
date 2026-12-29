@@ -24,6 +24,22 @@ test('poll just past each phase boundary, accounting for work without busy waiti
     assert.equal(pollDelay({...s,...diff},350),2400);
 });
 
+test('wake for a scheduled favorite tick without charging work twice or deferring a faster opening',()=>{
+  const s={...result,view:'home',resultLeft:7.4};
+  const delay=(left,patch={},job=false)=>pollDelay({...s,...patch},80,job,undefined,false,left);
+  assert.equal(delay(913),913);
+  assert.equal(delay(-20),0);
+  assert.equal(delay(913,{resultLeft:.1}),270);
+  assert.equal(delay(913,{phase:'battle',battleLeft:8}),913);
+  assert.equal(delay(100,{},true),500);
+  assert.equal(delay(NaN),2320);
+  for(const patch of [{paused:true},{focused:true},{skillActive:true},{view:'gear'}])
+    assert.equal(delay(913,patch),2400);
+  for(const patch of [{mode:'challenge'},{fever:{running:true}},{fever:{ready:true}}])
+    assert.equal(delay(913,patch),2320);
+  assert.equal(pollDelay(s,80,false,'attack_up',false,913),0);
+});
+
 test('record the first remaining battle time, preserving the unrounded late cutoff',()=>{
   for (const [left,expected] of [[6.4999,'excluded-round'],[6.5,'round'],[undefined,'excluded-round']]) {
     const tracker=new RoundTracker();

@@ -32,7 +32,7 @@ export function nearRecruit(s,windowSeconds=40) {
 
 // Account for time spent simulating or applying an action before sleeping.
 // Observe the new phase shortly after the displayed timer runs out.
-export function pollDelay(s,workMs,hasJob=false,nextDose,heldTraining=false) {
+export function pollDelay(s,workMs,hasJob=false,nextDose,heldTraining=false,untilMinute) {
   if (hasJob) return 500;
   if (s.paused || s.focused || s.view!=='home' || s.skillActive) return 2400;
   // Observe the return from a challenge before the first normal
@@ -47,7 +47,11 @@ export function pollDelay(s,workMs,hasJob=false,nextDose,heldTraining=false) {
       (['crit_mult_up','crit_rate_up','attack_up'].includes(nextDose) ||
         (heldTraining && nextDose==='speed_up'))) return 0;
   const target=Math.min(2400,Math.round(remaining*1000)+250);
-  return Math.max(250,Math.round(target-workMs));
+  const delay=Math.max(250,Math.round(target-workMs));
+  // This deadline is sampled after the work above. Sleeping through it
+  // can put the whole forecast across a second favorite's minute.
+  return s.mode==='normal' && !s.fever?.running && !s.fever?.ready && Number.isFinite(untilMinute) ?
+    Math.min(delay,Math.max(0,Math.ceil(untilMinute))) : delay;
 }
 
 // damageClockSeconds advances in combat, then stops for the result screen.
