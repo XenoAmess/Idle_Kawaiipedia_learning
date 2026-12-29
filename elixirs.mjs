@@ -8,6 +8,12 @@ import { bind } from './renderer.mjs';
 
 const items = ['attack_up','crit_rate_up','crit_mult_up','speed_up'];
 
+// Repeated 50 ms ticks can leave e.g. 5.79999999999998 at 5.8 s.
+// Limit the tolerance to the quote budget, never the final write guard.
+export function powerWindow(left,minimum) {
+  return Number.isFinite(left) && left>=minimum-1e-10;
+}
+
 // Damage is a rounded estimate. At late-game magnitudes a few low bits
 // may be lost summing forty runs and a full roster on each side. Never
 // turn that noise into a positive return. Bottle counts remain exact.
@@ -248,7 +254,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const smallPower=power && !secondPower && stock<24 && first.resultLeft>=8 && os.availableParallelism()>=20;
   const pairedPower=power && api.elixirControl && api.previewPower && (smallPower || stock>=24) && stock<=192 &&
     resultTick!=null && (smallPower || secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
-    rounds.length>=3 && first.resultLeft>=5.8;
+    rounds.length>=3 && powerWindow(first.resultLeft,5.8);
   // Only identities from the battle cross into this settlement. Capture
   // fresh inputs concurrently with the live control; discard all local
   // prices if the final shortlist or the dominant unit changes.
@@ -528,7 +534,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // the last read and write. Every panel still checks expiry.
     const spent=first.resultLeft-live?.resultLeft;
     const timed=secondPower && !rate && api.elixirPanels && finalists.length===3 &&
-      Number.isFinite(spent) && spent>0 && first.resultLeft>=(control?5.8:6);
+      Number.isFinite(spent) && spent>0 && powerWindow(first.resultLeft,control?5.8:6);
     // For an established carry the three-bottle comparison can itself
     // supply the first measured segment. Only two new panels are needed.
     // Above 96 require a matched live comparison and cap the dose at
@@ -553,7 +559,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       sameCost ? 3.6 : 4.2;
     if (secondPower || sameCost || midpoint) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
     if (parallel) leader.batchReview.parallel={...parallel,midpoint:!!midpoint};
-    if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=required) {
+    if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && powerWindow(live.resultLeft,required)) {
       leader.batchReview.started=true;
       const screen=[],gain=[];
       const step=compact ? 3 : Math.floor(amount/4);

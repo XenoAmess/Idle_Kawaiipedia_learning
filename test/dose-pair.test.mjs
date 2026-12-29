@@ -144,3 +144,20 @@ test('a 5.95 second result may use both prefix controls but still requires a ful
   assert.equal(result.batchReview.opening,5.95);
   assert.equal(result.curve.gain.length,3);
 });
+
+test('honor the exact paired quote boundary despite fractional clock subtraction',async t=>{
+  const {s,api,pair,calls}=await setup(t);
+  api.elixirControl=async()=>{
+    const result=await api.simulate([],40);
+    return {...result,screen:result.damage,prefixDps:result.units.map(u=>u.dps)};
+  };
+  api.elixirPanels=async plan=>{
+    const result=await api.simulate([],40,plan);
+    return {screen:result.damage,damage:result.damage,epoch:result.epoch};
+  };
+  for (s.resultLeft of [5.75,5.79999,NaN,Infinity])
+    assert.equal((await pair()).reason,'short settlement');
+  s.resultLeft=5.79999999999998;
+  assert.equal((await pair()).verified,true);
+  assert.equal(calls.length,2);
+});

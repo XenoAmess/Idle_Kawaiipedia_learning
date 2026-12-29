@@ -343,14 +343,15 @@ test('a dominant power batch still needs a live positive rival when the team tot
     for(const [left,fault] of [[2.25,false],[1.9,false],[2.25,'small'],[2.25,'full']]) {
       let reads=0;
       full=true;drift=fault;priced=[];carry=[];order=[];
-      api.read=async()=>({...s,resultLeft:reads++?left:5.9});
+      const opening=5.79999999999998;
+      api.read=async()=>({...s,resultLeft:reads++?left:opening});
       const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared,true);
       const leader=finalists.find(x=>x.id==='a');
       const accepted=!fault && left>=2;
       assert.equal(leader.batchReview.started,accepted);
       assert.equal(leader.batchReview.parallel.checked,50);
       assert.equal(leader.batchReview.parallel.status,fault?'mismatch':'matched');
-      assert.equal(leader.batchReview.required,fault?1.5+.55*(5.9-left):2);
+      assert.equal(leader.batchReview.required,fault?1.5+.55*(opening-left):2);
       if (accepted) {
         assert.equal(selectRecipient(finalists,rounds).amount,50);
         assert.deepEqual(carry,[50]);

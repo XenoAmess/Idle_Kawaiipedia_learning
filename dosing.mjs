@@ -1,6 +1,6 @@
 import { trainingPlan,noteTraining } from './training-dose.mjs';
 import { randomUUID } from 'node:crypto';
-import { compareElixirs,rivalFor,screenPower } from './elixirs.mjs';
+import { compareElixirs,rivalFor,screenPower,powerWindow } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
@@ -680,7 +680,7 @@ export class Dosing {
     const paired={item:first.item,amount:first.amount};
     const skip=(reason,review)=>({event:'elixir-pair-skipped',item,paired,reason,endTick:s.endTick,
       resultLeft:s.resultLeft,...(review?{review}:{})});
-    if (!(s.resultLeft>=(api.elixirControl && api.elixirPanels ? 5.8 : 6))) return skip('short settlement');
+    if (!powerWindow(s.resultLeft,api.elixirControl && api.elixirPanels ? 5.8 : 6)) return skip('short settlement');
     let comparison;
     try {
       const identities=pairedIdentities(this.prepared,opening,first,s,item);
