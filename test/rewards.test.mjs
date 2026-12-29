@@ -548,6 +548,11 @@ test('a two-bottle refill can wait for the 163-bottle award without violating th
   const check=(rows,saved={},s=surplus)=>qualifySupply(s,{saved,rounds:rows});
   const rows=Array(3).fill(row);
   assert.ok(check(rows) && window(surplus));
+  const mixed={...surplus,items:{...state.items,attack_up:6,crit_rate_up:4}};
+  assert.equal(window({...mixed,surplusCarry:undefined}),false);
+  assert.ok(check(rows,{},mixed) && window(mixed));
+  assert.equal(check(rows.slice(1),{},mixed),false);
+  assert.equal(window({...mixed,items:{...mixed.items,crit_mult_up:1}}),false);
   assert.equal(check(rows.slice(1)),false);
   assert.equal(check(rows,{study:{}}),false);
   assert.equal(check(rows,{pending:{}}),false);

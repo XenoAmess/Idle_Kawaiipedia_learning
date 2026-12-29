@@ -575,7 +575,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       state.itemInventory?.speed_up>=2 && state.itemInventory.speed_up<=39
       ? getBaseStats(state.units[rateCapped]).speed : undefined;
     const surplus=supplyTable && state.itemInventory.crit_rate_up>6;
-    const surplusCarry=surplus && rateCapped && damageOf(rateCapped)>=total*.99 &&
+    // A remainder of 1–6 rate bottles can push a small power stack
+    // over the six-bottle limit too. Only the same capped carry with
+    // three matching settlements may disregard that remainder.
+    const power=supplyTable && state.itemInventory.attack_up+state.itemInventory.crit_mult_up;
+    const mixed=supplyTable && power<=6 && power+state.itemInventory.crit_rate_up>6;
+    const surplusCarry=(surplus || mixed) && rateCapped && damageOf(rateCapped)>=total*.99 &&
       damageOf(rateCapped)<=total ? rateCapped : undefined;
     const supply20=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up<=26;
     const supply20Extra=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up>26;
