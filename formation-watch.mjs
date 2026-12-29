@@ -15,7 +15,7 @@ import {supportPlans,indirectSpeedPlans,equippedReach} from './support.mjs';
 import {loadEstimator} from './replay.mjs';
 import {repairs,screenRepairs,priorPartners,pairedRepairs} from './row-repair.mjs';
 import {ReplayGate,withReplayWorkers} from './replay-worker.mjs';
-import {auditCandidates,auditShortlist,auditRowGroup,hasFrameSignal} from './row-audit.mjs';
+import {auditCandidates,auditShortlist,auditRowGroup,hasFrameSignal,confirmationPlans} from './row-audit.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
 const line=u=>Math.floor(u.position/5);
@@ -641,8 +641,10 @@ export class FormationWatch {
       this.queue=undefined;
       this.confirming=queue?.confirmations?.find(strongSwap);
       if (queue) {
-        child.send({snapshot:data,source:queue.time,plans:queue.results,seedStart:now});
-        log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:queue.results.length,
+        const plans=confirmationPlans(queue.results,queue.confirmations);
+        child.send({snapshot:data,source:queue.time,plans,seedStart:now});
+        log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:plans.length,
+          ...(queue.confirmations?{confirming:queue.confirmations.length}:{}),
           ...(this.auditPriority?.at===now?{priority:true}:{})});
       } else {
         const request=resume?{frozen:data,checkpoint:sweep.checkpoint}:{frozen:data};

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
-import {auditRows,auditRowGroup,auditCandidates,auditShortlist,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
+import {auditRows,auditRowGroup,auditCandidates,auditShortlist,confirmationPlans,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
 import {invitationDue,liveComparison,matchesReview,confirmedPairs} from '../row-trial.mjs';
 
 const before=[{id:'4',position:4,element:'water'},{id:'5',position:5,element:'dark'}];
@@ -337,4 +337,30 @@ test('negligible all-horizon gains cannot occupy a replay slot or end the shortl
   const possible=make(3,1e-12,.0001,.000001);
   assert.deepEqual(auditCandidates([tiny,almost,possible]),[possible]);
   assert.deepEqual(await auditShortlist({},[tiny,almost],300,()=>assert.fail('unexpected replay')),[]);
+});
+
+test('only re-audit exact first-pass finalists and preserve full gear refresh options',async()=>{
+  const a={positions:{a:2,b:1},elements:{a:'water'},swaps:[['a','b']],
+    gains:{'30s@160':.1,'10s@160':.1,'60s@160':.1}};
+  const b={...a,elements:{}},c={...a,positions:{},elements:{b:'light'},swaps:[]};
+  const list=[a,b,c];
+  const previous={eligible:true,before:[{id:'b',position:2,element:'water'},{id:'a',position:1,element:'light'}],
+    after:[{id:'b',position:1,element:'water'},{id:'a',position:2,element:'water'}]};
+  const single={eligible:true,before:[previous.before[0]],after:[{id:'b',position:2,element:'light'}]};
+  assert.equal(confirmationPlans(list),list);
+  assert.deepEqual(confirmationPlans(list,[single,previous]),[a,c]);
+  const confirm=confirmationPlans(list,[previous]);
+  assert.deepEqual(confirm,[a]);
+  assert.equal(list.length,3);
+  await auditShortlist({},confirm,4000,async(_,plans,options)=>{
+    assert.deepEqual(plans,[a]);
+    assert.deepEqual(options,{samples:96,seedStart:4000});
+    return [{eligible:false}];
+  });
+  for(const passes of [[],[previous,previous],[{...previous,eligible:false}],
+      [{...previous,before:[previous.before[0]]}],[{...previous,after:previous.before}],
+      [{...previous,after:previous.after.toReversed()}],[{eligible:true,before:[{}],after:[{}]}]])
+    assert.equal(confirmationPlans(list,passes),list);
+  const duplicate=[a,b,a];
+  assert.equal(confirmationPlans(duplicate,[previous]),duplicate);
 });

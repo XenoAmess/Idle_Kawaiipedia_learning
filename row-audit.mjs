@@ -56,6 +56,32 @@ export function hasFrameSignal(frames) {
 
 const layoutKey=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
 
+// Only a layout that passed the first audit can pair with an identical
+// result on the second one. Keep the original list for a future reprice
+// after gear changes. Incomplete or ambiguous metadata takes the full path.
+export function confirmationPlans(plans,passed) {
+  if (!passed?.length || !Array.isArray(plans)) return plans;
+  const found=new Set();
+  for (const r of passed) {
+    const before=r?.before,after=r?.after;
+    if (!r?.eligible || !Array.isArray(before) || !before.length || !Array.isArray(after) ||
+        after.length!==before.length || new Set(before.map(u=>u?.id)).size!==before.length) return plans;
+    const positions={},elements={};
+    for (const [i,u] of before.entries()) {
+      const v=after[i];
+      if (!u?.id || v?.id!==u.id || !u.element || !v.element ||
+          !Number.isSafeInteger(u.position) || !Number.isSafeInteger(v.position)) return plans;
+      if (u.position!==v.position) positions[u.id]=v.position;
+      if (u.element!==v.element) elements[u.id]=v.element;
+    }
+    const key=layoutKey({positions,elements});
+    const matches=plans.filter(p=>p?.positions && p.elements && layoutKey(p)===key);
+    if (matches.length!==1 || found.has(matches[0])) return plans;
+    found.add(matches[0]);
+  }
+  return plans.filter(p=>found.has(p));
+}
+
 // Divide a native shortlist into independent frame comparisons. If the
 // leaders share a donor pair, reserve one place for the strongest plan
 // that avoids it. Then prefer an unrelated exchange and a different color.
