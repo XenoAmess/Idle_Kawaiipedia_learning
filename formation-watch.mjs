@@ -115,25 +115,28 @@ export function formationWorkers(groups,cpus=os.availableParallelism()) {
   return 4;
 }
 
-export async function analyzeFormation(data,notify,gate) {
+export async function analyzeFormation(data,notify,gate,checkpoint) {
   const engine=await loadEstimator({combat:true});
   const {support,equipped,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data),engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
   const groups=[paired,singles,doubles,plans,equipped,donors,mixed,earlier];
   const workers=formationWorkers(groups);
+  const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
+  const sweep=notify && largest.length>=1024 ? {checkpoint,save:progress=>
+    notify({time:data.time,progress})} : undefined;
   const results=await withReplayWorkers(data,async send=>{
     const passed=[];
     for (const group of groups) {
       if (!group.length) continue;
-      const results=await screenRepairs(data,group,send);
+      const results=await screenRepairs(data,group,send,group===largest?sweep:undefined);
       passed.push(...results);
       if (group===doubles) notify?.({partial:true,time:data.time,roster:Object.keys(data.world.units).length,
         doubles:doubles.length,fill:fill.length,results});
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:workers,gate});
-  return {time:data.time,workers,roster:Object.keys(data.world.units).length,active:data.rows.length,
+  return {time:data.time,workers,reused:sweep?.reused,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,paired:paired.length,results};
 }
@@ -159,13 +162,25 @@ export class FormationWatch {
   constructor({spawn=launch,save=persist,map=writeFormationMap}={}) {
     Object.assign(this,{spawn,save,map});
   }
-  // A maintenance restart may interrupt the more expensive second stage.
-  // Reuse only the proposed layouts. poll() must price a fresh live control.
+  // An interrupted sweep can finish its original offline nominations.
+  // A finished shortlist takes a fresh live control for every audit.
   resume(pid,s,now,log,read=readLocal) {
     this.pid=pid;
     if (!Number.isSafeInteger(pid) || pid<1 || this.child || this.queue || s.focused || s.paused) return;
     try {
       const report=read('row-review');
+      const progress=read('row-progress');
+      if (progress?.pid===pid && progress.layout===identity(s) && progress.epoch===s.epoch &&
+          progress.roster===s.roster && (!report || Date.parse(progress.time)>Date.parse(report.time)) &&
+          now>=Date.parse(progress.time) && now-Date.parse(progress.time)<=900000 &&
+          progress.snapshot?.time===progress.time && progress.snapshot.epoch===s.epoch &&
+          progress.snapshot.formation===s.formation && progress.snapshot.reference &&
+          Array.isArray(progress.checkpoint?.damages) && progress.checkpoint.damages.length>=1024) {
+        this.sweep=progress;
+        this.layout=progress.layout;
+        this.epoch=s.epoch;
+        return;
+      }
       const key=report?.resume;
       if (key?.pid!==pid || key.epoch!==s.epoch || key.layout!==identity(s) ||
           report.roster!==s.roster || !Array.isArray(report.results) || !report.results.length) return;
@@ -223,6 +238,7 @@ export class FormationWatch {
     this.child=undefined;
     this.pending=undefined;
     this.partial=undefined;
+    this.sweep=undefined;
     this.queue=undefined;
     this.audited=undefined;
     this.candidate=undefined;
@@ -252,7 +268,7 @@ export class FormationWatch {
     const effects=JSON.stringify([s.equipped,s.zenith?.raised]);
     if (this.complete===layout && !this.queue && !this.child && !this.candidate && !this.audited &&
         now-this.checked>=1800000 && effects!==this.effects) this.complete=undefined;
-    if ((this.child || this.pending || this.partial || this.queue || this.audited || this.candidate) && (layout!==this.layout || this.epoch!==s.epoch)) {
+    if ((this.child || this.pending || this.partial || this.sweep || this.queue || this.audited || this.candidate) && (layout!==this.layout || this.epoch!==s.epoch)) {
       this.close();
       // Wait for a fresh poll, not a fixed delay that can give the next
       // battle to a two-minute speed scan. free() still gates player grace.
@@ -280,7 +296,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
-          workers:report.workers,elapsed:now-Date.parse(report.time),
+          workers:report.workers,reused:report.reused,elapsed:now-Date.parse(report.time),
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
           mixed:report.mixed,earlier:report.earlier,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
@@ -308,20 +324,28 @@ export class FormationWatch {
       if (!allow || this.child || this.pending || (this.complete===layout && !queue) || now<this.next ||
           !free(s) || nearRecruit(s,queue?120:40) || s.battleLeft<7 || (queue && s.fever.charge>=1680)) return;
       this.next=now+20000;
-      const data=await api.capture();
+      const sweep=this.sweep;
+      this.sweep=undefined;
+      const resume=sweep && now>=Date.parse(sweep.time) && now-Date.parse(sweep.time)<=900000;
+      const data=resume ? sweep.snapshot : await api.capture();
       if (!data) return;
-      const sim=await api.simulate([],40);
-      if (!sim || sim.epoch!==s.epoch || JSON.stringify(data)!==JSON.stringify(await api.capture())) return;
-      const end=await api.read();
-      if (!free(end) || nearRecruit(end,queue?120:40) || (queue && end.fever.charge>=1680) ||
-          end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
-      data.time=new Date(now).toISOString();
-      data.epoch=s.epoch;
-      data.formation=s.formation;
-      data.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
-      if (!queue) this.map(data);
+      if (!resume) {
+        const sim=await api.simulate([],40);
+        if (!sim || sim.epoch!==s.epoch || JSON.stringify(data)!==JSON.stringify(await api.capture())) return;
+        const end=await api.read();
+        if (!free(end) || nearRecruit(end,queue?120:40) || (queue && end.fever.charge>=1680) ||
+            end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
+        data.time=new Date(now).toISOString();
+        data.epoch=s.epoch;
+        data.formation=s.formation;
+        data.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
+        if (!queue) this.map(data);
+      }
       this.layout=layout;
-      if (!queue) { this.effects=effects; this.checked=now; }
+      if (!queue) {
+        this.effects=resume ? sweep.effects : effects;
+        this.checked=Date.parse(data.time);
+      }
       this.epoch=s.epoch;
       this.hold=0;
       this.yielded=false;
@@ -346,6 +370,13 @@ export class FormationWatch {
           this.audited={snapshot:data,report,queue};
           return;
         }
+        if (report.progress) {
+          if (this.pid) try {
+            this.save('row-progress',{time:data.time,pid:this.pid,epoch:s.epoch,roster:s.roster,
+              layout,effects:this.effects,snapshot:data,checkpoint:report.progress});
+          } catch (e) { log({event:'row-checkpoint-error',message:e.message.slice(0,120)}); }
+          return;
+        }
         if (report.partial) {
           if (report.roster!==s.roster || !Array.isArray(report.results) ||
               !report.results.every(p=>p.swaps?.length===2 && p.gains?.['60s@160']>0))
@@ -365,8 +396,9 @@ export class FormationWatch {
         child.send({snapshot:data,source:queue.time,plans:queue.results,seedStart:now});
         log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:queue.results.length});
       } else {
-        child.send(data);
-        log({event:'row-review-start',roster:s.roster,active:data.rows.length});
+        child.send(resume?{frozen:data,checkpoint:sweep.checkpoint}:data);
+        log({event:'row-review-start',roster:s.roster,active:data.rows.length,
+          ...(resume?{checkpoint:sweep.checkpoint.damages.length,source:data.time}:{})});
       }
     } catch (e) {
       this.close();
@@ -383,7 +415,7 @@ if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.a
     process.on('message',({hold})=>{
       if (Number.isSafeInteger(hold) && hold>=0) gate.request(hold);
     });
-    if (!data.plans) return analyzeFormation(data,report=>process.send(report),gate);
+    if (!data.plans) return analyzeFormation(data.frozen??data,report=>process.send(report),gate,data.checkpoint);
     const {snapshot,source,plans,seedStart}=data;
     const workers=(source,run,options)=>withReplayWorkers(source,run,{...options,gate});
     const results=await auditShortlist(snapshot,plans,seedStart,(source,group,opts)=>

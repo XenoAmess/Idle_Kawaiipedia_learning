@@ -135,3 +135,35 @@ test('reserve candidates must pass every stage, including the sixty-second forec
   assert.deepEqual(checks,[0,1,2,3,51,70]);
   assert.deepEqual(results.map(p=>p.i),[0,1,2,3,51]);
 });
+
+test('resume exactly the original coarse ranking and rerun every longer horizon',async()=>{
+  const reference={damage:1000,dps:{}};
+  const plans=Array.from({length:1365},(_,i)=>({i,swaps:[['a',String(i)]]}));
+  const run=async(checkpoint,drift=false)=>{
+    const blocks=[],long=[];
+    let coarse=0;
+    const sweep={checkpoint,save:block=>blocks.push(block)};
+    const results=await screenRepairs({reference},plans,async ({swaps,samples,seconds})=>{
+      if (!swaps) return reference;
+      const i=Number(swaps[0][1]);
+      if (samples===2) coarse++;
+      else long.push([i,samples,seconds]);
+      return {damage:1200+(i%80)+(drift && i===1023?1:0)};
+    },sweep);
+    return {blocks,coarse,long,results,reused:sweep.reused};
+  };
+  const all=await run();
+  const first=all.blocks[0];
+  assert.equal(first.damages.length,1024);
+  const resumed=await run(first);
+  assert.equal(resumed.coarse,1365-1024+2);
+  assert.equal(resumed.reused,1024);
+  assert.deepEqual(resumed.long,all.long);
+  assert.deepEqual(resumed.results,all.results);
+  assert.equal((await run(all.blocks.at(-1))).coarse,2);
+  assert.equal((await run(first,true)).reused,0);
+  assert.equal((await run({...first,signature:'different plans'})).reused,0);
+  const damaged=structuredClone(first);
+  damaged.damages[50]++;
+  assert.equal((await run(damaged)).reused,0);
+});

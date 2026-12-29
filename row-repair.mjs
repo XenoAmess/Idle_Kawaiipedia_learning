@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -130,7 +131,32 @@ export function shortlist(ranked,limit) {
   return keep;
 }
 
-export async function screenRepairs(snapshot,plans,send) {
+// Restart only the coarse pass on its original snapshot. Keep the exact
+// candidate order (including ties) and recheck both ends of a saved prefix.
+// All longer panels below still start at sample zero.
+async function coarseSweep(snapshot,candidates,base,measure,{checkpoint,save}) {
+  const signature=createHash('sha256').update(JSON.stringify([snapshot,candidates,base])).digest('hex');
+  const price=async p=>(await measure(p,30,2)).damage;
+  const digest=values=>createHash('sha256').update(JSON.stringify(values)).digest('hex');
+  const cached=checkpoint?.damages;
+  const total=candidates.length;
+  let damages=[];
+  if (checkpoint?.signature===signature && checkpoint.total===total &&
+      Array.isArray(cached) && cached.length>=1024 && cached.length<=total &&
+      cached.every(n=>Number.isFinite(n) && n>0) && digest(cached)===checkpoint.digest &&
+      await price(candidates[0])===cached[0] &&
+      await price(candidates[cached.length-1])===cached.at(-1)) damages=cached.slice();
+  const reused=damages.length;
+  while (damages.length<total) {
+    const block=candidates.slice(damages.length,damages.length+1024);
+    damages.push(...await Promise.all(block.map(price)));
+    save({signature,total,reused,damages:damages.slice(),digest:digest(damages)});
+  }
+  for (const [i,p] of candidates.entries()) p.gains['30s@2']=damages[i]/base.damage-1;
+  return reused;
+}
+
+export async function screenRepairs(snapshot,plans,send,sweep) {
   const measure=(plan,seconds,samples)=>send({swaps:plan.swaps,elements:plan.elements,seconds,samples});
   const baseline=await measure({},30,40);
   if (!sameForecast(snapshot.reference,baseline)) throw new Error('Replay mismatch');
@@ -144,7 +170,9 @@ export async function screenRepairs(snapshot,plans,send) {
     if (!candidates.length) break;
     const key=seconds+'s@'+samples;
     const base=seconds===30 && samples===40 ? baseline : await measure({},seconds,samples);
-    await Promise.all(candidates.map(async p=>{
+    if (samples===2 && sweep && candidates.length>=1024)
+      sweep.reused=await coarseSweep(snapshot,candidates,base,measure,sweep);
+    else await Promise.all(candidates.map(async p=>{
       p.gains[key]=(await measure(p,seconds,samples)).damage/base.damage-1;
     }));
     const ranked=candidates.filter(p=>p.gains[key]>0).sort((a,b)=>b.gains[key]-a.gains[key]);

@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间。10:31:25 装备独立复核已接入。待观察 gear-shortlist、gear-confirm-start 之后的原生和逐帧结果。下一版看首笔 batchReview.required 为 3.6 且实际余时低于 4.2 秒的已核销批次，同时检查过期数。Kira 圣物 10:30 已到 74。
+2026-12-29 上海时间。10:31:25 版本在跑，不主动中断当前阵容初筛。下次安全交接接入短结算与粗筛断点，检查 row-review-start.checkpoint 和 row-review.reused 区别。继续核实 seal-prices 是否抢占批量用药结算。
 
 ## 实时核对
 

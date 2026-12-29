@@ -584,3 +584,40 @@ test('use at most four low-priority workers and only widen the expensive sweep w
   assert.equal(formationWorkers(large,128),4);
   assert.equal(formationWorkers([],32),2);
 });
+
+test('recover a partial coarse sweep only for the original game and reprice all audits live',async()=>{
+  const f=trial();
+  f.watch.resume(321,f.s,40000,()=>{},()=>{});
+  await f.poll();
+  const source=f.sent[0];
+  const checkpoint={damages:Array(1024).fill(30)};
+  f.child.emit('message',{time:source.time,progress:checkpoint});
+  const files=Object.fromEntries(f.saved);
+  assert.equal(files['row-progress'].snapshot.time,source.time);
+  f.watch.close();
+  const g=trial();
+  g.watch.resume(321,g.s,70000,()=>{},k=>files[k]);
+  g.s.focused=true;
+  await g.poll(71000);
+  assert.equal(g.sent.length,0);
+  g.s.focused=false;
+  await g.poll(72000);
+  assert.deepEqual(g.sent[0],{frozen:source,checkpoint});
+  assert.equal(g.watch.candidate,undefined);
+  g.child.emit('message',{time:source.time,roster:1,results:[{swaps:[],elements:{a:'wind'},gains:{'30s@160':.01}}]});
+  g.child.emit('exit',0);
+  g.sim.damage=60;
+  await g.poll(73000);
+  assert.equal(g.sent[1].source,source.time);
+  assert.equal(g.sent[1].snapshot.reference.damage,60);
+  assert.notEqual(g.sent[1].snapshot.time,source.time);
+  assert.equal(g.watch.candidate,undefined);
+  for (const change of [x=>x.pid++,x=>x.s.epoch++,x=>x.s.positions={a:1},x=>x.s.roster++,
+    x=>x.now=950001,x=>x.s.paused=true,x=>x.report={time:source.time}]) {
+    const h=trial();
+    const x={pid:321,now:70000,s:h.s};
+    change(x);
+    h.watch.resume(x.pid,x.s,x.now,()=>{},k=>k==='row-review'?x.report:files[k]);
+    assert.equal(h.watch.sweep,undefined);
+  }
+});
