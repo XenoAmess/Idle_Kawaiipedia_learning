@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
+import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, permitsRowReview, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
 const back={...change,from:'b',to:'a'};
@@ -264,4 +264,31 @@ test('after trial expiry nominate only a recent measured reverse in the same con
   const weak={...trial,...await refresh()};
   assert.equal(candidate(weak,request,s,5200002),undefined);
   assert.equal(await refresh(weak,5300000,6900000),undefined);
+});
+test('a fully renewed item admits only two fresh matching loadouts away from its owner',()=>{
+  const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
+  const trial={...record,at:1,until:3600000,samples:160,review:{at:1800000,renew:true,
+    confirmed:true,samples:160,epoch:4,estimates:[10,30].map(seconds=>({seconds,current:1015,prior:1000,pass:true}))},
+    evidence:{eligible:true,native:[.015,.016,.015],blocks:[300,460].map(seedStart=>({
+      seedStart,short:horizon,full:horizon}))}};
+  const s={...state(),worn:{x:{weapon:'b'}},equipped:'a|b'};
+  const audit=ms=>({equipped:s.equipped,time:new Date(ms).toISOString(),guard:{epoch:4},
+    from:48,to:48,before:[{id:'y'},{id:'z'}],after:[{id:'y'},{id:'z'}]});
+  const pick={...audit(1800001),confirmation:audit(1700000)};
+  const now=1810000;
+  assert.equal(permitsRowReview(trial,s,pick,now),true);
+  assert.equal(permitsRowReview(null,s,pick,now),true);
+  assert.equal(permitsRowReview({...trial,status:'expired'},s,pick,now),true);
+  assert.equal(permitsRowReview(trial,s,pick,3420000),false);
+  assert.equal(permitsRowReview(trial,s,undefined,now),false);
+  for (const mutate of [t=>t.review.renew=false,t=>t.review.confirmed=false,t=>t.review.samples=80,
+    t=>t.review.estimates[0].current=1005,t=>t.review.epoch++,t=>t.at=1700001,t=>t.until++,
+    t=>t.evidence.blocks.pop(),t=>t.recovered=true,(_,v)=>v.worn.x.weapon='d',(_,v)=>v.equipped='b|c',
+    (_,v,p)=>p.confirmation.equipped='a|c',(_,v,p)=>delete p.confirmation,(_,v,p)=>p.before[0].id='x',
+    (_,v,p)=>p.after[0].id='x',(_,v,p)=>p.from--,(_,v,p)=>p.confirmation.guard.epoch++]) {
+    const args=structuredClone([trial,s,pick,now]);
+    mutate(...args);
+    assert.equal(permitsRowReview(...args),false,String(mutate));
+  }
+  assert.equal(filterTrial({...eq,bestUnits:['x']},trial,{bestUnits:['x']}).action,'cancel');
 });

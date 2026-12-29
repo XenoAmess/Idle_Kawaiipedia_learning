@@ -87,6 +87,29 @@ export function confirmRetention(trial,now) {
     }));
 }
 
+// A confirmed renewal protects the worn item, but need not freeze the
+// rest of the formation. Both independent audits must have priced the
+// exact current loadout after the item was equipped. Never move its owner.
+export function permitsRowReview(trial,s,pick,now) {
+  if (trial?.status!=='active') return true;
+  const c=trial.change,r=trial.review;
+  if (!c?.to || s.worn?.[c.unitId]?.[c.slot]!==c.to || trial.undo || trial.recovered ||
+      trial.samples!==160 || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
+      r?.samples!==160 || r.confirmed!==true || r.renew!==true ||
+      !Number.isSafeInteger(r.epoch) || r.epoch!==s.epoch || !(trial.at<r.at && r.at<=now) ||
+      trial.until!==r.at+1800000 || !(trial.until-now>180000) ||
+      r.estimates?.length!==2 || ![10,30].every((seconds,i)=>{
+        const e=r.estimates[i];
+        return e?.seconds===seconds && e.pass===true && e.prior>0 &&
+          Number.isFinite(e.current) && e.current>=1.01*e.prior;
+      })) return false;
+  return !!s.equipped && [pick,pick?.confirmation].every(a=>
+    a?.equipped===s.equipped && a.guard?.epoch===s.epoch &&
+    Date.parse(a.time)>=trial.at && Date.parse(a.time)<=now &&
+    a.from===a.to && a.before?.length===2 && a.after?.length===2 &&
+    [...a.before,...a.after].every(u=>u.id!==c.unitId));
+}
+
 export function monitorTrial(trial,s,now) {
   if (trial?.status!=='active' && !confirmRetention(trial,now)) return;
   const {unitId,slot,to}=trial.change;

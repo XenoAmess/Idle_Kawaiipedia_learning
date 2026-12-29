@@ -7,6 +7,7 @@ import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {autoRows} from './row-trial.mjs';
+import {permitsRowReview} from './gear-trial.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
 import {supportPlans,extraSupports,indirectSpeedPlans,equippedReach} from './support.mjs';
@@ -281,13 +282,13 @@ export class FormationWatch {
     this.complete=undefined;
     child?.kill();
   }
-  async apply(api,s,now,log,stopped) {
+  async apply(api,s,now,log,stopped,trial) {
     if (!this.candidate) return;
     if (this.epoch!==s.epoch || this.layout!==identity(s) || s.paused || s.focused ||
         now-Date.parse(this.candidate.time)>600000) this.candidate=undefined;
     if (!this.candidate || s.phase!=='result' || s.resultLeft<8 || s.invites.length ||
         s.fever.running || s.fever.ready || nearRecruit(s,35) || s.skillActive || s.mode!=='normal' ||
-        s.view!=='home' || this.child || now<this.cooldown) return;
+        s.view!=='home' || this.child || now<this.cooldown || !permitsRowReview(trial,s,this.candidate,now)) return;
     const record=this.candidate;
     this.candidate=undefined;
     try {
@@ -338,11 +339,12 @@ export class FormationWatch {
           gain:report.results[0]?.gains['30s@160']});
       }
       if (this.audited && free(s)) {
-        const {snapshot,report,queue:prior}=this.audited;
+        const {snapshot,report,queue:prior,equipped}=this.audited;
         this.audited=undefined;
         this.save('row-audit-snapshot',snapshot);
         this.save('row-audit',report);
-        const passed=report.results.filter(r=>r.eligible && r.before?.length && r.holdout?.samples>=96);
+        const passed=report.results.filter(r=>r.eligible && r.before?.length && r.holdout?.samples>=96)
+          .map(r=>({...r,equipped}));
         if (passed.length && prior) {
           if (!prior.confirmations) {
             this.queue={...prior,confirmations:passed};
@@ -370,7 +372,7 @@ export class FormationWatch {
         if (!sim || sim.epoch!==s.epoch || JSON.stringify(data)!==JSON.stringify(await api.capture())) return;
         const end=await api.read();
         if (!free(end) || nearRecruit(end,queue?120:40) || (queue && end.fever.charge>=1680) ||
-            end.epoch!==s.epoch || s.endTick!==end.endTick || identity(end)!==layout) return;
+            end.epoch!==s.epoch || s.endTick!==end.endTick || s.equipped!==end.equipped || identity(end)!==layout) return;
         data.time=new Date(now).toISOString();
         data.epoch=s.epoch;
         data.formation=s.formation;
@@ -405,7 +407,7 @@ export class FormationWatch {
           if (report.source!==queue.time || !Array.isArray(report.results) || !report.results.length ||
               !report.results.every(r=>r.time===data.time && r.guard?.epoch===s.epoch &&
                 r.guard.formation===s.formation)) return fail('Invalid frame review');
-          this.audited={snapshot:data,report,queue};
+          this.audited={snapshot:data,report,queue,equipped:s.equipped};
           this.finished=true;
           this.wake?.();
           return;
