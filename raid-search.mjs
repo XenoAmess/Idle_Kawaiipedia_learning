@@ -97,13 +97,38 @@ function tenBudget({snapshot,missing=3},spent={}) {
   if (required.size<=missing) return {remaining,required};
 }
 
+// A pack supplies all three items together. A partially used stack in
+// another slot cannot satisfy an ally's dose. Count the per-ally receipts
+// at the live caps, allowing stock accumulation and dosing to overlap.
+export function tenTiming(control,offers) {
+  const inventory=control.snapshot.world.itemInventory;
+  let packs=0,refills=0,doses=0;
+  for (const [field,item,limit] of [['rate','crit_rate_up',96],['attack','attack_up',50],['mult','crit_mult_up',50]]) {
+    let total=0;
+    for (const offer of offers) {
+      const n=offer[field]??0;
+      total+=n;
+      doses+=Math.ceil(n/limit);
+    }
+    // A projected seven-member promotion can spend this same inventory.
+    const have=inventory?.[item];
+    const stock=!control.projectedSeven && Number.isSafeInteger(have) && have>=0 ? have : 0;
+    packs=Math.max(packs,Math.ceil(total/50));
+    refills=Math.max(refills,Math.ceil((total-stock)/50));
+  }
+  // A ranking proxy, not a promised arrival time. One ordinary training
+  // observation takes three battles, a repeat stage-20 opening about nine.
+  const windows=Math.max(doses,1+3*refills);
+  return {packs,refills,doses,windows};
+}
+
 // Sort approximate costs only to decide what deserves a full comparison.
 // A candidate can occur at most once, irrespective of dose variants.
 export function rankTen(control,groups,gain,limit=6,spent={}) {
   const {snapshot,lead,missing=3}=control,unit=snapshot.world.units[lead],base=snapshot.stats[lead];
   const shortlist=[],names=new Set();
-  const byValue=(a,b)=>b.score-a.score || a.packs-b.packs;
-  let fastest;
+  const byValue=(a,b)=>b.score-a.score || a.refills-b.refills;
+  let leastRefills;
   if (![1,2,3].includes(missing)) throw Error('Invalid missing count');
   if (!(base.attack>0 && base.critMult>0 && gain>0) || !Number.isSafeInteger(limit) || limit<1)
     throw Error('Invalid search settings');
@@ -120,12 +145,13 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
     if (margin<.01) return;
     if (line.length===missing) {
       for (const name of required) if (!names.has(name)) return;
-      const packs=Math.ceil(Math.max(rate,attack,mult)/50);
-      const score=margin/Math.max(1,packs);
+      const {windows,refills}=tenTiming(control,line);
+      const score=margin/windows;
       const offers=line.map(({name,rate,attack,mult})=>({name,rate,attack,mult,speed:0}));
-      const choice={offers,score,packs};
-      if (!fastest || packs<fastest.packs || (packs===fastest.packs && score>fastest.score))
-        fastest=choice;
+      const choice={offers,score,refills};
+      if (!leastRefills || refills<leastRefills.refills ||
+          (refills===leastRefills.refills && score>leastRefills.score))
+        leastRefills=choice;
       shortlist.push(choice);
       shortlist.sort(byValue);
       if (shortlist.length>limit) shortlist.pop();
@@ -143,8 +169,8 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
     }
   }
   visit(0,0,0,0,0);
-  if (!fastest) return [];
-  if (limit>1 && !shortlist.includes(fastest)) shortlist[limit-1]=fastest;
+  if (!leastRefills) return [];
+  if (limit>1 && !shortlist.includes(leastRefills)) shortlist[limit-1]=leastRefills;
   return shortlist.map(row=>row.offers);
 }
 
@@ -189,8 +215,10 @@ export async function searchTen(engine,control,{limit=6,spent}={}) {
   const results=await auditShortlist(groups,rows=>rankTen(control,rows,gain,limit,spent),
     offers=>auditTen(engine,control,offers));
   const passed=results.filter(r=>r.passes);
-  const best=passed.toSorted((a,b)=>b.expected/Math.max(1,b.packs)-a.expected/Math.max(1,a.packs))[0];
+  const value=r=>r.expected/tenTiming(control,r.offers).windows;
+  const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
   return {candidates:groups.length,screened:groups.reduce((n,g)=>n+g.length,0),
+    ...(best?{timing:tenTiming(control,best.offers)}:{}),
     tested:results.length,passed:passed.length,best,results};
 }
 

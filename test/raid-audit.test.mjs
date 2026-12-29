@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {auditTen,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle} from '../raid-training.mjs';
-import {rankTen,screenAlly,searchTen,auditShortlist} from '../raid-search.mjs';
+import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming} from '../raid-search.mjs';
 
 function fixture() {
   const ids=[...'abcdefghij'];
@@ -428,6 +428,39 @@ test('a partial receipt keeps cumulative probes and a free qualification remains
   }
   h.permanentItemUses.crit_rate_up=-1;
   assert.deepEqual(screenAlly(engine,control,h),[]);
+});
+
+test('ten-member pricing counts stock, shared refills and separate per-ally dose limits',async()=>{
+  const {engine,snapshot}=fixture(),control=await tenControl(engine,snapshot);
+  control.snapshot.world.itemInventory={attack_up:6,crit_mult_up:0,crit_rate_up:388};
+  const normal=[{name:'h',attack:100},{name:'i',mult:25}];
+  const mixed=[{name:'h',attack:56,rate:388},{name:'i',mult:25}];
+  assert.deepEqual(tenTiming(control,normal),{packs:2,refills:2,doses:3,windows:7});
+  assert.deepEqual(tenTiming(control,mixed),{packs:8,refills:1,doses:8,windows:8});
+  assert.equal(tenTiming({...control,projectedSeven:true},mixed).refills,8);
+  assert.equal(tenTiming(control,[{rate:48},{rate:48}]).doses,2);
+  assert.equal(tenTiming(control,[{rate:96}]).doses,1);
+  assert.equal(tenTiming(control,[{attack:6},{mult:50},{rate:438}]).refills,1);
+  assert.equal(tenTiming(control,[{attack:6},{mult:51},{rate:438}]).refills,2);
+  assert.equal(tenTiming(control,[{attack:0}]).windows,1);
+});
+
+test('a ready chance stack can beat a smaller deficit without crowding out faster dosing',async()=>{
+  const {engine,snapshot}=fixture(),control=await tenControl(engine,snapshot);
+  const options=[{name:'h',rate:150,attack:0,mult:0,loss:0},
+    {name:'h',rate:0,attack:0,mult:0,loss:.06}];
+  const free=name=>[{name,rate:0,attack:0,mult:0,loss:0}];
+  control.snapshot.world.itemInventory={crit_rate_up:200};
+  const ranked=()=>rankTen(control,[options,free('i'),free('j')],.03)[0][0];
+  // Both fit now. A small risk improvement cannot justify a second dose.
+  assert.equal(ranked().rate,0);
+  options[0].rate=96;
+  assert.equal(ranked().rate,96);
+  control.snapshot.world.itemInventory.crit_rate_up=95;
+  assert.equal(ranked().rate,0);
+  control.snapshot.world.itemInventory.crit_rate_up=96;
+  control.projectedSeven=true;
+  assert.equal(ranked().rate,0);
 });
 
 test('spent owners and remaining total constrain the shortlist before the full audit',async()=>{
