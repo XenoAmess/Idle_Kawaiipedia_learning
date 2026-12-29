@@ -369,8 +369,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const speed=plans?.length===1 && plans[0]?.item==='speed_up' &&
       plans[0].amount===stock && stock>=20;
     if (!Array.isArray(plans) || (!speed && ![4,5].includes(plans.length)) || !favoriteTimes ||
-        !Number.isSafeInteger(stock) || stock<4 || stock>192) return;
-    if (!speed && stock<24) {
+        !Number.isSafeInteger(stock) || stock<4 || (speed && stock>192)) return;
+    const quarters=!speed && (stock<24 || stock>192);
+    if (quarters) {
       const step=Math.floor(stock/4);
       const doses=[3,3,3,...[step,2*step].filter(n=>n!==3)];
       if (plans.length!==doses.length || new Set(plans.slice(0,3).map(p=>p.id)).size!==3 ||
@@ -385,7 +386,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     for (const {id,item,amount} of plans) {
       if (!Object.hasOwn(snapshotData.stats,id) || (!speed && !['attack_up','crit_mult_up'].includes(item)) ||
           item!==plans[0].item || stock!==state.itemInventory[item] ||
-          (stock>=24 && amount!==3 && amount!==Math.floor(stock/2) && amount!==stock)) return;
+          (!quarters && stock>=24 && amount!==3 && amount!==Math.floor(stock/2) && amount!==stock)) return;
       const u=state.units[id],used=u.permanentItemUses?.[item]??0;
       if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return;
       const base=getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,[item]:used+amount}});

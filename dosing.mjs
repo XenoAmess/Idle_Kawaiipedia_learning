@@ -556,7 +556,7 @@ export class Dosing {
       this.prepared=await screenPower(api,s,item,stopped,report);
       const other=item==='attack_up'?'crit_mult_up':'attack_up';
       if (this.prepared && api.previewPower && !stopped() &&
-          [item,other].every(k=>s.items[k]>=24 && s.items[k]<=192) &&
+          [item,other].every(k=>Number.isSafeInteger(s.items[k]) && s.items[k]>=24) &&
           s.battleLeft-(performance.now()-start)/1000>=5) {
         const pair={};
         try {
