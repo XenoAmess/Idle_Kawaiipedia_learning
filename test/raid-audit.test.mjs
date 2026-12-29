@@ -8,7 +8,7 @@ import {trainingPlan,noteTraining} from '../training-dose.mjs';
 import {reviewSolo} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
 import {auditTen,tenControl,tenPreparation} from '../raid-audit.mjs';
-import {weaponRows,searchWeapons,weaponRoute,reviewWeapons} from '../raid-weapons.mjs';
+import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle} from '../raid-training.mjs';
 import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming} from '../raid-search.mjs';
@@ -1294,4 +1294,27 @@ test('replay a proposed route on a fresh control, never carry a detached weapon 
   }
   engine.soloFight=()=>0;
   assert.equal(await check(),undefined);
+});
+
+test('try a weapon after all complete current-gear projections fail their frame audit',async()=>{
+  const {engine,snapshot}=weaponFixture(),ctrl=await tenControl(engine,snapshot,{samples:24});
+  const prior=structuredClone(snapshot),reach=engine.soloReach;
+  const old=w=>w.equipment.byUnit.j.equipped.weapon==='old';
+  engine.soloReach=(w,u,s)=>u.id==='j' && old(w)?110:reach(w,u,s);
+  engine.soloFight=(w,u,s,seed)=>u.id==='j' && old(w) && seed.startsWith('preparation:58') ?
+    0 : engine.soloReach(w,u,s);
+  const primary=await searchTen(engine,ctrl);
+  assert.equal(primary.tested,1);
+  assert.equal(primary.passed,0);
+  const r=await scoutRematch(engine,ctrl);
+  assert.equal(r.ordinaryTests,1);
+  assert.equal(r.best.fittings[0].name,'j');
+  assert.equal(tenTargets(ctrl,r.best),undefined);
+  assert.equal((await scoutRematch(engine,ctrl,{attack_up:{a:1}})).best,undefined);
+  assert.deepEqual(snapshot,prior);
+  engine.soloFight=(w,u,s)=>engine.soloReach(w,u,s);
+  const natural=await scoutRematch(engine,ctrl);
+  assert.equal(natural.ordinaryTests,undefined);
+  assert.equal(natural.best.passes,true);
+  assert.equal(natural.best.fittings,undefined);
 });

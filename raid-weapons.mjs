@@ -2,7 +2,7 @@
 // qualifications. The scout must start over after every real change.
 import {changeGear,replay} from './replay.mjs';
 import {auditTen,tenControl} from './raid-audit.mjs';
-import {screenAlly,rankTen,tenTiming,auditShortlist} from './raid-search.mjs';
+import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen} from './raid-search.mjs';
 
 function safeWeapon(item,id) {
   return item?.instanceId && item.ownerUnitId===id && item.slot==='weapon' && item.quality===6 &&
@@ -65,23 +65,32 @@ function weaponAudit(engine,control) {
   };
 }
 
-export async function searchWeapons(engine,control,{limit=6,spent}={}) {
+export async function searchWeapons(engine,control,{limit=6,spent,survivors}={}) {
   if (control.won!==6 || control.need!==16 || !control.snapshot.pool ||
       control.snapshot.world.satellite.raid.best!==6 ||
       Object.values(spent??{}).some(ledger=>Object.keys(ledger??{}).length)) return;
   const {angels}=engine.satelliteDefinition();
   const gain=(angels[16].damage-angels[15].damage)/(1+angels[15].damage);
-  const rank=rows=>rankTen(control,rows,gain,limit);
+  const rank=rows=>rankTen(control,rows,gain,limit,{},true);
   const units=Object.values(control.snapshot.world.units);
-  const groups=units.map(u=>screenAlly(engine,control,u));
-  if (rank(groups.filter(g=>g.length)).length) return;
-  for (const [i,u] of units.entries()) groups[i].push(...weaponRows(engine,control,u));
+  const groups=units.map(u=>survivors
+    ? [...(survivors.find(g=>g[0]?.name===u.name)??[])] : screenAlly(engine,control,u));
+  if (!survivors && rankTen(control,groups.filter(g=>g.length),gain,limit).length) return;
+  for (const [i,u] of units.entries()) {
+    if (groups[i].some(o=>!o.loss && !o.rate && !o.attack && !o.mult)) continue;
+    groups[i].push(...weaponRows(engine,control,u));
+  }
   const candidates=groups.filter(g=>g.length);
   const results=await auditShortlist(candidates,rank,weaponAudit(engine,control));
   const value=r=>r.expected/tenTiming(control,r.offers).windows;
   const passed=results.filter(r=>r.passes && r.fittings?.length);
   const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
   return {candidates:candidates.length,tested:results.length,passed:passed.length,best,results};
+}
+
+export function scoutRematch(engine,control,spent,limit=6) {
+  return searchTen(engine,control,{spent,limit,
+    onBlocked:survivors=>searchWeapons(engine,control,{limit,spent,survivors})});
 }
 
 // A scout can outlive several battles. Retain only a proposed allocation,

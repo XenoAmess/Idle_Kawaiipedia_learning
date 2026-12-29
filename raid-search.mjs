@@ -138,7 +138,7 @@ export function tenTiming(control,offers) {
 
 // Sort approximate costs only to decide what deserves a full comparison.
 // A candidate can occur at most once, irrespective of dose variants.
-export function rankTen(control,groups,gain,limit=6,spent={}) {
+export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false) {
   const {snapshot,lead,missing=3}=control,unit=snapshot.world.units[lead],base=snapshot.stats[lead];
   const shortlist=[],names=new Set();
   const byValue=(a,b)=>b.score-a.score || a.refills-b.refills;
@@ -158,6 +158,7 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
     const margin=(1+Math.max(0,1-loss)*gain)/alt-1;
     if (margin<.01) return;
     if (line.length===missing) {
+      if (requireWeapon && !line.some(o=>o.weapon)) return;
       for (const name of required) if (!names.has(name)) return;
       const {windows,refills}=tenTiming(control,line);
       const score=margin/windows;
@@ -219,7 +220,7 @@ export async function auditShortlist(groups,rank,audit) {
   return results;
 }
 
-export async function searchTen(engine,control,{limit=6,spent}={}) {
+export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
   const {world:w}=control.snapshot,{angels}=engine.satelliteDefinition();
   const next=angels[10+control.won],old=angels[9+control.won];
   const gain=(next.damage-old.damage)/(1+old.damage);
@@ -259,6 +260,16 @@ export async function searchTen(engine,control,{limit=6,spent}={}) {
   const passed=results.filter(r=>r.passes);
   const value=r=>r.expected/tenTiming(control,r.offers).windows;
   const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
+  if (!best && onBlocked && control.won===6 && budget && !budget.required.size) {
+    // A failed coarse winner can still outrank every weapon candidate.
+    // Exclude the individual doses disproved by the full frame trials.
+    const failed=new Set(results.flatMap(r=>(r.allies??[])
+      .filter(a=>a.steps.some(t=>t.lower<minimumTenClearRate))
+      .map(a=>variant(r.offers.find(o=>o.name===a.name)))));
+    const survivors=groups.map(g=>g.filter(o=>!failed.has(variant(o)))).filter(g=>g.length);
+    const weapon=await onBlocked(survivors);
+    if (weapon) return {...weapon,ordinaryTests:results.length};
+  }
   return {candidates:groups.length,screened:groups.reduce((n,g)=>n+g.length,0),
     ...(refined?{refined,coarseTiming:tenTiming(control,anchor)}:{}),
     ...(best?{timing:tenTiming(control,best.offers)}:{}),
