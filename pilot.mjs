@@ -279,7 +279,7 @@ async function run(expected,onReady,progress) {
             req=adjusted;
           }
           if (!req && (!reserve || refill) && !fs.existsSync(stop)) {
-            const targets = policy.pricing(s, now).filter(t=>!supplyDue || t.bundle);
+            const targets = policy.pricing(s, now, refill);
             if (targets.length) {
               const values = await valueRewards(api,s,targets,lostPower(dosing.saved.flow,now));
               policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now,

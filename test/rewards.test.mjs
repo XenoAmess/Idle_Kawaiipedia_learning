@@ -642,3 +642,25 @@ test('ordinary income excludes full supply packs and debits',()=>{
   assert.equal(lostPower(flow,500000),undefined);
   assert.equal(lostPower(undefined,1),undefined);
 });
+
+test('reserve an emptied attack stack for the waiting multiplier and only quote actionable refills',()=>{
+  const p=Object.assign(new Policy(),{forecast:1e23,damage:Array(4).fill(3e22),ratios:Array(9).fill(1)});
+  const now=500000;
+  const repeatable=[...repeat,{id:9,item:'crit_mult_up',hp:1e10,count:10},
+    {id:10,item:'speed_up',hp:2e10,count:1}];
+  const state={...s,repeat:repeatable,nextSeal:35,nextHp:2e23,seals:Array(34).fill([10,1e23]),
+    items:{attack_up:0,crit_mult_up:42,speed_up:52,crit_rate_up:53}};
+  const ledger={attackStreak:1,recent:{item:'attack_up',amount:50,verified:true,after:{stock:0}}};
+  assert.equal(p.refillWindow(state,now,ledger),false);
+  assert.equal(p.challengeRecheck({...state,canChallenge:false},now,ledger,true),undefined);
+  assert.equal(p.refillWindow(state,now,{...ledger,recent:{...ledger.recent,amount:4}}),false);
+  for (const diff of [{verified:false},{after:{stock:1}}])
+    assert.equal(p.refillWindow(state,now,{...ledger,recent:{...ledger.recent,...diff}}),true);
+  const low={...state,items:{...state.items,crit_mult_up:2}};
+  assert.equal(p.refillWindow(low,now,ledger),true);
+  assert.deepEqual(p.pricing(low,now,true).map(t=>t.id),[7]);
+  assert.deepEqual(p.pricing(low,now).map(t=>t.id).sort((a,b)=>a-b),[5,7,9,10]);
+  const supply={...low,supply20:true,items:{...low.items,speed_up:0,crit_rate_up:0}};
+  assert.equal(p.supplyWindow(supply,now,ledger),true);
+  assert.deepEqual(p.pricing(supply,now,'supply').map(t=>t.id),[20]);
+});

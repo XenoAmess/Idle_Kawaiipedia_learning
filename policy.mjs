@@ -228,6 +228,10 @@ export class Policy {
         this.deferForLR(s,{bundle:true,item:'attack_up',gain:.01})) return false;
     return this.supplyWindow({...s,resultLeft:10},now+seconds*1000,ledger);
   }
+  refillTarget(s,t) {
+    return !t.bundle && t.item==='attack_up' && t.count>=6 && !t.stress &&
+      this.forecast>=t.hp*2 && s.seals[t.id-1]?.[0]>=2 && s.seals[t.id-1]?.[1]>=2*t.hp;
+  }
   // One review before a partial attack batch or an unintended switch at zero stock.
   // Never borrow a first-clear window or use a speculative higher-stage reward.
   refillWindow(s,now,ledger) {
@@ -240,10 +244,13 @@ export class Policy {
         now-this.lastSeal<180000 || now<this.next || s.resultLeft<3) return false;
     if (this.review?.endTick!==s.endTick &&
         (s.resultLeft<7 || now-this.review?.at<120000)) return false;
-    return this.repeats(s).some(t=>t.item==='attack_up' && t.count>=6 && !t.stress &&
-      this.forecast>=t.hp*2 && s.seals[t.id-1]?.[0]>=2 && s.seals[t.id-1]?.[1]>=2*t.hp);
+    // After a verified attack stockout, use the next settlement for
+    // the matching multiplier stack. Stage 20 still has its own window.
+    if (s.seals[19]?.[0]>0 && s.items.attack_up===0 && s.items.crit_mult_up>=24 &&
+        ledger.recent.verified && ledger.recent.after?.stock===0) return false;
+    return this.repeats(s).some(t=>this.refillTarget(s,t));
   }
-  pricing(s, now) {
+  pricing(s, now, refill=false) {
     if (this.job || now < this.next || s.paused || s.focused || s.view !== 'home' ||
         s.mode !== 'normal' || s.phase !== 'result' || s.resultLeft < 5 || s.skillActive ||
         !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
@@ -256,6 +263,8 @@ export class Policy {
     if (!freshBundle && (now-this.lastSeal < 900000 || this.deferForStock(s,this.review?.values?.[0])) &&
         (this.review?.at ?? -Infinity) > now-120000) return [];
     if (now-this.lastSeal < 900000 && !targets.some(t=>s.items[t.item] <= 6)) return [];
+    if (refill==='supply') return targets.filter(t=>t.bundle);
+    if (refill) return targets.filter(t=>this.refillTarget(s,t));
     return targets;
   }
   sealEstimate() {
