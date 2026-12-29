@@ -123,3 +123,41 @@ test('one strong exchange can gain support from smaller disjoint moves only afte
   assert.equal(await run(),undefined);
   assert.equal(largest,0);
 });
+
+test('a losing swap of matching supports can complete an otherwise missed joint nomination',async()=>{
+  const units=Object.fromEntries(Array.from({length:10},(_,i)=>[String(i),
+    {id:String(i),position:i,element:'water',elementOptions:['water'],trait:{type:'speed_mult'}}]));
+  const m={world:{units},rows:[[0,{}],[1,{}]],reference:{damage:1000,dps:{a:1}}};
+  const swap=(a,b)=>({swaps:[[a,b]],names:[a,b],positions:{[a]:+b,[b]:+a},elements:{},rows:2,
+    gains:{'10s@160':.087,'30s@160':.036,'60s@160':.024}});
+  const main=swap('0','1'),pool=[swap('2','3'),swap('4','5'),swap('6','7'),swap('0','9')];
+  const price={0:1057,2:1030,4:1011,6:987};
+  const panels={'10/40':1294,'30/40':1142,'10/160':1240,'30/160':1137,'60/160':1039,'30/8':1104};
+  const send=async({swaps,seconds,samples})=>{
+    if (!swaps) return m.reference;
+    if (swaps.length===1) return {damage:samples===40?1079:price[swaps[0][0]]};
+    if (swaps.length<4) return {damage:1089};
+    assert.equal(new Set(swaps.flat()).size,8);
+    return {damage:panels[seconds+'/'+samples]};
+  };
+  const run=(locks=[])=>jointSupport(m,[main],pool,send,locks);
+  const result=await run();
+  assert.ok(result.joint && result.conditional);
+  assert.deepEqual(result.swaps,[main,...pool.slice(0,3)].map(p=>p.swaps[0]));
+  assert.equal(await run(['7']),undefined);
+  units[7].trait.type='speed_share';
+  assert.equal(await run(),undefined);
+  units[7].trait.type='speed_mult';
+  price[6]=949;
+  assert.equal(await run(),undefined);
+  price[6]=987;
+  for(const [key,value] of Object.entries({'30/8':1089,'30/40':1132,'10/40':1149,
+      '10/160':1199,'30/160':1119,'60/160':1029})) {
+    const old=panels[key];
+    panels[key]=value;
+    assert.equal(await run(),undefined,key);
+    panels[key]=old;
+  }
+  main.gains['60s@160']=.03;
+  assert.equal(await run(),undefined);
+});

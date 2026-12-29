@@ -73,9 +73,33 @@ export async function jointSupport(data,current,historical,send,protectedIds=[])
     if (top.length===4) break;
   }
   if (top.length<2) return;
-  const options=combinedSupports(Object.values(data.world.units),top);
-  const best=(await rank(options)).sort((a,b)=>b.damage-a.damage)[0];
-  if (!best || !(best.damage>ranked[0].damage*1.05)) return;
+  const units=Object.values(data.world.units);
+  const options=combinedSupports(units,top);
+  let best=(await rank(options)).sort((a,b)=>b.damage-a.damage)[0];
+  if (!best) return;
+  const extend=!(best.damage>ranked[0].damage*1.05);
+  if (extend) {
+    // Two supports with the same trait can redistribute a buff to a
+    // new neighbour. Price that fourth pair on the actual three-pair
+    // layout even if it narrowly lost its isolated eight-sample test.
+    if (strong!==1 || top.length!==3) return;
+    const extra=[];
+    for (const {p,damage} of ranked) {
+      if (!(damage>=base*.95 && damage<base*1.01)) continue;
+      const [a,b]=p.swaps[0];
+      const type=data.world.units[a]?.trait?.type;
+      if (!type || type!==data.world.units[b]?.trait?.type || used.has(a) || used.has(b)) continue;
+      const full=combinedSupports(units,[...top,p]).find(q=>q.swaps.length===4);
+      if (full) extra.push(full);
+      if (extra.length===8) break;
+    }
+    const fourth=(await rank(extra)).sort((a,b)=>b.damage-a.damage)[0];
+    if (!fourth || !(fourth.damage>best.damage && fourth.damage>ranked[0].damage*1.03)) return;
+    const longer=p=>send({seconds:30,samples:40,swaps:p.swaps,elements:p.elements});
+    const [joint,alone]=await Promise.all([longer(fourth.p),longer(ranked[0].p)]);
+    if (!(alone.damage>0 && Number.isFinite(joint.damage) && joint.damage>alone.damage*1.05)) return;
+    best=fourth;
+  }
   const [candidate]=await screenRepairs(data,[best.p],send);
   if (!candidate) return;
   const wins=(h,min,margin)=>{
@@ -86,6 +110,14 @@ export async function jointSupport(data,current,historical,send,protectedIds=[])
   // Ordinary battles last 10 seconds and seals last 30. A strong
   // improvement at both horizons may justify a smaller gain at 60.
   // Still require an edge over the best single on every panel.
+  if (extend) {
+    // Both playable horizons must beat every surviving single. Keep
+    // the longer stress test positive and ahead as well. This only
+    // nominates a layout for two fresh independent frame audits.
+    if (!(candidate.gains['10s@40']>=.15 && wins(10,.20,.10) &&
+        wins(30,.12,.08) && wins(60,.03,.01))) return;
+    return {...candidate,joint:true,conditional:true};
+  }
   if (![10,30,60].every(h=>wins(h,.10,.05))) {
     if (strong!==1 || candidate.swaps.length<3 ||
         !wins(10,.15,.08) || !wins(30,.12,.08) || !wins(60,.05,.02)) return;
