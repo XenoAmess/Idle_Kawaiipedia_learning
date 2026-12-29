@@ -134,7 +134,7 @@ function previewGain(result,start) {
   return delta;
 }
 
-function sameOpening(a,b) {
+export function sameOpening(a,b) {
   return ['epoch','formation','equipped','endTick','progress','roster'].every(k=>a[k]===b[k]) &&
     !b.paused && !b.focused && !b.skillActive && b.view==='home' && b.mode==='normal' &&
     !b.fever.running && !b.fever.ready && !b.invites?.length;

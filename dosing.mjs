@@ -1,6 +1,6 @@
 import { trainingPlan,noteTraining } from './training-dose.mjs';
 import { randomUUID } from 'node:crypto';
-import { compareElixirs,rivalFor,screenPower,powerWindow } from './elixirs.mjs';
+import { compareElixirs,rivalFor,screenPower,powerWindow,sameOpening } from './elixirs.mjs';
 import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
@@ -8,7 +8,7 @@ import { matchesSpeedProof,speedBatchReady } from './speed-batch.mjs';
 import {lateParty} from './raid-plan.mjs';
 import { CriticalWindow } from './crit-window.mjs';
 
-import { kinds as rotation,observeSupply,recordSpend,supplyRates } from './elixir-flow.mjs';
+import { kinds as rotation,observeSupply,recordSpend,supplyRates,pendingPack } from './elixir-flow.mjs';
 // One successful dose invalidates all earlier samples. Three fresh normal
 // results still take about a minute. Leave a regular opening for gear,
 // farming and collection work between accelerated bursts.
@@ -688,6 +688,20 @@ export class Dosing {
         this.pick({...s,phase:'result',resultLeft:10},now)!==r.item) return;
     return r.item;
   }
+  // A one-bottle speed preview can survive a refill. Give a complete
+  // pair screened in this battle the same priority as the pack scheduler.
+  // Only the order changes. Both doses still need live prices and receipts.
+  beforeSingleSpeed(s,now,hints) {
+    const a=this.prepared,b=a?.pair;
+    if (!b || this.speedProof || this.auditingSpeed || !hints.length || hints.some(h=>h.blocks) ||
+        !(s.resultLeft>=8) || !pendingPack(s,this.saved,now) ||
+        !['attack_up','crit_mult_up'].every(k=>[a.item,b.item].includes(k) &&
+          !(now<this.hold[k]) && !(now<this.powerWaitUntil?.[k])) ||
+        ![a,b].every(r=>sameOpening(r,s) && r.stock===s.items[r.item] && r.stock>=24 &&
+          r.ids?.length===3 && r.ids[0]===s.rateCapped) ||
+        this.due(s,now,0,true)!==a.item) return;
+    return a.item;
+  }
   async attempt(api, s, now, stopped = () => false, speedHints = [], training) {
     let item = this.pick(s,now);
     if ((!item && !this.secondary) || !api.canDose || stopped()) return;
@@ -696,6 +710,7 @@ export class Dosing {
     if (!item) return;
     const timing={};
     const ready=!this.saved.pending && !this.saved.study && this.rounds.length>=3;
+    if (ready && item==='speed_up') item=this.beforeSingleSpeed(s,now,speedHints) ?? item;
     let assist=resumed || (ready && trainingPlan(training,s,item,now,this.saved.raidSpend,timing));
     // The ordinary rotation can lead with surplus chance or the wrong
     // half of a refill. Prefer a fully priced pack-saving dose while the

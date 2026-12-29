@@ -1,3 +1,5 @@
+import {nearRecruit} from './rounds.mjs';
+
 export const kinds=['crit_rate_up','crit_mult_up','attack_up','speed_up'];
 const minute=60000;
 const windowMs=15*minute;
@@ -73,4 +75,25 @@ export function doseTarget(item,stock,rate=0,room=Infinity) {
   const rounded=Math.min(available,12*Math.max(4,Math.ceil(demand/12)));
   // Include a remainder smaller than the next lot in this same trial.
   return room>=stock && stock-rounded<12 ? stock : rounded;
+}
+
+// An early rejection on 26 or 39 bottles becomes unusable as soon as
+// either power dose lands. Wait briefly for that exact pack to settle
+// on a very fast carry. This is a scheduling hint, never a refill price.
+export function pendingPack(s,saved,now) {
+  const stock=s.items?.speed_up,flow=saved.flow;
+  if (![26,39].includes(stock) || !s.stage20Pack || !s.rateCapped ||
+      !Number.isFinite(s.smallCarrySpeed) || s.smallCarrySpeed<206*stock ||
+      !Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch || !Array.isArray(flow.changes) ||
+      !(s.fever?.charge<1600) || nearRecruit(s,220)) return;
+  const power=['attack_up','crit_mult_up'];
+  const items=[...power,'crit_rate_up','speed_up'];
+  if (!items.every(k=>Number.isSafeInteger(s.items[k]) && s.items[k]>=0 &&
+      flow.stock?.[k]===s.items[k])) return;
+  const last=flow.changes.findLast(e=>e.item==='speed_up');
+  const at=last?.at;
+  if (last?.count!==13 || !Number.isSafeInteger(at) || !(now>=at && now-at<150000) ||
+      !items.slice(0,3).every(k=>flow.changes.some(e=>e.at===at && e.item===k && e.count>=50))) return;
+  if (power.some(k=>s.items[k]>=24 && !flow.changes.some(e=>e.at>=at && e.item===k && e.count<0)))
+    return at+150000;
 }

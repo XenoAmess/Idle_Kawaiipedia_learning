@@ -1056,3 +1056,40 @@ test('reprice a fresh carry stack ahead of a repeated negligible rate check only
     if(expected) assert.equal(d.secondary,undefined);
   }
 });
+
+test('a screened stage 20 pair can precede a single speed hint, never a batch or a stale screen',()=>{
+  const at=800000,now=at+19000;
+  const fixture=(speed=26)=>{
+    const d=ready();
+    const items={attack_up:50,crit_mult_up:50,crit_rate_up:152,speed_up:speed};
+    const state={...s,formation:'form',progress:'p',equipped:'gear',roster:280,items,
+      rateCapped:'a',smallCarrySpeed:8400,stage20Pack:true,fever:{charge:1200}};
+    const changes=Object.keys(items).map(item=>({at,item,count:item==='speed_up'?13:50}));
+    d.saved={last:at-165000,usedAt:{speed_up:1,crit_rate_up:2,attack_up:3,crit_mult_up:4},
+      flow:{epoch:state.epoch,since:1,last:now,stock:{...items},changes}};
+    d.hold.crit_rate_up=now+30000;
+    const screen=item=>({...state,item,stock:50,ids:['a','b','c']});
+    d.prepared={...screen('attack_up'),pair:screen('crit_mult_up')};
+    return {d,state};
+  };
+  const hints=[{id:'a'}];
+  for(const n of [26,39]) {
+    const {d,state}=fixture(n);
+    assert.equal(d.pick(state,now),'speed_up');
+    assert.equal(d.beforeSingleSpeed(state,now,hints),'attack_up');
+    assert.equal(d.beforeSingleSpeed(state,now,[]),undefined);
+    assert.equal(d.beforeSingleSpeed(state,now,[...hints,{blocks:[]}]),undefined);
+    assert.equal(d.beforeSingleSpeed(state,at+150000,hints),undefined);
+  }
+  for(const edit of [
+    (d,s)=>s.focused=true,(d,s)=>s.resultLeft=7.9,(d,s)=>s.stage20Pack=false,(d,s)=>s.endTick++,
+    (d,s)=>s.items.attack_up++,(d,s)=>s.progress='changed',(d,s)=>s.fever.charge=1600,
+    d=>d.speedProof={},d=>d.auditingSpeed=26,d=>d.prepared.pair.ids[0]='other',
+    d=>d.prepared.pair=undefined,d=>d.hold.crit_mult_up=now+1,d=>d.saved.flow.changes.pop(),
+    d=>d.saved.usedAt.crit_mult_up=2.5
+  ]) {
+    const {d,state}=fixture();
+    edit(d,state);
+    assert.equal(d.beforeSingleSpeed(state,now,hints),undefined);
+  }
+});
