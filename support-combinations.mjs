@@ -3,6 +3,8 @@ import path from 'node:path';
 import {local} from './game.mjs';
 import {combinedSupports,equippedReach,supportPlans} from './support.mjs';
 import {screenRepairs} from './row-repair.mjs';
+import {elementRows} from './elements.mjs';
+import {confirmedPairs,trialFile} from './row-trial.mjs';
 
 // A prior group is not a vacancy. Allow its member into joint trials only
 // if the last recorded swap (including later row corrections) still fits.
@@ -30,6 +32,50 @@ export function settledSupports(units,directory=local) {
     }
   }
   return new Set([...members].filter(id=>places.has(id) && units[id]?.position===places.get(id).pos));
+}
+
+// Reconsider individual pairs from the last automatic group only after
+// its ordinary cooldown. Require the entire post-swap layout, even for
+// units outside the group. An old receipt can only nominate a proposal.
+export function supportRechecks(data,record,partners,settled,guarded) {
+  if (record?.automatic!==true || record.apply?.action!=='apply' || record.apply.verified!==true || record.pending || record.undo ||
+      record.guard?.epoch!==data.epoch || record.to!==data.rows.length ||
+      !(Date.parse(data.time)-Date.parse(record.apply.time)>=1800000) ||
+      !confirmedPairs(record,record.confirmation)) return [];
+  const units=Object.values(data.world.units);
+  const before=new Map(record.before.map(u=>[u.id,u])),after=new Map(record.after.map(u=>[u.id,u]));
+  if (units.length!==Object.keys(record.guard.positions).length ||
+      record.after.some(u=>data.world.units[u.id]?.position!==u.position ||
+        data.world.units[u.id]?.element!==u.element) ||
+      units.some(u=>record.guard.positions[u.id] !== (before.get(u.id)??u).position) ||
+      units.map(u=>before.get(u.id)??u).map(u=>u.position+':'+u.element).join('|')!==record.guard.formation) return [];
+  const pos=new Map(units.map(u=>[u.id,u.position])),rows=elementRows(units,pos);
+  if (rows.size!==data.rows.length) return [];
+  const plans=[];
+  for (const a of record.before) {
+    const b=record.before.find(u=>u.position===after.get(a.id).position);
+    if (a.position>=b.position) continue;
+    const pair=[a.id,b.id];
+    if (pair.some(id=>guarded.includes(id) || partners.has(id) && !settled.has(id) ||
+        ['Irise','Shion'].includes(data.world.units[id].name) ||
+        before.get(id).element!==after.get(id).element)) continue;
+    const positions={[a.id]:a.position,[b.id]:b.position};
+    const next=elementRows(units,new Map([...pos,...Object.entries(positions)]));
+    if (next.size!==rows.size || [...rows].some(([i,color])=>next.get(i)!==color)) continue;
+    plans.push({swaps:[pair],positions,elements:{},rows:rows.size,recheck:true});
+  }
+  return plans;
+}
+
+export function recentSupports(data,partners,settled,guarded,directory=local) {
+  if (!fs.existsSync(path.join(directory,'row-trial.json'))) return [];
+  let file;
+  try { file=trialFile(directory,true); }
+  catch (error) {
+    if (error.message==='Check prior trial') return [];
+    throw error;
+  }
+  return supportRechecks(data,JSON.parse(fs.readFileSync(file,'utf8')),partners,settled,guarded);
 }
 
 // Keep the historical group out of the ordinary single-swap shortlist.

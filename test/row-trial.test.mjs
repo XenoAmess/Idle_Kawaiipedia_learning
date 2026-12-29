@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commitRows} from '../renderer.mjs';
+import {supportRechecks} from '../support-combinations.mjs';
 import {auditRows,auditRowGroup,auditCandidates,auditShortlist,confirmationPlans,rowVariant,frameEvidence,pairedFrames} from '../row-audit.mjs';
 import {invitationDue,liveComparison,matchesReview,confirmedPairs} from '../row-trial.mjs';
 
@@ -235,7 +236,7 @@ test('atomic support changes require disjoint reciprocal swaps and preserve each
   assert.equal(f.calls(),2);
 });
 
-test('two complete independent audits of the very same support changes are necessary',()=>{
+function completedGroup() {
   const start=Array.from({length:6},(_,i)=>({id:String(i),position:i,element:'fire'}));
   const record={time:new Date(20000).toISOString(),before:start,
     after:start.map((u,i)=>({...u,position:i^1})),eligible:true,from:1,to:1,
@@ -243,6 +244,11 @@ test('two complete independent audits of the very same support changes are neces
     native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.02})),
     frames:[0,1].map(()=>({wins:96,samples:128,halves:[.01,.03],gain:.02,standardError:.004}))};
   const old={...structuredClone(record),time:new Date(10000).toISOString(),holdout:{seedStart:772,samples:128}};
+  return {record,old};
+}
+
+test('two complete independent audits of the very same support changes are necessary',()=>{
+  const {record,old}=completedGroup();
   assert.equal(confirmedPairs(record,old),3);
   assert.equal(confirmedPairs(old,record),undefined);
   assert.equal(confirmedPairs(record),undefined);
@@ -254,7 +260,7 @@ test('two complete independent audits of the very same support changes are neces
     edit(test);
     assert.equal(confirmedPairs(record,test),undefined);
   }
-  const cycle=start.map((u,i)=>({...u,position:(i+1)%6}));
+  const cycle=record.before.map((u,i)=>({...u,position:(i+1)%6}));
   assert.equal(confirmedPairs({...record,after:cycle},{...old,after:cycle}),undefined);
 });
 
@@ -443,4 +449,37 @@ test('a phase confirmation requires 96 matched offset samples on every lane',asy
   assert.equal(r.eligible,false);
   await assert.rejects(auditRowGroup(source,[plan],settings,workers(true)),/warmup/);
   await assert.rejects(auditRowGroup(source,[plan],{...settings,samples:48},workers(false)),/96 phase/);
+});
+
+test('a settled automatic group may nominate separate reversals only on its entire unchanged layout',()=>{
+  const {record:r,old}=completedGroup();
+  const other={id:'6',position:6,element:'water'};
+  const guard={epoch:3,formation:[...r.before,other].map(u=>u.position+':'+u.element).join('|'),
+    positions:Object.fromEntries([...r.before,other].map(u=>[u.id,u.position]))};
+  const iso=n=>new Date(n).toISOString();
+  const entry={...r,automatic:true,guard,confirmation:{...old,guard},
+    apply:{action:'apply',time:iso(30000),verified:true}};
+  const units=Object.fromEntries([...r.after,other].map(u=>[u.id,{...u}]));
+  const data={epoch:3,time:iso(1830000),world:{units},rows:[[0,{}]]};
+  const run=(state={},record={},settled=['1'],fixed=[])=>supportRechecks(
+    {...data,...state},{...entry,...record},new Set(['1']),new Set(settled),fixed);
+  assert.deepEqual(run().map(p=>p.swaps),[[['0','1']],[['2','3']],[['4','5']]]);
+  assert.deepEqual(run({}, {},[],['2']),[{swaps:[['4','5']],positions:{4:4,5:5},elements:{},rows:1,recheck:true}]);
+  for (const patch of [{epoch:4},{time:iso(1829999)},{rows:[]}]) assert.deepEqual(run(patch),[]);
+  for (const patch of [{automatic:false},{pending:{}},{undo:{}},{apply:{...entry.apply,verified:false}},
+    {confirmation:undefined}]) assert.deepEqual(run({},patch),[]);
+  units[6].element='fire';
+  assert.deepEqual(run(),[]);
+  units[6].element='water';
+  units[1].position=1;
+  assert.deepEqual(run(),[]);
+  units[1].position=0;
+  // Reinstating just one of two exchanges can remove a row on its own.
+  for(const trial of [entry,entry.confirmation]) {
+    trial.before[4].element='water';
+    trial.after[4].element='water';
+  }
+  units[4].element='water';
+  guard.formation=guard.formation.replace('4:fire','4:water');
+  assert.deepEqual(run().map(p=>p.swaps),[[['0','1']],[['2','3']]]);
 });

@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {autoRows,confirmedPairs} from './row-trial.mjs';
 import {permitsRowReview,rowCheckNeeded,recentRowPrice,gearTrials,readTrial} from './gear-trial.mjs';
-import {settledSupports,jointPool,jointSupport} from './support-combinations.mjs';
+import {settledSupports,jointPool,jointSupport,recentSupports} from './support-combinations.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {protectStudy} from './dose-study.mjs';
 import {rowChoices} from './elements.mjs';
@@ -227,7 +227,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
   const {singles,doubles=[],others}=splitRepairs(fill);
   const {groups,deferred,legacy}=formationOrder({support,choices,others,paired,singles,doubles,
     equipped,established,donors,mixed,older,earlier},checkpoint,earlierOnly);
-  let deferredEarlier=false,jointChecked=0,jointPairs=0;
+  let deferredEarlier=false,jointChecked=0,jointPairs=0,reconsidered=0;
   const workers=formationWorkers(groups);
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
   const sweeps=notify ? repairSweeps(groups,checkpoint,progress=>notify({time:data.time,progress})) : new Map();
@@ -250,13 +250,18 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
         const trials=gearTrials(readTrial());
         if (!trials.some(t=>t.status==='pending')) {
           const guarded=trials.filter(t=>t.status==='active').map(t=>t.change.unitId);
-          const pool=jointPool(data,engine,partners,settledSupports(data.world.units),guarded);
+          const settled=settledSupports(data.world.units);
+          const pool=jointPool(data,engine,partners,settled,guarded);
           jointChecked=pool.length;
           const joint=await jointSupport(data,passed,pool,send,guarded);
           if (joint) {
             jointPairs=joint.swaps.length;
             passed.push(joint);
           }
+          const known=new Set(passed.map(arrangement));
+          const repeats=recentSupports(data,partners,settled,guarded).filter(p=>!known.has(arrangement(p)));
+          reconsidered=repeats.length;
+          if (reconsidered) passed.push(...await screenRepairs(data,repeats,send));
         }
       }
       if (group===doubles) notify?.({partial:true,time:data.time,roster:Object.keys(data.world.units).length,
@@ -273,7 +278,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
     });
   },{count:workers,gate});
   const coarse=sweeps.size>1 ? [...sweeps].map(([g,s])=>({total:g.length,reused:s.reused})) : undefined;
-  return {time:data.time,workers,reused:sweep?.reused,coarse,deferredEarlier,earlierOnly,jointChecked,jointPairs,roster:Object.keys(data.world.units).length,active:data.rows.length,
+  return {time:data.time,workers,reused:sweep?.reused,coarse,deferredEarlier,earlierOnly,jointChecked,jointPairs,reconsidered,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,established:established.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,older:older.length,paired:paired.length,results};
 }
@@ -668,6 +673,7 @@ export class FormationWatch {
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
           established:report.established,jointChecked:report.jointChecked,jointPairs:report.jointPairs,
+          reconsidered:report.reconsidered,
           workers:report.workers,reused:report.reused,coarse:report.coarse,elapsed:now-Date.parse(report.time),
           deferredEarlier:report.deferredEarlier,earlierOnly:report.earlierOnly,
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
