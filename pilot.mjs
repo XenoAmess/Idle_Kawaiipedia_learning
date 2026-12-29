@@ -696,8 +696,9 @@ async function run(expected,onReady,progress) {
               if (!result) continue;
               Object.assign(t,result);
               saveTrial(trial);
-              const quote=result.recheck??result.review??result.rowReview;
-              logEvent({event:result.rowReview?'gear-row-check':result.recheck?'gear-reprice':'gear-review',id:t.change.unitId,
+              const quote=result.recheck??result.review??result.rowReview??result.rowControl;
+              const event=result.rowControl?'gear-row-control':result.rowReview?'gear-row-check':result.recheck?'gear-reprice':'gear-review';
+              logEvent({event,id:t.change.unitId,
                 slot:t.change.slot,...quote,expires:result.recheck?quote.at+1800000:t.until});
               reviewed=true;
               break;

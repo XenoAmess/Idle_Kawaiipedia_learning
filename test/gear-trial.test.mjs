@@ -469,3 +469,62 @@ test('a timed out retention confirmation yields one battle for this exact active
   await run(30000,s,other,'Live gear control mismatch');
   assert.equal(retries.get(other),undefined);
 });
+
+test('after takeover a joint swap needs both fresh current and proposed gear comparisons on separate battles',async()=>{
+  const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
+  const trial={...record,at:1000,until:1900000,samples:160,
+    review:{renew:true,confirmed:true,samples:160,epoch:3,endTick:1,at:100000,
+      estimates:[10,30].map(seconds=>({seconds,current:105,prior:100,pass:true}))},
+    evidence:{eligible:true,native:[.03,.03,.03],blocks:[300,460].map(seedStart=>({
+      seedStart,short:horizon,full:horizon}))}};
+  const s={...state(),phase:'battle',battleLeft:9,endTick:2,formation:'rows',
+    worn:{x:{weapon:'b'}},equipped:'a|b',favoriteTimes:{}};
+  const before=Array.from({length:4},(_,i)=>({id:String(i),position:i+1,element:i%2?'fire':'water'}));
+  const after=before.map((u,i)=>({...u,position:1+(i^1)}));
+  const audit=(ms,seedStart)=>({time:new Date(ms).toISOString(),eligible:true,equipped:s.equipped,
+    before,after,from:0,to:0,holdout:{seedStart,samples:96},guard:{epoch:4,formation:'rows',positions:{}},
+    native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.02})),
+    frames:[0,1].map(()=>({wins:71,samples:96,halves:[.02,.04],gain:.03,standardError:.005}))});
+  const pick={...audit(120000,400),confirmation:audit(110000,300)};
+  const units=[{id:'x',position:0,element:'fire'},...before];
+  const snapshot={rows:[],world:{units:Object.fromEntries(units.map(u=>[u.id,{...u,elementOptions:[u.element]}])),
+    equipment:{byUnit:{x:{equipped:{weapon:'b'}}}}},pool:{x:[{slot:'weapon',instanceId:'a'}]}};
+  const layouts=[],live=[];
+  const workers=(next,run)=>{
+    layouts.push(next.world.units['0'].position);
+    return run(async req=>({damage:req.gear?1000:1050,dps:{x:35,0:0,1:0,2:0,3:0}}));
+  };
+  const measure=k=>{
+    live.push(k);
+    return {epoch:4,damage:1050,units:units.map(({id})=>({id,dps:id==='x'?35:0}))};
+  };
+  const api={canWear:true,read:()=>s,capture:()=>structuredClone(snapshot),simulate:()=>measure('base'),
+    previewRows:layout=>{assert.deepEqual(layout,after);return measure('proposed');}};
+  const run=(now,overrides)=>reviewRetention(trial,{...api,...overrides},s,now,()=>false,
+    ()=>now+5,0,workers,()=>{},pick);
+  assert.equal(permitsRowReview(trial,s,pick,130000),false);
+  assert.equal(rowCheckNeeded(trial,s,pick,130000),trial);
+  assert.equal(await run(130000,{previewRows:null}),undefined);
+  assert.equal(rowCheckNeeded({...trial,review:{...trial.review,epoch:5}},s,pick,130000),undefined);
+  const first=await run(130000);
+  assert.deepEqual(Object.keys(first),['rowControl']);
+  Object.assign(trial,first);
+  assert.equal(permitsRowReview(trial,s,pick,130010),false);
+  assert.equal(await run(130011),undefined);
+  s.endTick+=100;
+  const second=await run(150000);
+  assert.deepEqual(Object.keys(second),['rowReview']);
+  Object.assign(trial,second);
+  assert.equal(permitsRowReview(trial,s,pick,150010),true);
+  assert.deepEqual(layouts,[1,2]);
+  assert.deepEqual(live,['base','proposed']);
+  assert.equal(trial.review.epoch,3);
+  assert.equal(trial.until,1900000);
+  for(const corrupt of [a=>a.rowControl.epoch=3,a=>a.rowReview.endTick=a.rowControl.endTick,
+      a=>a.rowControl.estimates[0].current=1015,a=>a.rowReview.samples=80,a=>a.rowReview.layout='other',
+      a=>a.rowControl.parallel=false,a=>a.rowControl.at=a.rowReview.at,a=>a.rowControl.pick='old']){
+    const bad=structuredClone(trial);
+    corrupt(bad);
+    assert.equal(permitsRowReview(bad,s,pick,150010),false);
+  }
+});

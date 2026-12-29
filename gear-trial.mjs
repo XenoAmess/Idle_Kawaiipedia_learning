@@ -195,7 +195,7 @@ export function rowCheckNeeded(trial,s,pick,now) {
   const items=gearTrials(trial);
   const checks=items.map(t=>rowCheck(t,s,pick,now));
   if (checks.includes(false)) return;
-  return items[checks.indexOf('compare')];
+  return items[checks.findIndex(k=>k==='control' || k==='compare')];
 }
 
 function strongReview(r) {
@@ -221,7 +221,7 @@ function rowCheck(trial,s,pick,now) {
           const v=trial.estimates[i];
           return v?.seconds===seconds && v.before>0 && Number.isFinite(v.after) && v.after>=v.before*1.01;
         })) return false;
-  } else if (r.renew!==true || !Number.isSafeInteger(r.epoch) || r.epoch!==s.epoch ||
+  } else if (r.renew!==true || !Number.isSafeInteger(r.epoch) || r.epoch<0 ||
       !(trial.at<r.at && r.at<=now) || trial.until!==r.at+1800000 || !strongReview(r)) return false;
   const joint=pick?.before?.length>2;
   if (joint && !confirmedPairs(pick,pick.confirmation)) return false;
@@ -233,9 +233,24 @@ function rowCheck(trial,s,pick,now) {
     [...a.before,...a.after].every(u=>u.id!==c.unitId));
   if (!matching) return false;
   const confirmed=r?.samples===160 && r.confirmed===true;
+  const freshControl=r && r.epoch!==s.epoch;
+  if (freshControl && (!joint || !(r.epoch<s.epoch))) return false;
   if (!joint && confirmed) return true;
   if ((r && !confirmed && (r.samples!==80 || r.confirmed!==false)) || !pick.eligible || !pick.confirmation?.eligible) return false;
   const v=trial.rowReview,anchor=r?.at??trial.at;
+  // A renewal from before a takeover cannot authorize a move. A
+  // double-audited joint layout may earn two new comparisons without
+  // changing the expiry or the recorded renewal of the worn item.
+  if (freshControl) {
+    const base=trial.rowControl;
+    if (base?.renewedAt!==anchor || base.pick!==pick.time) return 'control';
+    if (base.epoch!==s.epoch || base.samples!==160 || base.parallel!==true ||
+        !Number.isSafeInteger(base.endTick) ||
+        !(base.at>=Date.parse(pick.time) && base.at>anchor && base.at<=now) ||
+        !strongReview(base) || base.estimates.some(v=>v.current<v.prior*1.02)) return false;
+    if (v?.pick===pick.time && (!(v.at>base.at) || !Number.isSafeInteger(v.endTick) ||
+        v.endTick<=base.endTick || v.parallel!==true)) return false;
+  }
   if (v?.renewedAt!==anchor || v.pick!==pick.time) return 'compare';
   if ((joint || !r || v.layout) && v.layout!==JSON.stringify(pick.after)) return false;
   return v.epoch===s.epoch && v.samples===160 && v.at>=Date.parse(pick.time) &&
@@ -296,7 +311,8 @@ async function liveGearControl(api,first,snapshot,check,favoriteTimes,layout) {
 // item. A conclusive failure leaves the original expiry in force.
 export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now,lastHeld=0,workers,log=()=>{},pick,retries) {
   const confirm=confirmRetention(trial,now);
-  const forRow=pick && rowCheck(trial,first,pick,now)==='compare';
+  const intent=pick && rowCheck(trial,first,pick,now);
+  const control=intent==='control',forRow=control || intent==='compare';
   // Demand must recur on each new price. An expired quote cannot veto a
   // recommendation, even during the short window for a fresh comparison.
   const pair=lastHeld && measuredPair(trial,first,now);
@@ -319,11 +335,14 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   if (!valid(first) || !(first.battleLeft>=8) || ((confirm || forRow) && first.endTick===(trial.review?.endTick??trial.endTick))) return;
   const estimates=[];
   const samples=confirm || reprice || forRow ? 160 : 80;
-  const margin=reprice || forRow ? 1.01 : confirm ? retentionMargin(trial) : 1.02;
-  if (margin===1.01 && (!forRow || trial.review) && trial.review?.epoch!==first.epoch) return;
+  const margin=control ? 1.02 : reprice || forRow ? 1.01 : confirm ? retentionMargin(trial) : 1.02;
+  if (!forRow && margin===1.01 && trial.review?.epoch!==first.epoch) return;
   const parallel=samples===160 && api.capture && (workers || os.availableParallelism()>=16);
-  const layout=forRow && parallel && api.previewRows ? pick.after : undefined;
-  if (forRow && (!trial.review || pick.before.length>2) && !layout) return;
+  if (control && (!parallel || !api.previewRows)) return;
+  if (!control && forRow && trial.rowControl?.pick===pick.time &&
+      trial.rowControl.endTick===first.endTick) return;
+  const layout=forRow && !control && parallel && api.previewRows ? pick.after : undefined;
+  if (forRow && !control && (!trial.review || pick.before.length>2) && !layout) return;
   if (parallel) {
     const started=performance.now();
     const check=s=>{
@@ -379,7 +398,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   if (forRow) {
     const renewedAt=trial.review?.at??trial.at;
     if (at>renewedAt && trial.until-at>180000 && at-Date.parse(pick.time)<=600000)
-      return {rowReview:{at,pick:pick.time,renewedAt,estimates,samples,
+      return {[control?'rowControl':'rowReview']:{at,pick:pick.time,renewedAt,estimates,samples,
         ...(layout?{layout:JSON.stringify(layout)}:{}),
         endTick:first.endTick,epoch:first.epoch,...timing}};
     return;

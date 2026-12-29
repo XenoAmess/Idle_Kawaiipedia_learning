@@ -310,7 +310,7 @@ export class FormationWatch {
       // comparison also loses the in-memory nomination. Never restore a write.
       const checked=audited && audit.confirmationDue===false &&
         Array.isArray(audit.results) && audit.results.some(strongSwap) &&
-        history.findLast(e=>['gear-row-check','row-deferred','row-applied'].includes(e.event))?.pick===audit.time;
+        history.findLast(e=>['gear-row-check','gear-row-control','row-deferred','row-applied'].includes(e.event))?.pick===audit.time;
       const retry=audited && (audit.confirmationDue===true || checked) &&
         Date.parse(audit.time)>=Date.parse(report.time) && Date.parse(audit.time)<=now &&
         Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true && hasFrameSignal(r.frames) &&
