@@ -38,17 +38,42 @@ function reviewedPrice(trial) {
     confirmsSix(trial.estimates,trial.evidence));
 }
 
+// A carry may occupy both protected slots indefinitely. Rolling one
+// of them forward must not introduce another owner or abandon a receipt.
+export function doubleCarry(active) {
+  if (active.length<2 || active.length>4) return;
+  const ids=active.map(t=>t.change?.unitId);
+  if (new Set(ids).size!==ids.length-1) return;
+  const unitId=ids.find((id,i)=>id && ids.indexOf(id)!==i);
+  if (!unitId) return;
+  const pair=active.filter(t=>t.change?.unitId===unitId);
+  if (pair.some(t=>t.excluded!==undefined && !Array.isArray(t.excluded))) return;
+  if (!['weapon','jewel'].every(slot=>pair.some(t=>t.change.slot===slot && t.change.quality===6 &&
+      t.change.from && t.change.to && t.change.from!==t.change.to))) return;
+  return {unitId,exclude:pair.flatMap(t=>[t.change.from,...(t.excluded??[])])};
+}
+
+function successorEvidence(evidence) {
+  return evidence?.eligible===true && provenGearPanels(evidence) &&
+    evidence.native.every(g=>g>=.03) && evidence.blocks.every(b=>
+      [b.short,b.full].every(h=>h.gain>=.03 && h.wins>=120 && h.gain>4*h.standardError));
+}
+
 export function canPairGear(trial,s,now,change) {
   const records=gearTrials(trial);
   if (records.some(t=>t.status==='pending')) return false;
   const active=records.filter(t=>t.status==='active');
   if (!active.length) return true;
-  if (active.length>3 || new Set(active.map(t=>t.change?.unitId)).size!==active.length) return false;
+  const carry=doubleCarry(active);
+  if (!carry && (active.length>3 || new Set(active.map(t=>t.change?.unitId)).size!==active.length)) return false;
+  if (carry && change && (!change.to || carry.exclude.includes(change.to) || active.some(t=>t.change.to===change.to) ||
+      change.unitId!==carry.unitId || change.from===change.to || !active.some(t=>
+        t.change.unitId===carry.unitId && t.change.slot===change.slot && t.change.to===change.from))) return false;
   if (active.length>=2 && change && change.quality!==6) return false;
   // After the carry wins a decisive Q6 trial only its opposite slot can
   // join. Older receipts without epoch need a preceding uninterrupted
   // renewal in this epoch. A weak or failed renewal closes the window.
-  const anchor=active.length===3 ? active[0] : undefined;
+  const anchor=!carry && active.length===3 ? active[0] : undefined;
   if (anchor) {
     const c=anchor.change;
     if (!strongSix(c,anchor.evidence) || !confirmsSix(anchor.estimates,anchor.evidence) ||
@@ -63,7 +88,7 @@ export function canPairGear(trial,s,now,change) {
     if (active.length>=2 && (other!==anchor || r) && !(r?.renew===true && strongReview(r) &&
         [80,160].includes(r.samples) && r.epoch===s.epoch && Number.isSafeInteger(s.epoch) &&
         r.at>other.at && r.at<=now && other.until===r.at+1800000)) return false;
-    return !!c?.unitId && (other===anchor || c.unitId!==change?.unitId) &&
+    return !!c?.unitId && (!!carry || other===anchor || c.unitId!==change?.unitId) &&
       !!c.to && s.worn?.[c.unitId]?.[c.slot]===c.to && !other.recovered && !other.undo &&
       reviewedPrice(other) && other.evidence?.eligible===true && provenGearPanels(other.evidence) &&
       now>=other.at+180000 && other.until-now>180000;
@@ -386,7 +411,15 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   check(first);
   let evidence;
   const estimates=[];
-  const others=gearTrials(previous).filter(t=>t.status==='active' && (!undo || t!==previous));
+  let others=gearTrials(previous).filter(t=>t.status==='active' && (!undo || t!==previous));
+  const rolling=!undo && doubleCarry(others);
+  const prior=undo && previous?.priorSlot;
+  if (prior && (prior.status!=='active' || prior.change.unitId!==change.unitId ||
+      prior.change.slot!==change.slot || prior.change.to!==change.to ||
+      previous.change.to!==change.from || previous.change.from!==change.to))
+    throw new Error('Wrong prior slot');
+  if (rolling && (!report || !canPairGear(previous,first,Date.now(),report.change)))
+    throw new Error('Another equipment trial is protected');
   let samples=recovered || report?160:80;
   if (report) {
     if (undo || recovered || ['unitId','slot','from','to'].some(k=>report.change?.[k]!==change[k]))
@@ -396,14 +429,17 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
     evidence=confirmGearEvidence(report,snapshot,first.epoch,Date.now());
     if (!evidence) throw new Error('Stale or inconclusive equipment review');
     check(await api.read());
-    if (strongSix(change,evidence)) samples=40;
+    if (rolling && !successorEvidence(evidence)) throw new Error('Insufficient successor evidence');
+    if (!rolling && strongSix(change,evidence)) samples=40;
     const control=async()=>{
       const current=await liveGearControl(api,first,snapshot,check);
-      if (others.length===3 && !carriesTeam(current,change.unitId)) throw new Error('Carry changed before wear');
+      if ((rolling || others.length===3) && !carriesTeam(current,change.unitId)) throw new Error('Carry changed before wear');
       return current;
     };
     estimates.push(...await priceGear(snapshot,change,control,workers,
-      (first.resultLeft-1.8)*1000-(performance.now()-started),evidence));
+      (first.resultLeft-1.8)*1000-(performance.now()-started),rolling?undefined:evidence));
+    if (rolling && !estimates.every(v=>v.after>=v.before*1.03))
+      throw new Error('Insufficient current successor gain');
     check(await api.read());
     if (!confirmGearEvidence(report,snapshot,first.epoch,Date.now())) throw new Error('Expired equipment review');
   } else if (!undo && api.capture) {
@@ -425,6 +461,13 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   const now=Date.now();
   const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,epoch:first.epoch,status:'pending',
     ...(evidence?{evidence}:{})};
+  if (rolling) {
+    const old=others.find(t=>t.change.unitId===change.unitId && t.change.slot===change.slot);
+    const {priorSlot,...receipt}=flatTrial(old);
+    record.priorSlot=receipt;
+    record.excluded=[...new Set([...(old.excluded??[]),old.change.from])];
+    others=others.filter(t=>t!==old);
+  }
   if (others.length>3 || (!undo && (!canPairGear(previous,first,now,report?.change??change) ||
       (others.length && !evidence?.eligible)))) throw new Error('Another equipment trial is protected');
   Object.assign(record,companions(others));
@@ -438,7 +481,13 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
       (await api.read()).worn[change.unitId]?.[change.slot]!==change.to)
     throw new Error('Unconfirmed change, inspect current equipment before retrying');
   record.status=undo?'restored':'active';
-  persist(record);
+  // An explicit undo returns the old term with its original expiry.
+  // Never use a reversal as a renewal or rebuild a chain of undos.
+  if (prior) {
+    const status=Date.now()<prior.until?'active':'expired';
+    persist({...prior,status,...companions(others),...(retained?{retained}:{}),
+      reverted:{at:now,change}});
+  } else persist(record);
   return record;
 }
 

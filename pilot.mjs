@@ -644,7 +644,8 @@ async function run(expected,onReady,progress) {
               !zenith.child && !batch && !holdGear && (!speedSlot.reserved || gearReview) && performance.now()-started<300) {
             try {
               reviewed=!!await gearWatch.poll(api,s,now,trial,r=>{saveTrial(r);trial=r;},
-                logEvent,()=>fs.existsSync(stop),dosing.saved.study);
+                logEvent,()=>fs.existsSync(stop),dosing.saved.study,
+                !!(formations.child || formations.queue || formations.audited || formations.candidate));
             } catch (error) { logEvent({event:'gear-scan-error',message:error.message.slice(0,120)}); }
           }
           const rowSlot=idle && !reviewed && trial && !gearReview && !speedReview.child &&

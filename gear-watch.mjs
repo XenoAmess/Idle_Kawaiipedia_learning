@@ -3,7 +3,7 @@ import {pathToFileURL} from 'node:url';
 import os from 'node:os';
 import {analysisChild} from './analysis-child.mjs';
 import {nearRecruit} from './rounds.mjs';
-import {canPairGear,carriesTeam,gearTrials,tryGear} from './gear-trial.mjs';
+import {canPairGear,carriesTeam,doubleCarry,gearTrials,tryGear} from './gear-trial.mjs';
 import {gearPanelIssues,reviewGear} from './gear-evidence.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {gearFocus,compareGear,gearOptions} from './gear-scout.mjs';
@@ -25,11 +25,13 @@ export function carrySixPool({pool,reference},anchor) {
   if (!winner || !carriesTeam(reference,winner[0])) return {};
   const [id]=winner;
   if (anchor && anchor.unitId!==id) return {};
-  return {[id]:(pool[id]??[]).filter(i=>i.quality===6 && i.slot!==anchor?.slot)};
+  return {[id]:(pool[id]??[]).filter(i=>i.quality===6 && i.slot!==anchor?.slot &&
+    !anchor?.exclude?.includes(i.instanceId))};
 }
 // Reject noise before reserving a confirmation. Only an identity goes
 // forward, never a price. Borderline cases use the regular full search.
-export async function largeCarryPick(snapshot,workers=withReplayWorkers) {
+export async function largeCarryPick(snapshot,workers=withReplayWorkers,rolling=false) {
+  const minimum=rolling ? .05 : .2;
   const options=gearOptions(snapshot);
   if (!options.length) return;
   return workers(snapshot,async send=>{
@@ -40,9 +42,9 @@ export async function largeCarryPick(snapshot,workers=withReplayWorkers) {
       return {change,gain:run.damage/base.damage-1};
     }));
     const choice=prices.sort((a,b)=>b.gain-a.gain)[0];
-    if (!Number.isFinite(choice.gain) || choice.gain<.2) return;
+    if (!Number.isFinite(choice.gain) || choice.gain<minimum) return;
     const [before,after]=await Promise.all([null,choice.change].map(gear=>send({gear,seconds:10,samples:40})));
-    if (!(before.damage>0 && Number.isFinite(after.damage) && after.damage>=before.damage*1.2)) return;
+    if (!(before.damage>0 && Number.isFinite(after.damage) && after.damage>=before.damage*(1+minimum))) return;
     return {checked:options.length,pick:choice.change,short:true};
   });
 }
@@ -103,9 +105,19 @@ export class GearWatch {
       ['10s80','30s80','10s160','30s160','60s160'].every(k=>
         Number.isFinite(offer.gains?.[k]) && offer.gains[k]>=.03);
   }
-  async poll(api,s,now,trial,persist,log,stopped,study) {
+  async poll(api,s,now,trial,persist,log,stopped,study,waitingRow=false) {
     if (study && !this.duringStudy(s,study,now)) return;
     if (!api.canWear || !free(s) || stopped()) return;
+    const active=gearTrials(trial).filter(t=>t.status==='active');
+    const carry=doubleCarry(active);
+    if (carry && waitingRow && !this.review) return;
+    if (this.nominee && (now<this.nominee.at || now-this.nominee.at>=900000 || s.epoch!==this.nominee.epoch ||
+        s.formation!==this.nominee.formation ||
+        s.worn?.[this.nominee.pick.unitId]?.[this.nominee.pick.slot]!==this.nominee.pick.from)) {
+      this.nominee=undefined;
+      log({event:'gear-discarded',reason:'stale shortlist'});
+      return;
+    }
     if (!canPairGear(trial,s,now,this.ready?.change??this.nominee?.pick)) {
       if (this.review) {
         this.close();
@@ -113,9 +125,8 @@ export class GearWatch {
       }
       return;
     }
-    const active=gearTrials(trial).filter(t=>t.status==='active');
-    const anchor=active.length===3 ? active[0].change : undefined;
-    const [protectedId,secondId]=active.slice(anchor?1:0).map(t=>t.change.unitId);
+    const anchor=carry ?? (active.length===3 ? active[0].change : undefined);
+    const [protectedId,secondId]=active.filter(t=>t.change.unitId!==anchor?.unitId).map(t=>t.change.unitId);
     if (this.ready && (this.ready.epoch!==s.epoch || now-Date.parse(this.ready.time)>=900000))
       this.ready=this.review=undefined;
     if (this.ready) {
@@ -123,19 +134,13 @@ export class GearWatch {
       const report=this.ready;
       this.ready=this.review=undefined;
       const applied=await tryGear(api,s,report.change,false,persist,stopped,false,report,this.workers,trial);
-      if (active.length===2) this.next=applied.at+180000;
+      if (active.length===2 && !carry) this.next=applied.at+180000;
       log({event:'gear-applied',name:report.change.name,slot:report.change.slot,
         status:applied.status,samples:applied.samples,estimates:applied.estimates});
       return true;
     }
     if (this.child) return;
     const offer=this.nominee;
-    if (offer && (s.epoch!==offer.epoch || s.formation!==offer.formation ||
-        now<offer.at || now-offer.at>=900000)) {
-      this.nominee=undefined;
-      log({event:'gear-discarded',reason:'stale shortlist'});
-      return;
-    }
     if ((!offer && now<this.next) || s.phase!=='battle' || s.battleLeft<7 ||
         s.nextSeal<31 || s.fever.charge>=1550 || (offer && nearRecruit(s,180))) return;
     const input=JSON.stringify([s.epoch,s.formation,s.equipped,s.gear,s.zenith?.raised,protectedId,secondId,anchor]);
@@ -174,7 +179,7 @@ export class GearWatch {
       }
       if (!offer) {
         this.last=input;
-        this.next=now+3600000;
+        this.next=now+(carry?900000:3600000);
         if (msg.pick) {
           this.nominee={at:now,nominated:Date.now(),epoch:s.epoch,formation:s.formation,
             pick:msg.pick,checked:msg.checked,best:msg.best,gains:msg.gains};
@@ -210,16 +215,18 @@ if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
     // Keep the worn support in the graph and every combat control.
     // Exclude only replacement items belonging to that owner.
     if (protectedId) delete snapshot.pool[protectedId];
-    if (secondId) {
-      delete snapshot.pool[secondId];
+    const rolling=!!anchor?.exclude;
+    if (secondId || rolling) {
+      if (secondId) delete snapshot.pool[secondId];
       // Spend the extra trial only on the current carry's Q6 replacements.
       // All support units and their worn items remain in the control.
       snapshot.pool=carrySixPool(snapshot,anchor);
     }
     if (pick) return {report:await reviewGear(snapshot,pick.name,pick.slot,pick.to,Date.now())};
-    if (secondId) {
-      const large=await largeCarryPick(snapshot);
+    if (secondId || rolling) {
+      const large=await largeCarryPick(snapshot,withReplayWorkers,rolling);
       if (large) return large;
+      if (rolling) return {checked:gearOptions(snapshot).length};
     }
     const {screened,results}=await compareGear(snapshot);
     const selected=nominateGear(results);

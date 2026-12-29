@@ -592,3 +592,84 @@ test('a proven carry can test only its other Q6 slot with two current renewals a
   assert.deepEqual(undo.fourth,lead.third);
   assert.equal(canPairGear(undo,state,Date.now(),c),true);
 });
+
+test('a renewed dual-slot carry can replace one Q6 with a fresh proof without adding a fifth trial',async()=>{
+  const {canPairGear,gearTrials,doubleCarry}=await import('../gear-trial.mjs');
+  const {largeCarryPick,carrySixPool,GearWatch}=await import('../gear-watch.mjs');
+  const m=sample(),now=Date.now(),owner=m.world.equipment.byUnit.x;
+  m.reference={damage:3000,dps:{x:95}};
+  owner.items[0].quality=6;
+  owner.items.push({...gear('j'),slot:'jewel',quality:6});
+  owner.equipped.jewel='j';
+  const gem=key=>({...gear(key),slot:'jewel',quality:6});
+  m.pool.x=[gem('j2'),gem('j0'),gem('j-prev')];
+  const jobs=[];
+  const runs=(damage=3180)=>(s,run)=>run(async r=>{
+    jobs.push(r);
+    return r.frames ? {seedStart:r.seedStart,samples:160,seconds:30,carry:false,
+      firstTen:Array(160).fill(r.gear?106:100),results:Array(160).fill(r.gear?318:300)}:
+      r.gear?{damage}:s.reference;
+  });
+  const proof=await reviewGear(m,'X','jewel','j2',500,runs()),c=proof.change;
+  const renewed=(unitId,slot,from,to)=>({status:'active',change:{unitId,slot,from,to,quality:6},
+    at:now-2400000,until:now+1200000,samples:160,evidence:gearEvidence(proof),
+    review:{renew:true,at:now-600000,epoch:4,samples:80,estimates:[10,30].map(seconds=>({
+      seconds,pass:true,current:110,prior:100}))}});
+  const prior={...renewed('x','weapon','a0','a'),
+    partner:{...renewed('x','jewel','j0','j'),excluded:['j-prev'],priorSlot:{old:true}},
+    third:renewed('y','jewel','y0','yy'),fourth:renewed('z','weapon','z0','zz')};
+  const state={epoch:4,mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{charge:0},
+    worn:{x:{weapon:'a',jewel:'j'},y:{jewel:'yy'},z:{weapon:'zz'}}};
+  const carry=doubleCarry(gearTrials(prior));
+  assert.deepEqual(carrySixPool(m,carry),{x:[gem('j2')]});
+  const filtered={...m,pool:carrySixPool(m,carry)};
+  assert.equal((await largeCarryPick(filtered,runs(),true)).pick.to,'j2');
+  assert.equal(await largeCarryPick(filtered,runs(3100),true),undefined);
+  assert.equal(await largeCarryPick(filtered,runs()),undefined);
+  assert.ok(canPairGear(prior,state,now,c));
+  assert.ok(canPairGear({...prior,fourth:{...prior.fourth,status:'expired'}},state,now,c));
+  assert.ok(canPairGear({...prior,third:undefined,fourth:undefined},state,now,c));
+  for(const patch of [{to:'j-prev'},{to:'j0'},{from:'a'},{quality:5},{slot:'weapon'},{unitId:'z'}])
+    assert.equal(canPairGear(prior,state,now,{...c,...patch}),false);
+  for(const change of [t=>t.review.renew=false,t=>t.fourth.status='pending',t=>t.partner.undo=true,
+    t=>t.partner.review.epoch++,t=>t.third.until=now+1000,t=>t.partner.change.slot='weapon',
+    t=>t.partner.change.quality=5,t=>t.third.evidence.blocks.pop()]){
+    const copy=structuredClone(prior);
+    change(copy);
+    assert.equal(canPairGear(copy,state,now,c),false);
+  }
+  let dps=88;
+  const api={canWear:true,read:async()=>state,capture:async()=>m,
+    simulate:async()=>({epoch:4,damage:3000,units:[{id:'x',dps}]}),
+    wear:async change=>{state.worn.x[change.slot]=change.to;return true;}};
+  const writes=[],save=t=>writes.push(structuredClone(t));
+  const apply=(report=proof,workers=runs())=>tryGear(api,state,c,false,save,()=>false,false,report,workers,prior);
+  await assert.rejects(apply(),/Carry changed/);
+  dps=95;
+  await assert.rejects(apply(proof,runs(3060)),/current successor/);
+  const weak=structuredClone(proof);
+  weak.panels[0][1]=3060;
+  await assert.rejects(apply(weak),/successor evidence/);
+  const watch=new GearWatch(()=>assert.fail('row audit owns the opening'));
+  await watch.poll(api,{...state,phase:'battle',battleLeft:9,nextSeal:39},now,prior,save,()=>{},()=>false,null,true);
+  assert.deepEqual(writes,[]);
+  jobs.length=0;
+  const current=await apply();
+  assert.equal(jobs.filter(r=>r.samples===160).length,4);
+  assert.equal(current.samples,160);
+  assert.equal(writes[0].status,'pending');
+  assert.equal(writes[1].status,'active');
+  assert.equal(current.priorSlot.change.to,'j');
+  assert.equal(current.priorSlot.priorSlot,undefined);
+  assert.deepEqual(current.excluded,['j-prev','j0']);
+  assert.deepEqual(gearTrials(current).map(q=>q.change.to),['j2','a','yy','zz']);
+  assert.equal(canPairGear(current,state,Date.now()),false);
+  const back=to=>tryGear(api,state,{...c,from:'j2',to},true,save,()=>false,false,undefined,runs(),current);
+  await assert.rejects(back('j0'),/Wrong prior slot/);
+  assert.equal((await back('j')).status,'restored');
+  const restored=writes.at(-1);
+  assert.equal(restored.until,prior.partner.until);
+  assert.equal(restored.review.at,prior.partner.review.at);
+  assert.deepEqual(gearTrials(restored).map(q=>q.change.to),['j','a','yy','zz']);
+  assert.equal(restored.status,'active');
+});
