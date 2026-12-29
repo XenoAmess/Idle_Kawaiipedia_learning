@@ -940,3 +940,30 @@ test('a pending speed lot can retain all bottles until the frame decision',async
   d.auditingSpeed=undefined;
   assert.equal(d.pick(only,now+1),'speed_up');
 });
+
+test('a large expired power quote may reserve CPU for one matching opening only',async()=>{
+  for (const [item,stock,want] of [['attack_up',24,true],['crit_mult_up',60,true],
+      ['attack_up',23,false],['crit_rate_up',70,false]]) {
+    const d=ready(),first={...s,items:{[item]:stock}};
+    const expire=async(state,now)=>{
+      let reads=0;
+      const result=await d.attempt({...mock,read:async()=>reads++?{...state,resultLeft:1}:state,
+        simulate:async()=>null,dose:()=>assert.fail('expired')},state,now);
+      assert.equal(result.reason,'Elixir settlement expired');
+      assert.equal(result.stock,stock);
+      assert.equal(result.endTick,state.endTick);
+    };
+    await expire(first,1000);
+    const next={...first,endTick:200,phase:'battle',battleLeft:3};
+    assert.equal(d.powerRetryWindow(next,18000),want?item:undefined);
+    for (const change of [{phase:'result'},{battleLeft:5},{battleLeft:0},{endTick:300},{epoch:2},
+        {formation:1},{equipped:1},{progress:1},{items:{[item]:stock+1}},{paused:true},{focused:true},
+        {invites:[1]},{waiting:[['b',5]]},{fever:{running:true}},{mode:'seal'}])
+      assert.equal(d.powerRetryWindow({...next,...change},18000),undefined);
+    assert.equal(d.powerRetryWindow(next,26000),undefined);
+    assert.equal(d.saved.pending,undefined);
+    assert.equal(d.pick({...first,endTick:200},21000),item);
+    await expire({...first,endTick:200},21000);
+    assert.equal(d.powerRetryWindow({...next,endTick:300},38000),undefined);
+  }
+});

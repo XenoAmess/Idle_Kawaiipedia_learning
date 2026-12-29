@@ -715,8 +715,12 @@ async function run(expected,onReady,progress) {
             !scout.child && !speedReview.child && !zenith.child && !hunts.child &&
             performance.now()-started<350 && formations.auditOpening(s,now);
           const wantsSpeed=batchDue && !scout.child && !auditOpening;
-          const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child || gearWatch.review || prePause),
-            logEvent,!!prePause);
+          const yielding=wantsSpeed || speedReview.child || gearWatch.review || prePause;
+          const retry=!yielding && idle && api.canDose && !advance && !placing && !gearReview &&
+            formations.child && !formations.finished && !formations.jointConfirmation(s,now) &&
+            dosing.powerRetryWindow(s,now);
+          const available=formations.reserveSpeed(!!(yielding || retry),
+            retry ? event=>logEvent({...event,powerRetry:retry,endTick:s.endTick}) : logEvent,!!prePause);
           if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
             const launched=await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
             if (launched && priority) {

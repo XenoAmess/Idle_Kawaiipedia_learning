@@ -336,6 +336,7 @@ export class Dosing {
     return supplyRates(flow,now);
   }
   record(s, sample) {
+    if (s.paused || s.focused || s.mode!=='normal' || s.fever?.running) this.powerRetry=undefined;
     const estimates=this.critical.observe(s,sample);
     if (this.formation !== s.formation || this.equipped !== s.equipped ||
         this.epoch !== s.epoch || this.progress !== s.progress) {
@@ -600,6 +601,17 @@ export class Dosing {
     const plan=trainingPlan(training,s,'crit_rate_up',now,this.saved.raidSpend);
     if (plan?.training && plan.amount>=12) return plan;
   }
+  // This reservation only yields CPU. The next settlement still picks
+  // its own item and builds a new native comparison from scratch.
+  powerRetryWindow(s,now) {
+    const r=this.powerRetry;
+    if (!r || !(now>=r.at && now-r.at<25000) || s.endTick!==r.tick+100 ||
+        s.phase!=='battle' || !(s.battleLeft>0 && s.battleLeft<=4) ||
+        ['epoch','formation','equipped','progress'].some(k=>r[k]!==s[k]) ||
+        s.items[r.item]!==r.stock || this.saved.study || s.waiting?.some(([,left])=>left<=15) ||
+        this.pick({...s,phase:'result',resultLeft:10},now)!==r.item) return;
+    return r.item;
+  }
   async attempt(api, s, now, stopped = () => false, speedHints = [], training) {
     let item = this.pick(s,now);
     if ((!item && !this.secondary) || !api.canDose || stopped()) return;
@@ -655,14 +667,24 @@ export class Dosing {
       return {event:'elixir-deferred',item,reason:'no current frame-confirmed speed nominee'};
     }
     this.next = now + 12000;
+    const prior=this.powerRetry;
+    this.powerRetry=undefined;
+    const trace={};
     let comparison;
     const early=!accelerated && now-this.saved.last<120000;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared); }
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared,false,trace); }
     catch (err) {
       // An expired quote has no pending mutation. A longer global cooldown
       // would waste safe openings for the other items.
-      if (await settlementExpired(api,s,err))
-        return {event:'elixir-deferred',item,reason:'Elixir settlement expired'};
+      if (await settlementExpired(api,s,err)) {
+        const {epoch,formation,equipped,progress,endTick:tick}=s,stock=s.items[item];
+        const retry=prior?.item===item && prior.tick+100===tick;
+        if (!retry && !early && ['attack_up','crit_mult_up'].includes(item) &&
+            Number.isSafeInteger(stock) && stock>=24 && Number.isSafeInteger(tick))
+          this.powerRetry={item,stock,tick,at:now,epoch,formation,equipped,progress};
+        return {event:'elixir-deferred',item,reason:'Elixir settlement expired',endTick:tick,
+          stock,opening:s.resultLeft,...(Object.keys(trace).length?{timing:trace}:{})};
+      }
       if (++this.failures >= 2) {
         this.next = now + 120000;
         this.failures = 0;
