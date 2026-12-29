@@ -1490,3 +1490,43 @@ test('a worn ninth tier keeps training available after the last prerequisite has
   state.satellite.byUnit.member5.best=9;
   assert.equal((await api.forecast()).training,undefined);
 });
+
+test('Q6 inbox candidate is simulated as worn on a private copy and needs a live reviewed receipt',async t=>{
+  const f=setup(t);
+  const item=instanceId=>({instanceId,slot:'jewel',ownerUnitId:'x',quality:6});
+  const before=item('a'),next=item('b');
+  const owner={equipped:{jewel:'a'},items:[before],inbox:[next,{...item('c'),locked:true},
+    {...item('d'),quality:5},{...item('e'),reforge:{pending:true}}]};
+  Object.assign(f.state,{units:{x:{id:'x',constellation:1,position:0}},equipment:{byUnit:{x:owner}},
+    challengeProgress:{stages:{}},fever:{charge:10},battlePhase:'result',resultTimer:7,battleTimer:0,
+    damageClockSeconds:1,room:{},achievements:{}});
+  const args=[f.state,()=>[],null,()=>false,()=>null,()=>1,async world=>{
+    const x=world.equipment.byUnit.x;
+    assert.equal(x.equipped.jewel,'b');
+    assert.equal(x.inbox.length,3);
+    assert.ok(x.items.some(i=>i.instanceId==='b'));
+    return new Map([['x',100]]);
+  },()=>({}),()=>new Map()];
+  args.length=25;
+  const api=observe(...args,plan=>{
+    owner.items.push(owner.inbox.shift());
+    owner.equipped.jewel=plan[0].to;
+    return ['x'];
+  });
+  assert.deepEqual(api.combatSnapshot(true).pool.x,[next]);
+  const change={unitId:'x',slot:'jewel',from:'a',to:'b'};
+  assert.equal((await api.simulation([],160,null,null,30,change)).damage,3000);
+  assert.deepEqual(owner.items,[before]);
+  assert.equal(owner.inbox[0],next);
+  const guard=api.snapshot();
+  assert.equal(api.wear({change,guard}),false);
+  guard.reviewedSix=true;
+  next.locked=true;
+  assert.equal(api.wear({change,guard}),false);
+  next.locked=false;
+  owner.items.push(next);
+  assert.equal(api.wear({change,guard}),false);
+  owner.items.pop();
+  assert.equal(api.wear({change,guard}),true);
+  assert.equal(owner.equipped.jewel,'b');
+});

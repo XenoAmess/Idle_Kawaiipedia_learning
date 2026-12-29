@@ -19,6 +19,12 @@ export function nominateGear(results) {
     ['10s80','30s80','10s160','30s160','60s160'].every(k=>
       Number.isFinite(p.gains?.[k]) && p.gains[k]>=.01))?.change;
 }
+export function carrySixPool({pool,reference}) {
+  const winner=Object.entries(reference.dps).sort((a,b)=>b[1]-a[1])[0];
+  if (!winner || !(winner[1]*30>=reference.damage*.9)) return {};
+  const [id]=winner;
+  return {[id]:(pool[id]??[]).filter(i=>i.quality===6)};
+}
 const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
   execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
 
@@ -69,7 +75,7 @@ export class GearWatch {
       }
       return;
     }
-    const protectedId=gearTrials(trial).find(t=>t.status==='active')?.change.unitId;
+    const [protectedId,secondId]=gearTrials(trial).filter(t=>t.status==='active').map(t=>t.change.unitId);
     if (this.ready && (this.ready.epoch!==s.epoch || now-Date.parse(this.ready.time)>=900000))
       this.ready=this.review=undefined;
     if (this.ready) {
@@ -91,7 +97,7 @@ export class GearWatch {
     }
     if ((!offer && now<this.next) || s.phase!=='battle' || s.battleLeft<7 ||
         s.nextSeal<31 || s.fever.charge>=1550 || (offer && nearRecruit(s,180))) return;
-    const input=JSON.stringify([s.epoch,s.formation,s.equipped,s.gear,s.zenith?.raised,protectedId]);
+    const input=JSON.stringify([s.epoch,s.formation,s.equipped,s.gear,s.zenith?.raised,protectedId,secondId]);
     if (!offer && input===this.last) return;
     if (!offer) this.next=now+120000;
     const snapshot=await api.capture(true);
@@ -150,19 +156,25 @@ export class GearWatch {
       this.child=undefined;
       if (!this.ready) this.review=undefined;
     });
-    child.send({snapshot,pick:offer?.pick,protectedId});
+    child.send({snapshot,pick:offer?.pick,protectedId,secondId});
     return true;
   }
 }
 
 if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  analysisChild(async ({snapshot:data,pick,protectedId})=>{
+  analysisChild(async ({snapshot:data,pick,protectedId,secondId})=>{
     const engine=await loadEstimator({combat:true});
     const snapshot=gearFocus(data,equippedReach(data,engine));
     // Keep the worn support in the graph and every combat control.
     // Exclude only replacement items belonging to that owner.
     if (protectedId) delete snapshot.pool[protectedId];
+    if (secondId) {
+      delete snapshot.pool[secondId];
+      // Spend the extra trial only on the current carry's Q6 replacements.
+      // All support units and their worn items remain in the control.
+      snapshot.pool=carrySixPool(snapshot);
+    }
     if (pick) return {report:await reviewGear(snapshot,pick.name,pick.slot,pick.to,Date.now())};
     const {screened,results}=await compareGear(snapshot);
     const selected=nominateGear(results);

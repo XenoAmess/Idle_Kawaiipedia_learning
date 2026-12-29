@@ -374,3 +374,42 @@ test('explain the failing independent gear block without saving the replay or in
   data.blocks[1].seedStart--;
   assert.equal(gearPanelIssues(data)[0].reason,'seeds');
 });
+
+test('two independently renewed terms admit one reviewed Q6 carry and survive its undo',async()=>{
+  const {canPairGear,gearTrials,filterTrial}=await import('../gear-trial.mjs');
+  const {carrySixPool}=await import('../gear-watch.mjs');
+  const s=sample(),now=Date.now();
+  s.pool.x[0].quality=s.world.equipment.byUnit.x.items[0].quality=6;
+  const report=await review(s);
+  const term=unitId=>({status:'active',change:{unitId,slot:'jewel',from:'old',to:'current'},
+    at:now-2400000,until:now+1200000,samples:160,evidence:gearEvidence(report),
+    review:{renew:true,at:now-600000,epoch:4,samples:80,estimates:[10,30].map(seconds=>({
+      seconds,pass:true,current:110,prior:100}))}});
+  const state={epoch:4,mode:'normal',view:'home',phase:'result',resultLeft:9,
+    invites:[],fever:{charge:0},worn:{x:{weapon:'a'},y:{jewel:'current'},z:{jewel:'current'}}};
+  const pair={...term('y'),partner:term('z')};
+  const admitted=t=>canPairGear(t,state,now,report.change);
+  assert.equal(admitted(pair),true);
+  assert.equal(canPairGear(pair,state,now,{...report.change,quality:5}),false);
+  assert.equal(admitted({...pair,partner:term('y')}),false);
+  for (const patch of [{epoch:5},{renew:false},{at:now+1},{estimates:[]},{samples:10}])
+    assert.equal(admitted({...pair,partner:{...pair.partner,review:{...pair.partner.review,...patch}}}),false);
+  assert.deepEqual(carrySixPool({pool:{x:[...s.pool.x,gear('c')],y:s.pool.x},
+    reference:{damage:3000,dps:{x:95,y:5}}}),s.pool);
+  assert.deepEqual(carrySixPool({pool:s.pool,reference:{damage:3000,dps:{x:80,y:20}}}),{});
+  const writes=[],api={canWear:true,read:async()=>state,capture:async()=>s,
+    simulate:async()=>({epoch:4,damage:1000,units:[{id:'x',dps:1}]}),
+    wear:async(change,guard)=>{assert.ok(guard.reviewedSix);state.worn.x.weapon=change.to;return true;}};
+  const save=r=>writes.push(structuredClone(r));
+  const current=await tryGear(api,state,report.change,false,save,()=>false,false,report,workers,pair);
+  assert.equal(current.partner.partner,undefined);
+  assert.deepEqual(gearTrials(current).map(t=>t.change.unitId),['x','y','z']);
+  assert.equal(canPairGear(current,state,now+300000),false);
+  assert.equal(canPairGear(writes[0],state,now),false);
+  const req={action:'equip',bestUnits:['x','y','z','other']};
+  assert.equal(filterTrial(req,current,req).action,'cancel');
+  const undone=await tryGear(api,state,{...report.change,from:'b',to:'a'},true,save,
+    ()=>false,false,undefined,workers,current);
+  assert.deepEqual(gearTrials(undone).map(t=>t.status),['restored','active','active']);
+  assert.deepEqual(undone.third,pair.partner);
+});

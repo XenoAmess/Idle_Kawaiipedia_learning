@@ -352,9 +352,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const owner = source.equipment.byUnit[u.id];
       if (owner) byUnit[u.id] = {equipped:owner.equipped,
         items:owner.items.filter(i=>i.instanceId===owner.equipped[i.slot])};
-      if (owner && pool) pool[u.id]=owner.items.filter(i=>eligibleGear({
-        unitId:u.id,slot:i.slot,from:owner.equipped[i.slot],to:i.instanceId
-      }));
+      if (owner && pool) {
+        const alternatives=[...owner.items,...(owner.inbox??[]).filter(i=>i.quality===6)];
+        pool[u.id]=alternatives.filter(i=>eligibleGear({
+          unitId:u.id,slot:i.slot,from:owner.equipped[i.slot],to:i.instanceId
+        }));
+      }
     }
     const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory} = source;
     return { rows,stats,pool,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
@@ -832,9 +835,14 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const e=state.equipment.byUnit[unitId];
     if (!e || e.pending || !['jewel','weapon'].includes(slot) || e.equipped[slot]!==from || from===to ||
         !(state.units[unitId]?.constellation>0)) return false;
-    const [a,b]=[from,to].map(id=>e.items.find(t=>t.instanceId===id && t.ownerUnitId===unitId &&
-      t.slot===slot && !t.locked && !t.legacy && Number.isInteger(t.quality) && t.quality>=1 && t.quality<=6));
-    return !!a && !!b && a.quality===b.quality;
+    const safe=t=>t?.ownerUnitId===unitId && t.slot===slot && !t.locked && !t.legacy &&
+      !t.reforge?.pending && !t.autoSalvage && Number.isInteger(t.quality) && t.quality>=1 && t.quality<=6;
+    const a=e.items.find(t=>t.instanceId===from),b=e.items.find(t=>t.instanceId===to);
+    if (!safe(a)) return false;
+    const waiting=e.inbox?.filter(t=>t.instanceId===to)??[];
+    if (waiting.length) return !b && waiting.length===1 && a.quality===6 &&
+      waiting[0].quality===6 && safe(waiting[0]);
+    return safe(b) && a.quality===b.quality;
   }
   function wear({change,guard}) {
     if (!wearPlan || !eligibleGear(change) || blocked() || screen()!=='home') return false;
@@ -934,6 +942,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const {unitId,slot,to}=gear;
       const owner=state.equipment.byUnit[unitId];
       const trial={...owner,equipped:{...owner.equipped,[slot]:to}};
+      const waiting=owner.inbox?.find(i=>i.instanceId===to);
+      if (waiting) {
+        trial.items=[...owner.items,waiting];
+        trial.inbox=owner.inbox.filter(i=>i!==waiting);
+      }
       world={...state,equipment:{...state.equipment,byUnit:{...state.equipment.byUnit,[unitId]:trial}}};
     }
     if (pin) {
