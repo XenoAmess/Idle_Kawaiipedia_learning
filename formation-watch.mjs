@@ -397,14 +397,14 @@ export class FormationWatch {
       pass.frames.every(h=>h.gain>=.10));
   }
   deferRepeat(s,now,low,log) {
-    if (!this.jointConfirmation(s,now) || !low?.refill || low.epoch!==s.epoch ||
-        !(low.refill.gain>0 && low.refill.gain<.01) || !(now>=low.at && now-low.at<300000) ||
-        low.amount!==s.items?.speed_up || low.refill.amount!==low.amount ||
+    if (!this.jointConfirmation(s,now) || !low || low.epoch!==s.epoch ||
+        !(Number.isFinite(low.gain) && low.gain>0 && low.gain<.01) || !(now>=low.at && now-low.at<300000) ||
+        !Number.isSafeInteger(low.amount) || low.amount<=13 || low.amount!==s.items?.speed_up ||
         s.mode!=='normal' || s.view!=='home' || s.invites?.length || nearRecruit(s,120) ||
         s.fever?.ready || s.fever?.running || !(s.fever?.charge<1550)) return false;
     if (this.deferredAt!==this.confirmationStarted) {
       this.deferredAt=this.confirmationStarted;
-      log({event:'row-confirming',stock:low.amount,priorGain:low.refill.gain});
+      log({event:'row-confirming',stock:low.amount,priorGain:low.gain});
     }
     return true;
   }

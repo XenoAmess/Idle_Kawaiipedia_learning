@@ -415,7 +415,8 @@ test('a verified dose invalidates the previous restock quote before the third re
     r.started=at-4000;
     r.starting={...s,progress:'before'};
     r.next=at+120000;
-    r.lowGain={at,amount:36,epoch:s.epoch,refill:{id:'a',amount:36}};
+    r.lowGain={at,amount:36,epoch:s.epoch,refill:{id:'a',amount:36,gain:.00495,used:200}};
+    assert.deepEqual(r.repeatHint,{at,amount:36,epoch:s.epoch,gain:.00495});
     const v={s:structuredClone(build),saved:structuredClone(saved),seal:now-300000,r};
     edit(v);
     r.observe(v.s,now,e=>events.push(e),v.saved,v.seal);
@@ -426,6 +427,13 @@ test('a verified dose invalidates the previous restock quote before the third re
   const {r,events}=attempt();
   assert.equal(r.next,now);
   assert.equal(r.lowGain,undefined);
+  assert.deepEqual(r.repeatHint,{at,amount:36,epoch:s.epoch,gain:.00495});
+  for (const patch of [{items:{speed_up:49}},{epoch:s.epoch+1},{paused:true},{focused:true}]) {
+    const next=attempt().r;
+    next.observe({...build,...patch},now+1,()=>{},saved,now-300000);
+    assert.equal(next.repeatHint,undefined);
+  }
+  assert.equal(attempt(v=>v.r.lowGain.refill.amount=37).r.repeatHint,undefined);
   assert.deepEqual(events,[{event:'speed-audit-refresh',stock:36,remaining:47000,item:'attack_up'}]);
   r.observe(build,now+1,e=>events.push(e),saved,now-300000);
   assert.equal(events.length,1);

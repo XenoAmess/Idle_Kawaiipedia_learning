@@ -84,7 +84,19 @@ export class SpeedReview {
     this.child=undefined;
     child?.kill();
   }
+  // A refresh retires the refill quote immediately. Keep only the old
+  // timing and gain for scheduling an identical repeat behind a joint
+  // confirmation. No identity, stats, or dose proof travel with it.
+  get repeatHint() {
+    const low=this.lowGain;
+    if (!low) return this.refreshHint;
+    if (low.refill && low.refill.amount===low.amount)
+      return {at:low.at,epoch:low.epoch,amount:low.amount,gain:low.refill.gain};
+  }
   observe(s,now,log,saved,lastSeal) {
+    if (this.refreshHint && (s.focused || s.paused || s.epoch!==this.refreshHint.epoch ||
+        s.items?.speed_up!==this.refreshHint.amount || now-this.refreshHint.at>=300000))
+      this.refreshHint=undefined;
     if (!this.child) {
       // Two small restocks can cross the minimum gain together. Expire
       // only the timer for the smaller native rejection. All comparisons
@@ -124,6 +136,7 @@ export class SpeedReview {
         if (!duringStudy && !changed) return;
         log({event:'speed-audit-refresh',stock,remaining:this.next-now,
           ...(duringStudy?{item:saved.recent.item}:{reason:'stale refill'})});
+        this.refreshHint=this.repeatHint;
         this.next=now;
         this.lowGain=undefined;
       }
@@ -261,7 +274,7 @@ export class SpeedReview {
       this.proof=undefined;
     }
     this.declined=undefined;
-    this.lowGain=undefined;
+    this.lowGain=this.refreshHint=undefined;
     this.started=now;
     this.starting=s;
     this.id=carry.id;

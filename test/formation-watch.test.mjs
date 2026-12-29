@@ -1114,7 +1114,7 @@ test('a high-gain joint confirmation can briefly finish before a low-yield speed
     frames:[{gain:.68},{gain:.29}],
     native:[[30,40,.16],[10,160,.26],[30,160,.16],[60,160,.062]].map(
       ([seconds,samples,gain])=>({seconds,samples,gain}))};
-  const low={epoch:s.epoch,at:90000,amount:42,refill:{amount:42,gain:.00537}};
+  const low={epoch:s.epoch,at:90000,amount:42,gain:.00537};
   watch.child={};
   watch.confirming=record;
   watch.confirmationStarted=105000;
@@ -1129,7 +1129,7 @@ test('a high-gain joint confirmation can briefly finish before a low-yield speed
   for(const patch of [{epoch:2},{focused:true},{paused:true},{view:'gear'},{mode:'challenge'},
       {invites:[1]},{equipped:'new'},{formation:'new'},{fever:{charge:1550}},{waiting:[['x',120]]},
       {items:{speed_up:55}}])assert.equal(check(119000,patch),false);
-  for(const patch of [{epoch:2},{amount:26},{at:119001},{at:-181000},{refill:{gain:.011,amount:42}},{refill:null}])
+  for(const patch of [{epoch:2},{amount:26},{at:119001},{at:-181000},{gain:.011},{gain:undefined},{gain:'.003'}])
     assert.equal(check(119000,{},{...low,...patch}),false);
   watch.confirmationStarted=175000;
   assert.equal(check(240999),true);

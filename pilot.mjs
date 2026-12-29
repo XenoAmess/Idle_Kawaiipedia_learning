@@ -710,7 +710,7 @@ async function run(expected,onReady,progress) {
             !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing;
           const confirming=batchSlot && !batch && !speedReview.child && !priority && !advance &&
             !gearReview && !gearWatch.review && now+15000>=speedReview.next &&
-            formations.deferRepeat(s,now,speedReview.lowGain,logEvent);
+            formations.deferRepeat(s,now,speedReview.repeatHint,logEvent);
           const batchDue=batchSlot && !confirming && speedReview.reserve(s,now);
           const prePause=batchSlot && !confirming && formations.child && !formations.finished && !advance &&
             !reviewed && !scout.child && !gearWatch.child && performance.now()-started<350 &&
