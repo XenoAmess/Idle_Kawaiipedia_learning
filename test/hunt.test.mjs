@@ -842,3 +842,40 @@ test('a focus reprice cannot strand an expired rotation or reset its review dead
     h.close();
   }
 });
+
+test('a passive first copy retires only the old queue and preserves time spent on the active guarantee',async()=>{
+  for (const remaining of [0,1,13]) {
+    const {c,s}=fixture();
+    c.huntIds=['a','b','c'];
+    c.copies.a={relic:0,plate:0};
+    c.copies.c={lamp:0};
+    const queue=[{id:'b',kind:'star',turns:4},{id:'c',kind:'lamp',turns:1},{id:'a',kind:'plate',turns:1}];
+    let saved;
+    const save=x=>{saved=structuredClone(x)};
+    const h=new HuntController(null,save);
+    h.observe(c,1,3,s);
+    await h.apply({},s,2,{next:c.huntIds,goal:h.saved.search,queue});
+    h.saved.remaining=remaining;
+    c.copies.a.plate=1;
+    s.endTick++;
+    const event=h.observe(c,3,3,s);
+    assert.equal(event.reason,'queued item acquired');
+    assert.equal(saved.queue,undefined);
+    assert.equal(saved.remaining,Math.max(0,remaining-1));
+    const resumed=new HuntController(saved,save);
+    resumed.observe(c,4,3,s);
+    s.endTick++;
+    resumed.observe(c,5,3,{...s,focused:true});
+    assert.equal(saved.remaining,Math.max(0,remaining-1));
+    resumed.observe(c,6,3,s);
+    const changed=[queue[0],queue[1],{id:'a',kind:'relic',turns:1}];
+    const result=await resumed.apply({},s,7,{next:c.huntIds,goal:resumed.saved.search,queue:changed});
+    assert.equal(result.remaining,Math.max(0,remaining-2));
+    assert.equal(saved.remaining,result.remaining);
+    assert.equal(saved.queue[2].kind,'relic');
+    assert.equal(c.search.wins,25);
+    const api={read:()=>s,selectSearch:req=>{c.search=req.goal;return {verified:true}}};
+    await resumed.apply(api,s,8,{next:c.huntIds,goal:{id:'c',kind:'lamp'},queue:changed,rotate:true});
+    assert.equal(saved.remaining,6);
+  }
+});

@@ -196,13 +196,23 @@ export class HuntController {
     if (prev.pending) return;
     if (same(ids,prev.ids) && same(search,prev.search)) {
       if (prev.capacity===capacity && (ids.length===capacity || prev.roster===roster)) {
+        // A passive drop can retire the schedule while the selected
+        // owner keeps earning wins. Count each safe result exactly once
+        // through the pending review, without keeping any retired choice.
+        const counting=search && (prev.queue?.length>1 || !prev.queue) &&
+          Number.isSafeInteger(prev.remaining) && prev.remaining>=0;
+        const tick=counting && prev.remaining>0 && s?.mode==='normal' && s.view==='home' &&
+          s.phase==='result' && !s.fever.running && !s.focused && !s.paused &&
+          Number.isSafeInteger(s.endTick) && s.endTick!==prev.lastTick;
+        const clock=tick ? {lastTick:s.endTick,remaining:prev.remaining-1} :
+          counting ? {lastTick:prev.lastTick,remaining:prev.remaining} : {};
         // A new recruit can compete even for a full roster. Reprice
         // schedules made before target-only entries were considered too.
         const reason=poolChange(prev,s,roster);
         if (reason && prev.next>now && !(prev.manualUntil>now)) {
           this.close();
           this.next=0;
-          this.record({...prev,next:0});
+          this.record({...prev,...clock,next:0});
           return {event:'hunt-reprice',reason,roster,emptyPairs:emptyPairs(s)};
         }
         if (!prev.queue && !prev.manualUntil && prev.next>now && !this.next) {
@@ -212,14 +222,12 @@ export class HuntController {
         if (prev.queue?.some(x=>c.copies[x.id]?.[x.kind]>0)) {
           this.close();
           this.next=0;
-          this.record({ids,search,capacity,roster,next:0});
-          return {event:'hunt-reprice',reason:'queued item acquired'};
+          const retained=search && !c.copies[search.id]?.[search.kind] ? clock : {};
+          this.record({ids,search,capacity,roster,next:0,...retained});
+          return {event:'hunt-reprice',reason:'queued item acquired',...retained};
         }
         const quote=prev.starQuote || (prev.queue && starQuote(c));
-        if (prev.queue?.length>1 && prev.remaining>0 && s?.mode==='normal' && s.view==='home' &&
-            s.phase==='result' && !s.fever.running && !s.focused && !s.paused &&
-            Number.isSafeInteger(s.endTick) && s.endTick!==prev.lastTick)
-          this.record({...prev,starQuote:quote,lastTick:s.endTick,remaining:prev.remaining-1});
+        if (tick) this.record({...prev,starQuote:quote,...clock});
         else if (quote && !prev.starQuote) this.record({...prev,starQuote:quote});
         return;
       }
@@ -358,12 +366,13 @@ export class HuntController {
       q6Pursuit:rotate?state.q6Pursuit:(plan.q6Pursuit ?? []),
       ...(queue?{requiredSearches:queue.length}:{}),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
+    if (active && same(goal,state.search) &&
+        Number.isSafeInteger(state.remaining) && state.remaining>=0)
+      updated.remaining=Math.min(updated.remaining,state.remaining);
     if (same(next,state.ids) && same(goal,state.search)) {
-      if (active && sameQueue(queue,state.queue) && Number.isSafeInteger(state.remaining))
-        updated.remaining=Math.min(updated.remaining,state.remaining);
       this.next=nextReview;
       this.record(updated);
-      return {event:'hunt-schedule',targets:c.hunt,queue};
+      return {event:'hunt-schedule',targets:c.hunt,queue,remaining:updated.remaining};
     }
     this.next=now+60000;
     this.record({...state,pending:{next,goal,now}});
