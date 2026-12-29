@@ -224,12 +224,12 @@ export class HuntController {
         log({event:'hunt-error',message:report.error.slice(0,120)});
         return;
       }
-      const {reviews,tiers,workers,fallback}=report;
+      const {reviews,tiers,workers,fallback,fever}=report;
       const plan=searchPlan(reviews,this.saved,p.boards);
       const choice=plan && !same(plan.next,this.saved.ids)?reviews[1].best:reviews[1].current;
       const q6Pursuit=(choice.targets ?? []).filter(t=>t.jewel>0).map(t=>t.id);
       const change=plan && (!same(plan.next,this.saved.ids) || !same(plan.goal,this.saved.search));
-      log({event:'hunt-review',...reviews[1],tiers,workers,fallback,plan:change?plan:undefined,elapsed:at-now,
+      log({event:'hunt-review',...reviews[1],tiers,workers,fallback,fever,plan:change?plan:undefined,elapsed:at-now,
         margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)});
       if (plan) {
         this.ready={...quote,plan:{...plan,q6Pursuit}};
@@ -287,10 +287,13 @@ if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   analysisChild(async ({p,m})=>{
     const {loadEstimator}=await import('./replay.mjs');
-    const {compareHunts}=await import('./hunt-value.mjs');
+    const {compareHunts,feverMix}=await import('./hunt-value.mjs');
+    const {readEvents}=await import('./event-log.mjs');
+    const {local}=await import('./game.mjs');
     const {priceRoster}=await import('./hunt-workers.mjs');
     const engine=await loadEstimator({collection:true});
     const {values,tiers,workers,fallback}=await priceRoster(engine,m,p);
-    return {reviews:compareHunts(engine,p,values,m.reference.damage/3),tiers,workers,fallback};
+    const fever=feverMix(readEvents(local));
+    return {reviews:compareHunts(engine,p,values,m.reference.damage/3,fever.share),tiers,workers,fallback,fever};
   });
 }

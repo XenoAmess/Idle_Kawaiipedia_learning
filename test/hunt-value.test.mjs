@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {optimizeHunts,pityBonus,dropValues,huntRolls,huntOdds,firstKitRate,firstKitValue,jewelRate,priceJewels,confirmedStar} from '../hunt-value.mjs';
+import {optimizeHunts,pityBonus,dropValues,feverMix,feverDraws,huntRolls,huntOdds,firstKitRate,firstKitValue,jewelRate,priceJewels,confirmedStar} from '../hunt-value.mjs';
 
 test('truncated first-copy expectation includes natural drops exactly once',()=>{
   assert.equal(pityBonus(0,250),1/250);
@@ -240,4 +240,43 @@ test('a short support panel cannot make a confirmed gain into a large star penal
   assert.equal(confirmedStar(.015,-.001),0);
   assert.equal(confirmedStar(-.006,-.001),-.001);
   assert.equal(confirmedStar(.008,.01),.008);
+});
+
+test('learn FEVER encounter frequency from valid local settlements across extensions and build changes',()=>{
+  const normal={event:'round',feverRound:0,damage:3};
+  const hot={event:'excluded-round',feverRound:9,damage:4};
+  const sample=[...Array(270).fill(normal),...Array(30).fill(hot)];
+  assert.deepEqual(feverMix([...sample,{...hot,feverRound:10},{...hot,damage:NaN},
+    {...normal,event:'outcome'}]),{observed:300,count:30,share:.1});
+  assert.deepEqual(feverMix([...sample,{event:'log-gap'},...sample.slice(1)]),
+    {observed:299,count:30,share:0});
+  assert.deepEqual(feverMix([...sample,...Array(1200).fill(normal)]),{observed:1200,count:0,share:0});
+});
+
+test('FEVER uses the separate reel, native damage and drop boost, and never stacks the target bonus',()=>{
+  const engine={fever:{damageMultiplier:3,dropMultiplier:100},reel:{
+    trinityShare:.05,bonusSeven:.3,trinityBonusSeven:.6,
+    feverOdds:{seven:0,double:0,prism:0,element:.25,pickup:0},
+    feverBoost:{element:1.2,prism:1.4,double:1.6,pickup:1.6,seven:1.8,jackpot:2.5}},
+    stars:{starQualityBonus:()=>0,starFinalDropRate:({acquisition:a})=>a/40,starAdjustedDropRate:n=>n},
+    gear:{equipmentQualityProgress:n=>n,equipmentQualityWeights:n=>[0,0,0,0,0,n],equipmentDropRate:()=>1},
+    relics:{relicDropRate:()=>0},sacraments:{sacramentDropRate:()=>0},
+    pinboard:{pinDropChance:v=>v/2,stickerDropChance:()=>0},
+    zenith:{zenithDropChance:({boost,overkill})=>boost/(boost+overkill)}};
+  const p={quality:1,targetMultiplier:10,listed:[{id:'a',hp:10,tier:'c',seekJewel:true,missing:[]}],
+    enemyBoost:[{chance:0,multiplier:2},{chance:0,multiplier:5}]};
+  const f=feverDraws(engine,p,.1);
+  assert.deepEqual(f.rolls,[{enemy:1,boost:100,weight:.75},{enemy:1,boost:120,weight:.25}]);
+  const run=share=>dropValues(engine,p,{a:{zenith:1,upgrade:.1}},100,undefined,feverDraws(engine,p,share))[0];
+  const row=run(.1),pure=run(1);
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-12);
+  near(pure.off,pure.on);
+  near(pure.off,.75*100/130+.25*120/150);
+  near(row.on,.9*.5+.1*pure.on);
+  near(row.off,.9/11+.1*pure.off);
+  near(row.rates.star,.9*.25+.1);
+  near(row.rates.pin,row.rates.star/2);
+  near(row.onJewel,.9*.1+.1*.3);
+  assert.equal(feverDraws(engine,p,0),undefined);
+  assert.throws(()=>feverDraws(engine,p,1.1));
 });

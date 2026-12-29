@@ -198,7 +198,35 @@ export function huntRolls(enemyBoost,reel) {
     .filter(x=>x.weight>0);
 }
 
-export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}]) {
+// The spawn pool still uses the selected party during FEVER. Only the
+// drop-side target bonus disappears. Learn the fraction of encounters,
+// including extensions, from the same kind of battles being valued.
+export function feverMix(events) {
+  let observed=0,count=0;
+  for (let i=events.length-1;i>=0 && observed<1200;i--) {
+    const e=events[i];
+    if (e.event==='log-gap') break;
+    if (!['round','excluded-round','fever-round'].includes(e.event) ||
+        !Number.isSafeInteger(e.feverRound) || e.feverRound<0 || e.feverRound>9 ||
+        !Number.isFinite(e.damage) || e.damage<=0) continue;
+    observed++;
+    if (e.feverRound>0) count++;
+  }
+  return {observed,count,share:observed>=300 ? count/observed : 0};
+}
+
+export function feverDraws(e,p,share) {
+  if (!(Number.isFinite(share) && share>=0 && share<=1)) throw Error('Invalid FEVER share');
+  if (!share) return;
+  const {damageMultiplier,dropMultiplier}=e.fever;
+  if (![damageMultiplier,dropMultiplier].every(n=>Number.isFinite(n) && n>=1))
+    throw Error('Unknown FEVER multipliers');
+  const rolls=huntRolls(p.enemyBoost,{...e.reel,odds:e.reel.feverOdds,boost:e.reel.feverBoost})
+    .map(row=>({...row,boost:row.boost*dropMultiplier}));
+  return {share,damageMultiplier,rolls};
+}
+
+export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}],fever) {
   if (!(Number.isFinite(damage) && damage>0 && Number.isFinite(p.quality) && p.targetMultiplier>=1))
     throw Error('Invalid hunt inputs');
   return p.listed.map(u=>{
@@ -206,12 +234,12 @@ export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}])
     const matches=u.id===p.star,qualityBonus=e.stars.starQualityBonus(p.quality,matches);
     const overkill=damage/u.hp;
     const upgrade=u.seekJewel && v.upgrade>0 && overkill>=1?v.upgrade:0;
-    const q6=upgrade?e.gear.equipmentQualityWeights(e.gear.equipmentQualityProgress(overkill)*
-      (1+Math.max(0,qualityBonus)))[5]/100:0;
-    if (!(q6>=0 && q6<=1)) throw Error('Invalid jewel quality odds');
-    function rates(target) {
+    function rates(target,overkill,draws) {
+      const q6=upgrade?e.gear.equipmentQualityWeights(e.gear.equipmentQualityProgress(overkill)*
+        (1+Math.max(0,qualityBonus)))[5]/100:0;
+      if (!(q6>=0 && q6<=1)) throw Error('Invalid jewel quality odds');
       const mean={star:0,relic:0,sacrament:0,pin:0,sticker:0,zenith:0};
-      for (const {enemy,boost,weight} of rolls) {
+      for (const {enemy,boost,weight} of draws) {
         const acquisition=target*enemy;
         const common={overkill,acquisition,qualityBonus,matches};
         const boosted=value=>Math.min(1,value*boost);
@@ -233,8 +261,16 @@ export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}])
       for (const k of Object.keys(mean)) mean[k]=Math.min(1,mean[k]);
       return mean;
     }
-    const off=rates(1),on=rates(p.targetMultiplier);
+    const off=rates(1,overkill,rolls),on=rates(p.targetMultiplier,overkill,rolls);
     const price=r=>overkill>=1?Object.keys(r).reduce((sum,k)=>sum+(v[k] || 0)*r[k],0):0;
+    if (fever && overkill>=1) {
+      // Price each curve and cap it before averaging. A single FEVER
+      // quote is shared by targeted and untargeted drops. Do not assume
+      // occasional FEVER victories sustain a normal farming target.
+      const hot=rates(1,overkill*fever.damageMultiplier,fever.rolls);
+      for (const r of [off,on]) for (const k of Object.keys(r))
+        r[k]=r[k]*(1-fever.share)+hot[k]*fever.share;
+    }
     // Native availability, not estimated damage, determines whether a
     // non-gear search can run. Keep room objects and full boards eligible.
     const searches=u.missing.map(({kind,wins})=>{
@@ -366,12 +402,13 @@ export function huntOdds(e,p,ids) {
   return p.listed.map(u=>included(u)?odds[i++]:0);
 }
 
-export function compareHunts(e,p,values,damage) {
+export function compareHunts(e,p,values,damage,share=0) {
   const odds=ids=>huntOdds(e,p,ids);
   const native=odds(p.hunted);
   if (native.length!==p.baseline.length || native.some((n,i)=>Math.abs(n-p.baseline[i])>1e-12))
     throw Error('Live encounter mismatch');
   const rolls=huntRolls(p.enemyBoost,e.reel);
-  return [.65,1,1.35].map(k=>optimizeHunts(dropValues(e,p,values,k*damage,rolls),p.capacity,odds,
+  const fever=feverDraws(e,p,share);
+  return [.65,1,1.35].map(k=>optimizeHunts(dropValues(e,p,values,k*damage,rolls,fever),p.capacity,odds,
     {ids:p.hunted,search:p.search,star:p.star,cd:p.cd?.id}));
 }

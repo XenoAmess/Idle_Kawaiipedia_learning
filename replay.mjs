@@ -77,6 +77,7 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
           'collectionBonuses,achievementBonuses,starStatMultiplier,pinUnitBonuses,satelliteDamageMultiplier,'+
           'getEquipmentModifiers,resetEquipmentSpecials};'+
           "\nexport {getEquipmentAbilityProfile,abilityReachTokens,equipmentTargetPositions} from './equipment-combat.js';";
+        if (collection) extra+="\nexport {FEVER} from './fever.js';";
         if (recruit) extra+='\nexport {formationEstimator};';
         if (solo) extra+="\nexport {soloReach,soloFight} from './satellite-all.js';"+
           "\nexport {satelliteDefinition,satelliteProgress,satelliteAngel,commitSatelliteResult,commitRaidResult,raidMemberIds,raidStageLimit,isAngelUnit} from './satellite.js';";
@@ -100,7 +101,7 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     configureSatelliteRoster(system('satellite'),data('satellite-angels'),data('unit-names').units);
-    if (collection) return {estimate:root.namespace.estimateDpsByUnit,reel:system('lucky-reel').REEL,
+    if (collection) return {estimate:root.namespace.estimateDpsByUnit,reel:system('lucky-reel').REEL,fever:root.namespace.FEVER,
       search:system('collection-search'),equipment:system('equipment'),gear:system('equipment-definitions'),q7:system('q7').Q7,
       ...Object.fromEntries(['stars','relics','sacraments','zenith','pinboard','satellite'].map(k=>[k,system(k)])),
       zenithTable:data('zenith').units};
