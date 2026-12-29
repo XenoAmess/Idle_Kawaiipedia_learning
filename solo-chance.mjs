@@ -1,5 +1,6 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {changeGear,loadEstimator,replay,sameForecast} from './replay.mjs';
+import {repriceTen} from './raid-scout.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
 import {battleHz} from './battle-clock.mjs';
@@ -191,7 +192,7 @@ export async function qualificationGear(engine,snapshot,path,samples) {
   }
 }
 
-export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent}) {
+export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets}) {
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
   // The nine-roll median can cross the last tier before both 20 Hz
@@ -201,6 +202,10 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
     ((path?.route.won===2 && path.route.need===5) ||
      (path?.route.won===3 && path.route.need===7));
   if (fallback) checked.gear=await qualificationGear(engine,snapshot,path,samples);
+  if (training && !path && snapshot.world.satellite?.raid?.best===4) {
+    if (targets) checked.tenQuote=await repriceTen(engine,snapshot,samples,targets);
+    return checked;
+  }
   if (!checked.gear && ((training && !path) || fallback))
     checked.training=await compareTraining(engine,snapshot,samples,spent);
   return checked;

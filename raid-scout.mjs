@@ -1,0 +1,131 @@
+import {fork} from 'node:child_process';
+import os from 'node:os';
+import {pathToFileURL} from 'node:url';
+import {analysisChild} from './analysis-child.mjs';
+import {tenControl,auditTen} from './raid-audit.mjs';
+import {searchTen} from './raid-search.mjs';
+import {loadEstimator} from './replay.mjs';
+
+const fields={attack:'attack_up',rate:'crit_rate_up',mult:'crit_mult_up',speed:'speed_up'};
+
+// Keep cumulative targets, never the original additional amounts. A later
+// ordinary dose or completed qualification can only shrink the request.
+export function tenTargets(control,result) {
+  if (control.projectedSeven || !result?.passes || result.projectedSeven ||
+      !Array.isArray(result.offers) || result.offers.length!==control.missing) return;
+  const units=Object.values(control.snapshot.world.units),owners=[];
+  for (const offer of result.offers) {
+    const matches=units.filter(u=>u.name===offer.name && u.constellation>0);
+    const u=matches[0],goal={};
+    if (matches.length!==1 || !u.id || owners.some(p=>p.id===u.id)) return;
+    for (const [field,key] of Object.entries(fields)) {
+      const used=u.permanentItemUses?.[key],n=offer[field]??0;
+      if (![used,n,used+n].every(v=>Number.isSafeInteger(v)&&v>=0)) return;
+      goal[field]=used+n;
+    }
+    owners.push({id:u.id,name:u.name,goal});
+  }
+  return {lead:control.lead,owners};
+}
+
+export function remainingTen(source,targets) {
+  const w=source.world;
+  if (w.satellite.raid?.best!==4 || !source.rateCapped || source.rateCapped!==targets?.lead ||
+      !targets.owners?.length || targets.owners.length>3) return;
+  const remaining=[];
+  for (const {name,id,goal} of targets.owners) {
+    const unit=w.units[id],entry=w.satellite.byUnit[id];
+    if (!unit || !(unit.constellation>0) || unit.name!==name) return;
+    if (entry?.best===10) continue;
+    if ((entry?.best??0)!==(entry?.equipped??0)) return;
+    const offer={name};
+    for (const [field,key] of Object.entries(fields)) {
+      const used=unit.permanentItemUses?.[key],total=goal?.[field];
+      if (![used,total].every(n=>Number.isSafeInteger(n)&&n>=0)) return;
+      offer[field]=Math.max(0,total-used);
+    }
+    remaining.push(offer);
+  }
+  return remaining.length?remaining:undefined;
+}
+
+export async function repriceTen(engine,source,samples,targets) {
+  const offers=remainingTen(source,targets);
+  if (!offers) return;
+  const control=await tenControl(engine,source,{samples});
+  if (control.missing!==offers.length) return;
+  const result=await auditTen(engine,control,offers);
+  return {offers,...result};
+}
+
+const launch=()=>fork(import.meta.filename,[],{
+  windowsHide:true,execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']
+});
+
+// A single low-priority child explores a detached copy. A late result
+// never owns a forecast or writes into the dosing ledger.
+export class TenScout {
+  constructor(spawn=launch) { this.spawn=spawn; }
+  next=0;
+  close() {
+    const child=this.child;
+    this.child=undefined;
+    child?.kill();
+    this.targets=undefined;
+    this.next=0;
+  }
+  observe(s,now) {
+    if (s.epoch!==this.epoch || s.paused || s.focused) {
+      this.close();
+      this.epoch=s.epoch;
+    } else if (this.child && now-this.started>=180000) {
+      this.close();
+      this.next=now+60000;
+      this.log({event:'raid-search-error',reason:'timeout'});
+    }
+  }
+  request(snapshot,samples,s,now,log) {
+    if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||
+        s.view!=='home' || snapshot.world.satellite.raid?.best!==4 || !snapshot.rateCapped) return;
+    if (now<this.next) return this.targets;
+    if (this.child) return;
+    this.targets=undefined;
+    this.started=now;
+    this.log=log;
+    let child;
+    const fail=error=>{
+      if (child!==this.child) return;
+      this.close();
+      this.next=Date.now()+60000;
+      log({event:'raid-search-error',reason:String(error).slice(0,120)});
+    };
+    try { child=this.child=this.spawn(); }
+    catch (error) { return fail(error); }
+    child.once('error',fail);
+    child.once('exit',code=>fail('exit '+code));
+    child.once('message',msg=>{
+      if (child!==this.child) return;
+      const at=Date.now();
+      if (msg.error || at<now || at-now>=180000) return fail(msg.error || 'stale');
+      this.child=undefined;
+      this.targets=msg.targets;
+      this.next=at+(this.targets?1800000:600000);
+      log({event:'raid-search',elapsed:at-now,loaded:!!this.targets,summary:msg.summary});
+    });
+    try { child.send({snapshot,samples}); }
+    catch (error) { return fail(error); }
+    log({event:'raid-search-start'});
+  }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  analysisChild(async ({snapshot,samples})=>{
+    if (snapshot.world.satellite.raid.best!==4) throw Error('Need an actual tier-fourteen promotion');
+    const engine=await loadEstimator({solo:true});
+    const control=await tenControl(engine,snapshot,{samples});
+    const {best,results,...counts}=await searchTen(engine,control);
+    return {targets:tenTargets(control,best),summary:{...counts,offers:best?.offers,
+      packs:best?.packs,expected:best?.expected}};
+  });
+}

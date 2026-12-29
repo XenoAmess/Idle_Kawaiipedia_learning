@@ -20,6 +20,7 @@ import { Dosing, recoverRotation } from './dosing.mjs';
 import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
+import { TenScout } from './raid-scout.mjs';
 import { trainingBattle } from './raid-training.mjs';
 import { nextSoloForecast,qualificationMiss,soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
@@ -98,6 +99,7 @@ async function run(expected,onReady,progress) {
       const speedReview=new SpeedReview();
       const formations=new FormationWatch();
       const gearWatch=new GearWatch();
+      const tenScout=new TenScout();
       const zfile=file('zenith.json');
       const zenith=new Zenith(fs.existsSync(zfile)?JSON.parse(fs.readFileSync(zfile,'utf8')):null,
         state=>writeState(zfile,state,{flush:true}));
@@ -144,6 +146,7 @@ async function run(expected,onReady,progress) {
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);
           const now = Date.now();
+          tenScout.observe(s,now);
           updateMap(s.collection,pins.saved,now);
           if (recheck) {
             logEvent({event:'challenge-recheck',reason:recheck.reason,endTick:recheck.endTick,
@@ -471,9 +474,13 @@ async function run(expected,onReady,progress) {
                 snapshot.reference={damage,dps};
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
-                soloOdds({snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
-                  spent:dosing.saved.raidSpend?.seven})
-                  .then(({evaluated,qualification,training,gear})=>{
+                const ten=sim.training && snapshot.world.satellite?.raid?.best===4;
+                const targets=ten ? tenScout.request(snapshot,samples,s,now,logEvent) : undefined;
+                if (ten && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
+                if (!ten || targets || watch?.length) soloOdds({
+                  snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
+                  targets,spent:dosing.saved.raidSpend?.seven})
+                  .then(({evaluated,qualification,training,gear,tenQuote})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
                   if (gear) {
                     const {epoch,formation,equipped,progress}=s;
@@ -482,7 +489,11 @@ async function run(expected,onReady,progress) {
                     logEvent({event:'qualification-gear',...gear});
                     forecastAt=Math.min(forecastAt,now+110000);
                   }
-                  if (sim.training || training) {
+                  if (ten && targets) {
+                    logEvent({event:'raid-search-review',elapsed:Date.now()-now,accepted:!!tenQuote?.passes,
+                      packs:tenQuote?.packs,expected:tenQuote?.expected,offers:tenQuote?.offers,reason:tenQuote?.reason});
+                  }
+                  if ((!ten && sim.training) || training) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
                       ...(reviewPath?{reason:'qualification-odds'}:{}),...training});
                     policy.raid=trainingBattle(training,s.epoch,now);
@@ -667,6 +678,7 @@ async function run(expected,onReady,progress) {
         policy.job = null;
         speedReview.close();
         scout.close();
+        tenScout.close();
         gearWatch.close();
         hunts.close();
         zenith.close();

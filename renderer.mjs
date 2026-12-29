@@ -1373,13 +1373,22 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const won=state.satellite?.raid?.best;
     // A worn ninth tier is no longer a promotion candidate, but can
     // still need a new price for the final qualification.
-    const trainingDue=!path && (won===2 || won===3) &&
-      (wornNine || candidates.some(c=>c.tier===9));
+    let scoutTen=false;
+    if (!path && won===4 && lead && satelliteAngel && state.satellite.byUnit?.[lead.id]?.equipped===14) {
+      const next=satelliteAngel(15);
+      const excluded=new Set(Array.from({length:10},(_,i)=>satelliteAngel(i+1)?.unitId));
+      const ids=Object.keys(state.satellite.byUnit).filter(id=>!excluded.has(id) &&
+        state.units[id]?.constellation>0 && state.satellite.byUnit[id].best===10);
+      scoutTen=next?.rematch===true && next.members===10 && next.order===15 &&
+        excluded.size===10 && !excluded.has(undefined) && ids.includes(lead.id) && ids.length>=7 && ids.length<10;
+    }
+    const trainingDue=scoutTen || (!path && (won===2 || won===3) &&
+      (wornNine || candidates.some(c=>c.tier===9)));
     const training=assess && trainingDue;
     const snapshot=assess && (watch.length || path?.route.kind==='qualify' || training) ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
     // A native qualification may still fail the independent frame trials.
-    if (stable && (training || path?.route.kind==='qualify') && won===3 && lead &&
+    if (stable && (training || path?.route.kind==='qualify') && (won===3 || won===4) && lead &&
         rateRoom(state.units[lead.id],true)===0)
       snapshot.rateCapped=lead.id;
     if (stable && path?.route.kind==='qualify' && path.best===9) {
