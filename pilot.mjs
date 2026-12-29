@@ -538,6 +538,14 @@ async function run(expected,onReady,progress) {
           await formations.poll(api,s,now,logEvent,idle && !reviewed && !gearWatch.child && !scout.child && !speedReview.child && !speedSlot.reserved);
           if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);
+          if (idle && !reviewed && s.phase==='battle' && !dosing.saved.study && !dosing.saved.pending &&
+              !batch && !placing && !s.platePlan && !gearReview && !speedSlot.reserved && !speedReview.child &&
+              !scout.child && !zenith.child && !hunts.child && !gearWatch.child && performance.now()-started<300) {
+            try {
+              const hold=await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds,{holdOnly:true});
+              if (hold) logEvent(hold);
+            } catch (error) { logEvent({event:'collection-error',message:error.message.slice(0,120)}); }
+          }
           journal.record(s, policy, req, success, now, outcomes,queue());
           healthy();
           const delay=pollDelay(publicState,performance.now()-started,!!policy.job,nextDose);

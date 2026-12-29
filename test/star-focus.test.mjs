@@ -221,3 +221,68 @@ test('a post-build hold waits for real battles before persisting the long review
   assert.equal(f.worker.next,980000);
   assert.deepEqual(f.count(),[0,0]);
 });
+
+function spareBattle() {
+  const f=trial(),rounds=[100,200,300].map(damage=>({damage,byUnit:{a:damage}}));
+  Object.assign(f.s,{phase:'battle',battleLeft:9,favoriteTimes:{a:5}});
+  Object.assign(f.s.collection,{huntIds:['b'],hunt:['B'],star:'A'});
+  const modeled={...profile,damageLevels:[650,1000,1350],observed:[100,200,300],
+    listed:profile.listed.map(o=>({...o,global:0,observed:[.02,.03],drops:Array(3).fill([.02,.03])}))};
+  const panel={...sim,screen:2900,prefixDps:[95,5],units:[{id:'a',dps:95},{id:'b',dps:5}]};
+  const calls=[];
+  const api={...f.api,simulate:()=>assert.fail(),encounters:async()=>modeled,
+    elixirControl:async(...args)=>{calls.push(args);return panel;}};
+  const run=(now=100)=>f.worker.attempt(api,f.s,now,()=>false,rounds,{holdOnly:true});
+  return {...f,run,rounds,api,modeled,panel,calls};
+}
+
+test('a spare battle confirms only a unanimous hold from both native panels and real rounds',async()=>{
+  const f=spareBattle();
+  const hold=await f.run();
+  assert.ok(Math.abs(hold.actual.score-.6*.03/21)<1e-15);
+  assert.ok(Math.abs(hold.actual.second-.3*.02/21)<1e-15);
+  assert.deepEqual(hold,{event:'star-review',holdOnly:true,checked:2,selected:'A',
+    damageLevels:f.modeled.damageLevels,
+    actual:{rounds:3,winner:'A',score:hold.actual.score,runner:'B',second:hold.actual.second},
+    winner:'A',score:rankStars(f.modeled,f.panel)[0].score,runner:'B',second:rankStars(f.modeled,f.panel)[1].score});
+  assert.deepEqual(f.calls,[[{a:5},undefined]]);
+  assert.equal(f.disk.at(-1).reviewed,100);
+  assert.equal(await f.run(900099),undefined);
+  assert.equal(f.calls.length,1);
+  assert.deepEqual(f.count(),[0,0]);
+});
+
+test('a battle cannot write a star or postpone the next settlement when another candidate leads',async()=>{
+  const f=spareBattle();
+  Object.assign(f.panel,{units:sim.units,prefixDps:[5,95]});
+  for (const r of f.rounds) r.byUnit={b:r.damage};
+  assert.equal(await f.run(),undefined);
+  assert.equal(await f.run(102),undefined);
+  assert.equal(f.calls.length,1);
+  assert.deepEqual(f.count(),[0,0]);
+  assert.equal(f.disk.length,0);
+  f.s.phase='result';
+  const event=await f.worker.attempt(f.api,f.s,200,()=>false,f.rounds);
+  assert.equal(event.event,'star-focus');
+  assert.equal(event.verified,true);
+  assert.deepEqual(f.calls[1],[{a:5},100]);
+  assert.deepEqual(f.count(),[1,1]);
+});
+
+test('partial, conflicting or interrupted battle evidence cannot persist a star hold',async()=>{
+  for (const change of [
+    f=>{f.s.battleLeft=7;},f=>{f.s.phase='result';},f=>{f.s.focused=true;},f=>{f.s.invites=[1];},
+    f=>{f.rounds.pop();},f=>{f.panel.epoch=2;},f=>{f.panel.prefixDps=[1];},
+    f=>{f.panel.prefixDps=[5,95];},f=>{f.modeled.listed[0].drops[2]=[0,0];},
+    f=>{f.modeled.hunted=['a'];},f=>{f.rounds.forEach(r=>r.byUnit={b:r.damage});},
+    ...[{epoch:2},{phase:'result'},{battleLeft:2},{progress:'changed'},{paused:true},{endTick:200},
+      {levels:6}].map(change=>f=>{f.api.read=async()=>({...f.s,...change});})
+  ]) {
+    const f=spareBattle();
+    change(f);
+    assert.equal(await f.run(),undefined);
+    assert.equal(f.worker.next,0);
+    assert.equal(f.disk.length,0);
+    assert.deepEqual(f.count(),[0,0]);
+  }
+});

@@ -89,14 +89,16 @@ export function starPlan(profile,sims) {
   return {from:b.find(p=>p.id===profile.active),to:b[0],checked:b.length};
 }
 
-function ready(s) {
+function ready(s,battle=false,opening=false) {
   return !s.paused && !s.focused && s.mode==='normal' && s.view==='home' &&
-    s.phase==='result' && s.resultLeft>=5 && !nearRecruit(s) && !s.skillActive &&
+    (battle ? s.phase==='battle' && s.battleLeft>=(opening?8:3) :
+      s.phase==='result' && s.resultLeft>=5) && !nearRecruit(s) && !s.skillActive &&
     !s.fever.ready && !s.fever.running && s.fever.charge<1750;
 }
 
 export class StarFocus {
   next=0;
+  nextBattle=0;
   constructor(saved,persist) {
     this.saved=saved;
     for (const at of [saved?.changed,saved?.reviewed]) {
@@ -112,20 +114,33 @@ export class StarFocus {
       return {event:'star-preserved',selected:c.star};
     }
   }
-  async attempt(api,s,now,stopped,rounds) {
+  async attempt(api,s,now,stopped,rounds,{holdOnly=false}={}) {
     const state=this.saved;
     if (!state || state.manual || state.pending || !state.expected ||
-        state.expected!==s.collection?.starId || now<this.next || !ready(s) || stopped()) return;
+        state.expected!==s.collection?.starId || now<this.next || !ready(s,holdOnly,true) || stopped()) return;
+    if (holdOnly && (now<this.nextBattle || !api.elixirControl || !rounds || rounds.length<3)) return;
     const sample=observedStars(rounds);
     // A build change can clear the normal-round tracker just before a
     // review. Don't consume a 15-minute interval on a simulation-only hold.
     if (rounds!==undefined && !sample) {
+      if (holdOnly) return;
       this.next=now+10000;
       return {event:'star-deferred',reason:'normal samples'};
     }
-    this.next=now+60000;
+    // A spare battle opening can confirm the incumbent. It must never
+    // delay a settlement review or reuse a proposed change at settlement.
+    if (holdOnly) this.nextBattle=now+60000;
+    else this.next=now+60000;
     const sims=[];
-    for (const count of [8,40]) {
+    if (api.elixirControl) {
+      const both=await api.elixirControl(s.favoriteTimes,holdOnly?undefined:s.endTick);
+      if (!both || both.epoch!==s.epoch || ![both.screen,both.damage].every(n=>Number.isInteger(n) && n>0) ||
+          !Array.isArray(both.units) || !both.units.length || !Array.isArray(both.prefixDps) ||
+          both.prefixDps.length!==both.units.length ||
+          !both.prefixDps.every(n=>Number.isInteger(n) && n>=0) ||
+          !both.units.every(u=>Number.isInteger(u.dps) && u.dps>=0)) return;
+      sims.push({damage:both.screen,units:both.units.map((u,i)=>({id:u.id,dps:both.prefixDps[i]}))},both);
+    } else for (const count of [8,40]) {
       if (stopped()) return;
       const sim=await api.simulate([],count);
       if (!sim || sim.epoch!==s.epoch) return;
@@ -144,11 +159,15 @@ export class StarFocus {
       if (end[key]!==s[key]) return;
       guard[key]=s[key];
     }
-    if (!ready(end) || end.collection?.starId!==state.expected ||
+    if (!ready(end,holdOnly) || end.collection?.starId!==state.expected ||
         end.collection.starRevision!==profile.revision || stopped() ||
         JSON.stringify(profile.search)!==JSON.stringify(s.collection.search) ||
         JSON.stringify(profile.search)!==JSON.stringify(end.collection.search) ||
-        JSON.stringify(s.collection.hunt)!==JSON.stringify(end.collection.hunt)) return;
+        JSON.stringify(s.collection.hunt)!==JSON.stringify(end.collection.hunt) ||
+        (s.collection.huntIds && (JSON.stringify(s.collection.huntIds)!==JSON.stringify(profile.hunted) ||
+          JSON.stringify(s.collection.huntIds)!==JSON.stringify(end.collection.huntIds)))) return;
+    if (holdOnly && (plan || !actual || first.id!==state.expected ||
+        !sims.every(sim=>[0,1,2].every(i=>rankStars(profile,sim,i)[0]?.id===state.expected)))) return;
     if (rounds!==undefined && !actual) return {event:'star-deferred',reason:'observed data'};
     if (!plan) {
       const [winner,runner]=rankStars(profile,sims[1]);
@@ -156,6 +175,7 @@ export class StarFocus {
       this.persist(this.saved={...state,reviewed:now});
       this.next=now+900000;
       return {event:'star-review',checked:profile.cases.length,selected:s.collection.star,
+        ...(holdOnly?{holdOnly:true}:{}),
         damageLevels:profile.damageLevels,actual,winner:winner.name,score:winner.score,
         runner:runner?.name,second:runner?.score};
     }
