@@ -1,7 +1,7 @@
 // Pure planning. Compare an ordinary Q6 weapon before buying any new
 // qualifications. The scout must start over after every real change.
 import {changeGear,replay} from './replay.mjs';
-import {auditTen,tenControl} from './raid-audit.mjs';
+import {auditTen,shortlistAuditor,tenControl} from './raid-audit.mjs';
 import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen} from './raid-search.mjs';
 
 function safeWeapon(item,id) {
@@ -38,8 +38,8 @@ export function weaponRows(engine,control,u) {
 
 // Reprice the party against the same equipment on both sides. Every
 // intermediate state also has to improve the owner's ordinary output.
-function weaponAudit(engine,control) {
-  const cache=new Map();
+function weaponAudit(engine,control,screen=false) {
+  const cache=new Map(),auditors=new Map();
   return async offers=>{
     let snapshot=control.snapshot,prior=snapshot.reference;
     const fittings=[],key=[];
@@ -60,7 +60,10 @@ function weaponAudit(engine,control) {
       snapshot=trial;
       prior=after;
     }
-    const result=await auditTen(engine,{...control,snapshot,base:prior.damage},offers);
+    const fitted={...control,snapshot,base:prior.damage};
+    const loadout=JSON.stringify(key);
+    if (screen && !auditors.has(loadout)) auditors.set(loadout,shortlistAuditor(engine,fitted));
+    const result=screen ? await auditors.get(loadout)(offers) : await auditTen(engine,fitted,offers);
     return {...result,fittings};
   };
 }
@@ -81,7 +84,7 @@ export async function searchWeapons(engine,control,{limit=6,spent,survivors}={})
     groups[i].push(...weaponRows(engine,control,u));
   }
   const candidates=groups.filter(g=>g.length);
-  const results=await auditShortlist(candidates,rank,weaponAudit(engine,control));
+  const results=await auditShortlist(candidates,rank,weaponAudit(engine,control,true));
   const value=r=>r.expected/tenTiming(control,r.offers).windows;
   const passed=results.filter(r=>r.passes && r.fittings?.length);
   const best=passed.toSorted((a,b)=>value(b)-value(a))[0];

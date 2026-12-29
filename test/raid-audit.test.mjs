@@ -7,7 +7,7 @@ import {Dosing} from '../dosing.mjs';
 import {trainingPlan,noteTraining} from '../training-dose.mjs';
 import {reviewSolo} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
-import {auditTen,tenControl,tenPreparation} from '../raid-audit.mjs';
+import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle} from '../raid-training.mjs';
@@ -1345,4 +1345,45 @@ test('route a weapon through the scout and review worker without generating a do
   scout.reviewed(targets);
   assert.equal(request({crit_rate_up:{j:1}}),undefined);
   assert.equal(scout.targets,undefined);
+});
+
+test('reuse exact qualification prefixes only within one loadout and a single search',async()=>{
+  const {engine,snapshot,offers}=fixture(),control=await tenControl(engine,snapshot);
+  const fight=engine.soloFight,rolls=[];
+  engine.soloFight=(w,u,...args)=>{rolls.push(u.id);return fight(w,u,...args)};
+  const screen=shortlistAuditor(engine,control);
+  const a=await screen(offers);
+  assert.equal(a.passes,true);
+  assert.equal(rolls.length,5*4096);
+  rolls.length=0;
+  assert.deepEqual(await screen(offers),a);
+  assert.equal(rolls.length,0);
+  const next=structuredClone(offers);
+  next[1].mult++;
+  const priced=await screen(next);
+  assert.equal(rolls.length,3*4096);
+  assert.deepEqual([...new Set(rolls)],['i','j']);
+  rolls.length=0;
+  assert.deepEqual(priced,await auditTen(engine,control,next));
+  assert.equal(rolls.length,5*4096);
+  rolls.length=0;
+  assert.deepEqual(priced,await shortlistAuditor(engine,control)(next));
+  assert.equal(rolls.length,5*4096);
+});
+
+test('a failed initial block skips the second seed panel and both team replays only in screening',async()=>{
+  const {engine,snapshot,offers}=fixture(),control=await tenControl(engine,snapshot);
+  const fight=engine.soloFight,estimate=engine.estimateDpsByUnit;
+  let rolls=0,prices=0;
+  engine.soloFight=(w,u,...args)=>u.id==='j' ? (++rolls,0) : fight(w,u,...args);
+  engine.estimateDpsByUnit=(...args)=>{prices++;return estimate(...args)};
+  const short=await shortlistAuditor(engine,control)(offers);
+  assert.equal(short.passes,false);
+  assert.equal(short.reason,'qualification rate');
+  assert.equal(rolls,2048);
+  assert.equal(prices,0);
+  assert.deepEqual(short.allies.at(-1).steps[0].hits,[0,0]);
+  assert.equal((await auditTen(engine,control,offers)).passes,false);
+  assert.equal(rolls,6144);
+  assert.equal(prices,2);
 });

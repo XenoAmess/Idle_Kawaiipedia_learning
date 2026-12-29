@@ -68,10 +68,14 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
 
 export const minimumTenClearRate=963/1024;
 
-function auditStage(engine,s,id,goal) {
+function auditStage(engine,s,id,goal,screen=false) {
   const run=seed=>qualificationScores(engine,s.world,s.world.units[id],s.stats[id],goal,seed,2048);
   const first=run(24000);
   if (!first) return;
+  // With a mandatory minimum in every block, no second seed panel
+  // can rescue this offer. Only shortlist rejection may use fewer rolls.
+  const lower=Math.min(...first.hits)/1024;
+  if (screen && lower<minimumTenClearRate) return {native:first.native,hits:first.hits,lower};
   const second=run(58000);
   if (first.native!==second?.native) return;
   const hits=[...first.hits,...second.hits];
@@ -96,10 +100,19 @@ export function tenPreparation(engine,source,plan) {
   }
 }
 
+// One memo per immutable search and exact equipped loadout. Include the
+// ordered prefix: earlier satellite commitments can affect later checks.
+// Direct forecasts, repricing and execution never share this memo.
+export function shortlistAuditor(engine,control) {
+  const memo=new Map();
+  return offers=>auditTen(engine,control,offers,memo);
+}
+
 // Each candidate is an additional stock allocation from this snapshot.
 // Qualification at tier ten can be direct or require a real ninth-tier
 // clear first. Charge misses at either step to the entire party.
-export async function auditTen(engine,control,offers) {
+export async function auditTen(engine,control,offers,memo) {
+  const prefix=[];
   const {snapshot,lead,base,projectedSeven,samples,won,need}=control;
   const built=structuredClone(snapshot),carry=structuredClone(snapshot),w=built.world;
   const members=new Set(engine.raidMemberIds(w.satellite));
@@ -119,8 +132,11 @@ export async function auditTen(engine,control,offers) {
     add(built,id,offer);
     for (const key of Object.keys(cost)) cost[key]+=offer[key]??0;
     const steps=[],name=offer.name;
+    if (memo) prefix.push([id,offer.attack??0,offer.rate??0,offer.mult??0,offer.speed??0]);
     const qualify=(n,at)=>{
-      const check=auditStage(engine,built,id,angels[n-1].total);
+      const key=memo && JSON.stringify([prefix,n]);
+      const check=memo?.get(key) ?? auditStage(engine,built,id,angels[n-1].total,!!memo);
+      if (memo && check) memo.set(key,check);
       if (!check) return false;
       steps.push({tier:n,...check});
       loss+=1-check.lower;
@@ -133,6 +149,8 @@ export async function auditTen(engine,control,offers) {
     if (!qualify(10,2)) return {projectedSeven,name,reason:'qualification unavailable'};
     allies.push({name,steps});
   }
+  if (memo && allies.some(q=>q.steps.some(t=>t.lower<minimumTenClearRate)))
+    return {projectedSeven,cost,allies,base,passes:false,reason:'qualification rate'};
   promote(engine,built,lead,won,need);
   add(carry,lead,{mult:cost.mult,speed:cost.speed,attack:cost.attack});
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});

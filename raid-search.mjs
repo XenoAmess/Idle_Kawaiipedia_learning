@@ -9,7 +9,7 @@ import {raidLedger} from './raid-plan.mjs';
 import {permanentStats} from './growth.mjs';
 import {loadEstimator} from './replay.mjs';
 import {qualificationScores} from './raid-training.mjs';
-import {tenControl,auditTen,minimumTenClearRate} from './raid-audit.mjs';
+import {tenControl,shortlistAuditor,minimumTenClearRate} from './raid-audit.mjs';
 
 function grid(limit,spacing,used=0) {
   // Align interior probes to cumulative consumption. Always include both
@@ -256,7 +256,7 @@ export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
     const key=JSON.stringify(anchor);
     return [anchor,...choices.filter(c=>JSON.stringify(c)!==key)].slice(0,limit);
   };
-  const results=await auditShortlist(groups,shortlist,offers=>auditTen(engine,control,offers));
+  const results=await auditShortlist(groups,shortlist,shortlistAuditor(engine,control));
   const passed=results.filter(r=>r.passes);
   const value=r=>r.expected/tenTiming(control,r.offers).windows;
   const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
