@@ -365,6 +365,29 @@ export class FormationWatch {
     this.auditPriority={tick:s.endTick,at:now};
     return true;
   }
+  // The first strong result is evidence for prioritization only. A new
+  // loadout or a different control period releases the worker immediately.
+  jointConfirmation(s,now) {
+    const pass=this.confirming,age=now-Date.parse(pass?.time),run=now-this.confirmationStarted;
+    return !!(this.child && !this.finished && strongSwap(pass) && pass.before.length>=4 &&
+      age>=run && age<240000 && run>=0 && run<100000 &&
+      pass.equipped && pass.equipped===s.equipped && pass.guard?.epoch===s.epoch &&
+      pass.guard?.formation===s.formation && !s.focused && !s.paused &&
+      pass.native.slice(1).every((h,i)=>h.gain>=(i===2 ? .05 : .10)) &&
+      pass.frames.every(h=>h.gain>=.10));
+  }
+  deferRepeat(s,now,low,log) {
+    if (!this.jointConfirmation(s,now) || !low?.refill || low.epoch!==s.epoch ||
+        !(low.refill.gain>0 && low.refill.gain<.01) || !(now>=low.at && now-low.at<300000) ||
+        low.amount!==s.items?.speed_up || low.refill.amount!==low.amount ||
+        s.mode!=='normal' || s.view!=='home' || s.invites?.length || nearRecruit(s,120) ||
+        s.fever?.ready || s.fever?.running || !(s.fever?.charge<1550)) return false;
+    if (this.deferredAt!==this.confirmationStarted) {
+      this.deferredAt=this.confirmationStarted;
+      log({event:'row-confirming',stock:low.amount,priorGain:low.refill.gain});
+    }
+    return true;
+  }
   serial=0;
   reserveSpeed(wanted,log,early=false) {
     const child=this.child;
@@ -440,7 +463,7 @@ export class FormationWatch {
       const pass=this.queue?.confirmations?.find(strongSwap) ??
         ((this.child || this.audited) && this.confirming);
       const elapsed=now-Date.parse(pass?.time);
-      return !!(pass && elapsed>=0 && elapsed<180000 && pass.equipped===s.equipped &&
+      return !!(pass && elapsed>=0 && (elapsed<180000 || this.jointConfirmation(s,now)) && pass.equipped===s.equipped &&
         pass.guard?.epoch===s.epoch && pass.guard?.formation===s.formation &&
         !gearTrials(trial).some(t=>t.status==='pending'));
     }
@@ -640,6 +663,7 @@ export class FormationWatch {
       });
       this.queue=undefined;
       this.confirming=queue?.confirmations?.find(strongSwap);
+      this.confirmationStarted=this.confirming?now:undefined;
       if (queue) {
         const plans=confirmationPlans(queue.results,queue.confirmations);
         child.send({snapshot:data,source:queue.time,plans,seedStart:now});

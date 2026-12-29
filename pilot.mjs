@@ -702,8 +702,11 @@ async function run(expected,onReady,progress) {
           const speedRate=supply?.items.speed_up.rate;
           const batchSlot=idle && !gearWatch.review && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
             !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing;
-          const batchDue=batchSlot && speedReview.reserve(s,now);
-          const prePause=batchSlot && formations.child && !formations.finished && !advance &&
+          const confirming=batchSlot && !batch && !speedReview.child && !priority && !advance &&
+            !gearReview && !gearWatch.review && now+15000>=speedReview.next &&
+            formations.deferRepeat(s,now,speedReview.lowGain,logEvent);
+          const batchDue=batchSlot && !confirming && speedReview.reserve(s,now);
+          const prePause=batchSlot && !confirming && formations.child && !formations.finished && !advance &&
             !reviewed && !scout.child && !gearWatch.child && performance.now()-started<350 &&
             speedReview.preparePause(s,now);
           if (batchDue && scout.child) await scout.yieldForBatch(s,logEvent);

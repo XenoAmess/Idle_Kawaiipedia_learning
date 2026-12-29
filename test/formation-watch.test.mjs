@@ -1102,3 +1102,44 @@ test('joint priority with a smaller late advantage requires both strong short pa
   p.gains=gains;
   assert.equal(watch.auditOpening(s,80000),true);
 });
+
+test('a high-gain joint confirmation can briefly finish before a low-yield speed repeat',()=>{
+  const {watch,s}=trial(),logs=[];
+  s.equipped='gear';
+  s.fever.charge=300;
+  s.items={speed_up:42};
+  const record={time:new Date(1000).toISOString(),eligible:true,from:48,to:48,
+    equipped:s.equipped,guard:{formation:s.formation,epoch:s.epoch},holdout:{samples:96},
+    before:Array(8).fill({}),after:Array(8).fill({}),
+    frames:[{gain:.68},{gain:.29}],
+    native:[[30,40,.16],[10,160,.26],[30,160,.16],[60,160,.062]].map(
+      ([seconds,samples,gain])=>({seconds,samples,gain}))};
+  const low={epoch:s.epoch,at:90000,amount:42,refill:{amount:42,gain:.00537}};
+  watch.child={};
+  watch.confirming=record;
+  watch.confirmationStarted=105000;
+  const check=(now,patch={},prior=low)=>watch.deferRepeat({...s,...patch},now,prior,e=>logs.push(e));
+  assert.equal(check(104999),false);
+  assert.equal(check(119000),true);
+  assert.equal(check(204999),true);
+  assert.equal(logs.length,1);
+  assert.equal(watch.holdEquipment(s,null,204999),true);
+  assert.equal(check(205000),false);
+  assert.equal(watch.holdEquipment(s,null,205000),false);
+  for(const patch of [{epoch:2},{focused:true},{paused:true},{view:'gear'},{mode:'challenge'},
+      {invites:[1]},{equipped:'new'},{formation:'new'},{fever:{charge:1550}},{waiting:[['x',120]]},
+      {items:{speed_up:55}}])assert.equal(check(119000,patch),false);
+  for(const patch of [{epoch:2},{amount:26},{at:119001},{at:-181000},{refill:{gain:.011,amount:42}},{refill:null}])
+    assert.equal(check(119000,{},{...low,...patch}),false);
+  watch.confirmationStarted=175000;
+  assert.equal(check(240999),true);
+  assert.equal(check(241000),false);
+  watch.finished=true;
+  assert.equal(check(190000),false);
+  watch.finished=false;
+  record.frames[1].gain=.09;
+  assert.equal(check(190000),false);
+  record.frames[1].gain=.29;
+  record.native[3].gain=.049;
+  assert.equal(check(190000),false);
+});
