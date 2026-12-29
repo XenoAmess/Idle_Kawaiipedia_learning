@@ -74,6 +74,7 @@ export class TenScout {
     child?.kill();
     this.targets=undefined;
     this.wake=false;
+    this.refreshedAt=undefined;
     this.waitUntil=0;
     this.next=0;
   }
@@ -92,6 +93,25 @@ export class TenScout {
   }
   // A search may briefly defer ordinary surplus spending. This confers no
   // permission to dose. A failed or stale review cannot lock the rotation.
+  refreshRanks(s,now,proof) {
+    const p=proof?.plan;
+    if (!this.targets || !p || p.won!==4 || p.need!==10 || !(p.cost?.rate>0) ||
+        this.refreshedAt===proof.at || !(now>=proof.at && now-proof.at<120000) ||
+        this.epoch!==s.epoch || proof.epoch!==s.epoch || s.paused || s.focused ||
+        s.view!=='home' || s.mode!=='normal' || s.fever?.running || s.fever?.ready ||
+        s.invites?.length || !(s.items?.crit_rate_up>0) ||
+        this.lead!==p.lead || s.rateCapped!==p.lead ||
+        ['formation','progress','equipped'].some(k=>!s[k] || proof[k]!==s[k])) return;
+    const changed=[{id:p.lead,rank:p.rank},...p.picks].filter(q=>
+      Number.isSafeInteger(q.rank) && q.rank>0 && Number.isSafeInteger(s.ranks?.[q.id]) &&
+      s.ranks[q.id]>q.rank);
+    if (!changed.length) return;
+    this.refreshedAt=proof.at;
+    // Allow one crossed settlement and a fresh full review. Never accept
+    // the old ranks, even if all other evidence is unchanged.
+    this.waitUntil=now+30000;
+    return changed.map(q=>({id:q.id,from:q.rank,to:s.ranks[q.id]}));
+  }
   rateWait(s,now) {
     if (this.epoch===s.epoch && !s.paused && !s.focused && s.rateCapped &&
         s.rateCapped===this.lead && now>=this.started && now<this.waitUntil) return this.waitUntil;

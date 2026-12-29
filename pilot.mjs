@@ -147,6 +147,14 @@ async function run(expected,onReady,progress) {
           if (starChange) logEvent(starChange);
           const now = Date.now();
           if (tenScout.observe(s,now)) forecastAt=0;
+          const raised=policy.training?.plan.base===policy.forecast &&
+            tenScout.refreshRanks(s,now,policy.training);
+          if (raised) {
+            forecastAt=0;
+            policy.training=undefined;
+            if (policy.raid?.route.kind==='train') policy.raid=undefined;
+            logEvent({event:'raid-rank-refresh',raised,stock:s.items.crit_rate_up});
+          }
           dosing.rateWaitUntil=tenScout.rateWait(s,now);
           updateMap(s.collection,pins.saved,now);
           if (recheck) {
@@ -441,7 +449,8 @@ async function run(expected,onReady,progress) {
             const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
             // The solo cooldown still applies to battles. A known ten-member
             // route can reprice surplus immediately after a preparation.
-            const repriceOnly=!canReview && !s.invites.length && !!tenScout.targets;
+            const repriceOnly=!canReview && !s.invites.length &&
+              (!!tenScout.targets || Object.keys(dosing.saved.raidSpend?.ten?.crit_rate_up??{}).length>0);
             const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
             const misses=soloMisses(recent,policy.soloAt,now);
             const sim = await api.forecast(misses,canReview || repriceOnly);

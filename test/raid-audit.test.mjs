@@ -399,3 +399,40 @@ test('a real ninth-tier attempt must pass on current stats independently of proj
   assert.equal(after.training.cost.rate,0);
   assert.equal(trainingBattle(after.training,56,9000).id,'i');
 });
+
+test('a natural rank change protects surplus through one fresh review without approving old stats',t=>{
+  const now=90000;
+  t.mock.method(Date,'now',()=>now);
+  const child=Object.assign(new EventEmitter(),{send(){},kill(){}});
+  const scout=new TenScout(()=>child),{snapshot}=fixture();
+  const common={epoch:56,formation:'f',equipped:'e',progress:'p'};
+  const s={...common,view:'home',mode:'normal',phase:'result',resultLeft:9,
+    rateCapped:'a',items:{crit_rate_up:54},ranks:{a:881,h:82},fever:{charge:1436},invites:[]};
+  const plan={won:4,need:10,lead:'a',rank:880,cost:{rate:3423},picks:[{id:'h',rank:82}]};
+  const proof={...common,at:now-44000,plan};
+  scout.observe(s,0);
+  scout.request(snapshot,40,s,1000,()=>{});
+  const targets={lead:'a',owners:[{id:'h'}]};
+  child.emit('message',{targets});
+  scout.reviewed(targets);
+  for(const diff of [{items:{crit_rate_up:0}},{focused:true},{paused:true},{epoch:57},{rateCapped:'b'},
+    {mode:'solo'},{view:'gear'},{equipped:'old'},{invites:[1]},{fever:{running:true}},
+    {ranks:{a:880,h:82}},{ranks:{a:879}},{ranks:{}}])
+    assert.equal(scout.refreshRanks({...s,...diff},now,proof),undefined);
+  assert.equal(scout.refreshRanks(s,proof.at+120000,proof),undefined);
+  assert.equal(scout.rateWait(s,now),0);
+  assert.deepEqual(scout.refreshRanks(s,now,proof),[{id:'a',from:880,to:881}]);
+  assert.equal(scout.refreshRanks(s,now+5000,proof),undefined);
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  d.rateWaitUntil=scout.rateWait(s,now);
+  assert.equal(d.pick(s,now),undefined);
+  assert.equal(d.pick({...s,items:{...s.items,attack_up:52}},now),'attack_up');
+  assert.equal(d.pick(s,now+30000),'crit_rate_up');
+  scout.reviewed(targets);
+  assert.equal(scout.rateWait(s,now+7500),0);
+  assert.deepEqual(scout.refreshRanks({...s,ranks:{a:880,h:83}},now+8000,{...proof,at:now}),
+    [{id:'h',from:82,to:83}]);
+  scout.observe({...s,focused:true},now+8100);
+  assert.equal(scout.rateWait(s,now+8200),0);
+});
