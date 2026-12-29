@@ -1981,6 +1981,27 @@ export async function bind(cdp) {
   }
   return {
     checkGear,
+    fullBags: async()=>{
+      const inputs=['gameState','equipmentFreeSpace'].map(name=>{
+        const objectId=vars.find(p=>p.name===name)?.value?.objectId;
+        if (!objectId) throw Error('Missing equipment inventory');
+        return {objectId};
+      });
+      const probe=function(state,space) {
+        const s=this.snapshot();
+        if (s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.fever.running) return null;
+        const bags=[];
+        for (const {id,name,constellation} of Object.values(state.units)) {
+          const owner=state.equipment.byUnit[id];
+          if (constellation>0 && owner && space(state.equipment,id)<=4) bags.push({id,name,owner});
+        }
+        return bags;
+      };
+      const r=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+        functionDeclaration:probe.toString(),arguments:inputs,returnByValue:true,userGesture:false});
+      if (r.exceptionDetails) throw Error('Cannot read equipment inventory');
+      return r.result.value;
+    },
     read: refill => call(function (input) { return this.snapshot(input); },refill),
     selectStar: async request=>{
       const vault=vars.find(p=>p.name==='starVault')?.value;
