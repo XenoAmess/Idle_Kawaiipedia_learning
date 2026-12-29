@@ -146,12 +146,21 @@ export function formationWorkers(groups,cpus=os.availableParallelism()) {
   return 4;
 }
 
-export async function analyzeFormation(data,notify,gate,checkpoint) {
+// Finish the cheap groups before a large older-row sweep. A strong
+// support nominee can then take fresh independent audits immediately.
+export function earlySupport(results,rows) {
+  return auditCandidates(results).some(p=>p.rows===rows && p.swaps?.length===1 &&
+    Object.keys(p.positions).length===2 && Object.keys(p.elements).every(id=>p.swaps[0].includes(id)) &&
+    [10,30,60].every(seconds=>p.gains[seconds+'s@160']>=.01) && p.gains['10s@80']>=.001);
+}
+
+export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=false) {
   const engine=await loadEstimator({combat:true});
   const {support,equipped,choices,fill,donors,mixed,earlier,paired,older}=reviewPlans(data,priorPartners(data),engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
-  const groups=[paired,singles,doubles,plans,equipped,donors,mixed,earlier,older];
+  const groups=earlierOnly ? [earlier] : [paired,singles,doubles,plans,equipped,donors,mixed,older,earlier];
+  let deferredEarlier=false;
   const workers=formationWorkers(groups);
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
   const sweep=notify && largest.length>=1024 ? {checkpoint,save:progress=>
@@ -160,6 +169,11 @@ export async function analyzeFormation(data,notify,gate,checkpoint) {
     const passed=[];
     for (const group of groups) {
       if (!group.length) continue;
+      if (group===earlier && group===largest && sweep && !checkpoint && !earlierOnly &&
+          earlySupport(passed,data.rows.length)) {
+        deferredEarlier=true;
+        break;
+      }
       const results=await screenRepairs(data,group,send,group===largest?sweep:undefined,group===older);
       passed.push(...results);
       if (group===doubles) notify?.({partial:true,time:data.time,roster:Object.keys(data.world.units).length,
@@ -167,7 +181,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint) {
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:workers,gate});
-  return {time:data.time,workers,reused:sweep?.reused,roster:Object.keys(data.world.units).length,active:data.rows.length,
+  return {time:data.time,workers,reused:sweep?.reused,deferredEarlier,earlierOnly,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,older:older.length,paired:paired.length,results};
 }
@@ -208,6 +222,7 @@ export class FormationWatch {
           progress.snapshot.formation===s.formation && progress.snapshot.reference &&
           Array.isArray(progress.checkpoint?.damages) && progress.checkpoint.damages.length>=1024) {
         this.sweep=progress;
+        this.earlierOnly=progress.earlierOnly===true;
         this.layout=progress.layout;
         this.epoch=s.epoch;
         return;
@@ -216,13 +231,16 @@ export class FormationWatch {
       if (key?.pid!==pid || key.epoch!==s.epoch || key.layout!==identity(s) ||
           report.roster!==s.roster || !Array.isArray(report.results) || !report.results.length) return;
       const age=now-Date.parse(report.time);
-      if (!(age>=0 && age<=900000) || read('row-audit')?.source===report.time ||
-          !auditCandidates(report.results).length) return;
-      this.queue=report;
+      if (!(age>=0 && age<=900000) || !auditCandidates(report.results).length) return;
+      const audited=read('row-audit')?.source===report.time;
+      if (audited && !report.deferredEarlier) return;
+      this.earlierOnly=report.deferredEarlier===true;
+      if (!audited) this.queue=report;
       this.layout=this.complete=key.layout;
       this.epoch=s.epoch;
       this.next=0;
-      log({event:'row-audit-resumed',roster:s.roster,source:report.time,candidates:report.results.length});
+      log({event:audited?'row-remainder-resumed':'row-audit-resumed',roster:s.roster,
+        source:report.time,candidates:report.results.length});
     } catch (error) {
       log({event:'row-resume-error',message:error.message.slice(0,120)});
     }
@@ -280,6 +298,7 @@ export class FormationWatch {
     this.audited=undefined;
     this.candidate=undefined;
     this.complete=undefined;
+    this.earlierOnly=false;
     child?.kill();
   }
   async apply(api,s,now,log,stopped,trial) {
@@ -305,7 +324,7 @@ export class FormationWatch {
     const effects=JSON.stringify([s.equipped,s.zenith?.raised]);
     if (this.complete===layout && !this.queue && !this.child && !this.candidate && !this.audited &&
         now-this.checked>=1800000 && effects!==this.effects) this.complete=undefined;
-    if ((this.child || this.pending || this.partial || this.sweep || this.queue || this.audited || this.candidate) && (layout!==this.layout || this.epoch!==s.epoch)) {
+    if ((this.child || this.pending || this.partial || this.sweep || this.queue || this.audited || this.candidate || this.earlierOnly) && (layout!==this.layout || this.epoch!==s.epoch)) {
       this.close();
       // Wait for a fresh poll, not a fixed delay that can give the next
       // battle to a two-minute speed scan. free() still gates player grace.
@@ -329,11 +348,13 @@ export class FormationWatch {
         this.save('row-review-snapshot',snapshot);
         this.save('row-review',this.pid ? {...report,resume:{pid:this.pid,epoch:s.epoch,layout}} : report);
         this.complete=layout;
+        this.earlierOnly=report.deferredEarlier===true;
         if (report.results.length) this.queue=report;
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
           workers:report.workers,reused:report.reused,elapsed:now-Date.parse(report.time),
+          deferredEarlier:report.deferredEarlier,earlierOnly:report.earlierOnly,
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
           mixed:report.mixed,earlier:report.earlier,older:report.older,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
@@ -359,7 +380,8 @@ export class FormationWatch {
           passed:report.results.filter(r=>r.eligible).length,source:report.source});
       }
       const queue=this.queue;
-      if (!allow || this.child || this.pending || (this.complete===layout && !queue) || now<this.next ||
+      const earlierOnly=!!this.earlierOnly && !queue && !this.candidate;
+      if (!allow || this.child || this.pending || (this.complete===layout && !queue && !earlierOnly) || now<this.next ||
           !free(s) || nearRecruit(s,queue?120:40) || s.battleLeft<7 || (queue && s.fever.charge>=1680)) return;
       this.next=now+20000;
       const sweep=this.sweep;
@@ -415,7 +437,7 @@ export class FormationWatch {
         if (report.progress) {
           if (this.pid) try {
             this.save('row-progress',{time:data.time,pid:this.pid,epoch:s.epoch,roster:s.roster,
-              layout,effects:this.effects,snapshot:data,checkpoint:report.progress});
+              layout,effects:this.effects,snapshot:data,checkpoint:report.progress,earlierOnly});
           } catch (e) { log({event:'row-checkpoint-error',message:e.message.slice(0,120)}); }
           return;
         }
@@ -443,8 +465,9 @@ export class FormationWatch {
         child.send({snapshot:data,source:queue.time,plans:queue.results,seedStart:now});
         log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:queue.results.length});
       } else {
-        child.send(resume?{frozen:data,checkpoint:sweep.checkpoint}:data);
-        log({event:'row-review-start',roster:s.roster,active:data.rows.length,
+        const request=resume?{frozen:data,checkpoint:sweep.checkpoint}:{frozen:data};
+        child.send(earlierOnly ? {...request,earlierOnly} : resume ? request : data);
+        log({event:'row-review-start',roster:s.roster,active:data.rows.length,earlierOnly,
           ...(resume?{checkpoint:sweep.checkpoint.damages.length,source:data.time}:{})});
       }
     } catch (e) {
@@ -462,7 +485,7 @@ if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.a
     process.on('message',({hold})=>{
       if (Number.isSafeInteger(hold) && hold>=0) gate.request(hold);
     });
-    if (!data.plans) return analyzeFormation(data.frozen??data,report=>process.send(report),gate,data.checkpoint);
+    if (!data.plans) return analyzeFormation(data.frozen??data,report=>process.send(report),gate,data.checkpoint,data.earlierOnly);
     const {snapshot,source,plans,seedStart}=data;
     const workers=(source,run,options)=>withReplayWorkers(source,run,{...options,gate});
     const results=await auditShortlist(snapshot,plans,seedStart,(source,group,opts)=>

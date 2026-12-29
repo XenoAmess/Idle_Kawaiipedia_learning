@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,reviewPlans,splitRepairs,formationWorkers,olderRepairs} from '../formation-watch.mjs';
+import {FormationWatch,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -667,4 +667,60 @@ test('bound supplemental plans across many gaps and reserve room for later targe
   const plans=olderRepairs(units,[],()=>new Set(),[],[]);
   assert.equal(plans.length,64);
   assert.equal(new Set(plans.map(p=>p.row)).size,20);
+});
+
+test('defer the large group only for a shortlisted, consistently strong two-person support change',()=>{
+  const plan={positions:{a:1,b:0},swaps:[['a','b']],elements:{a:'fire'},rows:48,
+    gains:{'10s@80':.019,'10s@160':.025,'30s@160':.028,'60s@160':.026}};
+  assert.ok(earlySupport([plan],48));
+  for(const change of [p=>p.rows++,p=>p.swaps.push(['c','d']),p=>p.elements.c='water',
+    p=>p.gains['10s@80']=.0009,p=>p.gains['60s@160']=.009,p=>p.gains['30s@160']=0]) {
+    const copy=structuredClone(plan);
+    change(copy);
+    assert.equal(earlySupport([copy],48),false);
+  }
+});
+
+test('a deferred large group starts once with a fresh control after a failed independent audit',async()=>{
+  const files=await interruptedReview();
+  const report=files['row-review'];
+  report.deferredEarlier=true;
+  const f=trial();
+  f.watch.resume(321,f.s,70000,()=>{},k=>files[k]);
+  await f.poll(72000);
+  const {snapshot,source}=f.sent[0];
+  assert.ok(snapshot);
+  assert.equal(f.sent[0].earlierOnly,undefined);
+  f.child.emit('message',{source,time:snapshot.time,results:[{time:snapshot.time,eligible:false,
+    guard:{epoch:f.s.epoch,formation:f.s.formation}}]});
+  f.child.emit('exit',0);
+  f.sim.damage=82;
+  await f.poll(210000);
+  const rest=f.sent[1];
+  assert.equal(rest.earlierOnly,true);
+  assert.equal(rest.frozen.reference.damage,82);
+  assert.notEqual(rest.frozen.time,snapshot.time);
+  assert.equal(f.watch.candidate,undefined);
+  assert.equal(rest.plans,undefined);
+  f.child.emit('message',{time:rest.frozen.time,roster:1,earlierOnly:true,results:[]});
+  f.child.emit('exit',0);
+  await f.poll(350000);
+  assert.equal(f.sent.length,2);
+});
+
+test('after an early audit a restart can resume only the remaining group, never a pending change',async()=>{
+  const files=await interruptedReview();
+  const report=files['row-review'];
+  report.deferredEarlier=true;
+  files['row-audit']={source:report.time};
+  const f=trial();
+  f.watch.resume(321,f.s,70000,()=>{},k=>files[k]);
+  assert.equal(f.watch.queue,undefined);
+  assert.equal(f.watch.candidate,undefined);
+  await f.poll(71000);
+  assert.equal(f.sent[0].earlierOnly,true);
+  f.s.epoch++;
+  await f.poll(73000);
+  assert.equal(f.child.killed,true);
+  assert.equal(f.watch.earlierOnly,false);
 });
