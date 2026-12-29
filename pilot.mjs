@@ -165,8 +165,9 @@ async function run(expected,onReady,progress) {
             forecastAt=0;
             policy.training=undefined;
             if (policy.raid?.route.kind==='train') policy.raid=undefined;
-            logEvent({event:raised.some(x=>x.field==='favoriteSeconds')?'raid-favorite-refresh':'raid-rank-refresh',
-              raised,stock:s.items.crit_rate_up});
+            const event=raised.some(x=>x.field==='favoriteSeconds')?'raid-favorite-refresh':
+              raised.some(x=>x.field==='revision' || x.field==='starRevision')?'raid-collection-refresh':'raid-rank-refresh';
+            logEvent({event,raised,stock:s.items.crit_rate_up});
           }
           dosing.rateWaitUntil=tenScout.rateWait(s,now);
           dosing.powerWaitUntil=tenScout.powerWait(s,now);

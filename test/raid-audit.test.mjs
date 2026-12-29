@@ -952,3 +952,27 @@ test('refine a long thirteen-member route without losing the coarse full audit o
   assert.ok(fallback.tested<=3 && fallback.passed<fallback.tested);
   assert.deepEqual(snapshot,before);
 });
+
+test('refresh a stale collection receipt once a minute while the training plan needs chance',()=>{
+  const scout=new TenScout();
+  const common={epoch:80,formation:'f',progress:'p',equipped:'e'};
+  const s={...common,items:{crit_rate_up:30},view:'home',mode:'normal',rateCapped:'lead',
+    ranks:{lead:900},fever:{charge:1100},invites:[],collection:{revision:1063,starRevision:579}};
+  Object.assign(scout,{targets:{won:5},lead:'lead',started:100,epoch:80});
+  const proof={...common,at:1000,revision:1062,star:579,plan:{won:5,need:13,lead:'lead',rank:900,
+    picks:[],cost:{rate:1015}}};
+  for (const patch of [{focused:true},{paused:true},{items:{crit_rate_up:0}},{collection:{}},
+      {collection:{revision:1062}},{collection:{revision:1050}},{collection:{revision:1062.5}}])
+    assert.equal(scout.refreshTraining({...s,...patch},2000,proof),undefined);
+  assert.deepEqual(scout.refreshTraining(s,2000,proof),[{field:'revision',from:1062,to:1063}]);
+  assert.equal(scout.rateWait(s,31999),32000);
+  assert.equal(scout.rateWait(s,32000),0);
+  const next={...proof,at:3000,revision:1063};
+  s.collection.starRevision++;
+  assert.equal(scout.refreshTraining(s,61999,next),undefined);
+  assert.deepEqual(scout.refreshTraining(s,62000,next),[{field:'starRevision',from:579,to:580}]);
+  assert.equal(scout.refreshTraining(s,63000,next),undefined);
+  assert.deepEqual(scout.refreshTraining({...s,ranks:{lead:901}},65000,{...next,at:64000}),
+    [{id:'lead',from:900,to:901}]);
+  assert.equal(proof.revision,1062);
+});

@@ -1110,3 +1110,16 @@ test('a screened stage 20 pair can precede a single speed hint, never a batch or
     assert.equal(d.beforeSingleSpeed(state,now,hints),undefined);
   }
 });
+
+test('preserve a small secondary stack only against current unfilled training demand',()=>{
+  const state={...s,rateCapped:'lead',items:{crit_rate_up:30}};
+  const proof={epoch:0,at:1000,plan:{need:13,won:5,lead:'lead',expected:.0109,cost:{rate:1015}}};
+  const plan={amount:30,share:6.77e-14,expectedGain:2.44e13};
+  const run=(p=proof.plan,q=plan,t=41000)=>secondaryDelay(state,q,4.27e28,{...proof,plan:p},t,
+    {thirteen:{crit_rate_up:{a:985,k:300}}});
+  assert.equal(run(),'preserving rate for thirteen-member training');
+  for (const rate of [undefined,0,2716,1.2]) assert.equal(run({...proof.plan,cost:{rate}}),undefined);
+  assert.equal(run({...proof.plan,cost:{rate:6}},{...plan,amount:24}),undefined);
+  assert.equal(run(proof.plan,{...plan,share:.002}),undefined);
+  assert.equal(run(proof.plan,plan,121000),undefined);
+});

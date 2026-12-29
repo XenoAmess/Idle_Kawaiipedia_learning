@@ -312,8 +312,8 @@ export function selectRecipient(finalists, rounds) {
 // use. This guard can defer an ordinary dose only, never approve one.
 export function secondaryDelay(s,plan,baseline,training,now,spent,qualification) {
   const stock=s.items?.crit_rate_up;
-  if (!s.rateCapped || !(stock>=48 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
-  if (plan.amount<=3) return 'waiting for measured secondary batch';
+  if (!s.rateCapped || !(stock>=12 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
+  if (stock>=48 && plan.amount<=3) return 'waiting for measured secondary batch';
   const p=training?.plan;
   const trained=lateParty(p) && p.lead===s.rateCapped && training.epoch===s.epoch &&
     now>=training.at && now-training.at<120000 && p.expected>=.01;
@@ -335,6 +335,12 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification)
   for (const n of Object.values(spent?.[thirteen?'thirteen':'ten']?.crit_rate_up??{})) {
     if (!Number.isSafeInteger(n) || n<=0) return;
     remaining-=n;
+  }
+  // Below a normal large stack reserve only the outstanding measured
+  // demand, never the whole party budget or a speculative qualification.
+  if (stock<48) {
+    if (!trained || !Number.isSafeInteger(p.cost?.rate) || !(p.cost.rate>0 && p.cost.rate<=remaining)) return;
+    remaining=p.cost.rate;
   }
   if (stock-plan.amount<remaining)
     return 'preserving rate for '+(thirteen?'thirteen':'ten')+'-member '+(trained?'training':'qualification');

@@ -77,7 +77,7 @@ export class TenScout {
     this.targets=undefined;
     this.won=undefined;
     this.wake=false;
-    this.refreshedAt=undefined;
+    this.refreshedAt=this.collectionRefresh=undefined;
     this.powerReview=this.powerWindow=undefined;
     this.waitUntil=0;
     this.next=0;
@@ -118,6 +118,17 @@ export class TenScout {
       const from=q.favoriteSeconds,to=s.favoriteTimes?.[q.id];
       if (Number.isSafeInteger(from) && from>=0 && Number.isSafeInteger(to) && to>from)
         changed.push({id:q.id,field:'favoriteSeconds',from,to});
+    }
+    // Even an unmounted drop can invalidate the strict write receipt.
+    // A new quote must observe both revisions itself. Bound extra work
+    // from frequent drops without throttling rank or favorite changes.
+    if (!changed.length && rate && (this.collectionRefresh==null || now-this.collectionRefresh>=60000)) {
+      for (const [field,from] of [['revision',proof.revision],['starRevision',proof.star]]) {
+        const to=s.collection?.[field];
+        if (Number.isSafeInteger(from) && from>=0 && Number.isSafeInteger(to) && to>from)
+          changed.push({field,from,to});
+      }
+      if (changed.length) this.collectionRefresh=now;
     }
     if (!changed.length) return;
     this.refreshedAt=proof.at;
