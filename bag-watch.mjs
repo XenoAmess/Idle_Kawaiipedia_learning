@@ -1,5 +1,13 @@
 import {bagWindow} from './bag-plan.mjs';
 
+// A normal drop can raise a level. During an active elixir comparison
+// require a completed sample and a level-neutral, otherwise idle settlement.
+export function observationSlot(s,study) {
+  return !!study && [1,2].includes(study.after?.length) && study.lastTick===s.endTick &&
+    study.endTick<s.endTick && s.epoch===study.epoch && s.ranks?.[study.id]===study.rank &&
+    ['formation','equipped','progress'].every(k=>s[k]===study[k]);
+}
+
 export class BagWatch {
   constructor(state,persist) {
     this.state=state;
@@ -11,7 +19,7 @@ export class BagWatch {
     this.persist(state);
     this.state=state;
   }
-  async poll(api,s,now,trials,log,stopped) {
+  async poll(api,s,now,trials,log,stopped,steady=false) {
     if (!bagWindow(s) || stopped() || now<this.next || !api.bagStep ||
         trials.some(t=>t.status==='pending')) return false;
     const {last,pending}=this.state;
@@ -27,10 +35,14 @@ export class BagWatch {
       else this.backoff.delete(id);
     }
     this.next=now+60000;
-    const req={epoch:s.epoch,endTick:s.endTick,skip};
+    const req={epoch:s.epoch,endTick:s.endTick,skip,steady};
     const offer=await api.bagStep(req);
     if (!offer || stopped()) return false;
     this.next=now+16000;
+    if (offer.wouldLevel) {
+      this.backoff.set(offer.id,now+40000);
+      return false;
+    }
     if (offer.blocked) {
       this.backoff.set(offer.id,now+300000);
       log({event:'bag-protected',name:offer.name});
@@ -55,7 +67,7 @@ export class BagWatch {
       this.save({last:{...summary,endTick:s.endTick,at:now,next:now+(last?16000:60000)}});
       this.backoff.set(plan.id,now+60000);
     }
-    log({event:'bag-salvage',...summary,verified,saved:receipt?.saved});
+    log({event:'bag-salvage',...summary,verified,saved:receipt?.saved,steady});
     return true;
   }
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bagStep,bagWindow} from '../bag-plan.mjs';
-import {BagWatch} from '../bag-watch.mjs';
+import {BagWatch,observationSlot} from '../bag-watch.mjs';
 import {bagPlan,auditBag} from '../bag-audit.mjs';
 
 function example(n=224) {
@@ -95,7 +95,7 @@ function setup() {
   const api={bagStep:req=>bagStep.call({snapshot:()=>s},state,e,req,bagPlan,bagWindow)};
   const save=v=>journal.push(structuredClone(v));
   const watch=new BagWatch({},save);
-  const poll=(trials=[],controller=watch)=>controller.poll(api,s,1e6,trials,v=>events.push(v),()=>false);
+  const poll=(trials=[],controller=watch,steady=false)=>controller.poll(api,s,1e6,trials,v=>events.push(v),()=>false,steady);
   return {s,state,owner,e,api,watch,save,poll,calls,journal,events};
 }
 
@@ -149,5 +149,31 @@ test('an ambiguous or mismatched receipt never retries after a restart',async()=
     assert.equal(await t.poll([],new BagWatch(t.journal.at(-1),t.save)),false);
     assert.equal(t.events.at(-1).event,'bag-unconfirmed');
     assert.equal(t.calls.filter(c=>c==='live').length,1);
+  }
+});
+
+test('only admit intact post-dose observations without a next level or change in build',async()=>{
+  const s={epoch:5,endTick:510,ranks:{a:42},formation:'f',progress:'p',equipped:'e'};
+  const study={...s,id:'a',rank:42,lastTick:510,endTick:410,after:[{}]};
+  assert.equal(observationSlot(s,study),true);
+  for (const patch of [{after:[]},{after:[1,2,3]},{lastTick:410},{endTick:510},{epoch:4},
+      {rank:41},{formation:'x'},{progress:'x'},{equipped:'x'}]) {
+    assert.equal(observationSlot(s,{...study,...patch}),false);
+  }
+  const up=setup();
+  assert.equal(await up.poll([],up.watch,true),false);
+  assert.deepEqual(up.calls,[]);
+  assert.deepEqual(up.journal,[]);
+  for (const changed of [false,true]) {
+    const t=setup();
+    t.e.collectionManaAmount=m=>m;
+    t.e.addMana=(u,m)=>u.mana+=m;
+    t.api.bagStep=req=>bagStep.call({snapshot:()=>({...t.s})},t.state,t.e,req,bagPlan,bagWindow);
+    if (changed) t.e.onChange=()=>t.s.progress='changed';
+    assert.equal(await t.poll([],t.watch,true),true);
+    assert.equal(t.events[0].verified,!changed);
+    assert.equal(t.events[0].steady,true);
+    assert.equal(!!t.journal.at(-1).pending,changed);
+    assert.equal(t.state.units.a.constellation,4);
   }
 });

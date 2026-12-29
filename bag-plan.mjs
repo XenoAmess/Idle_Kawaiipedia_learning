@@ -91,6 +91,7 @@ export async function bagStep(state,e,req,planFor,allowed) {
   while (level<e.MAX_LEVEL && balance>=e.getManaRequirement(level))
     balance-=e.getManaRequirement(level++);
   if (level===e.MAX_LEVEL) balance=e.getManaRequirement(level);
+  if (req.steady && level!==unit.constellation) return req.commit?null:{id,name,wouldLevel:true};
   const summary={id,name,count:ids.length,used,freeAfter,baseMana:mana,credit,level,
     highest:Math.max(...qualities),suspended:owner.suspended};
   if (!req.commit) return {plan,summary};
@@ -102,7 +103,9 @@ export async function bagStep(state,e,req,planFor,allowed) {
   const matches=()=>same(eq.byUnit[id],left) && same(eq.ledger,trial.ledger) &&
     eq.reforgeCrystals===trial.reforgeCrystals && e.equipmentFreeSpace(eq,id)===freeAfter &&
     unit.constellation===level && unit.mana===balance;
-  const exact=same(receipt,preview) && matches();
+  const after=req.steady?this.snapshot():null;
+  const unchanged=!req.steady || ['formation','equipped','progress','levels'].every(k=>after[k]===s[k]);
+  const exact=same(receipt,preview) && matches() && unchanged;
   const saved=await e.save();
   return {...summary,saved,verified:saved===true && exact && matches()};
 }

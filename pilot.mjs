@@ -30,7 +30,7 @@ import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, gearTrials, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, rowCheckNeeded, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
-import {BagWatch} from './bag-watch.mjs';
+import {BagWatch,observationSlot} from './bag-watch.mjs';
 import { GearWatch } from './gear-watch.mjs';
 import { Zenith } from './zenith.mjs';
 import { FormationWatch, strongSwap, canPriceSwap } from './formation-watch.mjs';
@@ -622,11 +622,13 @@ async function run(expected,onReady,progress) {
             try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop),!!formations.child,advance); }
             catch (error) { logEvent({event:'hunt-error',message:error.message.slice(0,120)}); }
           }
-          if (idle && !reviewed && !reserve && !advance && !placing && !dosing.saved.pending &&
-              !dosing.saved.study && !zenith.child && !speedReview.child && !batch && performance.now()-started<300) {
+          const observing=observationSlot(s,dosing.saved.study);
+          if (idle && !reviewed && !gearReview && !holdBoard && !advance && !placing && !dosing.saved.pending &&
+              ((!reserve && !dosing.saved.study) || (observing && !dosing.pick(s,now))) &&
+              !zenith.child && !speedReview.child && !batch && performance.now()-started<300) {
             try {
-              reviewed=await bags.poll(api,s,now,gearTrials(trial),logEvent,()=>fs.existsSync(stop));
-              if (reviewed) forecastAt=0;
+              reviewed=await bags.poll(api,s,now,gearTrials(trial),logEvent,()=>fs.existsSync(stop),observing);
+              if (reviewed && !observing) forecastAt=0;
             } catch (error) { logEvent({event:'bag-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
