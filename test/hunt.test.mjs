@@ -716,3 +716,36 @@ test('migrate legacy partial schedules only when free to reprice',()=>{
   for (const hold of [{manualUntil:15000},{pending:{}},{requiredSearches:1}])
     assert.equal(next(hold),15000);
 });
+
+test('full boards survive duplicate stock but protect first copies, layout and final live version',async()=>{
+  const {s,c,sim}=fixture();
+  const h=new HuntController(null,()=>{});
+  Object.assign(c,{huntLimit:2,revision:3,boards:[{pin:0,sticker:0}],
+    mounted:{'pin/a':2},free:[{kind:'sticker',id:'b',count:1}]});
+  h.observe(c,1,3);
+  const child=new EventEmitter();
+  child.send=()=>{};
+  h.spawn=()=>child;
+  Object.assign(s,{phase:'battle',battleLeft:8,equipped:'old'});
+  const api={read:async()=>s,capture:async()=>({}),simulate:async()=>sim,
+    encounters:async()=>({capacity:2,hunted:c.huntIds,search:c.search,listed:[]})};
+  await h.poll(api,s,100,()=>{},()=>false);
+  c.revision++;
+  c.free[0].count++;
+  c.free.push({kind:'pin',id:'a',count:1});
+  assert.ok(h.holdGear(s,102));
+  for(const diff of [{mounted:{'pin/a':1,'pin/b':1}},{free:[]},
+    {free:[...c.free,{kind:'pin',id:'b',count:1}]},{boards:[{pin:0,sticker:1}]},
+    {starRevision:20},{mounted:undefined}])
+    assert.equal(h.holdGear({...s,collection:{...c,...diff}},103),false);
+  const goal={id:'c',kind:'star'};
+  const current={ids:c.huntIds,score:1,queue:[]};
+  const best={ids:['a','c'],score:2,queue:[{...goal,turns:1}],search:goal};
+  child.emit('message',{reviews:Array(3).fill({current,best,required:2,capacity:2})});
+  child.emit('exit');
+  let revision;
+  api.selectSearch=async req=>{revision=req.boardRevision;return null;};
+  Object.assign(s,{phase:'result',resultLeft:5});
+  await h.poll(api,s,105,()=>{},()=>false);
+  assert.equal(revision,4);
+});

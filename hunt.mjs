@@ -40,9 +40,18 @@ const poolChange=(prev,s,roster=s?.roster)=>{
 };
 const sameQueue=(a,b)=>same(a?.map(goalOf),b?.map(goalOf));
 const target=c=>c.search ? {id:c.search.id,kind:c.search.kind} : null;
+// On full boards neither duplicate inventory nor a read flag changes
+// damage or first-copy availability. Preserve both the mounted counts
+// and the complete set of owned kinds, including unplaced first copies.
+function boardQuote({boards,mounted,free,revision}) {
+  if (!boards?.length || !boards.every(b=>b.pin===0 && b.sticker===0) ||
+      !mounted || !Array.isArray(free)) return revision;
+  const inventory=new Set([...Object.keys(mounted),...free.map(x=>x.kind+'/'+x.id)]);
+  return [mounted,[...inventory].sort()];
+}
 const key=s=>JSON.stringify([s.epoch,s.formation,s.equipped,s.roster,s.zenith?.raised,
   s.collection.huntIds,s.collection.huntLimit,s.collection.starId,s.collection.starRevision,
-  s.collection.revision,s.collection.q6Jewels,target(s.collection)]);
+  boardQuote(s.collection),s.collection.q6Jewels,target(s.collection)]);
 const free=s=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='normal' &&
   s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<1750 &&
   !s.fever.running && !nearRecruit(s);
