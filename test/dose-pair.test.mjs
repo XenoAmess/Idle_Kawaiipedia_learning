@@ -161,3 +161,12 @@ test('honor the exact paired quote boundary despite fractional clock subtraction
   assert.equal((await pair()).verified,true);
   assert.equal(calls.length,2);
 });
+
+test('a pending ten-person reprice also protects the second half of an ordinary power pair',async t=>{
+  const {d,pair,calls,saved}=await setup(t);
+  d.powerWaitUntil={attack_up:at+15000};
+  assert.equal(await pair(),undefined);
+  assert.equal(calls.length,1);
+  assert.equal(saved().pending,undefined);
+  assert.equal(saved().study.pair,undefined);
+});

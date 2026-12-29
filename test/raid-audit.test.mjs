@@ -577,3 +577,45 @@ test('one stale favorite clock requests a full rerun without an open-ended rate 
   assert.deepEqual(scout.refreshTraining({...s,items:{attack_up:50}},40000,{...proof,at:39000}),expected);
   assert.equal(scout.rateWait(s,41000),0);
 });
+
+test('hold only pack-saving power for a stale ten-person price and release it promptly',()=>{
+  const scout=new TenScout();
+  const common={epoch:60,formation:'f',equipped:'e',progress:'p'};
+  const s={...common,view:'home',mode:'normal',phase:'result',resultLeft:9,
+    rateCapped:'a',items:{attack_up:50,crit_mult_up:50,crit_rate_up:64},
+    ranks:{a:900,j:318},fever:{charge:1300},invites:[]};
+  const plan={won:4,need:10,lead:'a',rank:900,cost:{attack:250,mult:25,rate:8},picks:[{id:'j',rank:317}]};
+  const targets={lead:'a'};
+  const quote=(at,cost=plan.cost)=>({...common,at,plan:{...plan,cost}});
+  Object.assign(scout,{targets,lead:'a',started:100,epoch:60});
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  assert.ok(scout.refreshTraining(s,10000,quote(5000)));
+  d.powerWaitUntil=scout.powerWait(s,10000);
+  assert.deepEqual(d.powerWaitUntil,{attack_up:30000,crit_mult_up:30000});
+  d.rateWaitUntil=scout.rateWait(s,10000);
+  assert.equal(d.pick(s,10000),undefined);
+  assert.equal(d.pick({...s,items:{...s.items,speed_up:22}},10000),'speed_up');
+  assert.ok(['attack_up','crit_mult_up'].includes(d.pick(s,30000)));
+  assert.equal(scout.powerWait(s,30000),undefined);
+  assert.deepEqual(scout.powerWait({...s,items:{...s.items,attack_up:51}},15000),{crit_mult_up:30000});
+  for(const patch of [{epoch:61},{progress:'new'},{formation:'new'},{equipped:'new'},{mode:'challenge'},
+    {paused:true},{focused:true},{fever:{charge:1700}},{rateCapped:'b'}])
+    assert.equal(scout.powerWait({...s,...patch},16000),undefined);
+  scout.reviewed({});
+  assert.ok(scout.powerWait(s,17000));
+  scout.reviewed(targets);
+  assert.equal(scout.powerWait(s,18000),undefined);
+  // Four more packs for rate anyway, so only attack is urgent.
+  assert.ok(scout.refreshTraining(s,27000,quote(21000,{...plan.cost,rate:250})));
+  assert.deepEqual(scout.powerWait(s,27000),{attack_up:40000});
+  assert.ok(scout.refreshTraining(s,42000,quote(39000)));
+  assert.equal(scout.powerWait(s,42000),undefined);
+  scout.reviewed(targets);
+  assert.ok(scout.refreshTraining(s,75000,quote(71000,{...plan.cost,rate:400})));
+  assert.equal(scout.powerWait(s,75000),undefined);
+  assert.ok(scout.refreshTraining(s,77000,quote(72000)));
+  assert.ok(scout.powerWait(s,78000));
+  scout.observe({...s,focused:true},79000);
+  assert.equal(scout.powerWait(s,80000),undefined);
+});

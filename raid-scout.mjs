@@ -75,6 +75,7 @@ export class TenScout {
     this.targets=undefined;
     this.wake=false;
     this.refreshedAt=undefined;
+    this.powerReview=this.powerWindow=undefined;
     this.waitUntil=0;
     this.next=0;
   }
@@ -118,7 +119,37 @@ export class TenScout {
     if (!changed.length) return;
     this.refreshedAt=proof.at;
     if (rate) this.waitUntil=now+30000;
+    // A stale plan can only delay a normal dose. Reserve a power
+    // stack if diverting it would cost the team another 50-bottle pack.
+    // Multiple changes within one minute share one short deadline.
+    const available=s.items.crit_rate_up,need=p.cost.rate;
+    const valid=n=>Number.isSafeInteger(n) && n>=0;
+    if (power && valid(available) && valid(need) && s.fever?.charge<1650 &&
+        !s.waiting?.some(([,left])=>left<=35)) {
+      const items={};
+      for (const field of ['attack','mult']) {
+        const key=fields[field],stock=s.items[key],cost=p.cost[field];
+        if (valid(stock) && stock>0 && valid(cost) && cost>0 &&
+            Math.ceil(Math.max(0,need-available,cost-stock)/50)<Math.ceil(cost/50)) items[key]=stock;
+      }
+      if (Object.keys(items).length) {
+        if (this.powerWindow==null || now-this.powerWindow>=60000) this.powerWindow=now;
+        const until=Math.min(now+20000,this.powerWindow+30000);
+        if (now>=this.powerWindow && now<until)
+          this.powerReview={items,until,proof,targets:this.targets};
+      }
+    }
     return changed;
+  }
+  powerWait(s,now) {
+    const r=this.powerReview;
+    if (!r || r.targets!==this.targets || !(now>=this.powerWindow && now<r.until) ||
+        s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
+        s.fever?.ready || s.fever?.running || !(s.fever?.charge<1650) ||
+        s.rateCapped!==this.lead || ['epoch','formation','equipped','progress'].some(k=>r.proof[k]!==s[k]))
+      return;
+    return Object.fromEntries(Object.entries(r.items).filter(([k,v])=>s.items[k]===v)
+      .map(([k])=>[k,r.until]));
   }
   rateWait(s,now) {
     if (this.epoch===s.epoch && !s.paused && !s.focused && s.rateCapped &&
@@ -126,7 +157,10 @@ export class TenScout {
     return 0;
   }
   reviewed(targets) {
-    if (targets && targets===this.targets) this.waitUntil=0;
+    if (targets && targets===this.targets) {
+      this.waitUntil=0;
+      this.powerReview=undefined;
+    }
   }
   request(snapshot,samples,s,now,log,spent) {
     if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||

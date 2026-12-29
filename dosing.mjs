@@ -433,7 +433,7 @@ export class Dosing {
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>(!skipSpeed || item!=='speed_up') && (!skipRate || item!=='crit_rate_up') &&
       s.items[item] > 0 && (!(now < this.hold[item]) || (trainingRate && item==='crit_rate_up')) &&
-      !(item==='crit_rate_up' && now<this.rateWaitUntil);
+      !(item==='crit_rate_up' && now<this.rateWaitUntil) && !(now<this.powerWaitUntil?.[item]);
     const interval=this.interval(s,now);
     if (interval<120000) {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
@@ -555,7 +555,7 @@ export class Dosing {
     // A ready speed batch may finish with enough time for a fresh power
     // quote. Screen the largest stack pairPower would consider, IDs only.
     const speedPair=head==='speed_up' && speedReady && api.previewPower && s.items.speed_up>=20;
-    if (speedPair) item=['attack_up','crit_mult_up'].filter(k=>s.items[k]>=24 && !(now+ahead<this.hold[k]))
+    if (speedPair) item=['attack_up','crit_mult_up'].filter(k=>s.items[k]>=24 && !(now+ahead<this.hold[k]) && !(now<this.powerWaitUntil?.[k]))
       .sort((a,b)=>s.items[b]-s.items[a])[0];
     const timing={};
     // Only plan a read-only fallback. The real reservation still has to
@@ -735,7 +735,7 @@ export class Dosing {
         rounds.length<3 || !rounds.slice(-3).every(r=>r.damage>0 && r.byUnit[first.id]>=.98*r.damage) ||
         stopped()) return;
     const item=['attack_up','crit_mult_up'].filter(k=>k!==first.item && flow.stock[k]>=24 &&
-      !(now<this.hold[k])).sort((a,b)=>flow.stock[b]-flow.stock[a])[0];
+      !(now<this.hold[k]) && !(now<this.powerWaitUntil?.[k])).sort((a,b)=>flow.stock[b]-flow.stock[a])[0];
     if (!item) return;
     if (training?.plan.need===10 && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
     const s=await api.read();
