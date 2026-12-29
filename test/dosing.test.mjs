@@ -1022,3 +1022,37 @@ test('thirteen-member rate reservation ignores completed ten-member spending',()
   for (const diff of [{won:4},{need:10},{members:[...'abcdefghi']},{contenders:['l','k','m']}])
     assert.equal(run({...q,route:{...route,...diff}}),undefined);
 });
+
+test('reprice a fresh carry stack ahead of a repeated negligible rate check only after the hold',async()=>{
+  const now=Date.now();
+  const team={...s,epoch:3,collection:{revision:2,starRevision:3},positions:{a:1},worn:{a:{}},
+    formation:'1:water',rateCapped:'a',surplusCarry:'a',contributions:{a:100},
+    items:{attack_up:0,crit_mult_up:0,crit_rate_up:58,speed_up:51}};
+  const h={samples:160,wins:159,gain:.0063,standardError:.0001,halves:[.0062,.0064]};
+  const proof={id:'a',boardRevision:2,starRevision:3,speed:8000,used:1900,position:1,amount:51,
+    formation:team.formation,epoch:3,worn:{},captured:now-53000,subPercent:true,
+    native:{10:.0063,30:.0063,60:.0063},blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
+  const marker={stock:58,epoch:3,at:now-99000,until:now-1000,carry:'a'};
+  for(const [diff,hint,live,expected] of [[{},proof,20,true],[{},proof,10,false],
+    [{stock:57},proof],[{epoch:2},proof],[{carry:'other'},proof],[{at:now-180001},proof],
+    [{},{...proof,captured:marker.at}],[{},{...proof,amount:50}],[{},{...proof,boardRevision:1}]]) {
+    const d=new Dosing();
+    for(let i=0;i<3;i++) d.record(team,{event:'round',damage:100});
+    d.saved={last:now-218000,usedAt:{speed_up:now-218000,crit_rate_up:now-400000}};
+    d.secondary={...marker,...diff};
+    d.hold.crit_rate_up=marker.until;
+    assert.equal(d.pick(team,now),'crit_rate_up');
+    let submitted=false;
+    const calls=[];
+    const api={canDose:true,read:async()=>team,simulate:async(_,n,p)=>{
+      if(p) calls.push(p.item);
+      return {epoch:3,damage:3000+(p?(live??20):0),units:[{...unit,dps:100,pos:1,
+        uses:{speed_up:1900,crit_rate_up:10},base:{speed:8000,critRate:25,critMult:3}}]};
+    },dose:async p=>{submitted=p.item==='speed_up';return {verified:true};}};
+    const e=await d.attempt(api,team,now,()=>false,[hint]);
+    assert.equal(calls.includes('speed_up'),expected!==undefined);
+    assert.equal(submitted,!!expected);
+    assert.equal(e.afterRateHold,expected?58:undefined);
+    if(expected) assert.equal(d.secondary,undefined);
+  }
+});

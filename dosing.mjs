@@ -707,6 +707,21 @@ export class Dosing {
       rotation.filter(k=>k!=='speed_up' && this.saved.usedAt?.[k]>lastSpeed).length>=2 &&
       rotation.every(k=>!s.items[k] || !this.saved.promotedAt ||
         (this.saved.usedAt?.[k]??0)>=this.saved.promotedAt);
+    // A qualification hold can expire just before a newly verified
+    // speed stack. Do not spend this turn pricing the same negligible
+    // chance stock again. Training and the normal interval still win.
+    const held=this.secondary;
+    const afterRate=regular && ready && item==='crit_rate_up' && held?.stock>=48 &&
+      held.stock===s.items.crit_rate_up && held.epoch===s.epoch && held.carry===s.rateCapped &&
+      s.rateCapped && s.surplusCarry===s.rateCapped && this.hold.crit_rate_up===held.until &&
+      now>=held.until && now-held.at<=180000 && !(this.saved.last>=held.at) &&
+      s.items.attack_up===0 && s.items.crit_mult_up===0 && this.due(s,now,0,false,true)==='speed_up' &&
+      speedHints.find(h=>h.blocks && h.id===s.rateCapped && h.amount===s.items.speed_up &&
+        h.amount>=39 && h.captured>held.at && now-h.captured<120000);
+    if (afterRate) {
+      item='speed_up';
+      speedHints=[afterRate];
+    }
     let promoted=false;
     if (item!=='speed_up' && !(now<this.hold.speed_up) && (regular || waiting)) {
       const strong=speedHints.filter(h=>h.blocks && (regular || (h.amount===s.items.speed_up && now-h.captured>=120000)) &&
@@ -761,7 +776,8 @@ export class Dosing {
     if (secondary) {
       this.hold[item]=secondary.endsWith('-member qualification') ?
         this.qualification.at+120000 : now+180000;
-      this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped};
+      this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped,
+        ...(secondary.endsWith('-member qualification')?{stock:s.items.crit_rate_up}:{})};
       return {event:'elixir-deferred',item,reason:secondary};
     }
     const rejection={reason:'insufficient evidence'};
@@ -770,6 +786,10 @@ export class Dosing {
       return {event:'elixir-deferred',item,...rejection};
     }
     const result=await this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated,stopped});
+    if (afterRate && result.verified) {
+      result.afterRateHold=held.stock;
+      delete this.secondary;
+    }
     if (finalSpeed) result.finalSpeed=true;
     return result;
   }
