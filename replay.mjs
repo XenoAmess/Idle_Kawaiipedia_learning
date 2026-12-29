@@ -222,6 +222,7 @@ async function capture(verify,gear=false,stars=false) {
           throw new Error('Star selection or encounter inputs changed');
         snapshot.encounter=encounter;
       }
+      if (initial.rateCapped && initial.rateCapped===end.rateCapped) snapshot.rateCapped=initial.rateCapped;
       snapshot.epoch=initial.epoch;
       snapshot.formation=initial.formation;
       snapshot.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};

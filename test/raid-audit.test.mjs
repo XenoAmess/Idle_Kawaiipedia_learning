@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {auditTen,tenControl} from '../raid-audit.mjs';
+
+function fixture() {
+  const ids=[...'abcdefghij'];
+  const units=Object.fromEntries(ids.map((id,position)=>[id,{id,name:id,position,
+    constellation:1,favoriteSeconds:0,permanentItemUses:{speed_up:0,crit_rate_up:0,crit_mult_up:0}}]));
+  const byUnit=Object.fromEntries(ids.slice(0,7).map(id=>[id,{best:10,equipped:14}]));
+  const stats=Object.fromEntries(ids.map(id=>[id,{speed:50,critRate:20,critMult:3}]));
+  const world={units,satellite:{raid:{best:4},byUnit}};
+  const snapshot={world,stats,rows:[],rateCapped:'a',reference:{damage:300000,dps:{a:10000}}};
+  const angels=Array.from({length:15},(_,i)=>({order:i+1,total:(i+1)*10,members:10,rematch:i>=10}));
+  const hit=(w,u)=>u.id==='a'?5000:u.id==='j'?120:w.satellite.byUnit[u.id]?.best===9?110:95;
+  const engine={
+    satelliteDefinition:()=>({angels,base:10,duration:20}),
+    raidMemberIds:s=>Object.keys(s.byUnit).filter(k=>s.byUnit[k].best===10),
+    isAngelUnit:()=>false,raidStageLimit:()=>5,seededRandom:x=>x,soloReach:hit,
+    soloFight:(w,u,s,seed,opt)=>opt.step===.05?hit(w,u):0,
+    commitSatelliteResult(w,id,damage) {
+      const best=damage>=100?10:9;
+      return w.satellite.byUnit[id]={best,equipped:best===10?14:9,qualified:best===10};
+    },
+    commitRaidResult(w) {
+      w.satellite.byUnit.a.equipped=15;
+      return w.satellite.raid={best:5};
+    },
+    estimateDpsByUnit:(w,h,opts,{getBaseStats})=>{
+      const s=getBaseStats(w.units.a);
+      return new Map([['a',10000+(w.satellite.raid.best-4)*300+(s.speed-50)+50*(s.critMult-3)]]);
+    }
+  };
+  const offers=[{name:'h',rate:200},{name:'i',mult:50},{name:'j',speed:13}];
+  return {engine,snapshot,offers};
+}
+
+test('price the extra three only, with native direct vs prerequisite paths and untouched controls',async()=>{
+  const {engine,snapshot,offers}=fixture(),original=structuredClone(snapshot);
+  const control=await tenControl(engine,snapshot);
+  const result=await auditTen(engine,control,offers);
+  assert.equal(result.projectedSeven,false);
+  assert.equal(result.passes,true);
+  assert.deepEqual(result.allies.map(a=>a.steps.map(t=>t.tier)),[[9,10],[9,10],[10]]);
+  assert.deepEqual(result.allies[0].steps[0].hits,[1024,1024,1024,1024]);
+  assert.equal(result.alternative,301140);
+  assert.equal(result.upgraded,309000);
+  assert.equal(result.packs,4);
+  assert.deepEqual(control.snapshot,original);
+  assert.deepEqual(snapshot,original);
+});
+
+test('a single weak held-out block or an expensive alternative prevents approval',async()=>{
+  const {engine,snapshot,offers}=fixture(),control=await tenControl(engine,snapshot);
+  const original=engine.soloFight;
+  engine.soloFight=(w,u,s,seed,opt)=>u.id==='j' && /^preparation:58/.test(seed)?0:original(w,u,s,seed,opt);
+  const weak=await auditTen(engine,control,offers);
+  assert.equal(weak.passes,false);
+  assert.deepEqual(weak.allies[2].steps[0].hits,[1024,1024,24,1024]);
+  engine.soloFight=original;
+  offers[1].mult=600;
+  const expensive=await auditTen(engine,control,offers);
+  assert.equal(expensive.passes,false);
+  assert.ok(expensive.expected<0);
+  engine.soloReach=()=>80;
+  assert.equal((await auditTen(engine,control,offers)).reason,'prerequisite unavailable');
+});
+
+test('reject impossible budgets, duplicate or existing members, stale controls and unknown caps',async()=>{
+  const {engine,snapshot,offers}=fixture(),control=await tenControl(engine,snapshot);
+  for(const invalid of [{name:'h'},{name:'a'},{name:'j',rate:4001},{name:'j',mult:-1},{name:'j',speed:.1}])
+    await assert.rejects(auditTen(engine,control,[...offers.slice(0,2),invalid]));
+  await assert.rejects(auditTen(engine,control,offers.slice(1)));
+  await assert.rejects(tenControl(engine,{...snapshot,rateCapped:null}));
+  await assert.rejects(tenControl(engine,{...snapshot,rateCapped:'c'}));
+  snapshot.reference.dps.a--;
+  await assert.rejects(tenControl(engine,snapshot));
+});

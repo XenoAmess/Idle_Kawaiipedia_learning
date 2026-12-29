@@ -1,0 +1,129 @@
+// Offline only. A projected seventh member never counts as a live qualification.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {local} from './game.mjs';
+import {loadEstimator,replay,sameForecast} from './replay.mjs';
+import {compareTraining,qualificationScores} from './raid-training.mjs';
+
+function add(s,id,{rate=0,mult=0,speed=0}) {
+  const stats=s.stats[id],uses=s.world.units[id]?.permanentItemUses;
+  if (!uses || !stats || ![rate,mult,speed].every(n=>Number.isSafeInteger(n) && n>=0) ||
+      ![stats.speed,stats.critRate,stats.critMult].every(Number.isFinite) || stats.critRate+rate/50>100+1e-9) throw Error('Invalid training amounts');
+  for (const [field,n] of [['crit_rate_up',rate],['crit_mult_up',mult],['speed_up',speed]]) {
+    if (!Number.isSafeInteger(uses[field]) || uses[field]<0 || !Number.isSafeInteger(uses[field]+n))
+      throw Error('Missing permanent use counts');
+    uses[field]+=n;
+  }
+  stats.critRate=Math.min(100,stats.critRate+rate/50);
+  stats.critMult+=mult/100;
+  stats.speed+=speed;
+}
+
+function promote(engine,s,lead,won,need) {
+  const {world:w}=s,ids=engine.raidMemberIds(w.satellite);
+  const stage=engine.satelliteDefinition().angels[10+won];
+  if (w.satellite.raid.best!==won || !stage?.rematch || stage.members!==need ||
+      ids.length!==need || !(stage.total>0) || !ids.includes(lead) ||
+      !(engine.soloReach(w,w.units[lead],s.stats[lead])>=stage.total*4) ||
+      engine.commitRaidResult(w,ids,stage.total,3,engine.raidStageLimit(ids.length))?.best!==won+1 ||
+      w.satellite.byUnit[lead].equipped!==11+won) throw Error('Raid projection failed');
+}
+
+export async function tenControl(engine,source,{samples=40,spent}={}) {
+  const snapshot=structuredClone(source),lead=snapshot.rateCapped;
+  const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
+  const w=snapshot.world,won=w.satellite?.raid?.best;
+  if (![3,4].includes(won) || engine.satelliteDefinition().base!==10 ||
+      !lead || !source.reference || !sameForecast(source.reference,await measure(snapshot)))
+    throw Error('Need a matched seven-member forecast and a capped carry');
+  if (won===3) {
+    const plan=await compareTraining(engine,snapshot,samples,spent);
+    if (plan?.need!==7 || plan.lead!==lead || plan.picks.some(x=>x.prep))
+      throw Error('Need a verified seven-member route with prerequisites complete');
+    for (const pick of plan.picks) {
+      add(snapshot,pick.id,pick);
+      const u=w.units[pick.id],predicted=Math.round(engine.soloReach(w,u,snapshot.stats[pick.id]));
+      if (predicted!==pick.check.native || !engine.commitSatelliteResult(w,pick.id,predicted,2)?.qualified)
+        throw Error('Changed seven-member qualification');
+    }
+    promote(engine,snapshot,lead,3,7);
+  }
+  const members=engine.raidMemberIds(w.satellite);
+  const base=won===3 ? await measure(snapshot) : source.reference;
+  if (members.length!==7 || !members.includes(lead) || w.satellite.byUnit[lead].equipped!==14 ||
+      !(base.dps[lead]*30>=base.damage*.999999 && base.damage>0))
+    throw Error('Need seven members with a dominant carry wearing tier fourteen');
+  return {snapshot,base:base.damage,lead,projectedSeven:won===3,samples};
+}
+
+function auditStage(engine,s,id,goal) {
+  const run=seed=>qualificationScores(engine,s.world,s.world.units[id],s.stats[id],goal,seed,2048);
+  const first=run(24000);
+  if (!first) return;
+  const second=run(58000);
+  if (first.native!==second?.native) return;
+  const hits=[...first.hits,...second.hits];
+  return {native:first.native,hits,lower:Math.min(...hits)/1024};
+}
+
+// Each candidate is an additional stock allocation from this snapshot.
+// Qualification at tier ten can be direct or require a real ninth-tier
+// clear first. Charge misses at either step to the entire party.
+export async function auditTen(engine,control,offers) {
+  const {snapshot,lead,base,projectedSeven,samples}=control;
+  const built=structuredClone(snapshot),carry=structuredClone(snapshot),w=built.world;
+  const members=new Set(engine.raidMemberIds(w.satellite));
+  const {angels}=engine.satelliteDefinition();
+  const cost={rate:0,mult:0,speed:0},allies=[];
+  let loss=0;
+  if (offers.length!==3) throw Error('Provide three missing members');
+  for (const offer of offers) {
+    const owners=Object.values(w.units).filter(u=>u.constellation>0 && u.name===offer.name);
+    const id=owners[0]?.id,entry=w.satellite.byUnit[id];
+    if (!id || owners.length!==1 || members.has(id) || engine.isAngelUnit(id) ||
+        (entry?.equipped??0)!==(entry?.best??0)) throw Error('Invalid or duplicate candidate');
+    members.add(id);
+    add(built,id,offer);
+    for (const key of Object.keys(cost)) cost[key]+=offer[key]??0;
+    const steps=[],name=offer.name;
+    const qualify=(n,at)=>{
+      const check=auditStage(engine,built,id,angels[n-1].total);
+      if (!check) return false;
+      steps.push({tier:n,...check});
+      loss+=1-check.lower;
+      const result=engine.commitSatelliteResult(w,id,check.native,at);
+      return n===9 ? result?.equipped===9 : result?.qualified && result.equipped===14;
+    };
+    const native=Math.round(engine.soloReach(w,w.units[id],built.stats[id]));
+    if (native<angels[9].total && ((entry?.best??0)>=9 || !qualify(9,1)))
+      return {projectedSeven,name,reason:'prerequisite unavailable'};
+    if (!qualify(10,2)) return {projectedSeven,name,reason:'qualification unavailable'};
+    allies.push({name,steps});
+  }
+  promote(engine,built,lead,4,10);
+  add(carry,lead,{mult:cost.mult,speed:cost.speed});
+  const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
+  const alternative=(await measure(carry)).damage,upgraded=(await measure(built)).damage;
+  const expected=(base+Math.max(0,1-loss)*(upgraded-base))/alternative-1;
+  const passes=allies.every(q=>q.steps.every(t=>t.lower>=963/1024)) &&
+    alternative>=base && upgraded>base && expected>=.01;
+  const packs=Math.max(Math.ceil(cost.rate/50),Math.ceil(cost.mult/50),Math.ceil(cost.speed/13));
+  return {projectedSeven,cost,packs,allies,base,alternative,upgraded,expected,passes};
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+  const snapshot=JSON.parse(fs.readFileSync(path.join(local,'combat.json'),'utf8'));
+  const ledger=path.join(local,'doses.json');
+  const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend?.seven:undefined;
+  const engine=await loadEstimator({solo:true});
+  const control=await tenControl(engine,snapshot,{spent});
+  const offers=process.argv.slice(2).map(value=>{
+    const [name,rate,mult,speed,...rest]=value.split(',');
+    if (!name || !rate || !mult || !speed || rest.length) throw Error('Expected name,rate,mult,speed');
+    return {name,rate:Number(rate),mult:Number(mult),speed:Number(speed)};
+  });
+  console.log(JSON.stringify(await auditTen(engine,control,offers),null,2));
+}

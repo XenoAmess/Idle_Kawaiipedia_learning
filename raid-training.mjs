@@ -24,7 +24,7 @@ export function trainingGate(snapshot,engine) {
   return {lead,share,solo,members,top,won,need,hp:next.total};
 }
 
-function scores(engine,world,u,stats,goal,start,n) {
+export function qualificationScores(engine,world,u,stats,goal,start,n) {
   const {duration}=engine.satelliteDefinition(),hits=[0,0];
   const native=Math.round(engine.soloReach(world,u,stats));
   if (!(native>=goal && Number.isFinite(native))) return;
@@ -71,11 +71,11 @@ function sevenStep(engine,snapshot,id,short=false) {
     if (total<multUsed) continue;
     for (const rate of rates) {
       const mult=total-multUsed,base=project(s,0,mult,rate);
-      const screen=scores(engine,target,u,base,goal,20000,64);
+      const screen=qualificationScores(engine,target,u,base,goal,20000,64);
       if (!screen || Math.min(...screen.hits)<28) continue;
-      const check=scores(engine,target,u,base,goal,24000,2048);
+      const check=qualificationScores(engine,target,u,base,goal,24000,2048);
       if (!reliableStep(check) || Math.min(...check.hits)<963) continue;
-      const prep=prepare?scores(engine,world,u,s,nine,24000,2048):undefined;
+      const prep=prepare?qualificationScores(engine,world,u,s,nine,24000,2048):undefined;
       if (prepare && (!reliableStep(prep) || prep.hits.some(n=>n!==1024))) return;
       return {id,name:u.name,best,rank:u.constellation,speed:0,speedUsed,mult,multUsed,rate,rateUsed,
         ...(prep?{prep}:{}),check};
@@ -108,7 +108,7 @@ function findStep(engine,snapshot,id) {
   if (Number.isSafeInteger(uses.crit_mult_up) && uses.crit_mult_up>=0)
     for (let total=25;total<=150;total+=25)
       if (total>uses.crit_mult_up) options.push({speed:0,mult:total-uses.crit_mult_up});
-  const confirm=(s,base,hp)=>scores(engine,s,u,base,hp,24000,2048);
+  const confirm=(s,base,hp)=>qualificationScores(engine,s,u,base,hp,24000,2048);
   let after;
   if (first===9 && best<9) {
     const copy={...world,satellite:structuredClone(world.satellite)};
@@ -120,7 +120,7 @@ function findStep(engine,snapshot,id) {
     const direct=engine.soloReach(world,u,base)>=goal;
     const target=direct?world:after;
     if (!target) continue;
-    const screen=scores(engine,target,u,base,goal,20000,64);
+    const screen=qualificationScores(engine,target,u,base,goal,20000,64);
     if (!screen || Math.min(...screen.hits)<26) continue;
     const check=confirm(target,base,goal);
     if (!reliableStep(check) || (cycle && check.hits.some(n=>n!==1024))) continue;
