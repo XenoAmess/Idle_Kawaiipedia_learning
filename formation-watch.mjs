@@ -208,11 +208,17 @@ export class FormationWatch {
   serial=0;
   reserveSpeed(wanted,log) {
     const child=this.child;
-    if (!child) return true;
+    if (!child || this.finished) return true;
     if (wanted!==!!this.hold && child.connected!==false) {
       this.hold=wanted?++this.serial:0;
       this.yielded=false;
-      child.send({hold:this.hold});
+      // A worker closes its channel immediately after writing the report.
+      // A crossing pause is not an audit failure if that report arrives.
+      child.send({hold:this.hold},error=>{
+        if (!error || child!==this.child || this.finished) return;
+        if (['EPIPE','ERR_IPC_CHANNEL_CLOSED'].includes(error.code)) this.channelError=error;
+        else log({event:'row-control-error',message:error.message.slice(0,120)});
+      });
       log({event:wanted?'row-pause-request':'row-resume'});
     }
     return wanted && !!this.yielded;
@@ -220,7 +226,7 @@ export class FormationWatch {
   // Acknowledgements may arrive after only a few milliseconds. Wake the
   // main loop for a fresh read instead of spending the battle opening asleep.
   async waitForSpeed(delay) {
-    if (!this.child || !this.hold || this.yielded) return;
+    if (!this.child || this.finished || !this.hold || this.yielded) return;
     let timer;
     try {
       await new Promise(resolve=>{
@@ -349,6 +355,8 @@ export class FormationWatch {
       this.epoch=s.epoch;
       this.hold=0;
       this.yielded=false;
+      this.finished=false;
+      this.channelError=undefined;
       const child=this.child=this.spawn();
       this.next=now+120000;
       const fail=error=>log({event:queue?'row-audit-error':'row-review-error',message:String(error).slice(0,120)});
@@ -368,6 +376,8 @@ export class FormationWatch {
               !report.results.every(r=>r.time===data.time && r.guard?.epoch===s.epoch &&
                 r.guard.formation===s.formation)) return fail('Invalid frame review');
           this.audited={snapshot:data,report,queue};
+          this.finished=true;
+          this.wake?.();
           return;
         }
         if (report.progress) {
@@ -382,7 +392,11 @@ export class FormationWatch {
               !report.results.every(p=>p.swaps?.length===2 && p.gains?.['60s@160']>0))
             return fail('Invalid partial row review');
           this.partial={snapshot:data,report};
-        } else this.pending={snapshot:data,report};
+        } else {
+          this.pending={snapshot:data,report};
+          this.finished=true;
+          this.wake?.();
+        }
       });
       child.on('error',e=>fail(e.message));
       child.once('exit',code=>{
@@ -390,6 +404,7 @@ export class FormationWatch {
         this.wake?.();
         this.child=undefined;
         if (code) fail('Exited '+code);
+        else if (!this.finished && this.channelError) fail(this.channelError.message);
       });
       this.queue=undefined;
       if (queue) {

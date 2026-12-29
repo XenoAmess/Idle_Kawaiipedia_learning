@@ -621,3 +621,26 @@ test('recover a partial coarse sweep only for the original game and reprice all 
     assert.equal(h.watch.sweep,undefined);
   }
 });
+
+test('a pause racing a final row report neither writes again nor masks a missing report',async()=>{
+  for (const delivered of [true,false]) {
+    const f=trial();
+    const reserve=()=>f.watch.reserveSpeed(true,e=>f.logs.push(e));
+    await f.poll();
+    let calls=0;
+    f.child.send=(_msg,cb)=>{
+      calls++;
+      cb(Object.assign(new Error('write EPIPE'),{code:'EPIPE'}));
+    };
+    assert.equal(reserve(),false);
+    if (delivered) {
+      f.child.emit('message',{time:f.sent[0].time,roster:1,results:[]});
+      assert.equal(reserve(),true);
+      assert.equal(f.watch.reserveSpeed(false,()=>{}),true);
+    }
+    f.child.emit('exit',0);
+    assert.equal(calls,1);
+    assert.equal(f.logs.some(e=>e.event==='row-review-error' && e.message==='write EPIPE'),!delivered);
+    assert.equal(reserve(),true);
+  }
+});
