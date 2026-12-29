@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间。暴击率逐人核算已核销 192 瓶，攻击与暴伤的逐人比较通过压力测试。部署后检查本地 elixir 的 batchReview.perUnitRivals、rivalGain、amount、verified 及 elixir-deferred 过期次数。用 node health.mjs 核对唯一守护。
+2026-12-29 上海时间，已验证暴击率逐人核算实际发药。攻击、暴伤复用同轮首段，部署后用 node elixir-audit.mjs 30 核对核销，在本地事件查看 batchReview.perUnitRivals、curve.middle、elapsed 与过期。用 node health.mjs 核对守护，长期验证由本机累计。
 
 ## 实时核对
 

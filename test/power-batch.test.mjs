@@ -104,3 +104,21 @@ test('a failed final power step can use six measured bottles only on the same co
     assert.equal(quote({curve:{...curve,gain:[100*scale,202*scale+scale/2**40,240*scale]}}).amount,3);
   }
 });
+
+test('shorten a dominant full batch only with three real segments and matching panels',()=>{
+  const guard=Function('return ('+confirmedPowerBatch.toString()+')')();
+  for (const amount of [24,49,50,51,96]) {
+    const middle=Math.floor(amount/2),gain=[300,middle*100,amount*100];
+    const curve={gain,screen:gain.map(v=>v*1.06),step:3,middle};
+    const plan={item:'attack_up',amount,stock:amount,used:200,share:.999,observedShare:.999,
+      smallGain:gain[0],secondGain:gain[1]-gain[0],gain:gain[2],screen:curve.screen[2],rivalGain:2,curve};
+    assert.ok(guard(plan));
+    for (const diff of [{amount:23,stock:23},{amount:97,stock:97},{stock:amount+1},{share:.98},
+      {observedShare:.98},{rivalGain:76},{smallGain:301},{secondGain:1},{used:47},{item:'crit_rate_up'},
+      {curve:{...curve,middle:middle+1}},{curve:{...curve,middle:undefined}},{curve:{...curve,step:4}},
+      {curve:{...curve,screen:[300,...curve.screen.slice(1)]}},
+      {curve:{...curve,screen:gain.map(v=>v*1.2)},screen:gain[2]*1.2},
+      {curve:{...curve,gain:[310,...gain.slice(1)]},smallGain:310,secondGain:gain[1]-310}])
+      assert.equal(guard({...plan,...diff}),false);
+  }
+});

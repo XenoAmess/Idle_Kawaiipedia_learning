@@ -436,19 +436,25 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
     if (powerRivals) leader.batchReview.perUnitRivals=true;
     // The second transaction can only use a full power curve. At this
-    // point at least 160 native samples are complete, with 120 remaining
-    // (three paired panels). Budget 80% of the measured time plus 1.5s
-    // for the last read and write. Every panel still checks expiry.
+    // point at least 160 native samples are complete, with 80 or 120
+    // remaining. Budget 55% or 80% of the measured time plus 1.5s for
+    // the last read and write. Every panel still checks expiry.
     const spent=first.resultLeft-live?.resultLeft;
     const timed=secondPower && !rate && api.elixirPanels && finalists.length===3 &&
       Number.isFinite(spent) && spent>0 && first.resultLeft>=(control?5.8:6);
-    const required=timed ? Math.min(4.2,Math.max(3.3,1.5+.8*spent)) : 4.2;
+    // For an established carry the three-bottle comparison can itself
+    // supply the first measured segment. Only two new panels are needed.
+    const compact=powerRivals && amount===stock && amount>=24 && amount<=96 &&
+      leader.share>=.99 && leader.gain>0 && Math.abs(leader.screen-leader.gain)<=.15*leader.gain &&
+      rounds.every(r=>r.byUnit[leader.id]>=.99*r.damage);
+    const required=timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) : 4.2;
     if (secondPower) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=required) {
       leader.batchReview.started=true;
       const screen=[],gain=[];
-      const step=Math.floor(amount/4);
-      for (const n of [step,2*step,amount]) {
+      const step=compact ? 3 : Math.floor(amount/4);
+      const middle=compact ? Math.floor(amount/2) : 2*step;
+      for (const n of [step,middle,amount]) {
         if (n===leader.amount) {
           screen.push(leader.screen);
           gain.push(leader.gain);
@@ -470,7 +476,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           curve:{screen,gain,intervals,step,...(capped?{capped}:{}),...(tail?{tail:true,toCap}:{}),...(midpoints?{midpoints}:{}),...(quarters?{quarters}:{})}};
       } else {
         leader.largePower={...price,smallGain:gain[0],secondGain:gain[1]-gain[0],
-          curve:{screen,gain,step}};
+          curve:{screen,gain,step,...(compact?{middle}:{})}};
       }
     }
   }

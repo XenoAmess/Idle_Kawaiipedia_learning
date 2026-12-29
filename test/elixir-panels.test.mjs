@@ -217,7 +217,7 @@ test('a dominant power batch still needs a live positive rival when the team tot
       const prefixDps=values.map(([,v])=>Math.round(v/30));
       return {epoch:s.epoch,units,screen:total(8),damage:total(40),prefixDps,...(detailed?{counters}:{})};
     }
-    let priced=[];
+    let priced=[],carry=[];
     const api={read:async()=>s,simulate:async(_,n,p)=>{
       assert.equal(n,8);
       const result=price(p,false);
@@ -225,13 +225,14 @@ test('a dominant power batch still needs a live positive rival when the team tot
     },elixirControl:async(_,tick,detailed)=>price(null,detailed),
     elixirPanels:async(p,_,tick,detailed)=>{
       if (detailed) priced.push(p.id);
+      if (p.id==='a') carry.push(p.amount);
       return price(p,detailed);
     }};
     const prepared=await screenPower(api,s,item,()=>false);
     assert.deepEqual(prepared.ids,['a','e','d']);
     s.phase='result';
     const run=async shortlist=>{
-      priced=[];
+      priced=[];carry=[];
       const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,shortlist);
       assert.deepEqual(priced.sort(),['d','e']);
       return selectRecipient(finalists,rounds);
@@ -244,6 +245,8 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.equal(plan.rivalGain,33000);
       assert.equal(plan.amount,50);
       assert.equal(plan.batchReview.perUnitRivals,true);
+      assert.deepEqual(carry,[3,25,50]);
+      assert.equal(plan.curve.middle,25);
     }
     bonuses={...bonuses,d:0,e:0};
     const plan=await run(prepared);
