@@ -4,7 +4,8 @@ import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {analysisChild} from './analysis-child.mjs';
 import {tenControl,auditTen} from './raid-audit.mjs';
-import {screenAlly,searchTen,tenTiming} from './raid-search.mjs';
+import {screenAlly,tenTiming} from './raid-search.mjs';
+import {scoutRematch,weaponRoute} from './raid-weapons.mjs';
 import {loadEstimator,workerEstimator} from './replay.mjs';
 
 const fields={attack:'attack_up',rate:'crit_rate_up',mult:'crit_mult_up',speed:'speed_up'};
@@ -33,7 +34,7 @@ export function tenTargets(control,result) {
 
 export function remainingTen(source,targets) {
   const w=source.world;
-  if (!lateSize(w.satellite.raid?.best) || w.satellite.raid.best!==(targets?.won??4) ||
+  if (targets?.weapons || !lateSize(w.satellite.raid?.best) || w.satellite.raid.best!==(targets?.won??4) ||
       !source.rateCapped || source.rateCapped!==targets?.lead ||
       !targets.owners?.length || targets.owners.length>3) return;
   const remaining=[];
@@ -273,6 +274,16 @@ export class TenScout {
       this.close();
     this.won=won;
     if (now<this.next) {
+      if (this.targets?.weapons) {
+        // No dose reservation during an equipment review. A new tier,
+        // paid stock or a change of carry invalidates the whole route.
+        if (won!==6 || this.lead!==snapshot.rateCapped ||
+            Object.values(spent??{}).some(q=>Object.keys(q??{}).length)) {
+          this.close();
+          return;
+        }
+        return this.targets;
+      }
       if (this.targets && this.lead===snapshot.rateCapped) {
         // An idle forecast can revisit the cost after a full rate batch.
         // Keep both the ordinary 30-minute search and the next power
@@ -330,8 +341,8 @@ export class TenScout {
       this.targets=msg.targets;
       this.trimBase={paid:paidRate(spent),at:now};
       this.wake=!!this.targets;
-      this.waitUntil=this.targets?Math.min(this.waitUntil,at+20000):0;
-      this.next=at+(this.targets?1800000:600000);
+      this.waitUntil=this.targets && !this.targets.weapons ? Math.min(this.waitUntil,at+20000):0;
+      this.next=at+(this.targets?.weapons?300000:this.targets?1800000:600000);
       log({event:'raid-search',elapsed:at-now,loaded:!!this.targets,summary:msg.summary});
     });
     try { child.send({snapshot,samples,spent}); }
@@ -347,8 +358,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && 
     const native=await loadEstimator({solo:true});
     const engine={...native,estimateDpsByUnit:workerEstimator(native.estimateDpsByUnit)};
     const control=await tenControl(engine,snapshot,{samples});
-    const {best,results,...counts}=await searchTen(engine,control,{spent});
-    return {targets:tenTargets(control,best),summary:{...counts,need:control.need,offers:best?.offers,
-      packs:best?.packs,expected:best?.expected}};
+    const {best,results,...counts}=await scoutRematch(engine,control,spent,control.won===6?4:6);
+    const targets=tenTargets(control,best) ?? weaponRoute(control,best);
+    return {targets,summary:{...counts,need:control.need,offers:best?.offers?.map(({weapon,...row})=>
+      weapon?{...row,change:'weapon'}:row),packs:best?.packs,expected:best?.expected}};
   });
 }

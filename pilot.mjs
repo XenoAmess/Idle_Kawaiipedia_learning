@@ -342,6 +342,12 @@ async function run(expected,onReady,progress) {
             const event=await fitWeapon(api,s,weaponOffer,now,trial,lastWeapon,saveWeapon,()=>fs.existsSync(stop));
             if (event) {
               logEvent(event);
+              if (weaponOffer.rematch && event.verified) {
+                // A fit changes the baseline. Discard even the rest of a
+                // previously successful multi-weapon plan.
+                tenScout.close();
+                policy.training=policy.raid=undefined;
+              }
               weaponOffer=undefined;
               policy.forecast=null;
               forecastAt=0;
@@ -593,12 +599,17 @@ async function run(expected,onReady,progress) {
                   if (policy.candidates!==target || policy.forecast!==damage) return;
                   if (gear) {
                     const {epoch,formation,equipped,progress}=s;
-                    const ranks=Object.fromEntries(gear.qualification.checks.map(c=>[c.id,s.ranks[c.id]]));
+                    const checks=gear.rematch?.checks??gear.qualification.checks;
+                    const ranks=Object.fromEntries(checks.map(c=>[c.id,s.ranks[c.id]]));
                     weaponOffer={...gear,epoch,formation,equipped,progress,ranks,at:now};
                     logEvent({event:'qualification-gear',...gear});
                     forecastAt=Math.min(forecastAt,now+110000);
                   }
-                  if (partySize && targets) {
+                  if (partySize && targets?.weapons) {
+                    logEvent({event:'raid-weapon-review',elapsed:Date.now()-now,accepted:!!gear,
+                      name:gear?.name,expected:gear?.rematch?.expected,lower:gear?.rematch?.lower});
+                    if (!gear) forecastAt=Math.min(forecastAt,now+60000);
+                  } else if (partySize && targets) {
                     tenScout.reviewed(targets,tenQuote);
                     logEvent({event:'raid-search-review',elapsed:Date.now()-now,accepted:!!tenQuote?.passes,
                       packs:tenQuote?.packs,expected:tenQuote?.expected,offers:tenQuote?.offers,reason:tenQuote?.reason,

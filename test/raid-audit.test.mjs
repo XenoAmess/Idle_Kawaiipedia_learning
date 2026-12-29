@@ -1318,3 +1318,31 @@ test('try a weapon after all complete current-gear projections fail their frame 
   assert.equal(natural.best.passes,true);
   assert.equal(natural.best.fittings,undefined);
 });
+
+test('route a weapon through the scout and review worker without generating a dose',async t=>{
+  let now=1000;
+  t.mock.method(Date,'now',()=>now);
+  const {snapshot,engine}=weaponFixture(),ctrl=await tenControl(engine,snapshot,{samples:24});
+  const route=await scoutRematch(engine,ctrl),targets=weaponRoute(ctrl,route.best);
+  const child=Object.assign(new EventEmitter(),{send(){},kill(){}});
+  const scout=new TenScout(()=>child);
+  const s={epoch:8,mode:'normal',view:'home',rateCapped:'a',items:{attack_up:50,crit_rate_up:50}};
+  const request=spent=>scout.request(snapshot,24,s,now,()=>{},spent);
+  scout.observe(s,now);
+  request();
+  now=60000;
+  child.emit('message',{targets});
+  assert.equal(scout.observe(s,now),true);
+  assert.equal(request(),targets);
+  assert.equal(scout.rateWait(s,now),0);
+  assert.equal(scout.powerWait(s,now),undefined);
+  assert.equal(remainingTen(snapshot,targets),undefined);
+  const report=await reviewSolo(engine,{snapshot,watch:[],samples:24,training:true,targets});
+  assert.equal(report.gear.id,'j');
+  assert.equal(report.gear.rematch.expected,route.best.expected);
+  assert.equal(report.training,undefined);
+  assert.equal(report.tenQuote,undefined);
+  scout.reviewed(targets);
+  assert.equal(request({crit_rate_up:{j:1}}),undefined);
+  assert.equal(scout.targets,undefined);
+});

@@ -3,6 +3,7 @@ import {changeGear,loadEstimator,replay,sameForecast,workerEstimator} from './re
 import {lateSize} from './raid-plan.mjs';
 import {tenTrainingPlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
+import {reviewWeapons} from './raid-weapons.mjs';
 import {tenPreparation} from './raid-audit.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
@@ -264,7 +265,9 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
      (path?.route.won===3 && path.route.need===7));
   if (fallback) checked.gear=await qualificationGear(engine,snapshot,path,samples);
   if (training && !path && lateSize(snapshot.world.satellite?.raid?.best)) {
-    if (targets) {
+    if (targets?.weapons) {
+      checked.gear=await reviewWeapons(engine,snapshot,samples,targets);
+    } else if (targets) {
       checked.tenQuote=await repriceTen(engine,snapshot,samples,targets);
       checked.training=tenTrainingPlan(snapshot,checked.tenQuote);
       const prep=tenPreparation(engine,snapshot,checked.training);
