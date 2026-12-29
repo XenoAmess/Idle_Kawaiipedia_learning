@@ -96,26 +96,27 @@ export function frameGauge(unit,hz) {
 // replaces activeBuffs even on reused units. Timed effects and incoming
 // buffs still need a native refresh on every tick. Existing buffs can be
 // rewritten in place, so neither identity nor array length is sufficient.
-export function cachedStats(refresh) {
+export function cachedStats(refresh,steadyWeapons) {
   const cache=new WeakMap();
   return (unit,base,favorite,row,clock)=>{
     const buffs=unit.activeBuffs;
     const prior=cache.get(unit);
-    if (unit.equipmentCombat?.weaponSignature || unit.comingBuffs?.length) {
+    const signature=unit.equipmentCombat?.weaponSignature;
+    if ((signature && !steadyWeapons?.has(signature.kind)) || unit.comingBuffs?.length) {
       if (prior) cache.delete(unit);
       return refresh(unit,base,favorite,row,clock);
     }
-    if (prior && prior.buffs===buffs && buffs.length===prior.values.length) {
+    if (prior && prior.signature===signature && prior.buffs===buffs && buffs.length===prior.values.length) {
       let i=0;
       for (;i<buffs.length;i++) {
         const b=buffs[i],v=prior.values[i];
-        if (b.moves || !(b.expiresAt>clock) || v.type!==b.type ||
+        if ((signature && b.own==='weapon') || b.moves || !(b.expiresAt>clock) || v.type!==b.type ||
             v.value!==b.value || v.source!==b.sourceTraitType) break;
       }
       if (i===buffs.length) return prior.stats;
     }
     const stats=refresh(unit,base,favorite,row,clock);
-    cache.set(unit,{stats,buffs:unit.activeBuffs,values:unit.activeBuffs.map(b=>({
+    cache.set(unit,{signature,stats,buffs:unit.activeBuffs,values:unit.activeBuffs.map(b=>({
       type:b.type,value:b.value,source:b.sourceTraitType
     }))});
     return stats;

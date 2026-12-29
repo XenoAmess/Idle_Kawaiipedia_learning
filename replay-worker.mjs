@@ -45,7 +45,8 @@ export function speedPrefixes(factory,data) {
 // Check the exact trial, including the opening window and per-unit totals,
 // against the standard gauge before using the fast path on a long block.
 export function checkedFrameEngine(standard,fast,trial,settings,project=projectCombat) {
-  if (!fast || fast.frameHz!==60 || settings.hz!==60 || !settings.split || settings.samples!==160)
+  const long=settings.samples===160 || (standard.simulateFrame && settings.samples===96);
+  if (!fast || fast.frameHz!==60 || settings.hz!==60 || !settings.split || !long)
     return standard;
   const probe={...settings,samples:4,byUnit:true};
   const baseline=project(standard,{snapshot:trial},probe);
@@ -95,9 +96,15 @@ if (!isMainThread && workerData?.snapshot) {
       await verifyWarmControl(warm,trial);
       const settings=options.seedStart==null ? speedHoldout :
         {...speedHoldout,seedStart:options.seedStart,samples:options.samples};
-      // New engines already have the verified clock-only step in the
-      // same VM. Running two probes against that identical step adds no
-      // independent evidence. Retain the legacy fallback for other engines.
+      // Both paths use the same 60 Hz clock. Only the signature stat
+      // cache changes. Compare four seeds before a long frame block.
+      if (warm.simulateFrame && [96,160].includes(settings.samples) && engine.steadyWeapons?.size) {
+        const cached={...engine,frameHz:60,
+          refreshEquipmentStats:cachedStats(engine.refreshEquipmentStats,engine.steadyWeapons)};
+        const result=projectFrames(warm,cached,trial,settings);
+        parentPort.postMessage({...result,weaponCache:result.directGauge,directGauge:true});
+        return;
+      }
       if (options.directGauge && settings.samples===160 && warm.simulateFrame) {
         parentPort.postMessage({...projectCombat(warm,{snapshot:trial},settings),
           seedStart:settings.seedStart,directGauge:true});

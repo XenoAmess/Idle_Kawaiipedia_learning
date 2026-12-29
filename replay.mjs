@@ -24,6 +24,15 @@ export function frameSource(source) {
   return source.replace(step,'$1($3)/60;');
 }
 
+// Read the loaded rules, not a hardcoded list of weapons. Unknown kinds
+// and every rule with its own tempo must refresh on every frame.
+export function steadyWeapons(rules) {
+  return new Set(Object.keys(rules??{}).filter(k=>{
+    const rule=rules[k];
+    return rule && typeof rule==='object' && !('tempo' in rule);
+  }));
+}
+
 export async function loadEstimator({combat=false,solo=false,recruit=false,frames=false,collection=false}={}) {
   if (frames && (!combat || solo || recruit)) throw new Error('Frame engine is combat only');
   if (!vm.SourceTextModule) throw new Error('Use node --experimental-vm-modules replay.mjs');
@@ -78,7 +87,9 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
         return existing;
       });
       await scaled.evaluate({timeout:5000});
-      return {...root.namespace,simulateFrame:scaled.namespace.simulateCombatSecond};
+      const rules=modules.get('src/renderer/systems/signature-rules.js')?.namespace.WEAPON_RULES;
+      return {...root.namespace,simulateFrame:scaled.namespace.simulateCombatSecond,
+        steadyWeapons:steadyWeapons(rules)};
     }
     if (frames) {
       const {estimateDpsByUnit,...engine}=root.namespace;

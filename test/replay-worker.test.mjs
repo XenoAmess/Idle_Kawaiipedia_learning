@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { ReplayGate,checkedFrameEngine,projectFrames,withSpeedWorkers,withReplayWorkers,speedPrefixes } from '../replay-worker.mjs';
-import {frameSource} from '../replay.mjs';
+import {frameSource,steadyWeapons} from '../replay.mjs';
 import {projectCombat} from '../carry.mjs';
 
 test('dispatch a compact gear change and its controls without posting a roster on each job',async()=>{
@@ -200,4 +200,20 @@ test('speed prefixes extend one native sequence per horizon and dose without rou
   assert.throws(()=>run(7),/prefix/);
   assert.throws(()=>run(24,25),/Missing/);
   assert.equal(data.stats.a.speed,200);
+});
+
+test('only known non-tempo rules enter the signature cache and 96 paired frames still require a probe',()=>{
+  assert.deepEqual([...steadyWeapons()],[]);
+  const inherited=Object.create({tempo(){}});
+  assert.deepEqual([...steadyWeapons({plain:{extra(){}},timed:{tempo(){}},inherited,
+    unknown:null,invalid:1,maybe:{tempo:null}})],['plain']);
+  const standard={simulateFrame(){}},fast={frameHz:60};
+  const settings={hz:60,split:true,samples:96,seedStart:260};
+  const pick=diff=>checkedFrameEngine(standard,fast,{},settings,(e,_,p)=>{
+    assert.equal(p.samples,4);
+    assert.equal(p.byUnit,true);
+    return {firstTen:[2],results:[5],damageByUnit:{a:e===fast?5+diff:5}};
+  });
+  assert.equal(pick(0),fast);
+  assert.equal(pick(1),standard);
 });

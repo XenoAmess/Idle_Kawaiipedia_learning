@@ -305,3 +305,29 @@ test('combat binds the base and row once per projection and still refreshes ever
   assert.equal(calls,2*2*2*25*60);
   assert.deepEqual(Reflect.ownKeys(units.a),['id','position']);
 });
+
+test('steady weapon signatures can reuse unchanged stats but never a live weapon effect',()=>{
+  let calls=0;
+  const update=cachedStats(()=>++calls,new Set(['flat']));
+  const u={equipmentCombat:{weaponSignature:{kind:'flat'}},activeBuffs:[]};
+  const tick=()=>update(u,null,null,null,10);
+  assert.equal(tick(),1);
+  assert.equal(tick(),1);
+  u.equipmentCombat.weaponSignature={kind:'flat'};
+  assert.equal(tick(),2);
+  const b={type:'tempo',value:1,expiresAt:20};
+  u.activeBuffs.push(b);
+  assert.equal(tick(),3);
+  assert.equal(tick(),3);
+  b.own='weapon';
+  assert.equal(tick(),4);
+  assert.equal(tick(),5);
+  u.activeBuffs=[];
+  u.equipmentCombat.weaponSignature.kind='dynamic';
+  assert.equal(tick(),6);
+  assert.equal(tick(),7);
+  u.equipmentCombat.weaponSignature.kind='flat';
+  u.comingBuffs=[{}];
+  assert.equal(tick(),8);
+  assert.equal(tick(),9);
+});
