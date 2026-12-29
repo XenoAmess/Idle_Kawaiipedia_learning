@@ -727,3 +727,28 @@ test('the reservation ceiling agrees with completing the series with arbitrarily
     }
   }
 });
+
+test('give the last two plausible seal samples priority over a capped carry’s secondary rate turn',()=>{
+  const d=new Dosing(),now=900000,forecast=2.083311411796503e28;
+  const items={crit_mult_up:0,attack_up:0,crit_rate_up:158,speed_up:26};
+  const state={...s,items,nextSeal:40,nextHp:2.048e28,surplusCarry:'m',rateCapped:'m'};
+  d.rounds=[{},{},{}];
+  d.hold.speed_up=now+30000;
+  const first=[5.744e27,2.473e27,9.114e27],second=[4.710e27,4.027e27,6.218e27];
+  const allow=(samples,remaining=0,patch={})=>d.allowDuringCollection({...state,...patch},now,
+    {missing:5-samples.length,remaining},forecast,samples);
+  assert.equal(d.pick(state,now),'crit_rate_up');
+  assert.equal(allow(first,40000),false);
+  assert.equal(allow(second,0,{items:{...items,crit_rate_up:62}}),false);
+  assert.equal(allow([...first,5e27],20000),false);
+  assert.equal(allow(first,40001),true);
+  assert.equal(allow([...second,4e27]),true);
+  assert.equal(allow([4e27,4e27,5e27]),true);
+  for(const patch of [{surplusCarry:undefined},{rateCapped:'b'},{items:{...items,attack_up:1}},
+    {items:{...items,speed_up:27}},{items:{...items,crit_rate_up:193}}])
+    assert.equal(allow(first,0,patch),true);
+  d.hold.speed_up=0;
+  d.hold.crit_rate_up=now+1000;
+  assert.equal(d.pick(state,now),'speed_up');
+  assert.equal(allow(first),true);
+});

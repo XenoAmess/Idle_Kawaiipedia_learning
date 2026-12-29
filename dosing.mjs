@@ -517,7 +517,7 @@ export class Dosing {
       return this.due(s,now,0,true);
     return item;
   }
-  protectsAdvance(s,advance,forecast,damage=[],preview=false) {
+  protectsAdvance(s,advance,forecast,damage=[],preview=false,item) {
     // Test the median with every missing round set to zero. For a
     // prescreen the current battle also has no known damage yet.
     const k=advance?.missing;
@@ -531,12 +531,19 @@ export class Dosing {
     // the bottles are spent. Give a possible fifth result at most two
     // more battles when no item has even a 12-bottle batch. The third
     // known damage is the highest median any future samples can give.
-    return !!ordered && forecast>=s.nextHp*.95 && qualifies(ordered[2]) &&
-      rotation.every(item=>Number.isSafeInteger(s.items?.[item]) && s.items[item]>=0 && s.items[item]<12);
+    if (!ordered || !(forecast>=s.nextHp*.95) || !qualifies(ordered[2])) return false;
+    if (rotation.every(k=>Number.isSafeInteger(s.items?.[k]) && s.items[k]>=0 && s.items[k]<12)) return true;
+    // A capped carry contributes at least 99% of damage here. Hold only
+    // the surplus chance turn, never an attack, multiplier or speed dose.
+    const {crit_rate_up:rate,attack_up,crit_mult_up,speed_up}=s.items??{};
+    return item==='crit_rate_up' && !!s.surplusCarry && s.surplusCarry===s.rateCapped &&
+      attack_up===0 && crit_mult_up===0 && Number.isSafeInteger(rate) && rate>6 && rate<=192 &&
+      Number.isSafeInteger(speed_up) && speed_up>=0 && speed_up<=26;
   }
   allowDuringCollection(s,now,advance,forecast,damage=[]) {
-    if (this.protectsAdvance(s,advance,forecast,damage)) return false;
-    return !!(advance?.missing && backlog(s,this.saved,now,true) && this.pick(s,now));
+    if (!advance?.missing || !backlog(s,this.saved,now,true)) return false;
+    const item=this.pick(s,now);
+    return !!item && !this.protectsAdvance(s,advance,forecast,damage,false,item);
   }
   reserve(s, now) {
     // The next settlement is the remaining result time plus one 10-second normal battle.
