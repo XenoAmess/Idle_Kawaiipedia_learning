@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, permitsRowReview, priorRetention, reviewRetention, tryGear } from '../gear-trial.mjs';
+import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, permitsRowReview, rowCheckNeeded, priorRetention, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
 const back={...change,from:'b',to:'a'};
@@ -341,4 +341,46 @@ test('a fully renewed item admits only two fresh matching loadouts away from its
     assert.equal(permitsRowReview(...args),false,String(mutate));
   }
   assert.equal(filterTrial({...eq,bestUnits:['x']},trial,{bestUnits:['x']}).action,'cancel');
+});
+
+test('a strong short renewal requests one separate 160-sample check only for an actionable swap',async()=>{
+  const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
+  const trial={...record,at:1,until:3600000,samples:160,review:{at:1800000,renew:true,
+    confirmed:false,samples:80,endTick:1,epoch:4,
+    estimates:[10,30].map(seconds=>({seconds,current:1080,prior:1000,pass:true}))},
+    evidence:{eligible:true,native:[.015,.016,.015],blocks:[300,460].map(seedStart=>({
+      seedStart,short:horizon,full:horizon}))}};
+  const s={...state(),phase:'battle',battleLeft:9,endTick:2,formation:'rows',
+    worn:{x:{weapon:'b'},u:{weapon:'v'}},equipped:'a|b'};
+  const audit=ms=>({eligible:true,equipped:s.equipped,time:new Date(ms).toISOString(),guard:{epoch:4,formation:'rows'},
+    from:48,to:48,before:[{id:'y'},{id:'z'}],after:[{id:'y'},{id:'z'}]});
+  const pick={...audit(1800001),confirmation:audit(1700000)};
+  const now=1810000;
+  assert.equal(permitsRowReview(trial,s,pick,now),false);
+  assert.equal(rowCheckNeeded(trial,s,pick,now),trial);
+  for(const change of [{confirmation:null},{eligible:false},{equipped:'old'},{from:47},
+      {before:[{id:'x'},{id:'z'}]},{guard:{epoch:4,formation:'old'}}])
+    assert.equal(rowCheckNeeded(trial,s,{...pick,...change},now),undefined);
+  assert.equal(rowCheckNeeded(trial,s,pick,now+600000),undefined);
+  assert.equal(rowCheckNeeded({...trial,partner:{status:'pending'}},s,pick,now),undefined);
+  const partner={...trial,change:{...change,unitId:'u',to:'v'}};
+  trial.partner=partner;
+  const api={canWear:true,read:()=>s,simulate:(swaps,n,elements,elixir,seconds,gear)=>{
+    assert.equal(n,160);
+    return {epoch:s.epoch,damage:gear?100:102};
+  }};
+  const run=t=>reviewRetention(t,api,s,now,()=>false,()=>now+1,0,null,()=>{},pick);
+  const extra=await run(trial);
+  assert.deepEqual(Object.keys(extra),['rowReview']);
+  Object.assign(trial,extra);
+  assert.equal(await run(trial),undefined);
+  assert.equal(rowCheckNeeded(trial,s,pick,now+2),partner);
+  assert.equal(permitsRowReview(trial,s,pick,now+2),false);
+  Object.assign(partner,await run(partner));
+  assert.equal(permitsRowReview(trial,s,pick,now+2),true);
+  assert.equal(trial.review.samples,80);
+  assert.equal(trial.until,3600000);
+  partner.rowReview.estimates[0].current=100.9;
+  assert.equal(permitsRowReview(trial,s,pick,now+2),false);
+  assert.equal(rowCheckNeeded(trial,s,pick,now+2),undefined);
 });

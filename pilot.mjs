@@ -25,7 +25,7 @@ import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
-import { filterTrial, gearTrials, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
+import { filterTrial, gearTrials, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, rowCheckNeeded, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
 import { GearWatch } from './gear-watch.mjs';
@@ -564,14 +564,17 @@ async function run(expected,onReady,progress) {
             }
           }
           if (idle && !reviewed && performance.now()-started<500 && trial) {
+            const pendingRow=!gearReview && !speedReview.child && !dosing.saved.pending &&
+              !dosing.saved.study && !advance && rowCheckNeeded(trial,s,formations.candidate,now);
             for (const t of gearTrials(trial).sort((a,b)=>a.until-b.until)) {
               if (performance.now()-started>=500) break;
-              const result=await reviewRetention(t,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld.get(t.at),undefined,logEvent);
+              const result=await reviewRetention(t,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld.get(t.at),undefined,logEvent,
+                pendingRow===t?formations.candidate:undefined);
               if (!result) continue;
               Object.assign(t,result);
               saveTrial(trial);
-              const quote=result.recheck??result.review;
-              logEvent({event:result.recheck?'gear-reprice':'gear-review',id:t.change.unitId,
+              const quote=result.recheck??result.review??result.rowReview;
+              logEvent({event:result.rowReview?'gear-row-check':result.recheck?'gear-reprice':'gear-review',id:t.change.unitId,
                 slot:t.change.slot,...quote,expires:result.recheck?quote.at+1800000:t.until});
               reviewed=true;
               break;
