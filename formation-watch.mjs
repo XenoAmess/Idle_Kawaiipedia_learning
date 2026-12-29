@@ -301,6 +301,20 @@ export function canPriceSwap(s,pick,study) {
     ['epoch','formation','equipped','progress'].every(k=>s[k]!==undefined && s[k]===study[k]));
 }
 
+// A large deferred sweep may take longer than the shortlist's lifetime.
+// Only its offline prices can survive longer, never an audit or a write.
+// coarseSweep revalidates the digest, plan signature and two prices.
+function resumableSweep(progress,now) {
+  const age=now-Date.parse(progress.time);
+  if (!(age>=0 && age<=45*60000)) return false;
+  if (age<=15*60000) return true;
+  const {total,damages,signature,digest}=progress.checkpoint??{};
+  return progress.earlierOnly===true && Number.isSafeInteger(total) && total>=32768 &&
+    Array.isArray(damages) && damages.length>=total/4 && damages.length<=total &&
+    (damages.length%1024===0 || damages.length===total) &&
+    [signature,digest].every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key));
+}
+
 // Observe stable, unattended rounds only. A shortlist has no write path
 // to the game. A fresh independent row audit and settlement are required.
 export class FormationWatch {
@@ -319,7 +333,7 @@ export class FormationWatch {
       const parked=progress?.time===report?.time && report?.deferredEarlier===true;
       if (progress?.pid===pid && progress.layout===identity(s) && progress.epoch===s.epoch &&
           progress.roster===s.roster && (!report || parked || Date.parse(progress.time)>Date.parse(report.time)) &&
-          now>=Date.parse(progress.time) && now-Date.parse(progress.time)<=900000 &&
+          resumableSweep(progress,now) &&
           progress.snapshot?.time===progress.time && progress.snapshot.epoch===s.epoch &&
           progress.snapshot.formation===s.formation && progress.snapshot.reference &&
           Array.isArray(progress.checkpoint?.damages) && progress.checkpoint.damages.length>=1024) {
@@ -659,7 +673,7 @@ export class FormationWatch {
       this.next=now+20000;
       const sweep=!queue && this.sweep;
       if (!queue) this.sweep=undefined;
-      const resume=sweep && now>=Date.parse(sweep.time) && now-Date.parse(sweep.time)<=900000;
+      const resume=sweep && resumableSweep(sweep,now);
       const data=resume ? sweep.snapshot : await api.capture();
       if (!data) return;
       if (!resume) {

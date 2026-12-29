@@ -1283,3 +1283,39 @@ test('park a mixed prefix across a support nomination and restart only its fresh
   assert.deepEqual(h.sent[1],{frozen,checkpoint,earlierOnly:true});
   assert.equal(h.watch.candidate,undefined);
 });
+
+test('extend only a substantial deferred coarse prefix, with a fixed deadline and fresh audits',async()=>{
+  const f=trial();
+  f.watch.resume(321,f.s,40000,()=>{},()=>{});
+  await f.poll();
+  const frozen=f.sent[0],checkpoint={damages:Array(12288).fill(30),total:45216,
+    signature:'a'.repeat(64),digest:'0'.repeat(64)};
+  f.child.emit('message',{time:frozen.time,progress:checkpoint});
+  const progress={...Object.fromEntries(f.saved)['row-progress'],earlierOnly:true};
+  f.watch.close();
+  const restore=(data=progress,age=20*60000)=>{
+    const h=trial();
+    h.watch.resume(321,h.s,50000+age,()=>{},k=>k==='row-progress'?data:undefined);
+    return h;
+  };
+  const g=restore();
+  await g.poll(50000+45*60000);
+  assert.deepEqual(g.sent[0],{frozen,checkpoint,earlierOnly:true});
+  g.child.emit('message',{time:frozen.time,roster:1,earlierOnly:true,results:[
+    {swaps:[],elements:{a:'wind'},positions:{},gains:{'10s@160':.01,'30s@160':.01,'60s@160':.01}}]});
+  g.child.emit('exit',0);
+  g.sim.damage=80;
+  await g.poll(50001+45*60000);
+  assert.equal(g.sent[1].snapshot.reference.damage,80);
+  assert.equal(g.watch.candidate,undefined);
+  for (const patch of [{total:30000},{damages:Array(11264)},{damages:Array(13000)},
+    {damages:Array(46080)},{digest:''},{signature:undefined}]) {
+    assert.equal(restore({...progress,checkpoint:{...checkpoint,...patch}}).watch.sweep,undefined);
+  }
+  assert.equal(restore({...progress,earlierOnly:false}).watch.sweep,undefined);
+  assert.equal(restore(progress,45*60000+1).watch.sweep,undefined);
+  const delayed=restore();
+  await delayed.poll(50001+45*60000);
+  assert.equal(delayed.sent[0].checkpoint,undefined);
+  assert.notEqual(delayed.sent[0].frozen.time,frozen.time);
+});
