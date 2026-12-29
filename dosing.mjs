@@ -46,11 +46,13 @@ function backlog(s,saved,now,collecting=false) {
 // Price the two primary stacks first when the current top damage dealer
 // can no longer use critical chance. Only one turn from the same verified
 // supply bundle may move. Never displace a speed review or a 192-stack.
-function freshPowerPair(order,s,saved,now,rounds,preview,speedReady) {
+function freshPowerPair(order,s,saved,now,rounds,preview,speedReady,auditingSpeed) {
   const [first,...rest]=order;
-  // A small unverified speed stack in the middle cannot spend this turn.
-  // A leading speed review still goes through the normal attempt path.
-  const [a,b]=speedReady || s.items.speed_up>26 ? rest : rest.filter(k=>k!=='speed_up');
+  // A pending full-stack frame audit cannot spend the intervening
+  // speed turn. Never bypass a finished proof or a leading speed item.
+  const speed=s.items.speed_up;
+  const pending=Number.isSafeInteger(speed) && speed>0 && speed===auditingSpeed;
+  const [a,b]=speedReady || (speed>26 && !pending) ? rest : rest.filter(k=>k!=='speed_up');
   const {flow}=saved,carry=s.rateCapped;
   if (first!=='crit_rate_up' || !(s.items[first]>=24 && s.items[first]<192) ||
       !carry || !Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch || !flow.stock ||
@@ -418,7 +420,7 @@ export class Dosing {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       const order=rotation.filter(eligible).sort((a,b)=>
         (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
-      return freshPowerPair(order,s,this.saved,now,this.rounds,lookahead>0,this.speedProof) ??
+      return freshPowerPair(order,s,this.saved,now,this.rounds,lookahead>0,this.speedProof,this.auditingSpeed) ??
         backlogHead(order,s,this.saved,now);
     }
     if (elapsed+lookahead<interval) {

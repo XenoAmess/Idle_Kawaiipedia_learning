@@ -878,6 +878,23 @@ test('one saturated-carry supply pair can lead minor critical gains without movi
   assert.equal(tiny.pick(recent,now),'attack_up');
   tiny.speedProof={};
   assert.equal(tiny.pick(recent,now),'crit_rate_up');
+  const live=make();
+  live.auditingSpeed=39;
+  assert.equal(live.pick(state,now),'speed_up');
+  live.saved.usedAt.speed_up=2.5;
+  live.saved.usedAt.crit_mult_up=2.75;
+  assert.equal(live.pick(state,now),'crit_mult_up');
+  assert.equal(live.due(state,now,2000),'crit_mult_up');
+  live.speedProof={};
+  assert.equal(live.pick(state,now),'crit_rate_up');
+  live.speedProof=undefined;
+  for (const amount of [13,38,40,undefined]) {
+    live.auditingSpeed=amount;
+    assert.equal(live.pick(state,now),'crit_rate_up');
+  }
+  live.auditingSpeed=39;
+  live.saved.flow.changes.push({item:'attack_up',count:-1,at:now-5000});
+  assert.equal(live.pick(state,now),'crit_rate_up');
   d.hold.speed_up=now+5000;
   assert.equal(d.pick(state,now),'attack_up');
   d.rounds.pop();

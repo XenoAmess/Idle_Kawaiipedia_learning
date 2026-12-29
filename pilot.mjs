@@ -166,6 +166,7 @@ async function run(expected,onReady,progress) {
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
           const gearReview=gearWatch.protect(s,now,logEvent);
           dosing.speedProof=batch;
+          dosing.auditingSpeed=speedReview.child ? speedReview.amount : undefined;
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch || gearReview),rounds.lastEnd,policy,now) &&
               acceptMaintenance(local,now,s.phase==='result')) {
             logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});
