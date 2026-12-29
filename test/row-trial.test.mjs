@@ -265,7 +265,7 @@ test('pilot joins two audits to one guarded position and element change, preserv
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const {live:s,run,calls}=fixture();
   s.positions=Object.fromEntries(Array.from({length:6},(_,i)=>[i,i]));
-  const record={time:new Date(20000).toISOString(),before,after,eligible:true,from:0,to:1,
+  const record={time:new Date(20000).toISOString(),equipped:s.equipped,before,after,eligible:true,from:0,to:1,
     holdout:{seedStart:900,samples:96},guard:{epoch:s.epoch,formation:s.formation,positions:s.positions},
     native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.02})),
     frames:[0,1].map(()=>({wins:70,samples:96,halves:[.01,.03],gain:.02,standardError:.004}))};
@@ -274,6 +274,12 @@ test('pilot joins two audits to one guarded position and element change, preserv
   const attempt=()=>autoRows(api,s,record,30000,()=>false,dir);
   assert.equal(await attempt(),undefined);
   record.confirmation={...record,time:new Date(10000).toISOString(),holdout:{seedStart:650,samples:96}};
+  record.confirmation.equipped='stale';
+  assert.equal(await attempt(),undefined);
+  record.confirmation.equipped=s.equipped;
+  record.equipped='stale';
+  assert.equal(await attempt(),undefined);
+  record.equipped=s.equipped;
   s.focused=true;
   assert.equal(await attempt(),undefined);
   s.focused=false;

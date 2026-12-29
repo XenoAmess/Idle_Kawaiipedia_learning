@@ -331,19 +331,33 @@ export class FormationWatch {
     this.queue=undefined;
     this.audited=undefined;
     this.candidate=undefined;
+    this.nomination=undefined;
     this.complete=undefined;
     this.earlierOnly=false;
     child?.kill();
   }
+  // Keep at most one fresh first pass, never a mixed pair. Limit churn
+  // when multiple bulk upgrades land while the same shortlist is running.
+  refreshGear(prior,passed,now,log) {
+    const age=now-Date.parse(prior?.time);
+    const scheduled=!!prior && !prior.rechecked && age>=0 && age<=1800000;
+    if (scheduled) {
+      this.queue={time:prior.time,results:prior.results,rechecked:true,
+        ...(passed.length?{confirmations:passed}:{})};
+      this.next=now+1000;
+    }
+    log({event:'row-gear-change',scheduled,retained:scheduled?passed.length:0});
+  }
   async apply(api,s,now,log,stopped,trial) {
     if (!this.candidate) return;
     if (this.epoch!==s.epoch || this.layout!==identity(s) || s.paused || s.focused ||
-        now-Date.parse(this.candidate.time)>600000) this.candidate=undefined;
-    if (!this.candidate || s.phase!=='result' || s.resultLeft<8 || s.invites.length ||
+        now-Date.parse(this.candidate.time)>600000) this.candidate=this.nomination=undefined;
+    if (!this.candidate || this.candidate.equipped!==s.equipped || s.phase!=='result' || s.resultLeft<8 || s.invites.length ||
         s.fever.running || s.fever.ready || nearRecruit(s,35) || s.skillActive || s.mode!=='normal' ||
         s.view!=='home' || this.child || now<this.cooldown || !permitsRowReview(trial,s,this.candidate,now)) return;
     const record=this.candidate;
     this.candidate=undefined;
+    this.nomination=undefined;
     try {
       const result=await autoRows(api,s,record,now,stopped);
       if (result) log(result);
@@ -368,6 +382,10 @@ export class FormationWatch {
       return;
     }
     try {
+      if (this.candidate && free(s) && this.candidate.equipped!==s.equipped) {
+        this.refreshGear(this.nomination,[],now,log);
+        this.candidate=this.nomination=undefined;
+      }
       if (this.partial && free(s)) {
         const {snapshot,report}=this.partial;
         this.partial=undefined;
@@ -400,18 +418,24 @@ export class FormationWatch {
         this.save('row-audit-snapshot',snapshot);
         const passed=report.results.filter(r=>r.eligible && r.before?.length && r.holdout?.samples>=96)
           .map(r=>({...r,equipped}));
-        const confirmationDue=!!(passed.length && prior && !prior.confirmations);
-        this.save('row-audit',{...report,confirmationDue});
-        if (passed.length && prior) {
+        if (passed.length && prior && (equipped!==s.equipped ||
+            prior.confirmations?.some(p=>p.equipped!==equipped))) {
+          this.refreshGear(prior,equipped===s.equipped?passed:[],now,log);
+        } else if (passed.length && prior) {
           if (!prior.confirmations) {
             this.queue={...prior,confirmations:passed};
             this.next=now+1000;
           } else for (const r of passed) {
             const confirmation=prior.confirmations.find(p=>['before','after','guard'].every(k=>
               JSON.stringify(r[k])===JSON.stringify(p[k])));
-            if (confirmation) { this.candidate={...r,confirmation}; break; }
+            if (confirmation) {
+              this.candidate={...r,confirmation};
+              this.nomination=prior;
+              break;
+            }
           }
         }
+        this.save('row-audit',{...report,confirmationDue:!!this.queue});
         log({event:'row-audit',roster:s.roster,checked:report.results.length,
           passed:report.results.filter(r=>r.eligible).length,source:report.source});
       }
@@ -447,6 +471,7 @@ export class FormationWatch {
       this.yielded=false;
       this.finished=false;
       this.channelError=undefined;
+      const equipped=s.equipped;
       const child=this.child=this.spawn();
       this.next=now+120000;
       const fail=error=>log({event:queue?'row-audit-error':'row-review-error',message:String(error).slice(0,120)});
@@ -465,7 +490,7 @@ export class FormationWatch {
           if (report.source!==queue.time || !Array.isArray(report.results) || !report.results.length ||
               !report.results.every(r=>r.time===data.time && r.guard?.epoch===s.epoch &&
                 r.guard.formation===s.formation)) return fail('Invalid frame review');
-          this.audited={snapshot:data,report,queue,equipped:s.equipped};
+          this.audited={snapshot:data,report,queue,equipped};
           this.finished=true;
           this.wake?.();
           return;

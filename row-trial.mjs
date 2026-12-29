@@ -185,7 +185,8 @@ export async function supportComparison(api,s,r,stopped,workers=withReplayWorker
 // the same numbered trial records.
 export async function autoRows(api,s,pick,now,stopped,directory=local) {
   const {confirmation, ...r}=pick;
-  if (!matchingAudits(r,confirmation) || !r.before.length || !matchesReview(s,r) ||
+  if (!s.equipped || r.equipped!==s.equipped || confirmation?.equipped!==s.equipped ||
+      !matchingAudits(r,confirmation) || !r.before.length || !matchesReview(s,r) ||
       !safe(s,r.guard.epoch) || s.phase!=='result' || !(s.resultLeft>=8) ||
       !(now>=Date.parse(r.time) && now-Date.parse(confirmation.time)<1200000) ||
       invitationDue(s) || stopped()) return;

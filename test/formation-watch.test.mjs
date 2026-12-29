@@ -819,3 +819,58 @@ test('a strong swap interrupted after equipment checks only restarts independent
     assert.equal(boot([check]),undefined);
   }
 });
+
+test('a gear change keeps only a current passing audit, bounds retries and discards stale candidates',async()=>{
+  for (const when of ['between','during','twice','after','expired']) {
+    const files=await interruptedReview(),f=trial();
+    f.s.equipped='old';
+    f.watch.resume(321,f.s,70000,()=>{},k=>files[k]);
+    const finish=async at=>{
+      const {source,snapshot,seedStart}=f.sent.at(-1);
+      f.child.emit('message',{source,time:snapshot.time,results:[{time:snapshot.time,eligible:true,
+        guard:{epoch:f.s.epoch,formation:f.s.formation},holdout:{samples:96,seedStart},
+        before:[{id:'a',element:'water'}],after:[{id:'a',element:'wind'}]}]});
+      f.child.emit('exit',0);
+      await f.poll(at,false);
+    };
+    await f.poll(71000);
+    await finish(85000);
+    if (!['during','after'].includes(when)) f.s.equipped='new';
+    await f.poll(91000);
+    if (when==='during') f.s.equipped='new';
+    await finish(when==='expired'?1900000:105000);
+    if (when==='after') {
+      assert.equal(f.watch.candidate.equipped,'old');
+      f.s.equipped='new';
+      await f.poll(106000,false);
+    }
+    assert.equal(f.watch.candidate,undefined);
+    const event=f.logs.findLast(e=>e.event==='row-gear-change');
+    if (when==='expired') {
+      assert.equal(event.scheduled,false);
+      assert.equal(f.watch.queue,undefined);
+      continue;
+    }
+    assert.equal(event.scheduled,true);
+    const retained=['between','twice'].includes(when);
+    assert.equal(event.retained,retained?1:0);
+    assert.equal(f.watch.queue.confirmations?.[0]?.equipped,retained?'new':undefined);
+    if (when==='twice') f.s.equipped='newer';
+    await f.poll(110000);
+    await finish(130000);
+    if (when==='twice') {
+      assert.equal(f.watch.queue,undefined);
+      assert.equal(f.watch.candidate,undefined);
+      assert.equal(f.logs.findLast(e=>e.event==='row-gear-change').scheduled,false);
+      continue;
+    }
+    if (!retained) {
+      assert.equal(f.watch.candidate,undefined);
+      await f.poll(140000);
+      await finish(155000);
+    }
+    assert.equal(f.watch.candidate.equipped,'new');
+    assert.equal(f.watch.candidate.confirmation.equipped,'new');
+    assert.equal(f.watch.candidate.confirmation.holdout.seedStart,retained?91000:110000);
+  }
+});
