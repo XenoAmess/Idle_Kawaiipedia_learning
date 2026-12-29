@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {observe} from '../renderer.mjs';
-import {compareElixirs} from '../elixirs.mjs';
+import {compareElixirs,screenPower} from '../elixirs.mjs';
+import {selectRecipient} from '../dosing.mjs';
 
 test('read the first eight samples and all forty in order from one hypothetical trial',async t=>{
   globalThis.window={battleStageReady:true,addEventListener(){},gameApi:{onWindowState(fn){fn({focused:false});}}};
@@ -195,5 +196,58 @@ test('price small critical gains against matched counters, including all teammat
     p=>p.damage*=2,p=>delete p.counters]) {
     api.elixirPanels=async()=>{const p=panel(changes.b);corrupt(p);return p;};
     await assert.rejects(run(),/Incomplete per-unit/);
+  }
+});
+
+test('a dominant power batch still needs a live positive rival when the team total hides every rival',async()=>{
+  for (const item of ['attack_up','crit_mult_up']) {
+    const s={epoch:9,endTick:100,items:{[item]:50},mode:'normal',phase:'battle',
+      resultLeft:9,view:'home',fever:{}};
+    const byUnit={a:2**84,b:3e10,c:2e10,d:1e10,e:9e9};
+    const rounds=Array(3).fill({byUnit,damage:byUnit.a+6.9e10});
+    let bonuses={a:2**71,b:1100,c:1300,d:1700,e:9500};
+    function price(p,detailed) {
+      const units=Object.entries(byUnit).map(([id,v])=>({id,dps:Math.round(v/30),
+        rawAttack:100,base:{critRate:80,critMult:3},uses:{[item]:1000}}));
+      const values=Object.entries(byUnit).map(([id,v])=>[id,v+(p?.id===id?bonuses[id]*p.amount:0)]);
+      const counters={},total=n=>{
+        counters[n]=values.map(([id,v])=>[id,v*n]);
+        return Math.round(counters[n].reduce((dps,[,val])=>dps+val/n/30,0)*30);
+      };
+      const prefixDps=values.map(([,v])=>Math.round(v/30));
+      return {epoch:s.epoch,units,screen:total(8),damage:total(40),prefixDps,...(detailed?{counters}:{})};
+    }
+    let priced=[];
+    const api={read:async()=>s,simulate:async(_,n,p)=>{
+      assert.equal(n,8);
+      const result=price(p,false);
+      return {...result,damage:result.screen,units:result.units.map((u,i)=>({...u,dps:result.prefixDps[i]}))};
+    },elixirControl:async(_,tick,detailed)=>price(null,detailed),
+    elixirPanels:async(p,_,tick,detailed)=>{
+      if (detailed) priced.push(p.id);
+      return price(p,detailed);
+    }};
+    const prepared=await screenPower(api,s,item,()=>false);
+    assert.deepEqual(prepared.ids,['a','e','d']);
+    s.phase='result';
+    const run=async shortlist=>{
+      priced=[];
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,shortlist);
+      assert.deepEqual(priced.sort(),['d','e']);
+      return selectRecipient(finalists,rounds);
+    };
+    // A preview is never a price. The strongest rival changes at settlement.
+    bonuses.d=11000;
+    for (const shortlist of [prepared,undefined]) {
+      const plan=await run(shortlist);
+      assert.equal(plan.id,'a');
+      assert.equal(plan.rivalGain,33000);
+      assert.equal(plan.amount,50);
+      assert.equal(plan.batchReview.perUnitRivals,true);
+    }
+    bonuses={...bonuses,d:0,e:0};
+    const plan=await run(prepared);
+    assert.equal(plan.batchReview.rivalGain,0);
+    assert.ok(plan.amount<=6);
   }
 });

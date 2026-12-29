@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间，逐人核算暴击率同量报价已通过原生模拟验证。热重载后用 node elixir-audit.mjs 30 与本地 elixir 回执核验 curve.perUnit、实际库存及重复核销，另用 node health.mjs 复核守护。
+2026-12-29 上海时间。暴击率逐人核算已核销 192 瓶，攻击与暴伤的逐人比较通过压力测试。部署后检查本地 elixir 的 batchReview.perUnitRivals、rivalGain、amount、verified 及 elixir-deferred 过期次数。用 node health.mjs 核对唯一守护。
 
 ## 实时核对
 

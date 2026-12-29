@@ -109,6 +109,23 @@ export function rivalFor(plan,finalists) {
   return rival;
 }
 
+// The battle preview only nominates IDs. Resolve ties below the team
+// noise floor with rounded unit DPS, never use these prices to spend.
+function previewGain(result,start) {
+  const gain=measuredGain(result.damage,start.damage,start.units);
+  if (start.damage<=Number.MAX_SAFE_INTEGER || !Array.isArray(result.units) ||
+      result.units.length!==start.units.length) return gain;
+  const before=new Map(start.units.map(u=>[u.id,u.dps]));
+  let delta=0;
+  for (const u of result.units) {
+    const old=before.get(u.id);
+    if (!Number.isFinite(old) || !Number.isFinite(u.dps)) return gain;
+    delta+=(u.dps-old)*30;
+    before.delete(u.id);
+  }
+  return delta;
+}
+
 function sameOpening(a,b) {
   return ['epoch','formation','equipped','endTick','progress','roster'].every(k=>a[k]===b[k]) &&
     !b.paused && !b.focused && !b.skillActive && b.view==='home' && b.mode==='normal' &&
@@ -130,7 +147,7 @@ export async function screenPower(api,s,item,stopped) {
     if (stopped() || performance.now()-tick>1550) return;
     const sim=await api.simulate([],8,p,null,30,null,s.favoriteTimes);
     if (!sim || sim.epoch!==s.epoch) return;
-    p.gain=sim.damage-base.damage;
+    p.gain=previewGain(sim,base);
   }
   const end=await api.read();
   if (stopped() || !sameOpening(s,end) || end.phase!=='battle' || end.levels!==s.levels ||
@@ -210,8 +227,10 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const split=rate && first.rateCapped && stock>=48 && api.elixirPanels && allowPower && limit===3 &&
     resultTick!=null && rounds.length>=3 &&
     rounds.every(r=>r.rateCapped===first.rateCapped && r.byUnit[first.rateCapped]>=r.damage*.99);
+  const power=allowPower && limit===3 && stock>=4 && api.elixirPanels &&
+    (item==='attack_up' || item==='crit_mult_up');
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
-    control=await api.elixirControl(first.favoriteTimes,resultTick,!!split);
+    control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power));
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
         ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
         !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
@@ -237,8 +256,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // Rate finalists are ranked by measured critical expectation, never
   // by the eight-sample screen. Avoid pricing rows we always discard.
   const paired=api.elixirPanels && (rate || plans.length<=3);
-  if (!paired) for (const p of (rate ? plans.slice(0,3) : plans))
-    p.screen = gainOver((await sample(8,p)).damage,start.damage);
+  // Even a decisive carry needs a measured positive rival to qualify
+  // for a full batch. Reprice the finalists in both panels after ranking.
+  const powerRivals=power && control?.damage>Number.MAX_SAFE_INTEGER &&
+    control.units.some(u=>u.dps*30>=.9*control.damage);
+  if (!paired) for (const p of (rate ? plans.slice(0,3) : plans)) {
+    const result=await sample(8,p);
+    p.screen = powerRivals ? previewGain(result,start) : gainOver(result.damage,start.damage);
+  }
   // For tiny critical-rate increments retain the highest expected values even with zero changed rolls.
   const finalists = (rate || paired ? plans : plans.sort((a,b)=>b.screen-a.screen)).slice(0,3);
   const baseline = control ?? await sample(40);
@@ -278,10 +303,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const unit = baseline.units.find(u=>u.id === plan.id);
     plan.used = unit.uses[item] || 0;
     plan.share = unit.dps*30/base;
-    const sim = paired ? await panels(plan) : await sample(40,plan);
-    if (paired) plan.screen=gainOver(sim.screen,start.damage);
+    const detailed=powerRivals && plan.share<.9;
+    const sim = paired || powerRivals ? await panels(plan,!!detailed) : await sample(40,plan);
+    if (paired || powerRivals) plan.screen=detailed ? matchedGain(control,sim,8) : gainOver(sim.screen,start.damage);
     plan.damage = sim.damage;
-    plan.gain = gainOver(sim.damage,base);
+    plan.gain = detailed ? matchedGain(control,sim,40) : gainOver(sim.damage,base);
     plan.gainPercent = +(plan.gain/base*100).toFixed(3);
     if (rate) {
       const marginal = units.find(u=>u.id===plan.id).critMarginal;
@@ -408,6 +434,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       amount>=4 && leader.gain>=4*rivalGain;
     const live=ready && rivalGain>0 && await api.read();
     leader.batchReview={amount,ready,rivalGain,resultLeft:live?.resultLeft,started:false};
+    if (powerRivals) leader.batchReview.perUnitRivals=true;
     // The second transaction can only use a full power curve. At this
     // point at least 160 native samples are complete, with 120 remaining
     // (three paired panels). Budget 80% of the measured time plus 1.5s
