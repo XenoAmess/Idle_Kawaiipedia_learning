@@ -69,8 +69,9 @@ export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch,placing=
   return powerUntil ? {wait:true,reserved,powerUntil} : {wait,reserved};
 }
 
-const free=s=>s.view==='home' && s.mode==='normal' && s.phase==='battle' && !s.paused && !s.focused &&
+const idleHome=s=>s.view==='home' && s.mode==='normal' && !s.paused && !s.focused &&
   !s.fever.ready && !s.fever.running && !s.skillActive && !nearRecruit(s,120);
+const free=s=>s.phase==='battle' && idleHome(s);
 const launch=()=>fork(import.meta.filename,[],{
   windowsHide:true,execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']
 });
@@ -169,6 +170,13 @@ export class SpeedReview {
   eligible(s,now) {
     return !this.repeatedSmall(s,now) && !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
       s.battleLeft>=6 && s.fever.charge<1680 && !!s.collection;
+  }
+  // Draining a frame worker can take the entire four-second capture
+  // window. This can only request a pause, never grant a speed start.
+  preparePause(s,now) {
+    return s.phase==='result' && s.resultLeft>0 && s.resultLeft<=4 && idleHome(s) &&
+      !this.child && s.items.speed_up>=2 && !!s.collection && s.fever.charge<1675 &&
+      this.next<=now+s.resultLeft*1000 && !this.repeatedSmall(s,now);
   }
   // Recruitment can invalidate a fresh result during the brief retry
   // delay. Keep the next opening free without starting an audit early.

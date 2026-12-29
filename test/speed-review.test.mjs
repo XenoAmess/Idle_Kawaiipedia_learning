@@ -537,3 +537,22 @@ test('a changed build can retire one stale full-stack refill delay without a dos
     assert.equal(r.next,at+120000);
   }
 });
+
+test('the tail of settlement may drain a row worker but cannot start a speed audit',async()=>{
+  const {review,child}=fixture(),now=Date.now(),tail={...s,phase:'result',resultLeft:4};
+  assert.ok(review.preparePause(tail,now));
+  assert.equal(review.reserve(tail,now),false);
+  assert.equal(review.eligible(tail,now),false);
+  assert.equal(await review.start({capture:()=>assert.fail()},tail,now,()=>{},5,()=>false),undefined);
+  assert.equal(child.message,undefined);
+  for(const patch of [{phase:'battle'},{resultLeft:4.01},{resultLeft:0},{paused:true},{focused:true},
+      {mode:'challenge'},{skillActive:true},{invites:[1]},{waiting:[[1,120]]},{collection:null},
+      {fever:{charge:1675}},{fever:{charge:0,running:true}},{items:{speed_up:1}}])
+    assert.equal(review.preparePause({...tail,...patch},now),false);
+  review.next=now+4001;
+  assert.equal(review.preparePause(tail,now),false);
+  review.next=now+3999;
+  assert.ok(review.preparePause(tail,now));
+  review.child=child;
+  assert.equal(review.preparePause(tail,now),false);
+});

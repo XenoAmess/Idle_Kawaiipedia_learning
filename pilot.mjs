@@ -699,15 +699,20 @@ async function run(expected,onReady,progress) {
             }
           }
           const speedRate=supply?.items.speed_up.rate;
-          const batchDue=idle && !gearWatch.review && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
-            !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing && speedReview.reserve(s,now);
+          const batchSlot=idle && !gearWatch.review && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
+            !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing;
+          const batchDue=batchSlot && speedReview.reserve(s,now);
+          const prePause=batchSlot && formations.child && !formations.finished && !advance &&
+            !reviewed && !scout.child && !gearWatch.child && performance.now()-started<350 &&
+            speedReview.preparePause(s,now);
           if (batchDue && scout.child) await scout.yieldForBatch(s,logEvent);
           const auditOpening=(batchDue || speedSlot.reserved) && idle && !reviewed && !priority &&
             !dosing.saved.pending && !placing && !advance && !gearReview && !gearWatch.child &&
             !scout.child && !speedReview.child && !zenith.child && !hunts.child &&
             performance.now()-started<350 && formations.auditOpening(s,now);
           const wantsSpeed=batchDue && !scout.child && !auditOpening;
-          const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child || gearWatch.review),logEvent);
+          const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child || gearWatch.review || prePause),
+            logEvent,!!prePause);
           if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
             const launched=await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
             if (launched && priority) {

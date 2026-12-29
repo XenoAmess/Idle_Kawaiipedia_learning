@@ -1039,3 +1039,18 @@ test('a resumed shortlist with no winner can scan a changed build again after th
     }
   }
 });
+
+test('an early pause acknowledgement is usable at the opening only while the same child is held',async()=>{
+  const f=trial(),log=e=>f.logs.push(e);
+  await f.poll();
+  assert.equal(f.watch.reserveSpeed(true,log,true),false);
+  assert.equal(f.logs.at(-1).early,true);
+  const {hold}=f.sent.at(-1);
+  f.child.emit('message',{yielded:hold});
+  assert.equal(f.watch.reserveSpeed(true,log),true);
+  assert.equal(f.sent.length,2);
+  f.watch.reserveSpeed(false,log);
+  f.child.emit('message',{yielded:hold});
+  assert.equal(f.watch.reserveSpeed(true,log),false);
+  assert.notEqual(f.sent.at(-1).hold,hold);
+});

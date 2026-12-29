@@ -349,7 +349,7 @@ export class FormationWatch {
     return true;
   }
   serial=0;
-  reserveSpeed(wanted,log) {
+  reserveSpeed(wanted,log,early=false) {
     const child=this.child;
     if (!child || this.finished) return true;
     if (wanted!==!!this.hold && child.connected!==false) {
@@ -362,7 +362,7 @@ export class FormationWatch {
         if (['EPIPE','ERR_IPC_CHANNEL_CLOSED'].includes(error.code)) this.channelError=error;
         else log({event:'row-control-error',message:error.message.slice(0,120)});
       });
-      log({event:wanted?'row-pause-request':'row-resume'});
+      log({event:wanted?'row-pause-request':'row-resume',...(wanted && early?{early:true}:{})});
     }
     return wanted && !!this.yielded;
   }
