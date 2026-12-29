@@ -438,11 +438,17 @@ export class Policy {
     // A refill needs three samples and can occupy every low-stock window.
     // A verified free preparation can use the first settlement of the
     // next cycle, before an elixir is due. Never displace a quoted refill.
-    const early=prepWindow && !refill && train && route.won===3 && route.need===7 &&
-      route.expected>=.01 && route.expected<=route.gain && raid.tier===9 &&
+    const prepared=train && route.expected>=.01 && route.expected<=route.gain && raid.tier===9 &&
       raid.prep?.native===raid.predicted && raid.prep?.n===2048 &&
-      raid.prep.hits?.length===2 && raid.prep.hits.every(n=>n===1024) &&
-      this.damage.length<=1;
+      raid.prep.hits?.length===2 && raid.prep.hits.every(n=>n===1024);
+    // A few residual bottles can block both qualified allies through
+    // an entire FEVER. Only take an otherwise idle first settlement.
+    const finish=route?.hp>0 && route.solo>=4*route.hp && now-raid.at<120000 &&
+      (perFight>=.008 || (rematch && raid.id===route.leader && raid.tier===4 &&
+        route.gain>=.02 && route.members?.length===7 && new Set(route.members).size===7 &&
+        route.members.includes(raid.id)));
+    const early=prepWindow && !refill && route?.won===3 && route.need===7 &&
+      (prepared || finish) && this.damage.length<=1;
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
       power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0);
     if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
@@ -454,7 +460,8 @@ export class Policy {
          retryQualified(raid,this.soloAt[raid.id],now))) {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRaid?
-        {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:raid,
+        {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:
+        early && finish?{...raid,idleOpening:true,...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (reserveDose && !refill) return;

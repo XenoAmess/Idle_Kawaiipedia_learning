@@ -223,3 +223,37 @@ test('revisit a skipped preparation at the end of the solo cooldown',()=>{
   assert.equal(nextSoloForecast(null,181000,0),196000);
   assert.equal(nextSoloForecast({},181000,0),481000);
 });
+
+test('a verified seven-member qualification can use an idle opening with eight power bottles',()=>{
+  const members=['m','n','o','p','q'];
+  const route={kind:'qualify',won:3,need:7,gain:1/33,leader:'m',members,contenders:['A','B'],
+    solo:1e15,hp:36e9};
+  const qualification={accepted:true,goal:140,samples:512,checks:[
+    {id:'A',native:160,clears:[249,249],blocked:[3900,3950]},
+    {id:'B',native:145,clears:[242,250]}]};
+  const raid={route,id:'A',best:9,tier:10,predicted:160,qualification,epoch:2,at:300000};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[300]});
+  const state={...s,epoch:2,resultLeft:8,soloClock:1900,items:{attack_up:6,crit_mult_up:2}};
+  const choose=(diff={})=>p.decide({...state,...diff},301000,true,false,false,false,true);
+  const result=choose();
+  assert.equal(result?.action,'solo');
+  assert.equal(result.prediction.idleOpening,true);
+  assert.ok(result.prediction.perFight>.009);
+  for(const patch of [{soloClock:3900},{soloClock:7950},{epoch:3},{paused:true},{focused:true},
+    {fever:{charge:1650}},{fever:{running:true,charge:0}},{items:{attack_up:59,crit_mult_up:52}}])
+    assert.notEqual(choose(patch)?.action,'solo');
+  for(const [hold,refill,opening] of [[true,false,true],[false,'supply',true],[false,false,false]])
+    assert.notEqual(p.decide(state,301000,true,hold,refill,false,opening)?.action,'solo');
+  assert.notEqual(p.decide(state,420000,true,false,false,false,true)?.action,'solo');
+  for(const change of [r=>r.route.won=2,r=>r.route.gain=.02,r=>r.route.solo=36e9,
+    r=>r.qualification.checks[1].clears[0]=225,r=>r.qualification.accepted=false]) {
+    p.raid=structuredClone(raid);
+    change(p.raid);
+    assert.notEqual(choose()?.action,'solo');
+  }
+  p.raid={id:'m',tier:4,epoch:2,at:300000,
+    route:{...route,kind:'rematch',members:[...members,'A','B']}};
+  assert.equal(choose()?.action,'solo');
+  p.raid.route.members.pop();
+  assert.notEqual(choose()?.action,'solo');
+});
