@@ -81,13 +81,15 @@ test('frame warmup resets attack progress per sample and only counts measured da
     return 1;
   }};
   assert.deepEqual(projectCombat(burst,{snapshot},params).results,[200,200,200]);
-  const seeds=[],indices=[];
-  const later=projectCombat({...engine,seededRandom:s=>seeds.push(s),comparisonDice:(_,i)=>indices.push(i)},
+  const seeds=[],indices=[],checks=[];
+  const later=projectCombat({...engine,checkpoint:()=>checks.push(indices.length),
+    seededRandom:s=>seeds.push(s),comparisonDice:(_,i)=>indices.push(i)},
     {snapshot},{...params,split:true,seconds:30,seedStart:160});
   assert.deepEqual(later.firstTen,[400,400,400]);
   assert.deepEqual(later.results,[1200,1200,1200]);
   assert.deepEqual(seeds,['formation:160','formation:161','formation:162']);
   assert.deepEqual(indices,[160,161,162]);
+  assert.deepEqual(checks,[0,1,2]);
   assert.throws(()=>projectCombat(engine,{snapshot},{...params,split:true}),/split/);
   assert.throws(()=>projectCombat(engine,{snapshot},{...params,seedStart:-1}),/seed/);
 });

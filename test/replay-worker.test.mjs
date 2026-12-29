@@ -242,3 +242,76 @@ test('link every angel from the asset roster even before the first rematch recru
   configureSatelliteRoster(system,table,{carry:{},hidden:{}});
   assert.deepEqual(calls,[table,['carry','hidden']]);
 });
+
+test('keep parked trials intact and reject stale or duplicate acknowledgements across pools',async()=>{
+  const sent=[],lanes=[],acks=[];
+  const gate=new ReplayGate(t=>acks.push(t));
+  const spawn=()=>{
+    const thread=new EventEmitter();
+    thread.postMessage=m=>sent.push(m);
+    thread.terminate=async()=>{};
+    lanes.push(thread);
+    return thread;
+  };
+  const run=i=>withReplayWorkers({},send=>Promise.all([send(i),send(i+2)]),{gate,count:1,spawn});
+  const both=Promise.all([run(0),run(1)]);
+  gate.request(7);
+  lanes[0].emit('message',{parked:7});
+  lanes[0].emit('message',{parked:7});
+  assert.equal(gate.active,1);
+  lanes[1].emit('message',{parked:6});
+  assert.deepEqual(acks,[]);
+  lanes[1].emit('message',11);
+  assert.deepEqual(acks,[7]);
+  assert.deepEqual(sent,[0,1]);
+  gate.request(0);
+  assert.equal(gate.active,2);
+  assert.deepEqual(sent,[0,1,3]);
+  gate.request(8);
+  lanes[0].emit('message',{parked:7});
+  lanes[1].emit('message',{parked:8});
+  assert.deepEqual(acks,[7]);
+  lanes[0].emit('message',{parked:8});
+  assert.deepEqual(acks,[7,8]);
+  gate.request(0);
+  lanes[0].emit('message',10);
+  lanes[1].emit('message',13);
+  lanes[0].emit('message',12);
+  assert.deepEqual(await both,[[10,12],[11,13]]);
+  assert.equal(gate.active,0);
+  assert.equal(gate.listenerCount('resume'),0);
+});
+
+test('a real worker returns its original job on release and can terminate while parked', {timeout:12000},async t=>{
+  const {Worker}=await import('node:worker_threads');
+  const {once}=await import('node:events');
+  const path=new URL('../replay-worker.mjs',import.meta.url).href;
+  const src=`import {workerData,parentPort} from 'node:worker_threads';
+    import {pauseRowReplay} from '${path}';
+    parentPort.on('message',n=>{
+      while(!Atomics.load(workerData,0)) Atomics.wait(workerData,0,0n,100);
+      pauseRowReplay(workerData,parked=>parentPort.postMessage({parked}));
+      parentPort.postMessage(n+1);
+    });`;
+  for(const abort of [false,true]){
+    const events=new EventEmitter();
+    const gate=new ReplayGate(n=>events.emit('ack',n));
+    let worker;
+    const spawn=()=>worker=new Worker(new URL('data:text/javascript,'+encodeURIComponent(src)),{workerData:gate.rowSignal});
+    const task=withReplayWorkers({},send=>send(7),{count:1,gate,spawn});
+    t.after(()=>worker.terminate());
+    const first=once(events,'ack');
+    gate.request(1);
+    assert.deepEqual(await first,[1]);
+    assert.equal(gate.active,0);
+    if(abort){
+      const failed=assert.rejects(task,/exited/);
+      await worker.terminate();
+      await failed;
+    }else{
+      gate.request(0);
+      assert.equal(await task,8);
+    }
+    assert.equal(gate.active,0);
+  }
+});

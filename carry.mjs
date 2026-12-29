@@ -177,6 +177,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const step=direct || engine.simulateCombatSecond;
   const control=carry ? null : template.map(u=>({...u}));
   for (let sample=0;sample<samples;sample++) {
+    engine.checkpoint?.();
     const units=control || template.map(u=>({...u,...structuredClone(dynamic[u.id])}));
     if (control) for (const u of units) Object.assign(engine.resetEquipmentSpecials(u),
       {activeBuffs:[],atkGauge:0,traitReadyAtMs:0,abilityUntilMs:0,traitPotencyBonus:0});

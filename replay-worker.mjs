@@ -67,10 +67,31 @@ export function projectFrames(standard,fast,trial,settings,project=projectCombat
   catch { return run(standard); }
 }
 
+// Only row replay threads receive the shared signal. Park at an existing
+// native slice or between complete frame samples, retaining the local VM
+// and random sequence. A wake-up can race the next request.
+export function pauseRowReplay(signal,ack) {
+  if (isMainThread) throw Error('Only a replay thread may block');
+  for (;;) {
+    const token=Atomics.load(signal,0);
+    if (!token) return;
+    ack(Number(token));
+    Atomics.wait(signal,0,token);
+  }
+}
+
 // Each worker gets one private roster, an independent VM and no connection to the game.
 if (!isMainThread && workerData?.snapshot) {
   const data=workerData.snapshot;
-  const engine=await loadEstimator({combat:true,recruit:true});
+  const loaded=await loadEstimator({combat:true,recruit:true});
+  const signal=workerData.rowSignal;
+  const checkpoint=signal?()=>pauseRowReplay(signal,parked=>parentPort.postMessage({parked})):undefined;
+  const engine=signal?{...loaded,checkpoint,
+    estimateDpsByUnit:(world,seconds,input,helpers,budget)=>
+      loaded.estimateDpsByUnit(world,seconds,input,helpers,{...budget,yieldControl:()=>{
+        checkpoint();
+        return new Promise(resolve=>setImmediate(resolve));
+      }})}:loaded;
   const prefix=speedPrefixes(engine.formationEstimator,data);
   let frameEngine;
   parentPort.on('message',async options=>{
@@ -138,8 +159,9 @@ export function withSpeedWorkers(snapshot,run,settings) {
 }
 
 // A shared gate covers every pool in a row comparison. Stop dispatching
-// new trials, finish in-flight work and only then acknowledge the handoff.
+// new trials and wait for every running lane to stop or park.
 export class ReplayGate extends EventEmitter {
+  rowSignal=new BigInt64Array(new SharedArrayBuffer(8));
   active=0;
   hold=0;
   constructor(notify) {
@@ -148,6 +170,8 @@ export class ReplayGate extends EventEmitter {
   }
   request(token) {
     this.hold=token;
+    Atomics.store(this.rowSignal,0,BigInt(token));
+    Atomics.notify(this.rowSignal,0);
     if (!token) this.emit('resume');
     else if (!this.active) this.notify(token);
   }
@@ -159,7 +183,7 @@ export class ReplayGate extends EventEmitter {
 
 export async function withReplayWorkers(snapshot,run,{
   gate,count=Math.max(1,Math.min(4,Math.floor(os.availableParallelism()/4))),limit=4,
-  spawn=()=>new Worker(import.meta.filename,{workerData:{snapshot},
+  spawn=()=>new Worker(import.meta.filename,{workerData:{snapshot,rowSignal:gate?.rowSignal},
     execArgv:['--experimental-vm-modules']})
 }={}) {
   if (![4,5].includes(limit) || !Number.isInteger(count) || count<1 || count>limit) throw new Error('Invalid replay worker count');
@@ -181,7 +205,14 @@ export async function withReplayWorkers(snapshot,run,{
       catch (error) { fail(error);break; }
     }
   }
-  gate?.on('resume',dispatch);
+  function resume() {
+    for (const lane of workers) if (lane.parked) {
+      lane.parked=false;
+      gate.begin();
+    }
+    dispatch();
+  }
+  gate?.on('resume',resume);
   try {
     for (let i=0;i<count;i++) {
       const thread=spawn();
@@ -190,9 +221,17 @@ export async function withReplayWorkers(snapshot,run,{
       thread.on('error',fail);
       thread.on('exit',()=>fail(new Error('Replay worker exited')));
       thread.on('message',result=>{
+        if (gate && result?.parked!==undefined) {
+          if (lane.current && !lane.parked && gate.hold && result.parked===gate.hold) {
+            lane.parked=true;
+            gate.end();
+          }
+          return;
+        }
         lane.current.resolve(result);
         lane.current=null;
-        gate?.end();
+        if (!lane.parked) gate?.end();
+        lane.parked=false;
         dispatch();
       });
     }
@@ -203,8 +242,8 @@ export async function withReplayWorkers(snapshot,run,{
     });
     return await run(measure,count);
   } finally {
-    gate?.off('resume',dispatch);
+    gate?.off('resume',resume);
     await Promise.all(workers.map(({thread})=>thread.terminate()));
-    for (const lane of workers) if (lane.current) gate?.end();
+    for (const lane of workers) if (lane.current && !lane.parked) gate?.end();
   }
 }
