@@ -10,12 +10,12 @@ export function observationSlot(s,study) {
 
 // Only the current star and hunt targets can claim an earlier settlement.
 // Native planning still recomputes space and ownership before both steps.
-export function urgentBag(s) {
+export function urgentBag(s,skip=[]) {
   if (!bagWindow(s) || !(s.resultLeft>=7) || !s.collection?.bags) return;
   const {starId,huntIds,bags}=s.collection;
   return [starId,...(huntIds??[])].find(id=>{
     const n=bags[id]?.free;
-    return !!id && Number.isSafeInteger(n) && n>=0 && n<=4;
+    return !!id && !skip.includes(id) && Number.isSafeInteger(n) && n>=0 && n<=4;
   });
 }
 
@@ -31,16 +31,13 @@ export class BagWatch {
     this.persist(state);
     this.state=state;
   }
-  async poll(api,s,now,trials,log,stopped,steady=false,target) {
-    if (!bagWindow(s) || stopped() || (!target && now<this.next) || !api.bagStep ||
-        trials.some(t=>t.status==='pending')) return false;
-    const {last,pending}=this.state;
-    if (pending) {
-      if (!this.warned) log({event:'bag-unconfirmed',name:pending.summary.name});
-      this.warned=true;
-      return false;
-    }
-    if (last && (last.endTick===s.endTick || now<last.next)) return false;
+  // A star with no eligible pieces can remain full for several minutes.
+  // Give another tracked bag one chance at the next settlement instead.
+  urgentTarget(s,now,trials=[]) {
+    if (!urgentBag(s) || this.urgentTick===s.endTick || trials.some(t=>t.status==='pending')) return;
+    return urgentBag(s,this.exclusions(s,now,trials).skip);
+  }
+  exclusions(s,now,trials) {
     const skip=[],protect=[];
     for (const t of trials.filter(t=>t.status==='active')) {
       const c=t.change;
@@ -52,8 +49,21 @@ export class BagWatch {
       if (until>now) skip.push(id);
       else this.backoff.delete(id);
     }
+    return {skip,protect};
+  }
+  async poll(api,s,now,trials,log,stopped,steady=false,target) {
+    if (!bagWindow(s) || stopped() || (!target && now<this.next) || !api.bagStep ||
+        trials.some(t=>t.status==='pending')) return false;
+    const {last,pending}=this.state;
+    if (pending) {
+      if (!this.warned) log({event:'bag-unconfirmed',name:pending.summary.name});
+      this.warned=true;
+      return false;
+    }
+    if (last && (last.endTick===s.endTick || now<last.next)) return false;
+    const {skip,protect}=this.exclusions(s,now,trials);
     if (target) {
-      if (target!==urgentBag(s) || skip.includes(target) || this.urgentTick===s.endTick) return false;
+      if (target!==urgentBag(s,skip) || this.urgentTick===s.endTick) return false;
       this.urgentTick=s.endTick;
     } else this.next=now+60000;
     const req={epoch:s.epoch,endTick:s.endTick,skip,steady,protect,...(target?{target}:{})};

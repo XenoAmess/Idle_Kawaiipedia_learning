@@ -30,7 +30,7 @@ import { boardMapWriter } from './board-map.mjs';
 import { filterTrial, gearTrials, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, rowCheckNeeded, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
-import {BagWatch,observationSlot,urgentBag} from './bag-watch.mjs';
+import {BagWatch,observationSlot} from './bag-watch.mjs';
 import { GearWatch } from './gear-watch.mjs';
 import { Zenith } from './zenith.mjs';
 import { FormationWatch, strongSwap, canPriceSwap } from './formation-watch.mjs';
@@ -298,7 +298,7 @@ async function run(expected,onReady,progress) {
               await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop),trial)) continue;
           // Do not wait for the end of a speed review or an entire dose
           // rotation when a targeted bag is close to suspending drops.
-          const targetBag=urgentBag(s);
+          const targetBag=bags.urgentTarget(s,now,gearTrials(trial));
           if (targetBag && !policy.job && !placing && !advance && !holdBoard && !s.angelReady &&
               !dosing.saved.pending && !gearReview && !zenith.child && !hunts.child &&
               (!dosing.saved.study || (observationSlot(s,dosing.saved.study) && !dosing.pick(s,now))) &&

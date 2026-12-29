@@ -287,3 +287,46 @@ test('a partial batch leaves free space below 32 when every other loose piece is
   assert.equal(result.simulated,22);
   assert.equal(result.freeAfter,26);
 });
+
+test('a protected star gives the next settlement to another tracked bag under pressure',async()=>{
+  const t=setup(),{s,watch}=t;
+  s.collection={starId:'b',huntIds:['b','a'],bags:{a:{free:0},b:{free:0}}};
+  const step=t.api.bagStep,offers=[];
+  t.api.bagStep=req=>{
+    if(!req.commit)offers.push(req.target);
+    if(req.target==='b')return {blocked:true,id:'b',name:'B'};
+    assert.equal(req.target,'a');
+    assert.ok(req.skip.includes('b'));
+    return step(req);
+  };
+  const run=now=>watch.poll(t.api,s,now,[],v=>t.events.push(v),()=>false,false,watch.urgentTarget(s,now));
+  assert.equal(await run(1e6),false);
+  assert.equal(watch.urgentTarget(s,1e6+100),undefined);
+  assert.deepEqual(t.calls,[]);
+  s.endTick+=100;
+  assert.equal(watch.urgentTarget(s,1e6+20000),'a');
+  assert.equal(await run(1e6+20000),true);
+  assert.deepEqual(offers,['b','a']);
+  assert.equal(t.events.at(-1).verified,true);
+  assert.equal(t.events.at(-1).freeAfter,32);
+  assert.equal(t.calls.filter(x=>x==='live').length,1);
+  s.endTick+=100;
+  s.collection.bags.a.free=32;
+  assert.equal(watch.urgentTarget(s,1e6+299999),undefined);
+  assert.equal(watch.urgentTarget(s,1e6+300000),'b');
+});
+
+test('skip multiple cooling or unverified targets but retain trial, manual and pending guards',async()=>{
+  const {watch,s,api,calls}=setup();
+  s.collection={starId:'b',huntIds:['b','c','a'],bags:{a:{free:0},b:{free:1},c:{free:2}}};
+  watch.backoff.set('b',2e6);
+  const trials=[{status:'active',change:{quality:6,unitId:'c',slot:'weapon',from:'x',to:'y'}}];
+  assert.equal(watch.urgentTarget(s,1e6,trials),'a');
+  for(const patch of [{paused:true},{focused:true},{phase:'battle'},{resultLeft:6.9}])
+    assert.equal(watch.urgentTarget({...s,...patch},1e6,trials),undefined);
+  assert.equal(watch.urgentTarget(s,1e6,[...trials,{status:'pending'}]),undefined);
+  s.worn={c:{weapon:'y'}};
+  assert.equal(watch.urgentTarget(s,1e6,trials),'c');
+  assert.equal(await watch.poll(api,s,1e6,trials,()=>{},()=>false,false,'a'),false);
+  assert.deepEqual(calls,[]);
+});
