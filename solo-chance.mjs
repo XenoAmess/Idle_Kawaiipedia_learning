@@ -26,6 +26,18 @@ export function soloOpeningDelay(s) {
   return 0;
 }
 
+// A favorite minute already credited can leave ample time in this
+// phase. Return to the normal decision loop first. Reuse no inputs
+// and never request two accelerated forecasts on the same end tick.
+export function retryFavoriteForecast(s,changed,elapsed,lastTick) {
+  const left=s.phase==='battle'?s.battleLeft:s.phase==='result'?s.resultLeft:null;
+  return Array.isArray(changed) && changed.length===1 && changed[0]==='favoriteSeconds' &&
+    s.mode==='normal' && s.view==='home' && !s.paused && !s.focused && !s.fever?.running &&
+    !s.fever?.ready && !s.invites?.length && Number.isSafeInteger(s.endTick) &&
+    s.endTick>0 && s.endTick!==lastTick && Number.isFinite(elapsed) && elapsed>0 && elapsed<=2000 &&
+    Number.isFinite(left) && left<=10 && left*1000-elapsed>=3250;
+}
+
 // A late snapshot can cross the settlement twice if retried exactly
 // one normal cycle later. Aim one second into the next battle.
 export function soloSnapshotRetry(s) {

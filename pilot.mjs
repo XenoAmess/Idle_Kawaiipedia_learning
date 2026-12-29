@@ -22,7 +22,7 @@ import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { TenScout } from './raid-scout.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,soloMisses,soloOdds,soloOpeningDelay,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,retryFavoriteForecast,soloMisses,soloOdds,soloOpeningDelay,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -112,7 +112,7 @@ async function run(expected,onReady,progress) {
       try {
         const evidence = new Evidence();
         let weaponOffer;
-        let forecastAt = 0;
+        let forecastAt = 0, favoriteRetry;
         let lastFormation;
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
@@ -505,15 +505,21 @@ async function run(expected,onReady,progress) {
             }
             const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
             const misses=soloMisses(recent,policy.soloAt,now);
+            const retry=favoriteRetry?.pending && favoriteRetry.tick===s.endTick;
+            if (favoriteRetry) favoriteRetry.pending=false;
             const sim = await api.forecast(misses,canReview || repriceOnly);
             if (sim?.drift) {
               policy.forecast=null;
               policy.candidates=[];
               policy.raid=policy.training=dosing.qualification=weaponOffer=undefined;
-              const delay=soloSnapshotRetry(s);
+              const elapsed=Date.now()-now;
+              const quick=retryFavoriteForecast(s,sim.drift,elapsed,favoriteRetry?.tick);
+              if (quick) favoriteRetry={tick:s.endTick,pending:true};
+              const delay=quick?0:soloSnapshotRetry(s);
               forecastAt=now+delay;
               logEvent({event:'solo-odds-discarded',reason:'snapshot',phase:s.phase,changed:sim.drift,
-                elapsed:Date.now()-now,battleLeft:s.battleLeft,resultLeft:s.resultLeft,delay});
+                elapsed,battleLeft:s.battleLeft,resultLeft:s.resultLeft,delay,endTick:s.endTick,
+                ...(quick?{favoriteRetry:true}:{})});
               continue;
             }
             policy.forecast = sim?.damage ?? null;
@@ -526,6 +532,8 @@ async function run(expected,onReady,progress) {
             policy.training=undefined;
             weaponOffer=undefined;
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length,
+              ...(retry && sim.snapshot ?
+                {favoriteRecovered:true,endTick:s.endTick}:{}),
               ...(sim.path?{raid:sim.path.route.kind,unit:sim.path.name,need:sim.path.route.need,
                 members:sim.path.route.members.length,raidGain:sim.path.route.gain}:{})});
             forecastAt = nextSoloForecast(sim,now,policy.lastSolo);

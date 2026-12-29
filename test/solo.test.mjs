@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { soloPhaseReady } from '../raid-plan.mjs';
 import { Evidence } from '../evidence.mjs';
-import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloOpeningDelay,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,qualifyOdds,retryFavoriteForecast,retryQualified,soloMisses,soloOpeningDelay,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -388,4 +388,21 @@ test('begin a fresh solo forecast outside the last three battle seconds and the 
   for (const resultLeft of [9,5,0,11,NaN,undefined])
     assert.equal(soloOpeningDelay({phase:'result',resultLeft}),0);
   assert.equal(soloOpeningDelay({phase:'other',resultLeft:10,battleLeft:0}),0);
+});
+
+test('a favorite-only loss may re-enter the scheduler once with enough time for a fresh forecast',()=>{
+  const s={mode:'normal',view:'home',phase:'battle',battleLeft:4.75,endTick:108};
+  const minute=['favoriteSeconds'];
+  assert.ok(retryFavoriteForecast(s,minute,1500));
+  assert.ok(retryFavoriteForecast({...s,phase:'result',resultLeft:5.8},minute,1622,107));
+  assert.ok(!retryFavoriteForecast(s,minute,1501));
+  assert.ok(!retryFavoriteForecast(s,minute,1300,108));
+  for (const change of [[],undefined,['itemInventory'],[...minute,'constellation'],['stats']])
+    assert.ok(!retryFavoriteForecast(s,change,1200));
+  for (const patch of [{mode:'challenge'},{view:'other'},{paused:true},{focused:true},
+    {invites:[{}]},{endTick:undefined},{fever:{ready:true}},{fever:{running:true}},
+    {phase:'result'},{phase:'unknown'},{battleLeft:Infinity},{battleLeft:11}])
+    assert.ok(!retryFavoriteForecast({...s,...patch},minute,1200));
+  for (const elapsed of [0,-1,2001,NaN])
+    assert.ok(!retryFavoriteForecast({...s,battleLeft:9},minute,elapsed));
 });
