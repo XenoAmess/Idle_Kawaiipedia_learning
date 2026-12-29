@@ -425,3 +425,47 @@ test('first term requires a controlled reversal on the exact proposed layout wit
   assert.equal(trial.until,1801000);
   assert.equal(trial.review,undefined);
 });
+
+test('a timed out retention confirmation yields one battle for this exact active review only',async()=>{
+  const review={renew:false,at:10000,endTick:20,until:180000,
+    estimates:[10,30].map(seconds=>({seconds,current:105,prior:100}))};
+  const t={...record,until:review.until,review};
+  const s={...state(),phase:'battle',battleLeft:9,endTick:120,
+    worn:{x:{weapon:'b'}},favoriteTimes:{x:60},equipped:'gear'};
+  const retries=new WeakMap(),logs=[];
+  const api={canWear:true,capture:async()=>({world:{units:{x:{id:'x',favoriteSeconds:60}},
+    equipment:{byUnit:{x:{equipped:{weapon:'b'}}}}},pool:{x:[{slot:'weapon',instanceId:'a'}]}})};
+  const run=(at,first=s,trial=t,reason='Equipment review timed out')=>
+    reviewRetention(trial,{...api,read:async()=>first},first,at,()=>false,()=>at+8000,0,
+      async()=>{throw Error(reason);},e=>logs.push(e),undefined,retries);
+  assert.equal(await run(20000),undefined);
+  assert.equal(logs[0].retryMs,30000);
+  assert.equal(logs[0].slot,'weapon');
+  assert.equal(logs[0].id,'x');
+  await run(40000);
+  assert.equal(logs.length,1);
+  await run(40000,s,{...t});
+  assert.equal(logs.length,2);
+  await run(58000);
+  assert.equal(logs.length,3);
+  await run(62000,{...s,epoch:5});
+  await run(63000,{...s,epoch:5,equipped:'new'});
+  t.review={...review};
+  await run(64000,{...s,epoch:5,equipped:'new'});
+  assert.equal(logs.length,6);
+  await run(100000);
+  assert.equal(logs.at(-1).retryMs,12000);
+  await run(119999);
+  assert.equal(logs.length,7);
+  await run(120000);
+  assert.equal(logs.length,8);
+  assert.equal(logs.at(-1).retryMs,undefined);
+  await run(181000);
+  assert.equal(logs.length,9);
+  assert.equal(logs.at(-1).retryMs,undefined);
+  assert.equal(t.until,180000);
+  assert.equal(t.review.renew,false);
+  const other={...t};
+  await run(30000,s,other,'Live gear control mismatch');
+  assert.equal(retries.get(other),undefined);
+});

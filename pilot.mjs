@@ -116,7 +116,7 @@ async function run(expected,onReady,progress) {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
-        const lastHeld=new Map();
+        const lastHeld=new Map(),retentionRetries=new WeakMap();
         for (const t of gearTrials(trial)) {
           const hold=history.findLast(e=>e.event==='gear-reversal-check' && heldPair(t,e));
           if (hold) lastHeld.set(t.at,Date.parse(hold.time));
@@ -692,7 +692,7 @@ async function run(expected,onReady,progress) {
                   logEvent({...event,pick:formations.candidate.time,id:t.change.unitId,slot:t.change.slot,
                     retryMs:formations.priceTimeout(t,Date.now())});
                 } else logEvent(event);
-              },pendingRow===t?formations.candidate:undefined);
+              },pendingRow===t?formations.candidate:undefined,retentionRetries);
               if (!result) continue;
               Object.assign(t,result);
               saveTrial(trial);
