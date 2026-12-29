@@ -232,3 +232,13 @@ test('check the loaded logic step before trusting a frame or a solo replay',asyn
   }
   assert.throws(()=>projectCombat(null,null,{hz:60}),/tick rate/);
 });
+
+test('link every angel from the asset roster even before the first rematch recruit',async()=>{
+  const {configureSatelliteRoster}=await import('../replay.mjs');
+  const table={angels:[{unitId:'hidden',rematch:{members:2}}]};
+  const calls=[],system={configureSatellites:t=>calls.push(t),linkSatelliteUnits:ids=>calls.push(ids)};
+  assert.throws(()=>configureSatelliteRoster(system,table,{carry:{}}),/Incomplete/);
+  assert.equal(calls.length,0);
+  configureSatelliteRoster(system,table,{carry:{},hidden:{}});
+  assert.deepEqual(calls,[table,['carry','hidden']]);
+});

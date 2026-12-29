@@ -25,6 +25,17 @@ export function frameSource(source) {
   return source.replace(step,'$1($3)/'+battleHz+';');
 }
 
+// The live game links the entire asset roster, including unrecruited
+// angels. Without this step the native module has no rematch tiers.
+export function configureSatelliteRoster(system,table,units) {
+  const ids=Object.keys(units??{});
+  if (!ids.length || !Array.isArray(table?.angels) ||
+      table.angels.some(a=>a.rematch && !ids.includes(a.unitId)))
+    throw new Error('Incomplete angel roster for rematches');
+  system.configureSatellites(table);
+  system.linkSatelliteUnits(ids);
+}
+
 // Read the loaded rules, not a hardcoded list of weapons. Unknown kinds
 // and every rule with its own tempo must refresh on every frame.
 export function steadyWeapons(rules) {
@@ -71,9 +82,9 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     const data=name=>JSON.parse(a.get('data/'+name+'.json'));
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
-    system('satellite').configureSatellites(data('satellite-angels'));
+    configureSatelliteRoster(system('satellite'),data('satellite-angels'),data('unit-names').units);
     if (collection) return {estimate:root.namespace.estimateDpsByUnit,reel:system('lucky-reel').REEL,
-      ...Object.fromEntries(['stars','relics','sacraments','zenith','pinboard'].map(k=>[k,system(k)])),
+      ...Object.fromEntries(['stars','relics','sacraments','zenith','pinboard','satellite'].map(k=>[k,system(k)])),
       zenithTable:data('zenith').units};
     if (combat && !frames) {
       // Only scale the offline clock step. Equipment can also add an
