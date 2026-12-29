@@ -493,12 +493,12 @@ async function run(expected,onReady,progress) {
             reviewed=!!await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop),trial);
           // The expensive shortlist never reserves a turn. A confirmed
           // candidate must be able to use its own reserved settlement.
-          if (idle && !reviewed && (!reserve || gearReview) && !dosing.saved.pending && !dosing.saved.study && !advance &&
+          if (idle && !reviewed && (!reserve || gearReview) && !dosing.saved.pending && !advance &&
               !scout.child && !speedReview.child && (!formations.child || gearWatch.nominee || gearReview) &&
               !zenith.child && !batch && !holdGear && (!speedSlot.reserved || gearReview) && performance.now()-started<300) {
             try {
               reviewed=!!await gearWatch.poll(api,s,now,trial,r=>{saveTrial(r);trial=r;},
-                logEvent,()=>fs.existsSync(stop));
+                logEvent,()=>fs.existsSync(stop),dosing.saved.study);
             } catch (error) { logEvent({event:'gear-scan-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && performance.now()-started<300) {

@@ -252,3 +252,42 @@ test('a Q6 swap needs full independent evidence and a fresh current control befo
   assert.equal((await run(report)).status,'active');
   assert.deepEqual(writes,['pending','active']);
 });
+
+test('only an already nominated high-gain item can start read-only confirmation during a dose study',async()=>{
+  const {GearWatch}=await import('../gear-watch.mjs');
+  const {EventEmitter}=await import('node:events');
+  const now=Date.now(),source=sample(),report=await review(source),sent=[],events=[];
+  const watch=new GearWatch(()=>Object.assign(new EventEmitter(),{send:m=>sent.push(m)}));
+  const base={epoch:4,formation:'f',progress:'p',equipped:'gear'};
+  const s={...base,view:'home',mode:'normal',phase:'battle',battleLeft:9,fever:{charge:600},
+    endTick:500,invites:[],nextSeal:36,worn:{x:{weapon:'a'}},items:{attack_up:2,crit_mult_up:0}};
+  const study={...base,lastTick:400,after:[{}]};
+  const gains={'10s80':.03,'30s80':.05,'10s160':.08,'30s160':.095,'60s160':.08};
+  const offer={...base,pick:report.change,gains,best:gains,at:now-100000};
+  const api={canWear:true,read:async()=>s,capture:async()=>structuredClone(source),
+    simulate:async()=>({epoch:4,damage:1000,units:[{id:'x',dps:1}]}),wear:()=>assert.fail()};
+  const run=()=>watch.poll(api,s,now,null,()=>assert.fail(),e=>events.push(e),()=>false,study);
+  await run();
+  assert.equal(sent.length,0);
+  for (const change of [{gains:null},{gains:{...gains,'10s80':.029}},{at:now-900000},{epoch:9}]) {
+    watch.nominee={...offer,...change};
+    await run();
+    assert.equal(sent.length,0);
+  }
+  watch.nominee=offer;
+  for (const diff of [{paused:true},{focused:true},{phase:'result'},{battleLeft:6},{worn:{}},{waiting:[[2,150]]},
+    {endTick:600},{progress:'changed'},{items:{attack_up:4,crit_mult_up:0}}])
+    assert.equal(watch.duringStudy({...s,...diff},study,now),false);
+  for (const after of [[],[{},{},{}]]) assert.equal(watch.duringStudy(s,{...study,after},now),false);
+  assert.equal(watch.duringStudy(s,{...study,after:[{},{}]},now),true);
+  await run();
+  assert.equal(sent.length,1);
+  assert.deepEqual(sent[0].pick,report.change);
+  assert.equal(events[0].observations,1);
+  assert.equal(events[0].wait,100000);
+  watch.child.emit('message',{report:await review(sent[0].snapshot)});
+  watch.child.emit('exit');
+  Object.assign(s,{phase:'result',resultLeft:10});
+  await run();
+  assert.equal(watch.ready.eligible,true);
+});

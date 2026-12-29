@@ -42,7 +42,25 @@ export class GearWatch {
     log({event:'gear-discarded',reason:expired?'confirmation timeout':'build or control changed'});
     return false;
   }
-  async poll(api,s,now,trial,persist,log,stopped) {
+  // Only start an independent read-only confirmation here. A finished
+  // proposal must still wait for the remaining post-dose observations.
+  duringStudy(s,study,now) {
+    const offer=this.nominee;
+    if (!offer || this.ready || this.review || this.child || !free(s) ||
+        s.phase!=='battle' || !(s.battleLeft>=7) || nearRecruit(s,180) ||
+        !(now>=offer.at && now-offer.at<900000) || offer.epoch!==s.epoch ||
+        offer.formation!==s.formation || ![1,2].includes(study?.after?.length) ||
+        !Number.isSafeInteger(study.lastTick) || s.endTick!==study.lastTick+100 ||
+        ['epoch','formation','equipped','progress'].some(k=>s[k]!==study[k]) ||
+        !['attack_up','crit_mult_up'].every(k=>Number.isSafeInteger(s.items?.[k]) &&
+          s.items[k]>=0 && s.items[k]<4)) return false;
+    const {unitId,slot,from}=offer.pick;
+    return !!from && s.worn?.[unitId]?.[slot]===from &&
+      ['10s80','30s80','10s160','30s160','60s160'].every(k=>
+        Number.isFinite(offer.gains?.[k]) && offer.gains[k]>=.03);
+  }
+  async poll(api,s,now,trial,persist,log,stopped,study) {
+    if (study && !this.duringStudy(s,study,now)) return;
     if (!api.canWear || !free(s) || stopped() || ['active','pending'].includes(trial?.status)) return;
     if (this.ready && (this.ready.epoch!==s.epoch || now-Date.parse(this.ready.time)>=900000))
       this.ready=this.review=undefined;
@@ -90,7 +108,8 @@ export class GearWatch {
       this.nominee=undefined;
       this.review={at:now,epoch:s.epoch,formation:s.formation,equipped:s.equipped,
         board:s.collection?.revision,stars:s.collection?.starRevision};
-      log({event:'gear-confirm-start',name:offer.pick.name,slot:offer.pick.slot});
+      log({event:'gear-confirm-start',name:offer.pick.name,slot:offer.pick.slot,
+        wait:Math.max(0,now-(offer.nominated??offer.at)),...(study?{observations:study.after.length}:{})});
     }
     child.once('message',msg=>{
       if (child!==this.child) return;
@@ -102,7 +121,8 @@ export class GearWatch {
         this.last=input;
         this.next=now+3600000;
         if (msg.pick) {
-          this.nominee={at:now,epoch:s.epoch,formation:s.formation,pick:msg.pick,checked:msg.checked,best:msg.best};
+          this.nominee={at:now,nominated:Date.now(),epoch:s.epoch,formation:s.formation,
+            pick:msg.pick,checked:msg.checked,best:msg.best,gains:msg.gains};
           log({event:'gear-shortlist',name:msg.pick.name,slot:msg.pick.slot,checked:msg.checked,elapsed:Date.now()-now});
         } else log({event:'gear-scan',checked:msg.checked,best:msg.best,eligible:false});
         return;
@@ -133,6 +153,7 @@ if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const snapshot=gearFocus(data,equippedReach(data,engine));
     if (pick) return {report:await reviewGear(snapshot,pick.name,pick.slot,pick.to,Date.now())};
     const {screened,results}=await compareGear(snapshot);
-    return {checked:screened,best:results[0]?.gains,pick:nominateGear(results)};
+    const selected=nominateGear(results);
+    return {checked:screened,best:results[0]?.gains,pick:selected,gains:results.find(r=>r.change===selected)?.gains};
   });
 }
