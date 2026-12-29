@@ -8,6 +8,7 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const roundsPerTurn=6;
 const goalOf=x=>x?{id:x.id,kind:x.kind}:null;
 const selected=(queue,goal)=>queue.findIndex(x=>x.id===goal?.id && x.kind===goal?.kind);
+const emptyPairs=s=>s?.worn && Object.values(s.worn).filter(x=>!x?.weapon && !x?.jewel).length;
 const sameQueue=(a,b)=>same(a?.map(goalOf),b?.map(goalOf));
 const target=c=>c.search ? {id:c.search.id,kind:c.search.kind} : null;
 const key=s=>JSON.stringify([s.epoch,s.formation,s.equipped,s.roster,s.zenith?.raised,
@@ -109,12 +110,15 @@ export class HuntController {
       if (prev.capacity===capacity && (ids.length===capacity || prev.roster===roster)) {
         // A new recruit can compete even for a full roster. Reprice
         // schedules made before target-only entries were considered too.
-        if (prev.queue && Number.isSafeInteger(roster) && prev.pricedRoster!==roster &&
+        const empty=emptyPairs(s);
+        const gearChanged=empty!==undefined && empty!==(prev.emptyPairs ?? 0);
+        if (prev.queue && Number.isSafeInteger(roster) && (prev.pricedRoster!==roster || gearChanged) &&
             prev.next>now && !(prev.manualUntil>now)) {
           this.close();
           this.next=0;
           this.record({...prev,next:0});
-          return {event:'hunt-reprice',reason:'candidate pool changed',roster};
+          return {event:'hunt-reprice',reason:gearChanged?'empty equipment slots changed':'candidate pool changed',
+            roster,emptyPairs:empty};
         }
         if (!prev.queue && !prev.manualUntil && prev.next>now && !this.next) {
           this.record({...prev,next:0});
@@ -202,7 +206,8 @@ export class HuntController {
     const child=this.child=this.spawn();
     const quote=this.pricing={key:key(s),at:now};
     log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length,
-      targetOnly:p.listed.filter(u=>u.targetOnly).length,...(formationBusy?{duringFormation:true}:{})});
+      targetOnly:p.listed.filter(u=>u.targetOnly).length,firstGear:p.listed.filter(u=>u.firstGear).length,
+      ...(formationBusy?{duringFormation:true}:{})});
     child.once('message',report=>{
       if (this.child!==child) return;
       this.pricing=undefined;
@@ -222,7 +227,8 @@ export class HuntController {
         this.next=0;
       } else {
         this.next=at+1800000;
-        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,pricedRoster:s.roster});
+        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,
+          pricedRoster:s.roster,emptyPairs:emptyPairs(s)});
       }
     });
     child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));
@@ -237,6 +243,7 @@ export class HuntController {
     const active=queue?.find(x=>x.id===goal?.id && x.kind===goal?.kind);
     const updated={ids:next,search:goal,next:nextReview,capacity:c.huntLimit,roster:s.roster ?? state.roster,
       pricedRoster:rotate?state.pricedRoster:(s.roster ?? state.roster),
+      emptyPairs:rotate?state.emptyPairs:emptyPairs(s),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
     if (same(next,state.ids) && same(goal,state.search)) {
       if (active && sameQueue(queue,state.queue) && Number.isSafeInteger(state.remaining))

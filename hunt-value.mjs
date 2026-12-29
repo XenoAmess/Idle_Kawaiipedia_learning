@@ -13,6 +13,47 @@ function mounted(m,id,board,kind) {
   return {...m,world:{...m.world,pinboard:{...old,placed,revision:old.revision+1}}};
 }
 
+// Value only the first, automatically worn pair. Both native drop
+// chances must already be certain at the low damage case with no boosts.
+// Sample equipment on private containers, never on the live RNG stream.
+export async function firstKitValue(e,m,p,u,delta) {
+  const id=u.id,owner=m.world.equipment.byUnit[id];
+  if (!u.firstGear || !u.targetOnly || !u.eligible || owner?.items?.length!==0 ||
+      !owner.equipped || owner.equipped.weapon || owner.equipped.jewel) return 0;
+  const overkill=m.reference.damage*.65/3/u.hp,matches=p.star===id;
+  const slots=['jewel','weapon'];
+  if (!(overkill>=1) || slots.some(slot=>e.stars.starAdjustedDropRate(
+    e.gear.equipmentDropRate(slot,overkill,p.targetMultiplier),matches)!==1)) return 0;
+  const qualityBonus=e.stars.starQualityBonus(p.quality,matches),trials=[];
+  for (let i=1;i<=12;i++) {
+    const equipment=e.equipment.createEquipmentState(),unit=m.world.units[id];
+    let seed=Math.imul(i,0x9e3779b9);
+    const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+    for (const slot of slots) {
+      const item=e.equipment.generateEquipment(equipment,unit,slot,{random,overkill,qualityBonus,now:1});
+      if (!e.equipment.receiveEquipment(equipment,unit,item).equipped) return 0;
+    }
+    const byUnit={...m.world.equipment.byUnit,[id]:equipment.byUnit[id]};
+    const trial={...m,world:{...m.world,equipment:{...m.world.equipment,byUnit}}};
+    const gain=await delta(trial,8);
+    if (!Number.isFinite(gain) || gain<-.001) return 0;
+    trials.push({gain,trial});
+    if (i===3 && trials.every(t=>t.gain<.001)) return 0;
+  }
+  trials.sort((a,b)=>a.gain-b.gain);
+  // Ignore the lucrative upper tail. Reject a harmful low roll and
+  // reconfirm the lower quartile at higher sample count.
+  const q=trials[3];
+  if (!(q.gain>=.001) || !(await delta(trials[0].trial,40)>=0)) return 0;
+  const gain=Math.min(q.gain,await delta(q.trial,40));
+  return gain>=.001?gain:0;
+}
+
+// At most one payout before the 30-minute review (~90 ordinary rounds).
+// An earlier first drop wakes a new quote instead of earning this again.
+export const firstKitRate=(u,chance)=>u.targetOnly && u.kit>0 ?
+  u.kit*(-Math.expm1(90*Math.log1p(-chance)))/90 : 0;
+
 // Marginal log team damage on private combat snapshots. Screen every
 // first or repeat star, including support traits with negligible own DPS.
 export async function measureValues(engine,m,p) {
@@ -28,9 +69,11 @@ export async function measureValues(engine,m,p) {
     const relic=await confirmed(extra(m,first,'relics'));
     const sacrament=await confirmed(extra(m,first,'sacraments'));
     const upgrades=[];
-    for (const {id,tier,raised} of group) {
+    for (const u of group) {
+      const {id,tier,raised}=u;
       const star=await delta(extra(m,id,'stars'),2);
       values[id]={star,relic,sacrament};
+      if (u.firstGear) values[id].kit=await firstKitValue(engine,m,p,u,delta);
       if (tier && !raised && engine.zenithTable[id]) {
         const trial=scenario(m,id,{zenith:engine.zenithTable[id]});
         upgrades.push({id,tier,gain:await delta(trial,2)});
@@ -139,7 +182,7 @@ export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}])
         v[kind]*pityBonus(on[kind],Math.max(1,600-wins)) : 0;
       return {id:u.id,kind,wins,bonus};
     });
-    return {...u,off:price(off),on:price(on),searches,rates:on};
+    return {...u,off:price(off),on:price(on),kit:u.firstGear?v.kit:0,searches,rates:on};
   });
 }
 
@@ -190,8 +233,10 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
       const active=list.includes(u.id);
       const choice=active && queue.find(x=>x.id===u.id);
       const bonus=choice?u.pick.bonus*choice.turns/total:0;
-      score+=a[u.i]*((active?u.on:u.off)+bonus);
-      if (active) targets.push({id:u.id,name:u.name,chance:a[u.i],yield:a[u.i]*(u.on+bonus)});
+      const first=active?firstKitRate(u,a[u.i]):0;
+      score+=a[u.i]*((active?u.on:u.off)+bonus)+first;
+      if (active) targets.push({id:u.id,name:u.name,chance:a[u.i],yield:a[u.i]*(u.on+bonus)+first,
+        ...(first>0?{first,kit:u.kit}:{})});
     }
     return {ids:list,search:goal?{id:goal.id,kind:goal.kind}:null,score,targets,queue};
   };
@@ -210,7 +255,7 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
       const on=a[group[0].i],off=n<group.length?a[group[n].i]:0;
       const ranked=group.map(u=>{
         const share=(u.pick?.bonus || 0)*on/blocks;
-        return {u,margin:on*u.on-off*u.off+share,extra:share*extraTurns};
+        return {u,margin:on*u.on-off*u.off+share+firstKitRate(u,on),extra:share*extraTurns};
       }).sort((x,y)=>rank(y.margin)-rank(x.margin) ||
         Number(ids.includes(y.u.id))-Number(ids.includes(x.u.id)) || x.u.i-y.u.i);
       part.ranked=ranked;

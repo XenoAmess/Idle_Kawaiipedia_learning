@@ -1463,8 +1463,13 @@ export function encounterProfile(state,spawn,targets,meetings,isSpecial,starUnit
     };
     const baseline=table([...hunted]);
     if (compareStars==='economy') {
+      const firstGear=u=>{
+        const owner=state.equipment.byUnit?.[u.id];
+        return hidden.has(u.id) && owner?.found===0 && owner.items?.length===0 &&
+          owner.inbox?.length===0 && !owner.pending && !owner.equipped?.jewel && !owner.equipped?.weapon;
+      };
       const listed=pool.map(u=>({id:u.id,name:u.name,rare:u.rare,hp:hp[u.rare],
-        eligible:eligible(u),targetOnly:hidden.has(u.id),
+        eligible:eligible(u),targetOnly:hidden.has(u.id),firstGear:firstGear(u),
         raised:!!state.zenith?.units?.[u.id],tier:zenithTier(state,u),
         missing:available(state,u).map(kind=>({kind,wins:state.collectionSearch.progress[kind+':'+u.id] || 0}))}));
       return {capacity,hunted,star,cd,listed,baseline,search,weights:weights(spawn,unlocked),

@@ -20,7 +20,8 @@ export function huntPartitions(listed,cores=os.availableParallelism()) {
     }
     // Sample cost: two relics, up to eight shortlisted stars, all
     // opening screens and the three best Zenith candidates per rarity.
-    const cost=2*48+8*Math.min(8,units.length)+2*(units.length+candidates)+48*Math.min(3,candidates);
+    const cost=2*48+8*Math.min(8,units.length)+2*(units.length+candidates)+48*Math.min(3,candidates)+
+      12*8*units.filter(u=>u.firstGear).length;
     jobs.push({rare,cost});
   }
   const parts=Array.from({length:count},()=>({cost:0,rares:[]}));

@@ -101,7 +101,7 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     configureSatelliteRoster(system('satellite'),data('satellite-angels'),data('unit-names').units);
     if (collection) return {estimate:root.namespace.estimateDpsByUnit,reel:system('lucky-reel').REEL,
-      search:system('collection-search'),
+      search:system('collection-search'),equipment:system('equipment'),gear:system('equipment-definitions'),
       ...Object.fromEntries(['stars','relics','sacraments','zenith','pinboard','satellite'].map(k=>[k,system(k)])),
       zenithTable:data('zenith').units};
     if (combat && !frames) {

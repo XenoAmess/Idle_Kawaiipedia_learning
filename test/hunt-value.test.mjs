@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {optimizeHunts,pityBonus,dropValues,huntRolls,huntOdds} from '../hunt-value.mjs';
+import {optimizeHunts,pityBonus,dropValues,huntRolls,huntOdds,firstKitRate,firstKitValue} from '../hunt-value.mjs';
 
 test('truncated first-copy expectation includes natural drops exactly once',()=>{
   assert.equal(pityBonus(0,250),1/250);
@@ -14,7 +14,10 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
     const rows=Array.from({length:10},(_,i)=>({id:i+1,rare:i%3,name:String(i),eligible:i!==7,
       on:Math.abs(Math.sin(i+seed)),off:Math.abs(Math.cos(i+seed))*.1,
       searches:i===seed%5?[]:[{id:i+1,kind:'star',bonus:i===seed%10?1:.01}]}));
-    for (const u of rows) u.targetOnly=seed%2===1 && [2,4,5,9].includes(u.id);
+    for (const u of rows) {
+      u.targetOnly=seed%2===1 && [2,4,5,9].includes(u.id);
+      if (u.targetOnly && seed>3) u.kit=u.id*.85;
+    }
     const stars={starEncounterProbabilities(pool,_,ids,star,cd) {
       const weights=pool.map(u=>(4-u.rare)*(ids.includes(u.id)?8:1)*(u.id===star?2:u.id===cd?1.5:1)/
         pool.filter(v=>v.rare===u.rare).length);
@@ -29,7 +32,8 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
       if (list.length>3 || list.some(u=>!u.eligible)) continue;
       const a=odds(list.map(u=>u.id));
       const returns=list.flatMap(u=>u.searches.map(x=>a[u.id-1]*x.bonus));
-      const score=rows.reduce((sum,u,i)=>sum+a[i]*(list.includes(u)?u.on:u.off),0)+
+      const score=rows.reduce((sum,u,i)=>sum+a[i]*(list.includes(u)?u.on:u.off)+
+        (list.includes(u)?firstKitRate(u,a[i]):0),0)+
         (returns.reduce((s,x)=>s+x,0)+3*Math.max(0,...returns))/(3+returns.length);
       exhaustive[list.length]=Math.max(exhaustive[list.length],score);
     }
@@ -142,4 +146,44 @@ test('a near tie cannot idle the only guarantee or replace an equivalent incumbe
   const stronger=run(1e-9);
   assert.ok(searchPlan(stronger,state).next.includes('a'));
   assert.notEqual(stronger[0].best.score,stronger[1].best.score);
+});
+
+test('count a starter kit at most once, even with guaranteed repeated encounters',()=>{
+  const u={targetOnly:true,kit:.09};
+  assert.equal(firstKitRate(u,1),.001);
+  assert.equal(firstKitRate(u,0),0);
+  assert.ok(Math.abs(firstKitRate(u,.01)-.001*(1-.99**90))<1e-14);
+  assert.equal(firstKitRate({...u,targetOnly:false},.9),0);
+});
+
+test('starter pricing needs two certain drops and automatic equips, checks bad rolls and caps outliers',async()=>{
+  const u={id:'a',firstGear:true,targetOnly:true,eligible:true,hp:1};
+  const owner={items:[],equipped:{}},p={quality:1,targetMultiplier:10};
+  const m={world:{units:{a:u},equipment:{byUnit:{a:owner}}},reference:{damage:100}};
+  const before=structuredClone(m);
+  let calls=0,rate=1,equip=true;
+  const e={gear:{equipmentDropRate:slot=>slot==='weapon'?rate:1},
+    stars:{starAdjustedDropRate:n=>n,starQualityBonus:()=>1},equipment:{
+      createEquipmentState:()=>({byUnit:{a:{items:[],index:++calls}}}),
+      generateEquipment:(x,y,slot,o)=>({slot,value:o.random()}),
+      receiveEquipment:(x,y,item)=>{x.byUnit.a.items.push(item);return {equipped:equip};}
+    }};
+  const delta=(v,n)=>{
+    const trial=v.world.equipment.byUnit.a;
+    assert.equal(trial.items.length,2);
+    return n===40?.035:trial.index>6?100:trial.index*.01;
+  };
+  const run=fn=>{calls=0;return firstKitValue(e,m,p,u,fn??delta);};
+  assert.equal(await run(),.035);
+  assert.equal(calls,12);
+  assert.equal(await run((v,n)=>n===40?-.002:delta(v,n)),0);
+  assert.equal(await run(()=>0),0);
+  assert.equal(calls,3);
+  equip=false;
+  assert.equal(await run(),0);
+  equip=true;
+  rate=.999;
+  assert.equal(await run(),0);
+  assert.equal(calls,0);
+  assert.deepEqual(m,before);
 });

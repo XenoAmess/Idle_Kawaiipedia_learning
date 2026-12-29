@@ -441,6 +441,8 @@ test('only selected special units join the native encounter pool and unowned one
   const {state,s,c,req,commit,calls}=fixture();
   c.boards=[];
   state.units.d.constellation=0;
+  const owner={found:0,items:[],inbox:[],equipped:{}};
+  state.equipment.byUnit={c:owner};
   const pools=[];
   const profile=()=>encounterProfile.call({snapshot:()=>s},state,{},
     ()=>[state.equipment.targetUnitId,...state.equipment.extraTargetUnitIds],u=>u,id=>['c','d'].includes(id),
@@ -452,11 +454,16 @@ test('only selected special units join the native encounter pool and unowned one
   const p=profile();
   assert.deepEqual(p.listed.map(u=>[u.id,u.targetOnly,u.eligible]),[['a',false,true],['b',false,true],['c',true,true]]);
   assert.deepEqual(p.baseline,[.5,.5,0]);
+  assert.deepEqual(p.listed.map(u=>u.firstGear),[false,false,true]);
   assert.equal(await commit(req,(_w,u)=>u.id!=='c'),null);
   assert.equal(calls(),0);
   assert.equal((await commit(req)).verified,true);
   assert.deepEqual(profile().baseline,[1/3,1/3,1/3]);
   assert.deepEqual(pools,[['a','b'],['a','b','c']]);
+  for (const diff of [{found:1},{items:[{}]},{inbox:[{}]},{pending:{}},{equipped:{jewel:'old'}}]) {
+    state.equipment.byUnit.c={...owner,...diff};
+    assert.equal(profile().listed[2].firstGear,false);
+  }
 });
 
 test('a new candidate pool reprices full schedules once without discarding progress or manual control',()=>{
@@ -476,4 +483,22 @@ test('a new candidate pool reprices full schedules once without discarding progr
     assert.equal(h.observe(c,1,3),undefined);
     assert.equal(h.next,999);
   }
+});
+
+test('an auto-equipped first item immediately retires the one-time quote without a search write',async()=>{
+  const {s,c}=fixture();
+  s.roster=c.huntLimit=2;
+  s.worn={a:{weapon:'old'},b:{weapon:null,jewel:null}};
+  const h=new HuntController(null,()=>{});
+  h.observe(c,1,2,s);
+  const queue=[{id:'b',kind:'star',turns:1}];
+  await h.apply({},s,2,{next:c.huntIds,goal:h.saved.search,queue});
+  assert.equal(h.saved.emptyPairs,1);
+  assert.equal(h.observe(c,3,2,s),undefined);
+  const restart=new HuntController(h.saved,()=>{});
+  s.worn.b.jewel='new';
+  assert.equal(restart.observe(c,4,2,s).reason,'empty equipment slots changed');
+  assert.equal(restart.next,0);
+  assert.equal(restart.observe(c,5,2,s),undefined);
+  assert.deepEqual(restart.saved.queue,queue);
 });
