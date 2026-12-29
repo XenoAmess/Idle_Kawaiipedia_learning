@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {RowGearPrices} from '../gear-evidence.mjs';
 import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, permitsRowReview, rowCheckNeeded, priorRetention, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
@@ -419,7 +420,35 @@ test('first term requires a controlled reversal on the exact proposed layout wit
     assert.equal(rowCheckNeeded({...trial,...d},s,pick,now),undefined);
   assert.equal(await run({previewRows:null}),undefined);
   assert.equal(await run({previewRows:(...args)=>({...api.previewRows(...args),damage:900})}),undefined);
+  const prices=new RowGearPrices(),events=[];
+  let controls=0;
+  const detached=(first,read=()=>first)=>reviewRetention(trial,{...api,read,
+    previewRows:(...args)=>{ controls++;return api.previewRows(...args); }},
+    first,now,()=>false,()=>now+1,0,workers,e=>events.push(e),pick,undefined,prices);
+  assert.equal(await detached(s),undefined);
+  assert.equal(events[0].event,'gear-row-prepare');
+  await prices.pending;
+  assert.equal(controls,0);
+  const next={...s,endTick:3};
+  assert.equal(await detached({...next,focused:true}),undefined);
+  assert.equal(controls,0);
+  let reads=0;
+  assert.equal(await detached(next,()=>++reads===1?next:{...next,paused:true}),undefined);
+  assert.equal(controls,1);
+  assert.equal(events.at(-1).reason,'Gear review interrupted');
+  assert.equal(await detached({...next,phase:'result',resultLeft:7}),undefined);
+  assert.equal(prices.pending,undefined);
+  assert.equal(await detached({...next,phase:'result',resultLeft:9}),undefined);
+  assert.equal(events.at(-1).settlement,true);
+  await prices.pending;
+  assert.equal(await detached({...next,phase:'result',resultLeft:8}),undefined);
+  assert.equal(controls,1);
+  const fresh=await detached({...s,endTick:4});
+  assert.equal(fresh.rowReview.endTick,4);
+  assert.ok(fresh.rowReview.replayMs>=0);
+  assert.equal(controls,2);
   const extra=await run();
+  assert.deepEqual(extra.rowReview.estimates,fresh.rowReview.estimates);
   assert.deepEqual(Object.keys(extra),['rowReview']);
   Object.assign(trial,extra);
   assert.equal(permitsRowReview(trial,s,pick,now+2),true);

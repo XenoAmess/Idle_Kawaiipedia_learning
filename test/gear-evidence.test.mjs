@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gearPanelIssues,confirmGearEvidence,gearEvidence,reviewGear,priceGear} from '../gear-evidence.mjs';
+import {RowGearPrices,gearPanelIssues,confirmGearEvidence,gearEvidence,reviewGear,priceGear} from '../gear-evidence.mjs';
 import {tryGear} from '../gear-trial.mjs';
 
 const gear=instanceId=>({instanceId,ownerUnitId:'x',slot:'weapon',quality:5});
@@ -692,5 +692,87 @@ test('a long comparison returns the separate prefix control and rejects missing 
     assert.ok(requests.every(r=>r.samples===160 && r.gearPanel));
     assert.equal(requests[0].gear,undefined);
     assert.equal(requests[0].seconds,30);
+  }
+});
+
+test('row preparation runs four complete panels once and consumes the matching input only once',async()=>{
+  const s=sample(),cache=new RowGearPrices(),change={unitId:'x',to:'b'};
+  let calls=0,controls=0,finish;
+  const gate=new Promise(resolve=>{finish=resolve;});
+  const jobs=(source,run)=>run(async req=>{
+    calls++;
+    assert.equal(req.samples,160);
+    assert.deepEqual(source.pool,{x:[gear('b')]});
+    await gate;
+    return {damage:req.gear?900:1100,control:req.gearControl?s.reference:undefined};
+  });
+  const run=()=>cache.poll(s,change,[4],1000,()=>{controls++;return s.reference;},jobs);
+  assert.equal(await run(),undefined);
+  assert.equal(await run(),undefined);
+  assert.equal(calls,4);
+  assert.equal(controls,0);
+  finish();
+  await cache.pending;
+  s.pool.x.push(gear('c'));
+  s.world.itemInventory={attack_up:50};
+  const result=await run();
+  assert.deepEqual(result.prices,[10,30].map(seconds=>({seconds,before:1100,after:900})));
+  assert.equal(controls,1);
+  assert.equal(await run(),undefined);
+  assert.equal(calls,8);
+  await cache.pending;
+  await assert.rejects(cache.poll(s,change,[4],1001,()=>({...s.reference,dps:{x:2}}),jobs),/control mismatch/);
+});
+
+test('stale or changed row inputs must start over before any live comparison',async()=>{
+  for(const mutate of [s=>s.world.units.x.favoriteSeconds=60,s=>s.world.units.x.position=9,
+      s=>s.world.units.x.element='fire',s=>s.stats={x:{attack:5}},s=>s.world.equipment.byUnit.x.items[0].quality++,
+      s=>s.pool.x[0].quality++,s=>s.world.pinboard.placed.push({}),s=>s.rows=[[1,{}]],
+      (s,o)=>o.epoch++,(s,o)=>o.pick++,(s,o)=>o.now--,(s,o)=>o.now+=60000]) {
+    const s=sample(),cache=new RowGearPrices(),o={now:1000,epoch:4,pick:9};
+    let count=0;
+    const run=()=>cache.poll(s,{unitId:'x',to:'b'},[o.epoch,o.pick],o.now,()=>assert.fail('stale'),
+      (source,process)=>{count++;return workers(s,process);});
+    assert.equal(await run(),undefined);
+    await cache.pending;
+    mutate(s,o);
+    assert.equal(await run(),undefined);
+    await cache.pending;
+    assert.equal(count,2);
+  }
+});
+
+test('detached errors cannot authorize a row or launch a live control',async()=>{
+  const s=sample(),cache=new RowGearPrices();
+  const run=()=>cache.poll(s,{unitId:'x',to:'b'},[],0,()=>assert.fail('late control'),
+    async()=>{throw Error('worker failed');});
+  assert.equal(await run(),undefined);
+  await cache.pending;
+  await assert.rejects(run(),/worker failed/);
+  s.pool.x.push(gear('b'));
+  await assert.rejects(run(),/Ambiguous/);
+});
+
+test('an unfinished settlement job overlaps only a matching live battle and still times out',async()=>{
+  for (const slow of [false,true]) {
+    const cache=new RowGearPrices(),s=sample();
+    let finish,controls=0;
+    const gate=new Promise(resolve=>{finish=resolve;});
+    const job=async (_,run)=>{await gate;return workers(s,run);};
+    const run=(epoch,settlement=false)=>cache.poll(s,{unitId:'x',to:'b'},[epoch],1000,
+      ()=>{controls++;return s.reference;},job,slow?10:2000,settlement);
+    assert.equal(await run(4,true),undefined);
+    assert.equal(await run(4,true),undefined);
+    assert.equal(await run(5),undefined);
+    assert.equal(controls,0);
+    assert.equal(cache.available('result'),false);
+    const answer=run(4);
+    assert.equal(controls,1);
+    assert.equal(cache.available('battle'),false);
+    if (slow) await assert.rejects(answer,/timed out/);
+    finish();
+    await cache.pending;
+    if (!slow) assert.deepEqual((await answer).prices.map(p=>p.after),[1020,1020]);
+    assert.equal(cache.job,undefined);
   }
 });

@@ -309,7 +309,7 @@ async function liveGearControl(api,first,snapshot,check,favoriteTimes,layout) {
 
 // Re-evaluate an exact reversal near expiry without wearing either
 // item. A conclusive failure leaves the original expiry in force.
-export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now,lastHeld=0,workers,log=()=>{},pick,retries) {
+export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now,lastHeld=0,workers,log=()=>{},pick,retries,rowPrices) {
   const confirm=confirmRetention(trial,now);
   const intent=pick && rowCheck(trial,first,pick,now);
   const control=intent==='control',forRow=control || intent==='compare';
@@ -331,24 +331,29 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       delay.epoch===first.epoch && delay.equipped===first.equipped &&
       now>=delay.at && now<delay.until) return;
   const change=reverse(trial.change);
-  const valid=s=>safe(s,first.epoch) && s.phase==='battle' && !nearRecruit(s) &&
+  const settlement=!!(forRow && rowPrices && api.capture && first.phase==='result');
+  const left=s=>settlement?s.resultLeft:s.battleLeft;
+  const valid=s=>safe(s,first.epoch) && s.phase===(settlement?'result':'battle') && !nearRecruit(s) &&
     s.worn[change.unitId]?.[change.slot]===change.from &&
     ['levels','formation','progress','equipped','gear','endTick'].every(k=>s[k]===first[k]);
-  if (!valid(first) || !(first.battleLeft>=8) || ((confirm || forRow) && first.endTick===(trial.review?.endTick??trial.endTick))) return;
+  if (!valid(first) || !(left(first)>=8) || ((confirm || forRow) && first.endTick===(trial.review?.endTick??trial.endTick))) return;
   const estimates=[];
   const samples=confirm || reprice || forRow ? 160 : 80;
   const margin=control ? 1.02 : reprice || forRow ? 1.01 : confirm ? retentionMargin(trial) : 1.02;
   if (!forRow && margin===1.01 && trial.review?.epoch!==first.epoch) return;
   const parallel=samples===160 && api.capture && (workers || os.availableParallelism()>=16);
+  if (settlement && !parallel) return;
   if (control && (!parallel || !api.previewRows)) return;
   if (!control && forRow && trial.rowControl?.pick===pick.time &&
       trial.rowControl.endTick===first.endTick) return;
   const layout=forRow && !control && parallel && api.previewRows ? pick.after : undefined;
   if (forRow && !control && (!trial.review || pick.before.length>2) && !layout) return;
+  let replayMs;
   if (parallel) {
+    if (forRow && rowPrices && !rowPrices.available(first.phase)) return;
     const started=performance.now();
     const check=s=>{
-      if (stopped() || !valid(s) || !(s.battleLeft>=1)) throw new Error('Gear review interrupted');
+      if (stopped() || !valid(s) || !(left(s)>=1)) throw new Error('Gear review interrupted');
     };
     try {
       const snapshot=await api.capture(true);
@@ -363,9 +368,20 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       }
       const values=k=>Object.fromEntries(layout.map(u=>[u.id,u[k]]));
       const source=layout ? rowVariant(snapshot,{positions:values('position'),elements:values('element'),rows:pick.to}).next : snapshot;
-      const budget=Math.min(8000,(first.battleLeft-1)*1000)-(performance.now()-started);
-      const prices=await compareGear(source,change,
-        ()=>liveGearControl(api,first,source,check,first.favoriteTimes,layout),workers,budget);
+      const budget=Math.min(8000,(left(first)-1)*1000)-(performance.now()-started);
+      const live=()=>liveGearControl(api,first,source,check,first.favoriteTimes,layout);
+      let prices;
+      if (forRow && rowPrices) {
+        const scope=[first.epoch,pick.time,pick.confirmation.time,trial.at,trial.review?.at,intent,first.progress];
+        const previous=rowPrices.pending;
+        const prepared=await rowPrices.poll(source,change,scope,now,live,workers,budget,settlement);
+        if (!prepared) {
+          if (rowPrices.pending && !previous)
+            log({event:'gear-row-prepare',id:unitId,slot,pick:pick.time,intent,settlement});
+          return;
+        }
+        ({prices,replayMs}=prepared);
+      } else prices=await compareGear(source,change,live,workers,budget);
       check(await api.read());
       for (const {seconds,before:current,after:prior} of prices)
         estimates.push({seconds,current,prior,pass:current>=margin*prior});
@@ -402,7 +418,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
     if (at>renewedAt && trial.until-at>180000 && at-Date.parse(pick.time)<=600000)
       return {[control?'rowControl':'rowReview']:{at,pick:pick.time,renewedAt,estimates,samples,
         ...(layout?{layout:JSON.stringify(layout)}:{}),
-        endTick:first.endTick,epoch:first.epoch,...timing}};
+        endTick:first.endTick,epoch:first.epoch,...timing,...(replayMs!=null?{replayMs}:{})}};
     return;
   }
   if (reprice) {

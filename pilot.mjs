@@ -27,6 +27,7 @@ import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
+import {RowGearPrices} from './gear-evidence.mjs';
 import { filterTrial, gearTrials, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, rowCheckNeeded, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
@@ -116,7 +117,7 @@ async function run(expected,onReady,progress) {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
-        const lastHeld=new Map(),retentionRetries=new WeakMap();
+        const lastHeld=new Map(),retentionRetries=new WeakMap(),rowPrices=new RowGearPrices();
         for (const t of gearTrials(trial)) {
           const hold=history.findLast(e=>e.event==='gear-reversal-check' && heldPair(t,e));
           if (hold) lastHeld.set(t.at,Date.parse(hold.time));
@@ -677,7 +678,7 @@ async function run(expected,onReady,progress) {
           const rowSlot=idle && !reviewed && trial && !gearReview && !speedReview.child &&
             !dosing.saved.pending && !advance && canPriceSwap(s,formations.candidate,dosing.saved.study) &&
             rowCheckNeeded(trial,s,formations.candidate,now);
-          const pendingRow=rowSlot && formations.priceReady(rowSlot,now) && rowSlot;
+          const pendingRow=rowSlot && rowPrices.available(s.phase) && formations.priceReady(rowSlot,now) && rowSlot;
           const priceFirst=pendingRow && s.phase==='battle' && s.battleLeft>=8 &&
             strongSwap(swap) && strongSwap(swap.confirmation);
           if (idle && !reviewed && !priceFirst && performance.now()-started<300) {
@@ -695,7 +696,7 @@ async function run(expected,onReady,progress) {
                   logEvent({...event,pick:formations.candidate.time,id:t.change.unitId,slot:t.change.slot,
                     retryMs:formations.priceTimeout(t,Date.now())});
                 } else logEvent(event);
-              },pendingRow===t?formations.candidate:undefined,retentionRetries);
+              },pendingRow===t?formations.candidate:undefined,retentionRetries,rowPrices);
               if (!result) continue;
               Object.assign(t,result);
               saveTrial(trial);

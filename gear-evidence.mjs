@@ -99,42 +99,92 @@ export async function priceGear(snapshot,change,control,workers,budgetMs,evidenc
   return estimates;
 }
 
+async function timedPrice(deadline,run) {
+  const remaining=deadline-performance.now();
+  if (!(remaining>0)) throw new Error('Equipment review timed out');
+  let timer;
+  try {
+    const timeout=new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error('Equipment review timed out')),remaining);
+    });
+    return await Promise.race([run(),timeout]);
+  } finally { clearTimeout(timer); }
+}
+
+// Keep all seeds of each panel on one worker. The first 40 samples of
+// the full worn panel must independently match a fresh live forecast.
+async function gearPanels(send,change,compact=false) {
+  const samples=compact?40:160;
+  const reference=Promise.resolve(send({seconds:30,samples,gearPanel:true,...(!compact?{gearControl:true}:{})}));
+  return Promise.all([
+    ...[30,10].map(async seconds=>{
+      const [before,after]=await Promise.all([null,change].map(async gear=>{
+        const result=!gear && seconds===30?reference:send({gear,seconds,samples,gearPanel:true});
+        return (await result).damage;
+      }));
+      if (![before,after].every(damage)) throw new Error('Invalid equipment comparison');
+      return {seconds,before,after};
+    }),
+    compact?reference:reference.then(panel=>panel.control)
+  ]);
+}
+
+function checkedGear([long,short,reference],live) {
+  const ids=Object.keys(live?.dps??{});
+  if (!ids.length || !reference?.dps || ids.length!==Object.keys(reference.dps).length ||
+      !ids.every(id=>Object.hasOwn(reference.dps,id) && Number.isFinite(reference.dps[id])) ||
+      !sameForecast(live,reference)) throw new Error('Live gear control mismatch');
+  return [short,long];
+}
+
 // Retention compares the worn item to its exact prior alternative.
 // Keep negative and inconclusive gains so the old veto can expire.
 export async function compareGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000,compact=false) {
   const deadline=performance.now()+budgetMs;
-  return workers(snapshot,async send=>{
-    const remaining=deadline-performance.now();
-    if (!(remaining>0)) throw new Error('Equipment review timed out');
-    // Extract the first 40 samples of the unmodified long comparison.
-    // The independent live control still has to match every unit.
-    const samples=compact?40:160;
-    const referencePanel=Promise.resolve(send({seconds:30,samples,gearPanel:true,...(!compact?{gearControl:true}:{})}));
-    const prices=Promise.all([
-      control(),
-      ...[30,10].map(async seconds=>{
-        const [before,after]=await Promise.all([null,change].map(async gear=>{
-          const result=!gear && seconds===30?referencePanel:send({gear,seconds,samples,gearPanel:true});
-          return (await result).damage;
-        }));
-        if (![before,after].every(damage)) throw new Error('Invalid equipment comparison');
-        return {seconds,before,after};
-      }),
-      compact?referencePanel:referencePanel.then(panel=>panel.control)
-    ]);
-    let timer;
-    try {
-      const timeout=new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(new Error('Equipment review timed out')),remaining);
-      });
-      const [live,long,short,reference]=await Promise.race([prices,timeout]);
-      const ids=Object.keys(live?.dps??{});
-      if (!ids.length || !reference?.dps || ids.length!==Object.keys(reference.dps).length ||
-          !ids.every(id=>Object.hasOwn(reference.dps,id) && Number.isFinite(reference.dps[id])) ||
-          !sameForecast(live,reference)) throw new Error('Live gear control mismatch');
-      return [short,long];
-    } finally { clearTimeout(timer); }
-  });
+  return workers(snapshot,send=>timedPrice(deadline,async()=>{
+    const [panels,live]=await Promise.all([gearPanels(send,change,compact),control()]);
+    return checkedGear(panels,live);
+  }));
+}
+
+// One read-only job per connection. A later battle must independently
+// reproduce the complete replay inputs before it can use the panels.
+export class RowGearPrices {
+  available(phase) {
+    return !this.pending || (phase==='battle' && this.job?.settlement===true);
+  }
+  async poll(snapshot,change,scope,now,control,workers=withReplayWorkers,budgetMs=8000,settlement=false) {
+    const deadline=performance.now()+budgetMs;
+    if (!this.available(settlement?'result':'battle')) return;
+    const {unitId,to}=change;
+    const alternatives=snapshot.pool[unitId].filter(i=>i.instanceId===to);
+    if (alternatives.length!==1) throw Error('Ambiguous gear reversal');
+    // Only the worn set and the one reversal enter changeGear. No dose
+    // is being simulated, so unrelated stock drops can be left out.
+    const {itemInventory,...world}=snapshot.world;
+    const source={world,stats:snapshot.stats,rows:snapshot.rows,pool:{[unitId]:alternatives}};
+    const key=JSON.stringify([scope,change,source]);
+    const ready=this.job;
+    if (ready && now>=ready.at && now-ready.at<60000 && ready.key===key) {
+      if (settlement) return;
+      this.job=undefined;
+      if (ready.error) throw ready.error;
+      // A job started after the preceding reward can overlap this
+      // battle's live control. Their combined wait still has the old cap.
+      const [,live]=await timedPrice(deadline,()=>Promise.all([this.pending,control()]));
+      if (ready.error) throw ready.error;
+      return {prices:checkedGear(ready.panels,live),replayMs:ready.replayMs};
+    }
+    if (this.pending) return;
+    const started=performance.now();
+    const job=this.job={key,at:now,settlement};
+    this.pending=(async()=>{
+      try {
+        job.panels=await workers(source,send=>timedPrice(started+25000,()=>gearPanels(send,change)));
+      } catch (error) { job.error=error; }
+      job.replayMs=Math.round(performance.now()-started);
+    })().finally(()=>{ this.pending=undefined; });
+  }
 }
 
 export async function reviewGear(snapshot,name,slot,to,start,workers=withReplayWorkers) {
