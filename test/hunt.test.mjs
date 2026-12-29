@@ -379,7 +379,7 @@ test('record an unchanged schedule in battle and rotate in a spare result before
   const h=new HuntController(null,()=>{});
   h.observe(c,1,3);
   const queue=[{id:'b',kind:'star',turns:4},{id:'a',kind:'pin',turns:1}];
-  Object.assign(h.saved,{queue,remaining:0});
+  Object.assign(h.saved,{queue,remaining:3});
   const child=new EventEmitter(),events=[];
   child.send=()=>{};
   h.spawn=()=>child;
@@ -396,6 +396,8 @@ test('record an unchanged schedule in battle and rotate in a spare result before
   const poll=(at,missing)=>h.poll(api,s,at,e=>events.push(e),()=>false,false,
     missing===undefined?undefined:{missing,collect:true});
   await poll(100);
+  for (let i=1;i<=3;i++)
+    h.observe(c,100+i,3,{...s,phase:'result',endTick:s.endTick+i});
   const current={ids:c.huntIds,score:1,queue,search:h.saved.search};
   child.emit('message',{reviews:Array(3).fill({current,best:current,required:2,capacity:2})});
   child.emit('exit');
@@ -784,4 +786,59 @@ test('a working hunt lets a confirmed formation use a settlement, then discards 
   assert.equal(logs.at(-1).event,'hunt-deferred');
   assert.deepEqual(h.saved.ids,c.huntIds);
   assert.equal(h.saved.remaining,5);
+});
+
+test('a focus reprice cannot strand an expired rotation or reset its review deadline',async()=>{
+  for(const remaining of [0,1,2,3]) {
+    const {s,c,sim}=fixture(),log=[];
+    s.roster=3;
+    c.huntLimit=2;
+    c.copies.a={plate:0};
+    const h=new HuntController(null,()=>{});
+    h.observe(c,1,3,s);
+    const queue=[{id:'b',kind:'star',turns:4},{id:'a',kind:'plate',turns:1}];
+    await h.apply({},s,10,{next:c.huntIds,goal:h.saved.search,queue});
+    h.saved.remaining=remaining;
+    c.starId='c';
+    s.phase='battle';
+    s.battleLeft=8;
+    assert.equal(h.observe(c,100,3,s).reason,'star focus changed');
+    const child=new EventEmitter();
+    let prices=0,kills=0,writes=0;
+    child.kill=()=>{kills++};
+    child.send=()=>{prices++};
+    h.spawn=()=>child;
+    const api={read:async()=>s,capture:async()=>({}),simulate:async()=>sim,
+      encounters:async()=>({capacity:2,hunted:c.huntIds,search:c.search,listed:[]}),
+      selectSearch:async req=>{
+        assert.deepEqual(req.next,c.huntIds);
+        assert.deepEqual(req.goal,{id:'a',kind:'plate'});
+        writes++;
+        c.search={...req.goal,wins:0};
+        return {verified:true};
+      }};
+    const poll=at=>h.poll(api,s,at,e=>log.push(e),()=>false);
+    await poll(200);
+    assert.equal(prices,Number(remaining>2));
+    s.phase='result';
+    for(let i=1;i<=remaining;i++){
+      s.endTick++;
+      h.observe(c,i*20000,3,s);
+    }
+    s.focused=true;
+    await poll(65000);
+    assert.equal(writes,0);
+    s.focused=false;
+    await poll(66000);
+    assert.equal(writes,1);
+    assert.equal(kills,prices);
+    child.emit('message',{error:'late worker'});
+    assert.equal(log.at(-1).rotate,true);
+    assert.equal(h.saved.remaining,6);
+    assert.equal(h.next,0);
+    s.phase='battle';
+    await poll(67000);
+    assert.equal(prices,kills+1);
+    h.close();
+  }
 });

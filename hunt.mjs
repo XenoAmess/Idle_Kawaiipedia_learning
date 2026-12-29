@@ -238,7 +238,7 @@ export class HuntController {
     return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
   async poll(api,s,now,log,stopped,formationBusy=false,advance) {
-    if (!this.saved || this.saved.pending || this.child || !free(s) || stopped() ||
+    if (!this.saved || this.saved.pending || !free(s) || stopped() ||
         !Number.isSafeInteger(s.collection.huntLimit) || this.saved.capacity!==s.collection.huntLimit) return;
     const state=this.saved;
     if (!same(state.ids,s.collection.huntIds) || !same(state.search,target(s.collection))) return;
@@ -246,18 +246,22 @@ export class HuntController {
     // roster may change. A launchable result always goes to the seal.
     const canSwitch=s.phase==='result' && s.resultLeft>=3 &&
       (!advance || (advance.missing>0 && s.resultLeft>=5));
-    if (now<this.next) {
-      const {queue,remaining}=state;
-      if (queue?.length>1 && remaining===0 && state.ids.length===state.capacity &&
-          now>=(this.retryAt || 0) && canSwitch) {
-        const i=selected(queue,state.search);
-        if (i<0) return;
-        const goal=goalOf(queue[(i+1)%queue.length]);
-        log(await this.apply(api,s,now,{next:state.ids,goal,queue,rotate:true}));
-        return true;
-      }
-      return;
+    // A full repricing can take several settlements. Rotate the one
+    // native guarantee on time, unless a fresh proposal is already ready.
+    // Stop the old child first so a late reply cannot undo this rotation.
+    const {queue,remaining}=state;
+    const rotating=queue?.length>1 && state.ids.length===state.capacity &&
+      (queue.length===state.ids.length || queue.length===state.requiredSearches) &&
+      !(state.manualUntil>now) && selected(queue,state.search)>=0;
+    if (rotating && remaining===0 && !this.ready &&
+        now>=(this.retryAt || 0) && canSwitch) {
+      if (this.child) this.close();
+      const i=selected(queue,state.search);
+      const goal=goalOf(queue[(i+1)%queue.length]);
+      log(await this.apply(api,s,now,{next:state.ids,goal,queue,rotate:true}));
+      return true;
     }
+    if (this.child || now<this.next) return;
     if (this.ready) {
       if (this.ready.key!==key(s) || now-this.ready.at>600000) {
         // A fresh formation can invalidate a finished quote while the
@@ -283,6 +287,9 @@ export class HuntController {
       log(await this.apply(api,s,now,plan));
       return true;
     }
+    // Do not start a long review just before a scheduled handoff.
+    // Keep a failed rotation from blocking a replacement search.
+    if (rotating && remaining<=2 && !this.retryAt) return;
     // A formation replay can occupy many battles. Only routine repricing
     // of a functioning full lineup can wait for it. Never delay a vacancy,
     // a spent rotation, a ready save, or a newly acquired first kit.
@@ -371,6 +378,7 @@ export class HuntController {
     const last=(await api.read()).collection;
     const verified=result?.verified===true && same(next,last?.huntIds) && same(goal,target(last));
     if (verified) {
+      this.retryAt=undefined;
       this.next=nextReview;
       this.record(rotate ? updated : {...updated,starQuote:starQuote(last)});
     }
