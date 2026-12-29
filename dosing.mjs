@@ -700,7 +700,7 @@ export class Dosing {
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
     const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
-      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...(plan.party===7?{party:7}:{}),
+      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...([7,10].includes(plan.party)?{party:plan.party}:{}),
       ...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
@@ -712,7 +712,7 @@ export class Dosing {
       return {event:'elixir-deferred',item,endTick,reason:'stopped before submission'};
     }
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
-      ...(training?{proof:training}:{}),
+      ...(training?{proof:training}:{}),...(plan.party===10?{tenSpent:this.saved.raidSpend?.ten}:{}),
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,

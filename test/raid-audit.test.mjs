@@ -1,6 +1,10 @@
 import test from 'node:test';
 import {EventEmitter} from 'node:events';
 import {TenScout,tenTargets,remainingTen,repriceTen} from '../raid-scout.mjs';
+import {permanentStats} from '../growth.mjs';
+import {tenRatePlan,tenRateDose} from '../ten-dose.mjs';
+import {Dosing} from '../dosing.mjs';
+import {trainingPlan,noteTraining} from '../training-dose.mjs';
 import {reviewSolo} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
 import {auditTen,tenControl} from '../raid-audit.mjs';
@@ -164,7 +168,8 @@ test('scouting totals shrink with doses and real members, then require a fresh f
   const report=await reviewSolo(engine,{snapshot,watch:[],samples:40,training:true,targets});
   assert.equal(report.tenQuote.passes,true);
   assert.equal(report.tenQuote.packs,3);
-  assert.equal(report.training,undefined);
+  assert.equal(report.training.need,10);
+  assert.equal(report.training.cost.rate,130);
   snapshot.reference.damage++;
   await assert.rejects(repriceTen(engine,snapshot,40,targets),/matched/);
   w.satellite.byUnit.i={best:4,equipped:3};
@@ -214,4 +219,62 @@ test('one detached search per control period, cancel stale results and bound fai
   assert.equal(children.length,4);
   assert.equal(events.at(-1).event,'raid-search-error');
   scout.close();
+});
+
+test('only a capped carry with a four-block, repriced route can allocate surplus rate',async()=>{
+  const {engine,snapshot}=fixture(),state=snapshot.world;
+  const control=await tenControl(engine,snapshot);
+  const offers=[{name:'h',attack:0,rate:150,mult:0,speed:0},
+    {name:'i',attack:0,rate:40,mult:25,speed:0},{name:'j',attack:0,rate:0,mult:0,speed:0}];
+  const result=await auditTen(engine,control,offers);
+  const quote={...result,offers,hp:150,members:engine.raidMemberIds(state.satellite)};
+  const plan=tenRatePlan(snapshot,quote);
+  const common={epoch:4,formation:'x',progress:'p',equipped:'e'};
+  const s={...common,view:'home',mode:'normal',phase:'result',resultLeft:7,fever:{charge:100},
+    collection:{revision:1,starRevision:2},rateCapped:'a',items:{crit_rate_up:98},
+    ranks:Object.fromEntries(Object.keys(state.units).map(id=>[id,1]))};
+  const proof={...common,at:5000,revision:1,star:2,plan};
+  const live={state,stats:permanentStats,price:engine.soloReach,
+    angel:n=>({...engine.satelliteDefinition().angels[n-1],unitId:'angel'+n})};
+  const request=(patch={},p=proof,spent={},at=5100)=>tenRateDose(p,{...s,...patch},'crit_rate_up',at,spent,{},live);
+  const approved=request();
+  assert.equal(approved.id,'h');
+  assert.equal(approved.amount,96);
+  assert.equal(approved.party,10);
+  assert.deepEqual(trainingPlan(proof,s,'crit_rate_up',5100),approved);
+  assert.equal(request({items:{crit_rate_up:7}}).amount,7);
+  for(const key of ['attack_up','speed_up','crit_mult_up']) assert.equal(trainingPlan(proof,s,key,5100),undefined);
+  for(const patch of [{rateCapped:'b'},{epoch:5},{paused:true},{focused:true},{progress:'new'},
+    {resultLeft:3},{fever:{charge:1650}},{ranks:{...s.ranks,h:2}}])
+    assert.equal(request(patch),undefined);
+  for(const change of [p=>p.expected+=.005,p=>p.picks[0].steps[0].hits[2]=962,
+    p=>p.picks[0].steps[1].hits.pop(),p=>p.picks[0].steps[0].native++,
+    p=>p.picks[0].used.attack_up++,p=>p.members[0]='j',p=>p.hp++]) {
+    const copy=structuredClone(proof);
+    change(copy.plan);
+    assert.equal(request({},copy),undefined);
+  }
+  const saved={};
+  noteTraining(saved,approved);
+  assert.deepEqual(saved.raidSpend,{ten:{crit_rate_up:{h:96}}});
+  assert.equal(trainingPlan(proof,s,'crit_rate_up',5100,saved.raidSpend),undefined);
+  assert.equal(request({},proof,{crit_rate_up:{a:3811}}),undefined);
+  assert.equal(request({},proof,{},125000),undefined);
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  d.pick=()=> 'crit_rate_up';
+  let savedState,receipt;
+  d.persist=v=>savedState=structuredClone(v);
+  await assert.rejects(d.attempt({canDose:true,dose:async ticket=>{
+    assert.equal(savedState.pending.party,10);
+    assert.equal(ticket.proof,proof);
+    assert.deepEqual(tenRateDose(proof,s,ticket.item,5100,ticket.tenSpent,null,live),approved);
+    receipt={...savedState.pending,result:{verified:true,field:'critRate',
+      before:{used:0,stock:98,stat:20},after:{used:96,stock:2,stat:21.92}}};
+    throw Error('lost reply');
+  }},s,5100,()=>false,[],proof),/lost reply/);
+  const resumed=new Dosing(savedState),api={doseReceipt:async()=>receipt};
+  assert.equal((await resumed.reconcile(api,s,6000)).verified,true);
+  assert.equal(await resumed.reconcile(api,s,25000),undefined);
+  assert.deepEqual(savedState.raidSpend,saved.raidSpend);
 });

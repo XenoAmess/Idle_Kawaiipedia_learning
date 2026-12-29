@@ -55,7 +55,8 @@ export async function repriceTen(engine,source,samples,targets) {
   const control=await tenControl(engine,source,{samples});
   if (control.missing!==offers.length) return;
   const result=await auditTen(engine,control,offers);
-  return {offers,...result};
+  return {offers,...result,members:[...engine.raidMemberIds(source.world.satellite)].sort(),
+    hp:engine.satelliteDefinition().angels[14].total};
 }
 
 const launch=()=>fork(import.meta.filename,[],{

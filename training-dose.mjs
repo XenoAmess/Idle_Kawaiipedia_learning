@@ -1,3 +1,5 @@
+import {tenRateDose} from './ten-dose.mjs';
+
 // Shared with the renderer. Only a currently attainable team
 // promotion with no outstanding prerequisite can justify diverting stock.
 export function verifiedTraining(proof,s,now,item,report) {
@@ -67,6 +69,7 @@ export function verifiedTraining(proof,s,now,item,report) {
 }
 
 export function trainingPlan(proof,s,item,now,spent={},report) {
+  if (proof?.plan?.need===10) return tenRateDose(proof,s,item,now,spent.ten,report);
   const timing={};
   if (!verifiedTraining(proof,s,now,item,timing)) {
     if (report && timing.wait && sevenBudget(proof.plan,spent.seven)) report.reserveRate=true;
@@ -125,8 +128,9 @@ export function noteTraining(saved,pending) {
   if (!pending.training) return;
   const {item,id,amount}=pending;
   const spent=saved.raidSpend??={};
-  if (pending.party===7) {
-    const byUnit=((spent.seven??={})[item]??={});
+  if (pending.party===7 || pending.party===10) {
+    const ledger=pending.party===7?'seven':'ten';
+    const byUnit=((spent[ledger]??={})[item]??={});
     byUnit[id]=(byUnit[id]??0)+amount;
     return;
   }

@@ -1,0 +1,102 @@
+// Convert a fully repriced route into a bounded, single-use proposal.
+// No attack, multiplier or speed spend is enabled by this rate policy.
+export function tenRatePlan(snapshot,quote) {
+  const {world:w,rateCapped:lead}=snapshot,sat=w.satellite;
+  if (!lead || sat?.raid?.best!==4 || !quote?.passes || quote.projectedSeven ||
+      quote.base!==snapshot.reference?.damage || !(quote.cost?.rate>0) ||
+      quote.cost.speed!==0 || !Array.isArray(quote.offers) ||
+      quote.offers.length!==quote.allies?.length) return;
+  const picks=[];
+  for(const [i,offer] of quote.offers.entries()) {
+    const owners=Object.values(w.units).filter(u=>u.name===offer.name && u.constellation>0);
+    const u=owners[0],ally=quote.allies[i];
+    if (owners.length!==1 || ally.name!==offer.name || !u.permanentItemUses) return;
+    const best=sat.byUnit[u.id]?.best??0;
+    if ((sat.byUnit[u.id]?.equipped??0)!==best) return;
+    picks.push({...offer,id:u.id,best,rank:u.constellation,used:{...u.permanentItemUses},steps:ally.steps});
+  }
+  const {base,alternative,upgraded,expected,cost}=quote;
+  // Prefer an ally whose only remaining cost is otherwise surplus chance.
+  picks.sort((a,b)=>Number(b.rate>0)-Number(a.rate>0) || (a.attack+a.mult)-(b.attack+b.mult) || a.rate-b.rate);
+  return {need:10,won:4,lead,rank:w.units[lead].constellation,picks,
+    members:quote.members,base,alternative,upgraded,expected,cost,hp:quote.hp};
+}
+
+// Shared by the local planner and the live renderer. Keep self-contained.
+export function tenRateDose(proof,s,item,now,spent={},report,live) {
+  const p=proof?.plan;
+  if (!p || p.won!==4 || p.need!==10 || item!=='crit_rate_up' || !s ||
+      s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.phase!=='result' ||
+      s.skillActive || !(s.resultLeft>=4) || s.fever?.running || s.fever?.ready || s.invites?.length ||
+      !Number.isSafeInteger(proof.at) || !(now>=proof.at && now-proof.at<120000) ||
+      proof.epoch!==s.epoch || ['formation','progress','equipped'].some(k=>!s[k] || proof[k]!==s[k]) ||
+      proof.revision!==s.collection?.revision || proof.star!==s.collection?.starRevision ||
+      !(p.rank>0 && s.ranks?.[p.lead]===p.rank) || s.rateCapped!==p.lead ||
+      !(p.base>0 && p.alternative>=p.base && p.upgraded>p.alternative && Number.isFinite(p.upgraded)) ||
+      !(p.hp>0) || !Array.isArray(p.members) || !p.members.includes(p.lead) ||
+      !Array.isArray(p.picks) || p.picks.length<1 || p.picks.length>3 ||
+      p.picks.length+p.members.length!==10 || new Set([...p.members,...p.picks.map(t=>t?.id)]).size!==10) return;
+  const stock=s.items?.[item];
+  if (!Number.isSafeInteger(stock) || stock<1) return;
+  let loss=0,rate=0,attack=0,mult=0;
+  for (const q of p.picks) {
+    if (!q?.id || !q.used || !(q.rank>0 && s.ranks[q.id]===q.rank) ||
+        !Number.isInteger(q.best) || q.best<0 || q.best>=10 ||
+        ![q.rate,q.attack,q.mult,q.used.crit_rate_up,q.used.attack_up,q.used.crit_mult_up,q.used.speed_up]
+          .every(n=>Number.isSafeInteger(n) && n>=0) ||
+        q.speed!==0 || !Array.isArray(q.steps) || ![1,2].includes(q.steps.length)) return;
+    for (const [i,step] of q.steps.entries()) {
+      if (step?.tier!==11-q.steps.length+i || step.tier<=q.best ||
+          !Number.isFinite(step.native) || !(step.native>0) || !Array.isArray(step.hits) ||
+          step.hits.length!==4 || !step.hits.every(n=>Number.isInteger(n)&&n>=963&&n<=1024)) return;
+      loss+=1-Math.min(...step.hits)/1024;
+    }
+    attack+=q.attack;
+    mult+=q.mult;
+    rate+=q.rate;
+  }
+  const expected=(p.base+(1-loss)*(p.upgraded-p.base))/p.alternative-1;
+  if (!(expected>=.01 && Math.abs(expected-p.expected)<1e-12) ||
+      p.cost?.rate!==rate || p.cost.attack!==attack || p.cost.mult!==mult ||
+      p.cost.speed!==0 || attack>300 || mult>150 || rate<1) return;
+  let total=rate;
+  for (const [id,n] of Object.entries(spent.crit_rate_up??{})) {
+    const q=p.picks.find(t=>t.id===id);
+    if (!Number.isSafeInteger(n) || n<=0 || (!p.members.includes(id) && !(q?.used.crit_rate_up>=n))) return;
+    total+=n;
+  }
+  if (total>4000) return;
+  if (!(s.fever?.charge<1650) || s.waiting?.some(([,sec])=>sec<=35)) {
+    if (report && Number.isFinite(s.fever?.charge)) report.reserveRate=true;
+    return;
+  }
+  if (live) {
+    const {state,angel,price,stats}=live,sat=state.satellite;
+    if (!angel || !price || !stats || sat?.raid?.best!==4 || !sat.byUnit ||
+        sat.byUnit[p.lead]?.equipped!==14 || state.units[p.lead]?.constellation!==p.rank) return;
+    const next=angel(15),nine=angel(9)?.total,goal=angel(10)?.total;
+    if (!next?.rematch || next.members!==10 || next.total!==p.hp || !(goal>nine && nine>0)) return;
+    const angels=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));
+    const ids=Object.keys(sat.byUnit).filter(id=>!angels.has(id) && sat.byUnit[id].best===10 &&
+      state.units[id]?.constellation>0).sort();
+    if (angels.size!==10 || angels.has(undefined) || JSON.stringify(ids)!==JSON.stringify(p.members) ||
+        !(price(state,state.units[p.lead],stats(state.units[p.lead]))>=p.hp*4)) return;
+    for (const t of p.picks) {
+      const u=state.units[t.id],entry=sat.byUnit[t.id];
+      if (!u || u.id!==t.id || u.name!==t.name || u.constellation!==t.rank || angels.has(t.id) ||
+          (entry?.best??0)!==t.best || (entry?.equipped??0)!==t.best ||
+          ['crit_rate_up','crit_mult_up','attack_up','speed_up'].some(k=>u.permanentItemUses?.[k]!==t.used[k])) return;
+      const copy={...u,permanentItemUses:{...u.permanentItemUses,attack_up:t.used.attack_up+t.attack,
+        crit_mult_up:t.used.crit_mult_up+t.mult,crit_rate_up:t.used.crit_rate_up+t.rate}};
+      const future=stats(copy),before=stats(u),first=t.steps[0];
+      if (!(Math.abs(future.critRate-before.critRate-t.rate/50)<1e-8) ||
+          !(Math.abs(future.critMult-before.critMult-t.mult/100)<1e-8) ||
+          !(future.attack>=before.attack && future.speed===before.speed) ||
+          !(first.tier===9?first.native>=nine && first.native<goal:first.native>=goal) ||
+          !(t.steps.at(-1).native>=goal) || Math.round(price(state,copy,future))!==first.native) return;
+    }
+  }
+  const q=p.picks.find(t=>t.rate>0);
+  return {id:q.id,name:q.name,item,amount:Math.min(96,stock,q.rate),used:q.used.crit_rate_up,
+    training:true,party:10,conditionalGain:p.expected};
+}

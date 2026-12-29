@@ -4,6 +4,7 @@ import { slotImpact,stickerFloor } from './board-layout.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedAuditFailure,speedBatchReady } from './speed-batch.mjs';
+import {tenRateDose} from './ten-dose.mjs';
 import { verifiedTraining,confirmTrainingDose } from './training-dose.mjs';
 import { raidPath,trainingReady,soloPhaseReady } from './raid-plan.mjs';
 import { worthSolo } from './solo-chance.mjs';
@@ -18,7 +19,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   bulk, closeBulk, wearPlan, startChallenge, hangPlate, roomChanged, saveRoom, plateGrowth,
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
-  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit,canTrain=trainingReady,verifyTraining=verifiedTraining,confirmTraining=confirmTrainingDose,phaseReady=soloPhaseReady) {
+  allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit,canTrain=trainingReady,verifyTraining=verifiedTraining,confirmTraining=confirmTrainingDose,phaseReady=soloPhaseReady,tenRequest=tenRateDose) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -1076,7 +1077,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const u = state.units[id];
     if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used) return null;
     if (item==='crit_rate_up') {
-      const solo=plan.training===true && plan.party===7;
+      const solo=plan.training===true && (plan.party===7 || plan.party===10);
       const room=rateRoom(u,false,stock,solo);
       if (used+amount>rateLimit(u) || amount>(room??(solo?0:Infinity))) return null;
     }
@@ -1085,7 +1086,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
         s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels ||
         s.progress !== plan.progress) return null;
-    if (plan.training && !confirmTraining(plan,s,state,Date.now(),verifyTraining,satelliteAngel,soloReach,getBaseStats)) return null;
+    if (plan.training && plan.party===10) {
+      const request=tenRequest(plan.proof,s,item,Date.now(),plan.tenSpent,undefined,
+        {state,angel:satelliteAngel,price:soloReach,stats:getBaseStats});
+      if (!request || request.id!==id || request.amount!==amount || request.used!==used) return null;
+    } else if (plan.training && !confirmTraining(plan,s,state,Date.now(),verifyTraining,satelliteAngel,soloReach,getBaseStats)) return null;
     if (plan.curve?.toCap!==undefined && (item!=='crit_rate_up' ||
         getBaseStats(u).critRate!==plan.curve.toCap ||
         !Number.isFinite(u.baseCritRate) || used+amount!==rateLimit(u))) return null;
@@ -1896,7 +1901,7 @@ export async function bind(cdp) {
   }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()});}`
+    functionDeclaration: `function(...args){const refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenRateDose.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   // The screen object is replaced on each open. Read its current binding
