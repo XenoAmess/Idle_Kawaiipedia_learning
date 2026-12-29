@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { soloPhaseReady } from '../raid-plan.mjs';
 import { Evidence } from '../evidence.mjs';
-import { nextSoloForecast,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,worthSolo } from '../solo-chance.mjs';
+import { nextSoloForecast,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -119,6 +119,18 @@ test('qualification requires full clears in both frame samples for every missing
     assert.equal(qualifyOdds(engine,snapshot,{...path,route:{...path.route,...diff}}),undefined);
   world.satellite.byUnit.b.equipped=8;
   assert.equal(qualifyOdds(engine,snapshot,path),undefined);
+});
+
+test('only a targeted ten-member reprice gets one battle cycle to finish',()=>{
+  const snapshot={rateCapped:'lead',world:{satellite:{raid:{best:4}}}};
+  const targets={lead:'lead',owners:[{},{},{}]};
+  const budget=patch=>soloReviewBudget({training:true,snapshot,targets,...patch});
+  assert.equal(budget({}),20000);
+  assert.equal(budget({targets:{...targets,owners:[{}]}}),20000);
+  for (const patch of [{training:false},{path:{}},{snapshot:null},{targets:null},
+    {snapshot:{...snapshot,rateCapped:'b'}},{snapshot:{...snapshot,world:{satellite:{raid:{best:3}}}}},
+    {targets:{...targets,owners:[]}},{targets:{...targets,owners:[{},{},{},{}]}}])
+    assert.equal(budget(patch),15000);
 });
 
 test('a lost late snapshot moves to the next opening rather than another settlement',()=>{

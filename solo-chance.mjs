@@ -156,12 +156,22 @@ async function evaluateSolo(engine,snapshot,watch,samples,path) {
   return {evaluated,qualification:qualifyOdds(engine,snapshot,path)};
 }
 
+// A targeted ten-member price may include both tiers per remaining
+// ally plus a separate preparation. Give only this detached job a full
+// battle cycle. The live controls and power reservation never extend.
+export function soloReviewBudget({training,path,targets,snapshot}) {
+  return training===true && !path && snapshot?.world?.satellite?.raid?.best===4 &&
+    snapshot.rateCapped && targets?.lead===snapshot.rateCapped &&
+    Array.isArray(targets.owners) && targets.owners.length>=1 && targets.owners.length<=3
+    ? 20000 : 15000;
+}
+
 export async function soloOdds(data) {
   const worker=new Worker(import.meta.filename,{workerData:{...data,soloReview:true},execArgv:['--experimental-vm-modules']});
   let timer;
   try {
     return await new Promise((resolve,reject)=>{
-      timer=setTimeout(()=>reject(new Error('Solo replay timed out')),15000);
+      timer=setTimeout(()=>reject(new Error('Solo replay timed out')),soloReviewBudget(data));
       worker.once('message',resolve);
       worker.once('error',reject);
       worker.once('exit',()=>reject(new Error('Solo replay exited')));
