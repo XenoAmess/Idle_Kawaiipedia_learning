@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {analysisChild} from './analysis-child.mjs';
 import {tenControl,auditTen} from './raid-audit.mjs';
 import {searchTen} from './raid-search.mjs';
-import {loadEstimator} from './replay.mjs';
+import {loadEstimator,workerEstimator} from './replay.mjs';
 
 const fields={attack:'attack_up',rate:'crit_rate_up',mult:'crit_mult_up',speed:'speed_up'};
 
@@ -210,7 +210,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && 
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   analysisChild(async ({snapshot,samples,spent})=>{
     if (snapshot.world.satellite.raid.best!==4) throw Error('Need an actual tier-fourteen promotion');
-    const engine=await loadEstimator({solo:true});
+    const native=await loadEstimator({solo:true});
+    const engine={...native,estimateDpsByUnit:workerEstimator(native.estimateDpsByUnit)};
     const control=await tenControl(engine,snapshot,{samples});
     const {best,results,...counts}=await searchTen(engine,control,{spent});
     return {targets:tenTargets(control,best),summary:{...counts,offers:best?.offers,

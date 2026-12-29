@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { ReplayGate,checkedFrameEngine,projectFrames,withSpeedWorkers,withReplayWorkers,speedPrefixes } from '../replay-worker.mjs';
-import {frameSource,steadyWeapons} from '../replay.mjs';
+import {frameSource,steadyWeapons,workerEstimator} from '../replay.mjs';
 import {projectCombat} from '../carry.mjs';
 
 test('dispatch a compact gear change and its controls without posting a roster on each job',async()=>{
@@ -314,4 +314,27 @@ test('a real worker returns its original job on release and can terminate while 
     }
     assert.equal(gate.active,0);
   }
+});
+
+test('detached estimates yield to the event loop without changing native input or control hooks',async()=>{
+  const world={},input={samples:40},helpers={},output=new Map(),events=[];
+  const cancelled=()=>false;
+  const run=workerEstimator(async (w,seconds,i,h,budget)=>{
+    assert.equal(w,world);
+    assert.equal(seconds,30);
+    assert.equal(i,input);
+    assert.equal(h,helpers);
+    assert.equal(budget.sliceMs,25);
+    assert.equal(budget.cancelled,cancelled);
+    await budget.yieldControl();
+    events.push('continued');
+    return output;
+  });
+  const options={sliceMs:25,cancelled};
+  setImmediate(()=>events.push('other'));
+  assert.equal(await run(world,30,input,helpers,options),output);
+  assert.deepEqual(events,['other','continued']);
+  assert.equal(options.yieldControl,undefined);
+  await run(world,30,input,helpers,{...options,yieldControl:()=>events.push('pause')});
+  assert.deepEqual(events.slice(-2),['pause','continued']);
 });

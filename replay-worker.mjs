@@ -2,7 +2,7 @@ import {battleHz} from './battle-clock.mjs';
 import os from 'node:os';
 import {EventEmitter} from 'node:events';
 import { Worker, parentPort, workerData, isMainThread } from 'node:worker_threads';
-import { changeGear,loadEstimator,replay } from './replay.mjs';
+import { changeGear,loadEstimator,replay,workerEstimator } from './replay.mjs';
 import { cachedStats,projectCombat,verifyWarmControl } from './carry.mjs';
 
 export const speedHoldout={seconds:30,samples:48,hz:battleHz,seedStart:160,split:true,carry:false};
@@ -93,6 +93,7 @@ if (!isMainThread && workerData?.snapshot) {
         return new Promise(resolve=>setImmediate(resolve));
       }})}:loaded;
   const prefix=speedPrefixes(engine.formationEstimator,data);
+  const gearEstimate=workerEstimator(engine.estimateDpsByUnit);
   let frameEngine;
   parentPort.on('message',async options=>{
     if (options.liveSeal) {
@@ -154,12 +155,7 @@ if (!isMainThread && workerData?.snapshot) {
       parentPort.postMessage(projectFrames(warm,fast,trial,settings));
       return;
     }
-    // Only the isolated gear worker yields via the event loop rather
-    // than sleeping on a Windows timer at every native 25 ms slice.
-    const estimate=options.gearPanel ?
-      (world,seconds,input,helpers,budget)=>engine.estimateDpsByUnit(world,seconds,input,helpers,
-        {...budget,yieldControl:()=>new Promise(resolve=>setImmediate(resolve))}) :
-      engine.estimateDpsByUnit;
+    const estimate=options.gearPanel ? gearEstimate : engine.estimateDpsByUnit;
     const result=await replay(estimate,trial,{...options,speedId:undefined});
     parentPort.postMessage(speedId || gear || options.swaps?.length ? {damage:result.damage} : result);
   });

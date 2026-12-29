@@ -1,5 +1,5 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
-import {changeGear,loadEstimator,replay,sameForecast} from './replay.mjs';
+import {changeGear,loadEstimator,replay,sameForecast,workerEstimator} from './replay.mjs';
 import {tenTrainingPlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
 import {tenPreparation} from './raid-audit.mjs';
@@ -220,5 +220,6 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
 
 if (!isMainThread && workerData?.soloReview) {
   const engine=await loadEstimator({solo:true});
-  parentPort.postMessage(await reviewSolo(engine,workerData));
+  parentPort.postMessage(await reviewSolo({...engine,
+    estimateDpsByUnit:workerEstimator(engine.estimateDpsByUnit)},workerData));
 }

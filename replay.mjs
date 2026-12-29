@@ -140,6 +140,15 @@ export function changeGear(snapshot,{unitId,from,to,slot}) {
   return {...snapshot,world:{...world,equipment:{...equipment,byUnit:{...equipment.byUnit,[unitId]:owner}}}};
 }
 
+// Detached workers need to service their event loop between native
+// slices, but do not need a Windows timer on every yield. Preserve
+// explicit pause/cancellation hooks and the original simulation clock.
+export function workerEstimator(estimate) {
+  const resume=()=>new Promise(resolve=>setImmediate(resolve));
+  return (world,seconds,input,helpers,budget)=>estimate(world,seconds,input,helpers,
+    {...budget,yieldControl:budget?.yieldControl??resume});
+}
+
 export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId,swaps=[],elements={}}={}) {
   const {world,stats,rows}=snapshot;
   if (Object.values(world.units).some(u=>!Number.isFinite(u.favoriteSeconds)))
