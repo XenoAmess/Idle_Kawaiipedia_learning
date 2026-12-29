@@ -25,6 +25,31 @@ export function soloSnapshotRetry(s) {
   return 13000;
 }
 
+// The live launch requires *every* contender to retain the exact
+// reviewed damage. A level or a favorite minute can change it even
+// when the expected list of tier-ten winners stays the same.
+export function qualificationInputs(route,snapshot) {
+  if (route?.kind!=='qualify' || !Array.isArray(route.contenders)) return;
+  return route.contenders.map(id=>{
+    const unit=snapshot.world.units[id];
+    return {id,rank:unit?.constellation,favoriteSeconds:unit?.favoriteSeconds??0};
+  });
+}
+
+export function staleQualification(raid,s,now) {
+  if (raid?.route?.kind!=='qualify' || raid.qualification?.accepted!==true ||
+      raid.epoch!==s.epoch || s.paused || s.focused || s.view!=='home' ||
+      s.mode!=='normal' || s.fever?.running || !(now>=raid.at && now-raid.at<300000) ||
+      !Array.isArray(raid.inputs) || !s.ranks || !s.favoriteTimes) return;
+  for (const {id,rank,favoriteSeconds} of raid.inputs) {
+    if (Number.isSafeInteger(rank) && rank>0 && s.ranks[id]>rank)
+      return {id,field:'rank',from:rank,to:s.ranks[id]};
+    const current=s.favoriteTimes[id]??0;
+    if (Number.isFinite(favoriteSeconds) && current>favoriteSeconds)
+      return {id,field:'favoriteSeconds',from:favoriteSeconds,to:current};
+  }
+}
+
 // Reprice a first qualification that unlocked tier nine but missed ten.
 // Its new damage multiplier and a fresh all-clear are both mandatory.
 // A second miss starts a new cooldown and cannot reuse this receipt.

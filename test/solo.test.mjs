@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { soloPhaseReady } from '../raid-plan.mjs';
 import { Evidence } from '../evidence.mjs';
-import { nextSoloForecast,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -303,4 +303,27 @@ test('a live ten-member preparation can only borrow the first idle result with a
     change(p.raid);
     assert.notEqual(choose()?.action,'solo');
   }
+});
+
+test('reprice an accepted qualification when any contender advances, even at the same tier',()=>{
+  const route={kind:'qualify',contenders:['Jill','Papijada']};
+  const snapshot={world:{units:{
+    Jill:{constellation:365,favoriteSeconds:223200},Papijada:{constellation:85}
+  }}};
+  const raid={route,qualification:{accepted:true},at:1000,epoch:60,inputs:qualificationInputs(route,snapshot)};
+  const s={epoch:60,mode:'normal',view:'home',ranks:{Jill:365,Papijada:85},favoriteTimes:{Jill:223200}};
+  assert.equal(staleQualification(raid,s,8000),undefined);
+  s.favoriteTimes.other=600;
+  assert.equal(staleQualification(raid,s,8000),undefined);
+  s.favoriteTimes.Jill+=60;
+  assert.deepEqual(staleQualification(raid,s,8000),{id:'Jill',field:'favoriteSeconds',from:223200,to:223260});
+  for (const patch of [{paused:true},{focused:true},{mode:'solo'},{view:'gear'},{fever:{running:true}},{epoch:61}])
+    assert.equal(staleQualification(raid,{...s,...patch},8000),undefined);
+  for (const patch of [{qualification:{accepted:false}},{route:{kind:'rematch'}},{inputs:undefined}])
+    assert.equal(staleQualification({...raid,...patch},s,8000),undefined);
+  for (const at of [999,301000]) assert.equal(staleQualification(raid,s,at),undefined);
+  s.favoriteTimes.Jill-=60;
+  s.ranks.Papijada++;
+  assert.deepEqual(staleQualification(raid,s,8000),{id:'Papijada',field:'rank',from:85,to:86});
+  assert.equal(qualificationInputs({kind:'train'},snapshot),undefined);
 });

@@ -22,7 +22,7 @@ import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { TenScout } from './raid-scout.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { nextSoloForecast,qualificationMiss,soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -152,6 +152,13 @@ async function run(expected,onReady,progress) {
           if (starChange) logEvent(starChange);
           const now = Date.now();
           if (tenScout.observe(s,now)) forecastAt=0;
+          const drift=staleQualification(policy.raid,s,now);
+          if (drift) {
+            policy.raid=undefined;
+            dosing.qualification=undefined;
+            forecastAt=0;
+            logEvent({event:'qualification-refresh',...drift});
+          }
           const raised=policy.training?.plan.base===policy.forecast &&
             tenScout.refreshTraining(s,now,policy.training);
           if (raised) {
@@ -452,6 +459,11 @@ async function run(expected,onReady,progress) {
               forecastAt=0;
               logEvent({event:'seal-recovery',endTick:s.endTick,success});
             }
+            if (!success && req.action==='solo' && req.prediction?.route?.kind==='qualify') {
+              const delay=soloSnapshotRetry(s);
+              forecastAt=Math.min(forecastAt,now+delay);
+              logEvent({event:'qualification-refresh',id:req.value,field:'launch-refused',delay});
+            }
             if (success && req.action === 'solo') {
               dosing.qualification=undefined;
               policy.damage = [];
@@ -557,7 +569,8 @@ async function run(expected,onReady,progress) {
                   }
                   if (reviewPath) {
                     logEvent({event:'qualification-odds',name:path.name,accepted:false,...qualification});
-                    if (qualification?.accepted) policy.raid={...raid,qualification,...(retryAt?{retryAt}:{})};
+                    if (qualification?.accepted) policy.raid={...raid,qualification,
+                      inputs:qualificationInputs(raid.route,snapshot),...(retryAt?{retryAt}:{})};
                     else if (!qualification) forecastAt=Math.min(forecastAt,now+60000);
                   }
                   for (const p of evaluated) {
