@@ -54,7 +54,16 @@ export function gearEvidence(data) {
 
 // The game computes only a small live control. The current roster and
 // candidate are priced on isolated copies, using the same native estimator.
-export async function priceGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000) {
+export async function priceGear(snapshot,change,control,workers,budgetMs) {
+  const estimates=await compareGear(snapshot,change,control,workers,budgetMs);
+  if (!estimates.every(({before,after})=>after>=before*1.01))
+    throw new Error('Insufficient current gear gain');
+  return estimates;
+}
+
+// Retention compares the worn item to its exact prior alternative.
+// Keep negative and inconclusive gains so the old veto can expire.
+export async function compareGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000) {
   const deadline=performance.now()+budgetMs;
   return workers(snapshot,async send=>{
     const remaining=deadline-performance.now();
@@ -65,12 +74,11 @@ export async function priceGear(snapshot,change,control,workers=withReplayWorker
       control(),
       ...[30,10].map(async seconds=>{
         const [before,after]=await Promise.all([null,change].map(async gear=>
-          (await send({gear,seconds,samples:160})).damage));
-        if (![before,after].every(damage) || after<before*1.01)
-          throw new Error('Insufficient current gear gain');
+          (await send({gear,seconds,samples:160,gearPanel:true})).damage));
+        if (![before,after].every(damage)) throw new Error('Invalid equipment comparison');
         return {seconds,before,after};
       }),
-      send({seconds:30,samples:40})
+      send({seconds:30,samples:40,gearPanel:true})
     ]);
     let timer;
     try {

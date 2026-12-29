@@ -254,6 +254,45 @@ test('after trial expiry nominate only a recent measured reverse in the same con
     assert.equal(await refresh(trial,held,at),undefined);
   for (const change of [{epoch:5},{focused:true},{battleLeft:7},{worn:{}}])
     assert.equal(await refresh(trial,5000000,5200000,{...world,...change}),undefined);
+  const parallel=async(mode='ok')=>{
+    const first={...world,favoriteTimes:{x:60}};
+    const source={world:{units:{x:{id:'x',favoriteSeconds:61}},
+      equipment:{byUnit:{x:{equipped:{weapon:'b'}}}}},
+      pool:{x:mode==='missing'?[]:[{slot:'weapon',instanceId:'a'}]}};
+    const end=structuredClone(first),logs=[],jobs=[];
+    const readOnly={canWear:true,read:async()=>end,capture:async gear=>{assert.equal(gear,true);return source;},
+      simulate:async(_,n,a,b,seconds,gear,times)=>{
+        assert.equal(n,40);
+        assert.equal(gear,undefined);
+        assert.deepEqual(times,first.favoriteTimes);
+        return {epoch:4,damage:1013,units:[{id:'x',dps:1}]};
+      }};
+    const run=async (snapshot,fn)=>{
+      assert.equal(snapshot.world.units.x.favoriteSeconds,60);
+      const result=await fn(async ({seconds,samples,gear,gearPanel})=>{
+        assert.equal(gearPanel,true);
+        jobs.push(samples);
+        if(samples===40) return {damage:1013,dps:{x:mode==='mismatch'?2:1}};
+        if(gear) assert.deepEqual(gear,back);
+        return {damage:gear?1000:mode==='weak'?1001:1013};
+      });
+      if (mode==='focus') end.focused=true;
+      if (mode==='late') end.battleLeft=.9;
+      if (mode==='gear') end.gear=5;
+      return result;
+    };
+    const response=await reviewRetention(trial,readOnly,first,5200000,()=>false,()=>5205500,
+      5000000,run,e=>logs.push(e));
+    if(mode!=='missing') assert.deepEqual(jobs,[160,160,160,160,40]);
+    if(['focus','late','gear','mismatch'].includes(mode)) assert.equal(logs[0]?.event,'gear-review-deferred');
+    return response;
+  };
+  const fresh=await parallel();
+  assert.deepEqual(fresh.recheck.estimates,[10,30].map(seconds=>({seconds,current:1013,prior:1000,pass:true})));
+  assert.equal(fresh.recheck.elapsed,5500);
+  assert.equal(fresh.recheck.parallel,true);
+  assert.equal(candidate({...trial,...await parallel('weak')},request,s,5300000),undefined);
+  for (const mode of ['focus','late','gear','missing','mismatch']) assert.equal(await parallel(mode),undefined);
   const priced={...trial,...await refresh()};
   assert.equal(priced.status,'expired');
   assert.equal(candidate(priced,request,s,5300000).expires,7000001);

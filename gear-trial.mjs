@@ -9,7 +9,7 @@ import { attach,local,profile } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
 import { nearRecruit } from './rounds.mjs';
-import { confirmGearEvidence, priceGear, provenGearPanels } from './gear-evidence.mjs';
+import { compareGear, confirmGearEvidence, priceGear, provenGearPanels } from './gear-evidence.mjs';
 
 const file=path.join(local,'gear-trial.json');
 export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
@@ -143,9 +143,20 @@ function safe(s,epoch) {
     s.epoch===epoch && !s.fever.ready && !s.fever.running && s.fever.charge<1750 && !s.invites.length;
 }
 
+async function liveGearControl(api,first,snapshot,check,favoriteTimes) {
+  const live=await api.simulate([],40,undefined,undefined,30,undefined,favoriteTimes);
+  check(await api.read());
+  if (live?.epoch!==first.epoch || !Array.isArray(live.units) ||
+      live.units.length!==Object.keys(snapshot.world.units).length ||
+      new Set(live.units.map(u=>u.id)).size!==live.units.length ||
+      !live.units.every(u=>Object.hasOwn(snapshot.world.units,u.id) && Number.isFinite(u.dps)))
+    throw new Error('Incomplete live gear control');
+  return {damage:live.damage,dps:Object.fromEntries(live.units.map(u=>[u.id,u.dps]))};
+}
+
 // Re-evaluate an exact reversal near expiry without wearing either
 // item. A conclusive failure leaves the original expiry in force.
-export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now,lastHeld=0) {
+export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now,lastHeld=0,workers,log=()=>{}) {
   const confirm=confirmRetention(trial,now);
   // Demand must recur on each new price. An expired quote cannot veto a
   // recommendation, even during the short window for a fresh comparison.
@@ -164,7 +175,34 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   const samples=confirm || reprice ? 160 : 80;
   const margin=reprice ? 1.01 : confirm ? retentionMargin(trial) : 1.02;
   if (margin===1.01 && trial.review.epoch!==first.epoch) return;
-  for (const [seconds,minimum] of [[10,confirm || reprice ? margin : 1.05],[30,margin]]) {
+  const parallel=samples===160 && api.capture && (workers || os.availableParallelism()>=16);
+  if (parallel) {
+    const started=performance.now();
+    const check=s=>{
+      if (stopped() || !valid(s) || !(s.battleLeft>=1)) throw new Error('Gear review interrupted');
+    };
+    try {
+      const snapshot=await api.capture(true);
+      check(await api.read());
+      const {unitId,slot,from,to}=change;
+      if (snapshot?.world?.equipment?.byUnit[unitId]?.equipped[slot]!==from ||
+          !snapshot.pool?.[unitId]?.some(i=>i.instanceId===to && i.slot===slot) || !first.favoriteTimes) return;
+      for (const u of Object.values(snapshot.world.units)) {
+        const value=first.favoriteTimes[u.id]??0;
+        if (!Number.isFinite(value) || value<0 || !(value<=(u.favoriteSeconds??0))) return;
+        u.favoriteSeconds=value;
+      }
+      const budget=Math.min(8000,(first.battleLeft-1)*1000)-(performance.now()-started);
+      const prices=await compareGear(snapshot,change,
+        ()=>liveGearControl(api,first,snapshot,check,first.favoriteTimes),workers,budget);
+      check(await api.read());
+      for (const {seconds,before:current,after:prior} of prices)
+        estimates.push({seconds,current,prior,pass:current>=margin*prior});
+    } catch (error) {
+      log({event:'gear-review-deferred',reason:error.message.slice(0,100),elapsed:Math.round(performance.now()-started)});
+      return;
+    }
+  } else for (const [seconds,minimum] of [[10,confirm || reprice ? margin : 1.05],[30,margin]]) {
     const damage=[];
     for (const gear of [null,change]) {
       const result=await api.simulate([],samples,null,null,seconds,gear,first.favoriteTimes);
@@ -177,15 +215,16 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   }
   const at=clock();
   if (stopped() || !(at>=now)) return;
+  const timing=parallel?{parallel:true,elapsed:at-now}:{};
   if (reprice) {
-    if (at<pair.expires+180000) return {recheck:{at,estimates,samples,endTick:first.endTick,epoch:first.epoch}};
+    if (at<pair.expires+180000) return {recheck:{at,estimates,samples,endTick:first.endTick,epoch:first.epoch,...timing}};
     return;
   }
   if (!(at<trial.until+(confirm?180000:0))) return;
   const renew=estimates.every(t=>t.pass);
   const until=renew?at+1800000:trial.until;
   return {until,...(renew?{status:'active'}:{}),
-    review:{at,until:trial.until,renew,estimates,samples,confirmed:confirm,endTick:first.endTick,epoch:first.epoch}};
+    review:{at,until:trial.until,renew,estimates,samples,confirmed:confirm,endTick:first.endTick,epoch:first.epoch,...timing}};
 }
 
 // Manual research command only. Require evidence that a recent automatic
@@ -230,16 +269,7 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
     evidence=confirmGearEvidence(report,snapshot,first.epoch,Date.now());
     if (!evidence) throw new Error('Stale or inconclusive equipment review');
     check(await api.read());
-    estimates.push(...await priceGear(snapshot,change,async()=>{
-      const live=await api.simulate([],40);
-      check(await api.read());
-      if (live?.epoch!==first.epoch || !Array.isArray(live.units) ||
-          live.units.length!==Object.keys(snapshot.world.units).length ||
-          new Set(live.units.map(u=>u.id)).size!==live.units.length ||
-          !live.units.every(u=>Object.hasOwn(snapshot.world.units,u.id) && Number.isFinite(u.dps)))
-        throw new Error('Incomplete live gear control');
-      return {damage:live.damage,dps:Object.fromEntries(live.units.map(u=>[u.id,u.dps]))};
-    },workers,(first.resultLeft-1.8)*1000-(performance.now()-started)));
+    estimates.push(...await priceGear(snapshot,change,()=>liveGearControl(api,first,snapshot,check),workers,(first.resultLeft-1.8)*1000-(performance.now()-started)));
     check(await api.read());
     if (!confirmGearEvidence(report,snapshot,first.epoch,Date.now())) throw new Error('Expired equipment review');
   } else if (!undo) for (const [seconds,threshold] of [[10,recovered?1.02:1.05],[30,1.02]]) {

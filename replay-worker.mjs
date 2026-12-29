@@ -120,7 +120,13 @@ if (!isMainThread && workerData?.snapshot) {
       parentPort.postMessage(projectFrames(warm,fast,trial,settings));
       return;
     }
-    const result=await replay(engine.estimateDpsByUnit,trial,{...options,speedId:undefined});
+    // Only the isolated gear worker yields via the event loop rather
+    // than sleeping on a Windows timer at every native 25 ms slice.
+    const estimate=options.gearPanel ?
+      (world,seconds,input,helpers,budget)=>engine.estimateDpsByUnit(world,seconds,input,helpers,
+        {...budget,yieldControl:()=>new Promise(resolve=>setImmediate(resolve))}) :
+      engine.estimateDpsByUnit;
+    const result=await replay(estimate,trial,{...options,speedId:undefined});
     parentPort.postMessage(speedId || gear || options.swaps?.length ? {damage:result.damage} : result);
   });
 }

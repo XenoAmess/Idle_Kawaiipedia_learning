@@ -509,7 +509,7 @@ async function run(expected,onReady,progress) {
             }
           }
           if (idle && !reviewed && performance.now()-started<500 && trial) {
-            const result=await reviewRetention(trial,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld);
+            const result=await reviewRetention(trial,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld,undefined,logEvent);
             if (result) {
               Object.assign(trial,result);
               saveTrial(trial);
