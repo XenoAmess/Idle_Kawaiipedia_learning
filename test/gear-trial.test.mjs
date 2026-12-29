@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {FormationWatch} from '../formation-watch.mjs';
 import {RowGearPrices} from '../gear-evidence.mjs';
 import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, permitsRowReview, rowCheckNeeded, priorRetention, reviewRetention, tryGear } from '../gear-trial.mjs';
 
@@ -570,6 +571,27 @@ test('after takeover a joint swap needs both fresh current and proposed gear com
   assert.deepEqual(live,['base','proposed']);
   assert.equal(trial.review.epoch,3);
   assert.equal(trial.until,1900000);
+
+  const watch=new FormationWatch();
+  watch.candidate=pick;
+  const hold=(t,at=310000,patch={})=>watch.holdEquipment({...s,...patch},t,at);
+  const control={...trial,rowReview:undefined,rowControl:{...trial.rowControl,at:290000}};
+  const checked={...control,rowReview:{...trial.rowReview,at:305000}};
+  const partner={...trial,rowControl:undefined,rowReview:undefined,change:{...change,unitId:'y'}};
+  s.worn.y={weapon:'b'};
+  assert.equal(hold(partner,299999),true);
+  assert.equal(hold(partner,300000),false);
+  assert.equal(hold(control),true);
+  assert.equal(hold(control,380000),false);
+  assert.equal(hold({...checked,partner},390000),true);
+  assert.equal(hold({...checked,partner},395000),false);
+  assert.equal(hold({...checked,partner:{status:'pending'}}),false);
+  assert.equal(hold({...checked,partner:{...partner,undo:true}}),false);
+  assert.equal(hold({...checked,rowReview:{...checked.rowReview,at:400000}},420000),false);
+  for (const patch of [{focused:true},{paused:true},{epoch:5},{formation:'x'},{equipped:'x'}])
+    assert.equal(hold(checked,310000,patch),false);
+  for (const delta of [{epoch:3},{pick:'old'},{samples:80},{at:310001},{renewedAt:2000}])
+    assert.equal(hold({...control,rowControl:{...control.rowControl,...delta}}),false);
   for(const corrupt of [a=>a.rowControl.epoch=3,a=>a.rowReview.endTick=a.rowControl.endTick,
       a=>a.rowControl.estimates[0].current=1015,a=>a.rowReview.samples=80,a=>a.rowReview.layout='other',
       a=>a.rowControl.parallel=false,a=>a.rowControl.at=a.rowReview.at,a=>a.rowControl.pick='old']){

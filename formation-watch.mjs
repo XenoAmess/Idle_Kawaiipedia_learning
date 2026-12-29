@@ -7,7 +7,7 @@ import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {autoRows} from './row-trial.mjs';
-import {permitsRowReview,rowCheckNeeded,gearTrials,readTrial} from './gear-trial.mjs';
+import {permitsRowReview,rowCheckNeeded,recentRowPrice,gearTrials,readTrial} from './gear-trial.mjs';
 import {settledSupports,jointPool,jointSupport} from './support-combinations.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
@@ -498,11 +498,15 @@ export class FormationWatch {
         pass.guard?.epoch===s.epoch && pass.guard?.formation===s.formation &&
         !gearTrials(trial).some(t=>t.status==='pending'));
     }
-    if (!(age>=0 && age<180000) || !strongSwap(pick) || !strongSwap(pick.confirmation) ||
-        !(now-Date.parse(pick.confirmation.time)<300000) ||
+    if (!(age>=0 && age<300000) || !strongSwap(pick) || !strongSwap(pick.confirmation) ||
         !(Date.parse(pick.confirmation.time)<Date.parse(pick.time)) ||
         [pick,pick.confirmation].some(a=>a.guard?.formation!==s.formation ||
           a.guard?.epoch!==s.epoch || a.equipped!==s.equipped)) return false;
+    const firstAge=now-Date.parse(pick.confirmation.time);
+    // Two renewed jewels after a takeover can require four distinct
+    // battles. Extend both clocks once, only while proofs keep arriving.
+    if ((age>=180000 || firstAge>=300000) &&
+        !(firstAge<420000 && pick.before.length>=4 && recentRowPrice(trial,s,pick,now))) return false;
     return !!rowCheckNeeded(trial,s,pick,now) || permitsRowReview(trial,s,pick,now);
   }
   // Only throttle the timed-out read. Never postpone an item's renewal,

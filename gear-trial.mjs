@@ -198,6 +198,20 @@ export function rowCheckNeeded(trial,s,pick,now) {
   return items[checks.findIndex(k=>k==='control' || k==='compare')];
 }
 
+// A completed check can buy time for the remaining slots. Only count
+// evidence actually accepted for this pick by rowCheck, never a worker
+// start, an old quote, a failed comparison or an expired trial.
+export function recentRowPrice(trial,s,pick,now) {
+  return gearTrials(trial).some(t=>{
+    if (t.status!=='active') return false;
+    const state=rowCheck(t,s,pick,now);
+    const proof=state===true?t.rowReview:
+      state==='compare' && t.review?.epoch<s.epoch?t.rowControl:null;
+    return proof?.pick===pick.time && proof.epoch===s.epoch &&
+      proof.renewedAt===(t.review?.at??t.at) && now>=proof.at && now-proof.at<90000;
+  });
+}
+
 function strongReview(r) {
   return r?.estimates?.length===2 && [10,30].every((seconds,i)=>{
     const e=r.estimates[i];
