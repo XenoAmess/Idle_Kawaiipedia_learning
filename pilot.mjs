@@ -439,8 +439,9 @@ async function run(expected,onReady,progress) {
                 soloOdds({snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training})
                   .then(({evaluated,qualification,training})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
-                  if (sim.training) {
-                    logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,...training});
+                  if (sim.training || training) {
+                    logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
+                      ...(reviewPath?{reason:'qualification-odds'}:{}),...training});
                     policy.raid=trainingBattle(training,s.epoch,now);
                     if (training && !policy.raid) {
                       forecastAt=Math.min(forecastAt,now+110000);

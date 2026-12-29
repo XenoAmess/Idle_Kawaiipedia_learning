@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {reviewSolo} from '../solo-chance.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle,trainingGate,chooseMembers,compareTraining,reliableStep} from '../raid-training.mjs';
 
@@ -39,6 +40,36 @@ function fixture() {
   };
   return {engine,snapshot};
 }
+
+test('a complete failed frame qualification can reprice remaining training within the same budget',async()=>{
+  const {snapshot,engine}=fixture();
+  const {world,stats}=snapshot;
+  world.satellite.byUnit.e={best:9,equipped:9};
+  world.units.e.permanentItemUses.crit_mult_up=110;
+  stats.e.critMult=4.1;
+  world.units.d.permanentItemUses.speed_up=1;
+  stats.d.speed=51;
+  const reach=engine.soloReach;
+  engine.soloReach=(w,u,s)=>u.id==='e'?120:reach(w,u,s);
+  const route={kind:'qualify',won:2,need:5,members:['a','b','c'],contenders:['d','e']};
+  const path={id:'d',best:0,tier:10,predicted:150,route};
+  const check=()=>reviewSolo(engine,{snapshot,path,watch:[],samples:24});
+  const before=structuredClone(snapshot);
+  const failed=await check();
+  assert.equal(failed.qualification.accepted,false);
+  assert.equal(failed.training.mult,40);
+  assert.equal(failed.training.speed,0);
+  assert.deepEqual(snapshot,before);
+  path.predicted++;
+  const stale=await check();
+  assert.equal(stale.qualification,undefined);
+  assert.equal(stale.training,undefined);
+  path.predicted--;
+  engine.soloFight=engine.soloReach;
+  const pass=await check();
+  assert.equal(pass.qualification.accepted,true);
+  assert.equal(pass.training,undefined);
+});
 
 test('training uses detached native promotions and compares identical stock on the leader',async()=>{
   const {engine,snapshot}=fixture(),before=structuredClone(snapshot);

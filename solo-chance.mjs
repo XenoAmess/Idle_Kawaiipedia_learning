@@ -113,11 +113,20 @@ export async function soloOdds(data) {
   }
 }
 
-if (!isMainThread && workerData?.soloReview) {
-  const {snapshot,watch,samples,path,training}=workerData;
-  const engine=await loadEstimator({solo:true});
+export async function reviewSolo(engine,{snapshot,watch,samples,path,training}) {
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
-  if (training) checked.training=await compareTraining(engine,snapshot,samples);
-  parentPort.postMessage(checked);
+  // The nine-roll median can cross the last tier before both 20 Hz
+  // groups do. Only a completed negative trial permits fallback. A stale
+  // forecast or an incomplete member check must not authorize spending.
+  const fallback=checked.qualification?.accepted===false &&
+    path?.route.won===2 && path.route.need===5;
+  if ((training && !path) || fallback)
+    checked.training=await compareTraining(engine,snapshot,samples);
+  return checked;
+}
+
+if (!isMainThread && workerData?.soloReview) {
+  const engine=await loadEstimator({solo:true});
+  parentPort.postMessage(await reviewSolo(engine,workerData));
 }
