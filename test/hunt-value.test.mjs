@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {optimizeHunts,pityBonus,dropValues,huntRolls,huntOdds,firstKitRate,firstKitValue} from '../hunt-value.mjs';
+import {optimizeHunts,pityBonus,dropValues,huntRolls,huntOdds,firstKitRate,firstKitValue,jewelRate,priceJewels,confirmedStar} from '../hunt-value.mjs';
 
 test('truncated first-copy expectation includes natural drops exactly once',()=>{
   assert.equal(pityBonus(0,250),1/250);
@@ -17,6 +17,7 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
     for (const u of rows) {
       u.targetOnly=seed%2===1 && [2,4,5,9].includes(u.id);
       if (u.targetOnly && seed>3) u.kit=u.id*.85;
+      else if (seed>4) Object.assign(u,{upgrade:u.id*.4,offJewel:.003*u.id,onJewel:.08});
     }
     const stars={starEncounterProbabilities(pool,_,ids,star,cd) {
       const weights=pool.map(u=>(4-u.rare)*(ids.includes(u.id)?8:1)*(u.id===star?2:u.id===cd?1.5:1)/
@@ -33,7 +34,7 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
       const a=odds(list.map(u=>u.id));
       const returns=list.flatMap(u=>u.searches.map(x=>a[u.id-1]*x.bonus));
       const score=rows.reduce((sum,u,i)=>sum+a[i]*(list.includes(u)?u.on:u.off)+
-        (list.includes(u)?firstKitRate(u,a[i]):0),0)+
+        (list.includes(u)?firstKitRate(u,a[i]):0)+jewelRate(u,a[i],list.includes(u)),0)+
         (returns.reduce((s,x)=>s+x,0)+3*Math.max(0,...returns))/(3+returns.length);
       exhaustive[list.length]=Math.max(exhaustive[list.length],score);
     }
@@ -186,4 +187,57 @@ test('starter pricing needs two certain drops and automatic equips, checks bad r
   assert.equal(await run(),0);
   assert.equal(calls,0);
   assert.deepEqual(m,before);
+});
+
+test('Q6 probability is conditional on receiving a jewel, not multiplied by a reel twice',()=>{
+  const zero=()=>0,engine={stars:{starQualityBonus:()=>2,starFinalDropRate:zero,starAdjustedDropRate:x=>x},
+    relics:{relicDropRate:zero},sacraments:{sacramentDropRate:zero},
+    pinboard:{pinDropChance:zero,stickerDropChance:zero},gear:{
+      equipmentQualityProgress:o=>o/10,
+      equipmentQualityWeights:v=>{assert.equal(v,3);return [0,0,0,0,92,8];},
+      equipmentDropRate:(slot,o,t)=>Math.min(1,t/5)
+    }};
+  const u={id:'a',rare:1,hp:10,eligible:true,seekJewel:true,missing:[{kind:'relic',wins:0}]};
+  const p={quality:1,targetMultiplier:10,listed:[u]};
+  const calc=()=>dropValues(engine,p,{a:{upgrade:.12}},100,[{enemy:1,boost:3,weight:1}])[0];
+  const row=calc();
+  assert.ok(Math.abs(row.offJewel-.048)<1e-10);
+  assert.equal(row.onJewel,.08);
+  assert.equal(row.on,0);
+  assert.equal(row.off,0);
+  assert.equal(row.searches[0].kind,'relic');
+  assert.ok(Math.abs(jewelRate(row,.2,true)-.12*(1-.984**90)/90)<1e-14);
+  u.seekJewel=false;
+  assert.equal(jewelRate(calc(),.2,true),0);
+});
+
+test('a private Q6 replacement needs both screens, consistent rolls and a second control',async()=>{
+  const item={instanceId:'old',slot:'jewel',quality:3},owner={equipped:{jewel:'old'},items:[item]};
+  const m={world:{units:{x:{id:'x'}},equipment:{byUnit:{x:owner}}}};
+  const snapshot=structuredClone(m),u={id:'x',eligible:true,seekJewel:true};
+  const e={equipment:{createEquipmentState:()=>({}),generateEquipment:(_w,unit,slot,o)=>
+    ({slot,quality:o.quality,ownerUnitId:unit.id,roll:o.random()})}};
+  for (const test of ['good','negative','weak','unverified','owned']) {
+    const v={x:{}};
+    let calls=0;
+    await priceJewels(e,m,[{...u,seekJewel:test!=='owned'}],v,async(trial,n)=>{
+      const o=trial.world.equipment.byUnit.x;
+      assert.equal(o.items.length,1);
+      assert.equal(o.items[0].quality,6);
+      assert.equal(o.items[0].instanceId,o.equipped.jewel);
+      if (test==='weak' && n===2) return .0001;
+      if (test==='unverified' && n===40) return -1;
+      if (n===8) return test==='negative' && !calls?-1:(++calls)/20;
+      return .11;
+    });
+    assert.equal(v.x.upgrade,test==='good'?.11:undefined);
+  }
+  assert.deepEqual(m,snapshot);
+});
+
+test('a short support panel cannot make a confirmed gain into a large star penalty',()=>{
+  assert.equal(confirmedStar(-.00626,.00106),0);
+  assert.equal(confirmedStar(.015,-.001),0);
+  assert.equal(confirmedStar(-.006,-.001),-.001);
+  assert.equal(confirmedStar(.008,.01),.008);
 });

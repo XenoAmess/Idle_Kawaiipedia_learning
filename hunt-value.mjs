@@ -54,6 +54,56 @@ export async function firstKitValue(e,m,p,u,delta) {
 export const firstKitRate=(u,chance)=>u.targetOnly && u.kit>0 ?
   u.kit*(-Math.expm1(90*Math.log1p(-chance)))/90 : 0;
 
+// Simulate a first Q6 jewel only where a lower-quality jewel is already
+// worn. Generated items belong to private copies with distinct IDs.
+export async function priceJewels(e,m,units,values,delta) {
+  const eligible=units.filter(u=>u.eligible && u.seekJewel && !u.firstGear);
+  const trials=[];
+  const probe=(id,index,n)=>{
+    const owner=m.world.equipment.byUnit[id];
+    const equipment=e.equipment.createEquipmentState();
+    let seed=Math.imul(index,0x9e3779b9);
+    const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+    const item=e.equipment.generateEquipment(equipment,m.world.units[id],'jewel',{quality:6,random,now:1});
+    item.instanceId='trial-jewel-'+id;
+    const worn={...owner,equipped:{...owner.equipped,jewel:item.instanceId},
+      items:owner.items.map(i=>i.instanceId===owner.equipped.jewel?item:i)};
+    const byUnit={...m.world.equipment.byUnit,[id]:worn};
+    return delta({...m,world:{...m.world,equipment:{...m.world.equipment,byUnit}}},n);
+  };
+  for (const {id} of eligible) {
+    const owner=m.world.equipment.byUnit[id];
+    const old=owner?.items.find(i=>i.instanceId===owner.equipped.jewel);
+    if (!old || old.slot!=='jewel' || old.locked || old.legacy || !(old.quality>=1 && old.quality<6)) continue;
+    const first=await probe(id,2,2);
+    if (!(first>.01)) continue;
+    const floor=Math.min(first,await probe(id,7,2));
+    if (floor>.01) trials.push({id,floor});
+  }
+  // A single finalist per rarity bounds the CPU cost. Screen for a
+  // consistent team effect, independent of the owner's personal damage.
+  for (const {id} of trials.sort((a,b)=>b.floor-a.floor).slice(0,1)) {
+    const rolls=[];
+    for (let k=1;k<=8;k++) rolls.push({k,gain:await probe(id,k,8)});
+    if (rolls.some(r=>!Number.isFinite(r.gain) || r.gain<=0)) continue;
+    rolls.sort((a,b)=>a.gain-b.gain);
+    if (!(rolls[2].gain>.01) || !(await probe(id,rolls[0].k,40)>0)) continue;
+    const gain=Math.min(rolls[2].gain,await probe(id,rolls[2].k,40));
+    if (gain>.01) values[id].upgrade=gain;
+  }
+}
+
+export function jewelRate(u,probability,active) {
+  if (!(u.upgrade>0)) return 0;
+  const chance=probability*(active?u.onJewel:u.offJewel);
+  return u.upgrade*(-Math.expm1(90*Math.log1p(-chance)))/90;
+}
+
+// Use the smaller magnitude only when both panels agree on direction.
+export function confirmedStar(short,long) {
+  return short*long>0 ? Math.sign(short)*Math.min(Math.abs(short),Math.abs(long)) : 0;
+}
+
 // Marginal log team damage on private combat snapshots. Screen every
 // first or repeat star, including support traits with negligible own DPS.
 export async function measureValues(engine,m,p) {
@@ -86,9 +136,10 @@ export async function measureValues(engine,m,p) {
       const verified=Math.min(gain,await delta(trial,40));
       if (verified>(tiers[tier]?.gain || 0)) tiers[tier]={id,gain:verified};
     }
+    await priceJewels(engine,m,group,values,delta);
     const top=fn=>group.toSorted((a,b)=>fn(b.id)-fn(a.id)).slice(0,4).map(u=>u.id);
     const chosen=new Set([...top(id=>values[id].star),...top(id=>m.reference.dps[id]),
-      ...group.filter(u=>p.hunted.includes(u.id) || u.id===p.star).map(u=>u.id)]);
+      ...group.filter(u=>p.hunted.includes(u.id) || u.id===p.star || values[u.id].upgrade).map(u=>u.id)]);
     for (const {id} of group) if (!chosen.has(id)) {
       // A two-sample outlier alone cannot earn a personal bonus.
       const count=m.world.stars.byUnit[id]?.count || 0;
@@ -100,8 +151,8 @@ export async function measureValues(engine,m,p) {
     for (const id of chosen) {
       const copy=extra(m,id,'stars');
       const screen=await delta(copy,8);
-      values[id].star=screen>.003 || p.hunted.includes(id) || p.star===id ?
-        Math.min(screen,await delta(copy,40)) : screen;
+      values[id].star=Math.abs(screen)>.003 || p.hunted.includes(id) || p.star===id || values[id].upgrade ?
+        confirmedStar(screen,await delta(copy,40)) : screen;
       for (const kind of ['sticker','pin']) {
         let best=0;
         for (const b of p.boards) if (b[kind]>0) {
@@ -154,6 +205,10 @@ export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}])
     const v=values[u.id] || {};
     const matches=u.id===p.star,qualityBonus=e.stars.starQualityBonus(p.quality,matches);
     const overkill=damage/u.hp;
+    const upgrade=u.seekJewel && v.upgrade>0 && overkill>=1?v.upgrade:0;
+    const q6=upgrade?e.gear.equipmentQualityWeights(e.gear.equipmentQualityProgress(overkill)*
+      (1+Math.max(0,qualityBonus)))[5]/100:0;
+    if (!(q6>=0 && q6<=1)) throw Error('Invalid jewel quality odds');
     function rates(target) {
       const mean={star:0,relic:0,sacrament:0,pin:0,sticker:0,zenith:0};
       for (const {enemy,boost,weight} of rolls) {
@@ -165,6 +220,11 @@ export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}])
         const rates={star,relic:adjust(e.relics.relicDropRate),sacrament:adjust(e.sacraments.sacramentDropRate),
           pin:e.pinboard.pinDropChance(star),sticker:boosted(e.pinboard.stickerDropChance(common)),
           zenith:u.tier?e.zenith.zenithDropChance({overkill,acquisition:enemy,qualityBonus,boost:target*boost}):0};
+        if (upgrade) {
+          const drop=e.gear.equipmentDropRate('jewel',overkill,acquisition);
+          rates.jewel=q6*boosted(e.stars.starAdjustedDropRate(drop,matches));
+          mean.jewel ??= 0;
+        }
         for (const [k,n] of Object.entries(rates)) {
           if (!Number.isFinite(n) || n<0 || n>1) throw Error('Invalid drop odds');
           mean[k]+=weight*n;
@@ -182,7 +242,8 @@ export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}])
         v[kind]*pityBonus(on[kind],Math.max(1,600-wins)) : 0;
       return {id:u.id,kind,wins,bonus};
     });
-    return {...u,off:price(off),on:price(on),kit:u.firstGear?v.kit:0,searches,rates:on};
+    return {...u,off:price(off),on:price(on),kit:u.firstGear?v.kit:0,
+      upgrade,onJewel:on.jewel,offJewel:off.jewel,searches,rates:on};
   });
 }
 
@@ -234,9 +295,10 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
       const choice=active && queue.find(x=>x.id===u.id);
       const bonus=choice?u.pick.bonus*choice.turns/total:0;
       const first=active?firstKitRate(u,a[u.i]):0;
-      score+=a[u.i]*((active?u.on:u.off)+bonus)+first;
-      if (active) targets.push({id:u.id,name:u.name,chance:a[u.i],yield:a[u.i]*(u.on+bonus)+first,
-        ...(first>0?{first,kit:u.kit}:{})});
+      const jewel=jewelRate(u,a[u.i],active);
+      score+=a[u.i]*((active?u.on:u.off)+bonus)+first+jewel;
+      if (active) targets.push({id:u.id,name:u.name,chance:a[u.i],yield:a[u.i]*(u.on+bonus)+first+jewel,
+        ...(first>0?{first,kit:u.kit}:{}),...(jewel>0?{jewel,upgrade:u.upgrade,chanceQ6:u.onJewel}:{})});
     }
     return {ids:list,search:goal?{id:goal.id,kind:goal.kind}:null,score,targets,queue};
   };
@@ -255,7 +317,8 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
       const on=a[group[0].i],off=n<group.length?a[group[n].i]:0;
       const ranked=group.map(u=>{
         const share=(u.pick?.bonus || 0)*on/blocks;
-        return {u,margin:on*u.on-off*u.off+share+firstKitRate(u,on),extra:share*extraTurns};
+        const jewel=jewelRate(u,on,true)-jewelRate(u,off,false);
+        return {u,margin:on*u.on-off*u.off+share+firstKitRate(u,on)+jewel,extra:share*extraTurns};
       }).sort((x,y)=>rank(y.margin)-rank(x.margin) ||
         Number(ids.includes(y.u.id))-Number(ids.includes(x.u.id)) || x.u.i-y.u.i);
       part.ranked=ranked;

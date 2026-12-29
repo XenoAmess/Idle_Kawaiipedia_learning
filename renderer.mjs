@@ -322,7 +322,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }]));
     // Use the same live functions as the equipment inventory counter.
     const huntLimit=nativeHuntLimit?.(state);
-    return {search,huntIds:targets,huntLimit,copies,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
+    const q6Jewels=targets.filter(id=>{
+      const o=state.equipment.byUnit?.[id];
+      const high=i=>i.slot==='jewel' && i.quality>=6;
+      return o?.items?.some(high) || o?.inbox?.some(high);
+    });
+    return {search,huntIds:targets,huntLimit,q6Jewels,copies,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
@@ -1413,7 +1418,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
 export function encounterProfile(state,spawn,targets,meetings,isSpecial,starUnit,roomCd,weights,probabilities,compareStars=false,
-    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier,observed=[],nativeLimit,available,zenithTier,canHunt=(_w,u)=>u.constellation>0) {
+    referenceDamage,hp,quality,starQuality,finalRate,collection,globalAttack,targetMultiplier,observed=[],nativeLimit,available,zenithTier,canHunt=(_w,u)=>u.constellation>0,gearSpace) {
   const s=this.snapshot();
   if (s.focused || s.paused || s.view!=='home' || s.mode!=='normal') return null;
   const hunted=targets(),star=starUnit(state),cd=roomCd(state);
@@ -1468,7 +1473,14 @@ export function encounterProfile(state,spawn,targets,meetings,isSpecial,starUnit
         return hidden.has(u.id) && owner?.found===0 && owner.items?.length===0 &&
           owner.inbox?.length===0 && !owner.pending && !owner.equipped?.jewel && !owner.equipped?.weapon;
       };
-      const listed=pool.map(u=>({id:u.id,name:u.name,rare:u.rare,hp:hp[u.rare],
+      const seekJewel=u=>{
+        const o=state.equipment.byUnit?.[u.id];
+        if (!o?.equipped?.jewel || o.pending || o.inbox?.length || !(gearSpace?.(state.equipment,u.id)>=2)) return false;
+        const current=o.items.find(i=>i.instanceId===o.equipped.jewel);
+        return !!current && !current.locked && !current.legacy && current.quality>=1 &&
+          current.quality<6 && !o.items.some(i=>i.slot==='jewel' && i.quality>=6);
+      };
+      const listed=pool.map(u=>({id:u.id,name:u.name,rare:u.rare,hp:hp[u.rare],seekJewel:seekJewel(u),
         eligible:eligible(u),targetOnly:hidden.has(u.id),firstGear:firstGear(u),
         raised:!!state.zenith?.units?.[u.id],tier:zenithTier(state,u),
         missing:available(state,u).map(kind=>({kind,wins:state.collectionSearch.progress[kind+':'+u.id] || 0}))}));
@@ -1585,7 +1597,7 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
       !same(search,s.collection?.search) || (target && !ids.includes(target.unitId)) ||
       star!==state.stars.selectedUnitId || !(unit?.constellation>0) || !canHunt(state,unit)) return null;
   if (action==='optimize') {
-    const {next,goal,boardRevision,starRevision}=req;
+    const {next,goal,boardRevision,starRevision,q6Pursuit=[]}=req;
     const eligible=Object.values(state.units).filter(u=>u.constellation>0 && canHunt(state,u) &&
       state.unlockedRares.includes(u.rare)).length;
     if (s.collection.revision!==boardRevision || s.collection.starRevision!==starRevision ||
@@ -1594,6 +1606,11 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
           ...next.filter(k=>!ids.includes(k))]) ||
         next.some(k=>!(state.units[k]?.constellation>0) || !canHunt(state,state.units[k]) ||
           !state.unlockedRares.includes(state.units[k].rare)) ||
+        !Array.isArray(q6Pursuit) || q6Pursuit.some(k=>{
+          const o=state.equipment.byUnit?.[k];
+          return !next.includes(k) || !o || o.pending || o.inbox?.length ||
+            o.items.some(i=>i.slot==='jewel' && i.quality>=6);
+        }) ||
         (goal && (!next.includes(goal.id) || !available(state,state.units[goal.id]).includes(goal.kind))) ||
         (target && !goal && next.includes(target.unitId))) return null;
     const changed=goal && (goal.id!==target?.unitId || goal.kind!==target?.kind);
@@ -2053,7 +2070,8 @@ export async function bind(cdp) {
         const multiplier=vars.find(p=>p.name==='EQUIPMENT_TARGET_DROP_MULTIPLIER')?.value?.value;
         inputs.push({value:null},resolve('ENEMY_HP'),resolve('totalQualityBonus'),
           ...Array.from({length:4},()=>({value:null})),{value:multiplier},{value:[]},
-          ...huntInputs(['huntSlotLimit','availableCollectionSearches','zenithEnemyTier','canHunt']));
+          ...huntInputs(['huntSlotLimit','availableCollectionSearches','zenithEnemyTier','canHunt']),
+          resolve('equipmentFreeSpace'));
       } else if (compareStars && referenceDamage!==undefined) {
         const multiplier=vars.find(p=>p.name==='EQUIPMENT_TARGET_DROP_MULTIPLIER')?.value?.value;
         inputs.push({value:referenceDamage},...['ENEMY_HP','totalQualityBonus','starQualityBonus',

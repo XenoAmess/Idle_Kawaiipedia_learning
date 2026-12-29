@@ -14,12 +14,15 @@ const poolChange=(prev,s,roster=s?.roster)=>{
   const empty=emptyPairs(s);
   if (empty!==undefined && empty!==(prev.emptyPairs ?? 0)) return 'empty equipment slots changed';
   if (prev.pricedRoster!==roster) return 'candidate pool changed';
+  const owned=s?.collection?.q6Jewels;
+  if (Array.isArray(owned) && (!prev.q6Pursuit || prev.q6Pursuit.some(id=>owned.includes(id))))
+    return 'jewel inventory changed';
 };
 const sameQueue=(a,b)=>same(a?.map(goalOf),b?.map(goalOf));
 const target=c=>c.search ? {id:c.search.id,kind:c.search.kind} : null;
 const key=s=>JSON.stringify([s.epoch,s.formation,s.equipped,s.roster,s.zenith?.raised,
   s.collection.huntIds,s.collection.huntLimit,s.collection.starId,s.collection.starRevision,
-  s.collection.revision,target(s.collection)]);
+  s.collection.revision,s.collection.q6Jewels,target(s.collection)]);
 const free=s=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='normal' &&
   s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<1750 &&
   !s.fever.running && !nearRecruit(s);
@@ -223,16 +226,18 @@ export class HuntController {
       }
       const {reviews,tiers,workers,fallback}=report;
       const plan=searchPlan(reviews,this.saved,p.boards);
+      const choice=plan && !same(plan.next,this.saved.ids)?reviews[1].best:reviews[1].current;
+      const q6Pursuit=(choice.targets ?? []).filter(t=>t.jewel>0).map(t=>t.id);
       const change=plan && (!same(plan.next,this.saved.ids) || !same(plan.goal,this.saved.search));
       log({event:'hunt-review',...reviews[1],tiers,workers,fallback,plan:change?plan:undefined,elapsed:at-now,
         margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)});
       if (plan) {
-        this.ready={...quote,plan};
+        this.ready={...quote,plan:{...plan,q6Pursuit}};
         this.next=0;
       } else {
         this.next=at+1800000;
         this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,
-          pricedRoster:s.roster,emptyPairs:emptyPairs(s)});
+          pricedRoster:s.roster,emptyPairs:emptyPairs(s),q6Pursuit});
       }
     });
     child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));
@@ -248,6 +253,7 @@ export class HuntController {
     const updated={ids:next,search:goal,next:nextReview,capacity:c.huntLimit,roster:s.roster ?? state.roster,
       pricedRoster:rotate?state.pricedRoster:(s.roster ?? state.roster),
       emptyPairs:rotate?state.emptyPairs:emptyPairs(s),
+      q6Pursuit:rotate?state.q6Pursuit:(plan.q6Pursuit ?? []),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
     if (same(next,state.ids) && same(goal,state.search)) {
       if (active && sameQueue(queue,state.queue) && Number.isSafeInteger(state.remaining))
@@ -258,7 +264,7 @@ export class HuntController {
     }
     this.next=now+60000;
     this.record({...state,pending:{next,goal,now}});
-    const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,
+    const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,q6Pursuit:updated.q6Pursuit,
       ids:state.ids,search:c.search,star:c.starId,capacity:c.huntLimit,epoch:s.epoch,endTick:s.endTick,
       boardRevision:c.revision,starRevision:c.starRevision});
     if (result===null) {

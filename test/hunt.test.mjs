@@ -105,7 +105,7 @@ test('lost save response quarantines the request, verified append is adopted onc
 });
 
 test('replace a target and its guarantee via native callbacks, only after identical rehearsal',async()=>{
-  for (const failure of ['none','manual','owned','rehearsal','save','short']) {
+  for (const failure of ['none','manual','owned','rehearsal','save','short','jewel']) {
     const {state,s,req}=fixture();
     const calls=[];
     const targets=w=>[w.equipment.targetUnitId,...w.equipment.extraTargetUnitIds];
@@ -120,11 +120,12 @@ test('replace a target and its guarantee via native callbacks, only after identi
       if (kind) w.collectionSearch.target={unitId:k,kind};
       return true;
     };
+    state.equipment.byUnit={c:{items:failure==='jewel'?[{slot:'jewel',quality:6}]:[]}};
     if (failure==='manual') s.collection.search={...s.collection.search,wins:26};
     const r=await manageHunt.call({snapshot:()=>s},state,
       (k,v)=>{calls.push('add');return add(state,k,v);},()=>calls.push('change'),
       async()=>{calls.push('save');return failure!=='save';},
-      {...req,action:'optimize',id:'a',next:failure==='short'?['a','c']:['a','c','d'],goal:{id:'c',kind:'star'}},
+      {...req,action:'optimize',id:'a',q6Pursuit:['c'],next:failure==='short'?['a','c']:['a','c','d'],goal:{id:'c',kind:'star'}},
       ()=>3,()=>failure==='owned'?[]:['star'],targets,(_w,u)=>u.constellation>0,
       k=>{calls.push('drop');return drop(state,k);},add,drop);
     if (failure==='none' || failure==='save') {
@@ -524,5 +525,45 @@ test('an obsolete full quote can run alongside formation after a restart, a rout
     const api={encounters:async()=>{calls++;return null;}};
     for (const at of [11,12]) await resumed.poll(api,s,at,()=>{},()=>false,true);
     assert.equal(calls,Number(['new','acquired','legacy'].includes(reason)),reason);
+  }
+});
+
+test('retire a first Q6 quote on inventory arrival even before the gear review',async()=>{
+  const {s,c}=fixture();
+  s.roster=c.huntLimit=2;
+  c.q6Jewels=[];
+  const h=new HuntController(null,()=>{});
+  h.observe(c,1,2,s);
+  const queue=[{id:'b',kind:'star',turns:1}];
+  await h.apply({},s,2,{next:c.huntIds,goal:h.saved.search,queue,q6Pursuit:['a']});
+  c.q6Jewels=['b'];
+  assert.equal(h.observe(c,3,2,s),undefined);
+  c.q6Jewels.push('a');
+  const restart=new HuntController(h.saved,()=>{});
+  assert.equal(restart.observe(c,4,2,s).reason,'jewel inventory changed');
+  assert.equal(restart.next,0);
+  await restart.apply({},s,5,{next:c.huntIds,goal:h.saved.search,queue,q6Pursuit:[]});
+  assert.equal(restart.observe(c,6,2,s),undefined);
+  assert.equal(restart.next,1800005);
+});
+
+test('first Q6 jewel valuation requires an open bag, a lower worn jewel and no Q6 in reserve',()=>{
+  const {state,s,c}=fixture();
+  c.boards=[];
+  const a={instanceId:'j',slot:'jewel',quality:3};
+  const profile=()=>encounterProfile.call({snapshot:()=>s},state,{},()=>c.huntIds,u=>u,()=>false,
+    ()=>'a',()=>null,()=>[],pool=>pool.map(()=>1/pool.length),'economy',null,{1:1},()=>0,null,null,null,null,10,[],
+    ()=>3,()=>[],()=>null,()=>true,()=>space);
+  const owner={equipped:{jewel:'j'},items:[a],inbox:[]};
+  state.equipment.byUnit={a:owner};
+  let space=2;
+  assert.equal(profile().listed[0].seekJewel,true);
+  space=1;
+  assert.equal(profile().listed[0].seekJewel,false);
+  space=9;
+  for (const diff of [{items:[a,{slot:'jewel',quality:6}]},{pending:{}},{inbox:[a]},{equipped:{}},
+    {items:[{...a,quality:6}]},{items:[{...a,locked:true}]},{items:[{...a,legacy:true}]}]) {
+    state.equipment.byUnit.a={...owner,...diff};
+    assert.equal(profile().listed[0].seekJewel,false);
   }
 });
