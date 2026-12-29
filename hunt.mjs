@@ -119,15 +119,19 @@ export class HuntController {
     this.record({ids,search,capacity,roster,next:this.next,manualUntil:this.next});
     return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
-  async poll(api,s,now,log,stopped,formationBusy=false) {
+  async poll(api,s,now,log,stopped,formationBusy=false,advance) {
     if (!this.saved || this.saved.pending || this.child || !free(s) || stopped() ||
         !Number.isSafeInteger(s.collection.huntLimit) || this.saved.capacity!==s.collection.huntLimit) return;
     const state=this.saved;
     if (!same(state.ids,s.collection.huntIds) || !same(state.search,target(s.collection))) return;
+    // While gathering first-clear samples only the search on the same
+    // roster may change. A launchable result always goes to the seal.
+    const canSwitch=s.phase==='result' && s.resultLeft>=3 &&
+      (!advance || (advance.missing>0 && s.resultLeft>=5));
     if (now<this.next) {
       const {queue,remaining}=state;
       if (queue?.length>1 && remaining===0 && state.ids.length===state.capacity &&
-          now>=(this.retryAt || 0) && s.phase==='result' && s.resultLeft>=3) {
+          now>=(this.retryAt || 0) && canSwitch) {
         const i=selected(queue,state.search);
         if (i<0) return;
         const goal=goalOf(queue[(i+1)%queue.length]);
@@ -143,8 +147,13 @@ export class HuntController {
         log({event:'hunt-deferred',reason:'build or control changed'});
         return;
       }
-      if (s.phase!=='result' || !(s.resultLeft>=3)) return;
-      log(await this.apply(api,s,now,this.ready.plan));
+      const {plan}=this.ready;
+      const roster=same(plan.next,state.ids);
+      // A local schedule needs no UI time or game save. Consume a fresh
+      // unchanged quote in battle so it cannot tie up a gear slot.
+      if (!roster && advance) return;
+      if (!(roster && same(plan.goal,state.search)) && !canSwitch) return;
+      log(await this.apply(api,s,now,plan));
       return true;
     }
     // A formation replay can occupy many battles. Only routine repricing

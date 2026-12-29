@@ -365,3 +365,50 @@ test('refresh a legacy exhausted cooldown only once and never void manual grace 
   for(const diff of [{checkedEmpty:true},{pending:{}},{manualUntil:1800000},{search:{id:'a',kind:'star'}}])
     assert.equal(new HuntController({...spent,...diff},()=>{}).next,1800000);
 });
+
+test('record an unchanged schedule in battle and rotate in a spare result before the fifth sample',async()=>{
+  const {s,c,sim}=fixture();
+  c.huntLimit=2;
+  const h=new HuntController(null,()=>{});
+  h.observe(c,1,3);
+  const queue=[{id:'b',kind:'star',turns:4},{id:'a',kind:'pin',turns:1}];
+  Object.assign(h.saved,{queue,remaining:0});
+  const child=new EventEmitter(),events=[];
+  child.send=()=>{};
+  h.spawn=()=>child;
+  let calls=0;
+  Object.assign(s,{phase:'battle',battleLeft:8});
+  const api={read:async()=>s,capture:async()=>({}),simulate:async()=>sim,
+    encounters:async()=>({capacity:2,hunted:c.huntIds,search:c.search,listed:[]}),
+    selectSearch:async req=>{
+      calls++;
+      assert.deepEqual(req.next,c.huntIds);
+      c.search={...req.goal,wins:0};
+      return {verified:true};
+    }};
+  const poll=(at,missing)=>h.poll(api,s,at,e=>events.push(e),()=>false,false,
+    missing===undefined?undefined:{missing,collect:true});
+  await poll(100);
+  const current={ids:c.huntIds,score:1,queue,search:h.saved.search};
+  child.emit('message',{reviews:Array(3).fill({current,best:current,required:2,capacity:2})});
+  child.emit('exit');
+  assert.equal(h.holdGear(s,150),true);
+  await poll(200);
+  assert.equal(events.at(-1).event,'hunt-schedule');
+  assert.equal(h.holdGear(s,201),false);
+  assert.equal(h.saved.remaining,0);
+  s.phase='result';
+  await poll(300,0);
+  s.resultLeft=4.9;
+  await poll(400,1);
+  s.resultLeft=5;
+  s.focused=true;
+  await poll(500,1);
+  s.focused=false;
+  assert.equal(calls,0);
+  await poll(600,1);
+  assert.equal(calls,1);
+  assert.equal(events.at(-1).verified,true);
+  assert.equal(h.saved.remaining,6);
+  assert.equal(h.saved.search.kind,'pin');
+});
