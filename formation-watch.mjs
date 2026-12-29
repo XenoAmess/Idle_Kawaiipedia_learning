@@ -206,7 +206,13 @@ export function strongSwap(r) {
   return !!(r?.eligible===true && Number.isSafeInteger(r.from) && r.from===r.to && r.before?.length===2 && r.after?.length===2 &&
     r.holdout?.samples>=96 && Array.isArray(r.frames) && r.frames.length===2 &&
     r.frames.every(h=>Number.isFinite(h?.gain) && h.gain>=.02) &&
-    Array.isArray(r.native) && r.native.length===4 && r.native.every(h=>Number.isFinite(h?.gain) && h.gain>=.01));
+    // Keep the small screening panel above the final live minimum.
+    // Reserve the higher priority threshold for all three full comparisons.
+    Array.isArray(r.native) && r.native.length===4 &&
+    [[30,40,.001],[10,160,.01],[30,160,.01],[60,160,.01]].every(([seconds,samples,min],i)=>{
+      const h=r.native[i];
+      return h?.seconds===seconds && h.samples===samples && Number.isFinite(h.gain) && h.gain>=min;
+    }));
 }
 
 // The equipment control reads both loadouts on copies. It can fit

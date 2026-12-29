@@ -780,7 +780,8 @@ test('a strong swap interrupted after equipment checks only restarts independent
   const files=await interruptedReview(),time=new Date(63000).toISOString();
   const r={time,eligible:true,holdout:{samples:96},guard:{epoch:1,formation:'0:water'},
     before:[{id:'a'},{id:'b'}],after:[{id:'a'},{id:'b'}],from:48,to:48,
-    native:Array.from({length:4},()=>({gain:.014})),frames:[{gain:.075},{gain:.065}]};
+    native:[[30,40,.00662],[10,160,.03143],[30,160,.01278],[60,160,.01493]]
+      .map(([seconds,samples,gain])=>({seconds,samples,gain})),frames:[{gain:.06029},{gain:.05556}]};
   files['row-audit']={time,results:[r],confirmationDue:false,source:files['row-review'].time};
   const check={event:'gear-row-check',pick:time};
   const boot=(history,at=70000)=>{
@@ -811,7 +812,9 @@ test('a strong swap interrupted after equipment checks only restarts independent
   for(const history of [[],[{...check,pick:'other'}],[check,{event:'row-applied'}],
     [check,{event:'row-deferred'}]]) assert.equal(boot(history),undefined);
   for(const edit of [p=>p.eligible=false,p=>p.before.pop(),p=>p.to++,p=>p.holdout.samples=48,
-    p=>p.frames[0].gain=.019,p=>p.native[1].gain=.009,p=>p.native[0].gain=Infinity]){
+    p=>p.frames[0].gain=.019,p=>p.native[1].gain=.009,p=>p.native[0].gain=Infinity,
+    p=>p.native[0].gain=.0009,p=>p.native[2].gain=.009,p=>p.native[3].gain=.009,
+    p=>p.native[2].samples=40,p=>p.native[3].seconds=30,p=>p.native.reverse()]){
     const bad=structuredClone(r);
     edit(bad);
     assert.equal(strongSwap(bad),false);
