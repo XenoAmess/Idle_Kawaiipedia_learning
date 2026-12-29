@@ -74,31 +74,53 @@ export function gearEvidence(data) {
 
 // The game computes only a small live control. The current roster and
 // candidate are priced on isolated copies, using the same native estimator.
-export async function priceGear(snapshot,change,control,workers,budgetMs) {
-  const estimates=await compareGear(snapshot,change,control,workers,budgetMs);
-  if (!estimates.every(({before,after})=>after>=before*1.01))
-    throw new Error('Insufficient current gear gain');
+export function strongSix(change,evidence) {
+  return change?.quality===6 && evidence?.eligible===true && provenGearPanels(evidence) &&
+    evidence.native.every(gain=>gain>=.2) && evidence.blocks.every(block=>
+      [block.short,block.full].every(v=>v.gain>=.2 && v.wins>=144 &&
+        v.gain>6*v.standardError && v.halves.every(gain=>gain>=.1)));
+}
+
+// Only the final live reprice changes for an overwhelming Q6 result.
+// The independent 160-sample panels and two frame blocks are mandatory.
+export function confirmsSix(estimates,evidence) {
+  return estimates?.length===2 && [10,30].every((seconds,i)=>{
+    const row=estimates[i];
+    return row?.seconds===seconds && damage(row.before) && damage(row.after) &&
+      row.after/row.before-1>=Math.max(.2,evidence.native[i]*.5);
+  });
+}
+
+export async function priceGear(snapshot,change,control,workers,budgetMs,evidence) {
+  const compact=strongSix(change,evidence);
+  const estimates=await compareGear(snapshot,change,control,workers,budgetMs,compact);
+  const pass=compact ? confirmsSix(estimates,evidence) : estimates.every(({before,after})=>after>=before*1.01);
+  if (!pass) throw new Error('Insufficient current gear gain');
   return estimates;
 }
 
 // Retention compares the worn item to its exact prior alternative.
 // Keep negative and inconclusive gains so the old veto can expire.
-export async function compareGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000) {
+export async function compareGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000,compact=false) {
   const deadline=performance.now()+budgetMs;
   return workers(snapshot,async send=>{
     const remaining=deadline-performance.now();
     if (!(remaining>0)) throw new Error('Equipment review timed out');
     // Queue the long comparisons first. The 40-sample control can run as
     // soon as one of the two shorter tasks releases a worker.
+    const samples=compact?40:160;
+    const referencePanel=compact?send({seconds:30,samples,gearPanel:true}):null;
     const prices=Promise.all([
       control(),
       ...[30,10].map(async seconds=>{
-        const [before,after]=await Promise.all([null,change].map(async gear=>
-          (await send({gear,seconds,samples:160,gearPanel:true})).damage));
+        const [before,after]=await Promise.all([null,change].map(async gear=>{
+          const result=compact && !gear && seconds===30?referencePanel:send({gear,seconds,samples,gearPanel:true});
+          return (await result).damage;
+        }));
         if (![before,after].every(damage)) throw new Error('Invalid equipment comparison');
         return {seconds,before,after};
       }),
-      send({seconds:30,samples:40,gearPanel:true})
+      referencePanel??send({seconds:30,samples:40,gearPanel:true})
     ]);
     let timer;
     try {

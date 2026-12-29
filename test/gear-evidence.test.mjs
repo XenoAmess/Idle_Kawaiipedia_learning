@@ -481,3 +481,52 @@ test('an exact collection drop on the wear settlement invalidates even a finishe
     assert.equal(w.nominee.retries,1);
   }
 });
+
+test('an overwhelming Q6 still requires full independent panels and a matched fresh 40-pair reprice',async()=>{
+  const {strongSix}=await import('../gear-evidence.mjs');
+  const {canPairGear}=await import('../gear-trial.mjs');
+  const snapshot=sample();
+  snapshot.pool.x[0].quality=snapshot.world.equipment.byUnit.x.items[0].quality=6;
+  const proof=await reviewGear(snapshot,'X','weapon','b',500,(s,run)=>run(async req=>{
+    if (req.frames) {
+      assert.equal(req.samples,160);
+      return {seedStart:req.seedStart,samples:160,seconds:30,carry:false,
+        firstTen:Array(160).fill(req.gear?400:100),results:Array(160).fill(req.gear?1200:300)};
+    }
+    if(req.gear) assert.equal(req.samples,160);
+    return req.gear?{damage:4000}:s.reference;
+  }));
+  assert.ok(strongSix(proof.change,proof));
+  assert.equal(strongSix({...proof.change,quality:5},proof),false);
+  for (const patch of [{wins:143},{halves:[.09,2]},{standardError:.6},{gain:.19}]) {
+    const weak=structuredClone(proof);
+    Object.assign(weak.blocks[1].full,patch);
+    assert.equal(strongSix(proof.change,weak),false);
+  }
+  for (const failure of ['live','weak',null]) {
+    const s={epoch:4,view:'home',mode:'normal',phase:'result',resultLeft:9,invites:[],
+      fever:{charge:30},worn:{x:{weapon:'a'}}};
+    const writes=[],jobs=[];
+    const api={canWear:true,read:async()=>s,capture:async()=>snapshot,
+      simulate:async()=>({epoch:4,damage:1000,units:[{id:'x',dps:failure==='live'?2:1}]}),
+      wear:async c=>{s.worn.x.weapon=c.to;return true;}};
+    const run=()=>tryGear(api,s,proof.change,false,r=>writes.push(structuredClone(r)),
+      ()=>false,false,proof,(m,cb)=>cb(async req=>{
+        jobs.push(req);
+        return req.gear?{damage:failure==='weak'?2400:4000}:m.reference;
+      }));
+    if (failure) {
+      await assert.rejects(run(),/mismatch|Insufficient/);
+      assert.deepEqual(writes,[]);
+    } else {
+      const trial=await run();
+      assert.equal(trial.samples,40);
+      assert.equal(s.worn.x.weapon,'b');
+      assert.equal(canPairGear(trial,s,trial.at+200000),true);
+      trial.estimates[1].after=2000;
+      assert.equal(canPairGear(trial,s,trial.at+200000),false);
+    }
+    assert.equal(jobs.length,4);
+    assert.ok(jobs.every(job=>job.samples===40 && job.gearPanel===true));
+  }
+});

@@ -10,7 +10,7 @@ import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
 import { rowVariant } from './row-audit.mjs';
 import { nearRecruit } from './rounds.mjs';
-import { compareGear, confirmGearEvidence, priceGear, provenGearPanels } from './gear-evidence.mjs';
+import { compareGear, confirmGearEvidence, priceGear, provenGearPanels, strongSix, confirmsSix } from './gear-evidence.mjs';
 
 const file=path.join(local,'gear-trial.json');
 export const readTrial=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
@@ -24,6 +24,11 @@ const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
 // Keep receipts flat, with one undo target and at most one pending write.
 export const gearTrials=trial=>[trial,trial?.partner,trial?.third].filter(Boolean);
 function flatTrial({partner,third,retained,...proof}) { return proof; }
+
+function reviewedPrice(trial) {
+  return trial.samples===160 || (trial.samples===40 && strongSix(trial.change,trial.evidence) &&
+    confirmsSix(trial.estimates,trial.evidence));
+}
 
 export function canPairGear(trial,s,now,change) {
   const records=gearTrials(trial);
@@ -39,7 +44,7 @@ export function canPairGear(trial,s,now,change) {
         r.at>other.at && r.at<=now && other.until===r.at+1800000)) return false;
     return !!c?.unitId && c.unitId!==change?.unitId &&
       !!c.to && s.worn?.[c.unitId]?.[c.slot]===c.to && !other.recovered && !other.undo &&
-      other.samples===160 && other.evidence?.eligible===true && provenGearPanels(other.evidence) &&
+      reviewedPrice(other) && other.evidence?.eligible===true && provenGearPanels(other.evidence) &&
       now>=other.at+180000 && other.until-now>180000;
   });
 }
@@ -56,7 +61,7 @@ function measuredPair(trial,s,now) {
         !(fresh.at>=trial.until && fresh.at<=now))) ||
       r.until!==trial.until || r.renew!==false || r.samples!==80 || r.confirmed!==false ||
       !(now>=trial.until && trial.until>r.at && trial.until-r.at<=180000) ||
-      trial.samples!==160 || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
+      !reviewedPrice(trial) || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
       trial.estimates?.length!==2 || r.estimates?.length!==2) return;
   const gains=[];
   for (const [i,seconds] of [10,30].entries()) {
@@ -104,7 +109,7 @@ export function heldPair(trial,event) {
 // The ordinary protection returns on the next cycle, or if any record
 // is missing. This comparison never equips an item.
 function retentionMargin(trial) {
-  return trial?.status==='active' && trial.samples===160 && trial.at+1800000===trial.until &&
+  return trial?.status==='active' && reviewedPrice(trial) && trial.at+1800000===trial.until &&
     trial.review?.samples===80 && trial.evidence?.eligible && provenGearPanels(trial.evidence) &&
     trial.estimates?.length===2 && [10,30].every((seconds,i)=>{
       const p=trial.estimates[i];
@@ -160,7 +165,7 @@ function rowCheck(trial,s,pick,now) {
   if (trial?.status!=='active') return true;
   const c=trial.change,r=trial.review;
   if (!c?.to || s.worn?.[c.unitId]?.[c.slot]!==c.to || trial.undo || trial.recovered ||
-      trial.samples!==160 || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
+      !reviewedPrice(trial) || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
       !(trial.until-now>180000)) return false;
   // Before the first renewal we need a verified original 160-panel
   // trial AND a fresh reversal comparison on the proposed layout.
@@ -356,7 +361,7 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   check(first);
   let evidence;
   const estimates=[];
-  const samples=recovered || report?160:80;
+  let samples=recovered || report?160:80;
   if (report) {
     if (undo || recovered || ['unitId','slot','from','to'].some(k=>report.change?.[k]!==change[k]))
       throw new Error('Wrong equipment proposal');
@@ -365,7 +370,9 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
     evidence=confirmGearEvidence(report,snapshot,first.epoch,Date.now());
     if (!evidence) throw new Error('Stale or inconclusive equipment review');
     check(await api.read());
-    estimates.push(...await priceGear(snapshot,change,()=>liveGearControl(api,first,snapshot,check),workers,(first.resultLeft-1.8)*1000-(performance.now()-started)));
+    if (strongSix(change,evidence)) samples=40;
+    estimates.push(...await priceGear(snapshot,change,()=>liveGearControl(api,first,snapshot,check),
+      workers,(first.resultLeft-1.8)*1000-(performance.now()-started),evidence));
     check(await api.read());
     if (!confirmGearEvidence(report,snapshot,first.epoch,Date.now())) throw new Error('Expired equipment review');
   } else if (!undo && api.capture) {

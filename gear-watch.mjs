@@ -121,7 +121,7 @@ export class GearWatch {
       this.ready=this.review=undefined;
       const applied=await tryGear(api,s,report.change,false,persist,stopped,false,report,this.workers,trial);
       log({event:'gear-applied',name:report.change.name,slot:report.change.slot,
-        status:applied.status,estimates:applied.estimates});
+        status:applied.status,samples:applied.samples,estimates:applied.estimates});
       return true;
     }
     if (this.child) return;
