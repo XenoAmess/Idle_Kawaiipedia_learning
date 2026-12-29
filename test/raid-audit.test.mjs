@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {auditTen,tenControl} from '../raid-audit.mjs';
+import {rankTen,screenAlly,searchTen} from '../raid-search.mjs';
 
 function fixture() {
   const ids=[...'abcdefghij'];
@@ -11,7 +12,7 @@ function fixture() {
   const stats=Object.fromEntries(ids.map(id=>[id,{attack:100,speed:50,critRate:20,critMult:3}]));
   const world={units,satellite:{raid:{best:4},byUnit}};
   const snapshot={world,stats,rows:[],rateCapped:'a',reference:{damage:300000,dps:{a:10000}}};
-  const angels=Array.from({length:15},(_,i)=>({order:i+1,total:(i+1)*10,members:10,rematch:i>=10}));
+  const angels=Array.from({length:15},(_,i)=>({order:i+1,total:(i+1)*10,members:10,damage:(i+1)/20,rematch:i>=10}));
   const hit=(w,u)=>u.id==='a'?5000:u.id==='j'?120:w.satellite.byUnit[u.id]?.best===9?110:95;
   const engine={
     satelliteDefinition:()=>({angels,base:10,duration:20}),
@@ -98,4 +99,42 @@ test('price level-scaled attack for both sides and reject stale base values',asy
   offers[0].attack=1;
   control.snapshot.stats.h.attack++;
   await assert.rejects(auditTen(engine,control,offers),/Unmatched permanent stat attack/);
+});
+
+test('evaluate only missing members as real qualifications arrive, stop at ten',async()=>{
+  const {engine,snapshot}=fixture();
+  for (let n=3;n>=1;n--) {
+    const control=await tenControl(engine,snapshot);
+    assert.equal(control.missing,n);
+    const result=await searchTen(engine,control);
+    assert.equal(result.candidates,n);
+    assert.equal(result.passed,1);
+    assert.equal(result.best.packs,0);
+    assert.equal(result.best.offers.length,n);
+    assert.deepEqual(result.best.allies.at(-1).steps.map(t=>t.tier),[10]);
+    assert.ok(result.best.offers.every(o=>!snapshot.world.satellite.byUnit[o.name]));
+    engine.commitSatelliteResult(snapshot.world,result.best.offers[0].name,120);
+  }
+  await assert.rejects(tenControl(engine,snapshot),/seven to nine/);
+});
+
+test('a quick frame pass cannot nominate a route rejected by the separate final blocks',async()=>{
+  const {engine,snapshot}=fixture();
+  const original=engine.soloFight;
+  engine.soloFight=(w,u,s,seed,opt)=>u.id==='i' && seed.startsWith('preparation:58')?0:original(w,u,s,seed,opt);
+  const result=await searchTen(engine,await tenControl(engine,snapshot));
+  assert.equal(result.tested,1);
+  assert.equal(result.passed,0);
+  assert.equal(result.best,undefined);
+});
+
+test('search tests the direct path, rejects manual equipment changes and never counts one owner twice',async()=>{
+  const {engine,snapshot}=fixture(),control=await tenControl(engine,snapshot);
+  const w=control.snapshot.world,h=w.units.h;
+  engine.soloReach=engine.soloFight=(world,u,s)=>u.id==='h' && s.attack>=5100?120:5;
+  const options=screenAlly(engine,control,h);
+  assert.deepEqual(options,[{name:'h',attack:50,rate:0,mult:0,loss:0}]);
+  assert.deepEqual(rankTen(control,[options,options,options],.03),[]);
+  w.satellite.byUnit.h={best:8,equipped:7};
+  assert.deepEqual(screenAlly(engine,control,h),[]);
 });

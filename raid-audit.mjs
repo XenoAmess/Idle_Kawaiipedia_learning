@@ -53,10 +53,10 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   }
   const members=engine.raidMemberIds(w.satellite);
   const base=won===3 ? await measure(snapshot) : source.reference;
-  if (members.length!==7 || !members.includes(lead) || w.satellite.byUnit[lead].equipped!==14 ||
+  if (members.length<7 || members.length>=10 || !members.includes(lead) || w.satellite.byUnit[lead].equipped!==14 ||
       !(base.dps[lead]*30>=base.damage*.999999 && base.damage>0))
-    throw Error('Need seven members with a dominant carry wearing tier fourteen');
-  return {snapshot,base:base.damage,lead,projectedSeven:won===3,samples};
+    throw Error('Need seven to nine members with a dominant carry wearing tier fourteen');
+  return {snapshot,base:base.damage,lead,missing:10-members.length,projectedSeven:won===3,samples};
 }
 
 function auditStage(engine,s,id,goal) {
@@ -79,7 +79,7 @@ export async function auditTen(engine,control,offers) {
   const {angels}=engine.satelliteDefinition();
   const cost={rate:0,mult:0,speed:0,attack:0},allies=[];
   let loss=0;
-  if (offers.length!==3) throw Error('Provide three missing members');
+  if (offers.length!==10-members.size || !offers.length) throw Error('Provide exactly the missing members');
   for (const offer of offers) {
     const owners=Object.values(w.units).filter(u=>u.constellation>0 && u.name===offer.name);
     const id=owners[0]?.id,entry=w.satellite.byUnit[id];
