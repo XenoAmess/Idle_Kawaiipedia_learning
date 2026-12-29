@@ -1195,3 +1195,39 @@ test('a strong joint pass on the newest loadout can earn just one extra confirma
   files['row-audit'].finalGear=true;
   assert.equal(boot([stop,done]),undefined);
 });
+
+test('only a marked four-pair candidate can reserve on the conditional horizon thresholds',()=>{
+  const {watch,s}=trial();
+  s.fever.charge=800;
+  s.equipped='gear';
+  const gains={'10s@160':.2407,'30s@160':.1344,'60s@160':.0399};
+  const p={joint:true,conditional:true,swaps:Array(4).fill([]),gains};
+  watch.epoch=s.epoch;
+  watch.layout=JSON.stringify([s.formation,s.positions]);
+  watch.queue={time:new Date(0).toISOString(),results:[p]};
+  for (const patch of [{conditional:false},{joint:false},{swaps:[[]]},
+      ...Object.keys(gains).map((k,i)=>({gains:{...gains,[k]:[.199,.119,.029][i]}}))]){
+    watch.queue.results=[{...p,...patch}];
+    assert.equal(watch.auditOpening(s,80000),false);
+  }
+  watch.queue.results=[p];
+  assert.equal(watch.auditOpening(s,80000),true);
+  watch.child={};
+  watch.confirmationStarted=105000;
+  const record={time:new Date(1000).toISOString(),eligible:true,from:48,to:48,
+    equipped:s.equipped,guard:{formation:s.formation,epoch:s.epoch},holdout:{samples:96},
+    before:Array(8).fill({}),after:Array(8).fill({}),conditional:true,
+    frames:[{gain:.524},{gain:.254}],
+    native:[[30,40,.14],[10,160,.2408],[30,160,.1335],[60,160,.0396]].map(
+      ([seconds,samples,gain])=>({seconds,samples,gain}))};
+  watch.confirming=record;
+  assert.equal(watch.jointConfirmation(s,186000),true);
+  assert.equal(watch.holdEquipment(s,null,186000),true);
+  assert.equal(watch.jointConfirmation({...s,equipped:'changed'},186000),false);
+  assert.equal(watch.jointConfirmation(s,205000),false);
+  record.conditional=false;
+  assert.equal(watch.jointConfirmation(s,186000),false);
+  record.conditional=true;
+  record.native[2].gain=.119;
+  assert.equal(watch.jointConfirmation(s,186000),false);
+});

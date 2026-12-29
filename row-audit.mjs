@@ -178,7 +178,12 @@ export async function auditRowGroup(source,plans,options={},workers=withReplayWo
     const frames=['firstTen','results'].map(k=>pairedFrames(a[k],b[k],holdout.seedStart));
     const eligible=native.every(x=>x.gain>0) && hasFrameSignal(frames) && frames.every(x=>x.halves.every(v=>v>0) &&
       x.wins>holdout.samples/2 && x.gain>2*x.standardError);
-    return {time:source.time,guard,from:source.rows.length,to:next.rows.length,native,holdout,frames,eligible,before,after};
+    // Carry the screening category only on the matching layout. It
+    // affects scheduling, never eligibility or frame measurements.
+    const plan=plans[index];
+    const conditional=plan.joint===true && plan.conditional===true && plan.swaps?.length===4 && before.length===8;
+    return {time:source.time,guard,from:source.rows.length,to:next.rows.length,native,holdout,frames,eligible,before,after,
+      ...(conditional?{conditional:true}:{})};
   });
 }
 

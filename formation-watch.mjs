@@ -233,6 +233,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,older:older.length,paired:paired.length,results};
 }
 
+const conditionalMinimum=[.20,.12,.03];
 const identity=s=>JSON.stringify([s.formation,s.positions]);
 const free=s=>s && !s.focused && !s.paused && s.view==='home' && s.mode==='normal' &&
   s.phase==='battle' && !s.fever.running && !s.fever.ready && !s.skillActive && !s.invites.length;
@@ -379,9 +380,12 @@ export class FormationWatch {
       return last.tick===s.endTick && now>=last.at && now-last.at<10000 && !!this.child && !this.finished;
     const q=this.queue;
     if (!q || this.child || this.pending || this.audited || now<this.next || !(s.battleLeft>=7) ||
-        !(now-Date.parse(q.time)>=60000) || !q.results?.some(p=>p.joint===true &&
-          [10,30,60].every((h,i)=>Number.isFinite(p.gains?.[h+'s@160']) &&
-            p.gains[h+'s@160']>=(p.shortLead===true?[.15,.12,.05][i]:.10)))) return false;
+        !(now-Date.parse(q.time)>=60000) || !q.results?.some(p=>{
+          const minimum=p.conditional===true && p.swaps?.length===4 ? conditionalMinimum :
+            p.shortLead===true ? [.15,.12,.05] : [.10,.10,.10];
+          return p.joint===true && [10,30,60].every((h,i)=>Number.isFinite(p.gains?.[h+'s@160']) &&
+            p.gains[h+'s@160']>=minimum[i]);
+        })) return false;
     this.auditPriority={tick:s.endTick,at:now};
     return true;
   }
@@ -393,7 +397,9 @@ export class FormationWatch {
       age>=run && age<240000 && run>=0 && run<100000 &&
       pass.equipped && pass.equipped===s.equipped && pass.guard?.epoch===s.epoch &&
       pass.guard?.formation===s.formation && !s.focused && !s.paused &&
-      pass.native.slice(1).every((h,i)=>h.gain>=(i===2 ? .05 : .10)) &&
+      (pass.conditional===true && pass.before.length===8 ?
+        pass.native[0].gain>=.10 && pass.native.slice(1).every((h,i)=>h.gain>=conditionalMinimum[i]) :
+        pass.native.slice(1).every((h,i)=>h.gain>=(i===2 ? .05 : .10))) &&
       pass.frames.every(h=>h.gain>=.10));
   }
   deferRepeat(s,now,low,log) {

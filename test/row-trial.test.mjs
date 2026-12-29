@@ -364,3 +364,20 @@ test('only re-audit exact first-pass finalists and preserve full gear refresh op
   const duplicate=[a,b,a];
   assert.equal(confirmationPlans(duplicate,[previous]),duplicate);
 });
+
+test('the conditional priority marker follows only the nominated eight-person layout',async()=>{
+  const units=Object.fromEntries(Array.from({length:10},(_,i)=>{
+    const element=i%2?'water':'fire';
+    return [String(i),{id:String(i),position:i,element,elementOptions:[element]}];
+  }));
+  const source={world:{units},rows:[],reference:{damage:100,dps:{}}};
+  const plan=(offset,n)=>({conditional:true,joint:true,swaps:Array(n).fill([]),rows:0,elements:{},
+    positions:Object.fromEntries(Array.from({length:n*2},(_,i)=>[String(i+offset),(i+offset)^1]))});
+  const reports=await auditRowGroup(source,[plan(0,1),plan(0,4),{...plan(2,4),conditional:false}],
+    {seedStart:3000,samples:96},(snapshot,task)=>task(async request=>{
+      const damage=snapshot===source?100:115,hits=Array(96).fill(damage);
+      return request.frames?{seedStart:3000,firstTen:hits,results:hits}:{damage,dps:{}};
+    }));
+  assert.deepEqual(reports.map(r=>r.conditional),[undefined,true,undefined]);
+  assert.deepEqual(reports.map(r=>r.eligible),[true,true,true]);
+});
