@@ -8,7 +8,8 @@ import {gearPanelIssues,reviewGear} from './gear-evidence.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {gearFocus,compareGear,gearOptions} from './gear-scout.mjs';
 import {equippedReach} from './support.mjs';
-import {loadEstimator} from './replay.mjs';
+import {loadEstimator,sameForecast} from './replay.mjs';
+import {withReplayWorkers} from './replay-worker.mjs';
 
 const free=s=>!s.focused && !s.paused && !s.skillActive && s.view==='home' &&
   s.mode==='normal' && !s.invites.length && !s.fever.running && !s.fever.ready && !nearRecruit(s,50);
@@ -24,6 +25,25 @@ export function carrySixPool({pool,reference}) {
   if (!winner || !(winner[1]*30>=reference.damage*.9)) return {};
   const [id]=winner;
   return {[id]:(pool[id]??[]).filter(i=>i.quality===6)};
+}
+// Reject noise before reserving a confirmation. Only an identity goes
+// forward, never a price. Borderline cases use the regular full search.
+export async function largeCarryPick(snapshot,workers=withReplayWorkers) {
+  const options=gearOptions(snapshot);
+  if (!options.length) return;
+  return workers(snapshot,async send=>{
+    const base=snapshot.reference;
+    if (!sameForecast(base,await send({seconds:30,samples:40}))) throw Error('Gear baseline drift');
+    const prices=await Promise.all(options.map(async change=>{
+      const run=await send({gear:change,seconds:30,samples:40});
+      return {change,gain:run.damage/base.damage-1};
+    }));
+    const choice=prices.sort((a,b)=>b.gain-a.gain)[0];
+    if (!Number.isFinite(choice.gain) || choice.gain<.2) return;
+    const [before,after]=await Promise.all([null,choice.change].map(gear=>send({gear,seconds:10,samples:40})));
+    if (!(before.damage>0 && Number.isFinite(after.damage) && after.damage>=before.damage*1.2)) return;
+    return {checked:options.length,pick:choice.change,short:true};
+  });
 }
 const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
   execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
@@ -45,7 +65,18 @@ export class GearWatch {
         q.epoch===s.epoch && q.formation===s.formation && q.equipped===s.equipped &&
         q.board===s.collection?.revision && q.stars===s.collection?.starRevision) return true;
     this.close();
-    log({event:'gear-discarded',reason:expired?'confirmation timeout':'build or control changed'});
+    const offer=q.offer;
+    const retry=!expired && offer?.pick?.quality===6 && free(s) &&
+      q.epoch===s.epoch && q.formation===s.formation && q.equipped===s.equipped &&
+      [q.stars,q.board,s.collection?.revision,s.collection?.starRevision].every(Number.isSafeInteger) &&
+      (q.stars!==s.collection.starRevision || q.board!==s.collection.revision) &&
+      now>=offer.at && now-offer.at<900000 && (offer.retries??0)<2 &&
+      s.worn?.[offer.pick.unitId]?.[offer.pick.slot]===offer.pick.from;
+    if (retry) this.nominee={at:offer.at,epoch:q.epoch,formation:q.formation,pick:offer.pick,
+      checked:offer.checked,nominated:now,retries:(offer.retries??0)+1};
+    log({event:'gear-discarded',reason:expired?'confirmation timeout':'build or control changed',
+      ...(retry?{reprice:offer.pick.name,retry:this.nominee.retries,
+        boardChanged:q.board!==s.collection.revision,starsChanged:q.stars!==s.collection.starRevision}:{})});
     return false;
   }
   // Only start an independent read-only confirmation here. A finished
@@ -120,10 +151,10 @@ export class GearWatch {
     const child=this.child=this.spawn();
     if (offer) {
       this.nominee=undefined;
-      this.review={at:now,epoch:s.epoch,formation:s.formation,equipped:s.equipped,
+      this.review={at:now,epoch:s.epoch,formation:s.formation,equipped:s.equipped,offer,
         board:s.collection?.revision,stars:s.collection?.starRevision};
       log({event:'gear-confirm-start',name:offer.pick.name,slot:offer.pick.slot,
-        wait:Math.max(0,now-(offer.nominated??offer.at)),...(study?{observations:study.after.length}:{})});
+        wait:Math.max(0,now-(offer.nominated??offer.at)),...(offer.retries?{retry:offer.retries}:{}),...(study?{observations:study.after.length}:{})});
     }
     child.once('message',msg=>{
       if (child!==this.child) return;
@@ -137,7 +168,7 @@ export class GearWatch {
         if (msg.pick) {
           this.nominee={at:now,nominated:Date.now(),epoch:s.epoch,formation:s.formation,
             pick:msg.pick,checked:msg.checked,best:msg.best,gains:msg.gains};
-          log({event:'gear-shortlist',name:msg.pick.name,slot:msg.pick.slot,checked:msg.checked,elapsed:Date.now()-now});
+          log({event:'gear-shortlist',name:msg.pick.name,slot:msg.pick.slot,checked:msg.checked,elapsed:Date.now()-now,...(msg.short?{short:true}:{})});
         } else log({event:'gear-scan',checked:msg.checked,best:msg.best,eligible:false});
         return;
       }
@@ -176,6 +207,10 @@ if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
       snapshot.pool=carrySixPool(snapshot);
     }
     if (pick) return {report:await reviewGear(snapshot,pick.name,pick.slot,pick.to,Date.now())};
+    if (secondId) {
+      const large=await largeCarryPick(snapshot);
+      if (large) return large;
+    }
     const {screened,results}=await compareGear(snapshot);
     const selected=nominateGear(results);
     return {checked:screened,best:results[0]?.gains,pick:selected,gains:results.find(r=>r.change===selected)?.gains};

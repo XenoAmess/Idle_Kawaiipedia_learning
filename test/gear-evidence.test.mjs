@@ -413,3 +413,51 @@ test('two independently renewed terms admit one reviewed Q6 carry and survive it
   assert.deepEqual(gearTrials(undone).map(t=>t.status),['restored','active','active']);
   assert.deepEqual(undone.third,pair.partner);
 });
+
+test('a large Q6 shortlist forwards only the identity after both 40-sample screens',async()=>{
+  const {largeCarryPick}=await import('../gear-watch.mjs');
+  const s=sample();
+  s.pool.x[0].quality=s.world.equipment.byUnit.x.items[0].quality=6;
+  s.pool.x.push({...s.pool.x[0],instanceId:'c'});
+  const workers=(short,long)=>async(data,run)=>run(async({seconds,samples,gear})=>{
+    assert.equal(samples,40);
+    if (!gear) return data.reference;
+    return {damage:gear.to==='c'?(seconds===10?short:long):1050};
+  });
+  const p=await largeCarryPick(s,workers(1500,3000));
+  assert.equal(p.pick.to,'c');
+  assert.equal(p.checked,2);
+  assert.equal(p.gains,undefined);
+  assert.equal(p.eligible,undefined);
+  assert.equal(await largeCarryPick(s,workers(1100,3000)),undefined);
+  assert.equal(await largeCarryPick(s,workers(1500,1100)),undefined);
+  await assert.rejects(largeCarryPick(s,(d,run)=>run(async()=>({damage:999}))),/drift/);
+});
+
+test('a star during confirmation requeues only the Q6 identity twice, never across control or loadout changes',async()=>{
+  const {GearWatch}=await import('../gear-watch.mjs');
+  const w=new GearWatch(),now=Date.now(),pick={unitId:'x',name:'X',slot:'weapon',from:'a',to:'b',quality:6};
+  const state={mode:'normal',view:'home',epoch:4,formation:'f',equipped:'e',invites:[],fever:{charge:0},
+    collection:{revision:6,starRevision:9},worn:{x:{weapon:'a'}}};
+  const event=[],offer={pick,checked:1,at:now-50000,best:{},gains:{},epoch:4,formation:'f'};
+  function attempt(candidate,changes={}) {
+    w.review={at:now-500,offer:candidate,stars:8,board:6,epoch:4,formation:'f',equipped:'e'};
+    w.ready={eligible:true};
+    assert.equal(w.protect({...state,...changes},now,r=>event.push(r)),false);
+    assert.equal(w.ready,undefined);
+    return w.nominee;
+  }
+  const first=attempt(offer);
+  assert.deepEqual(first.pick,pick);
+  assert.equal(first.gains,undefined);
+  assert.equal(first.best,undefined);
+  assert.equal(first.at,offer.at);
+  const second=attempt(first);
+  assert.equal(second.retries,2);
+  assert.equal(attempt(second),undefined);
+  assert.equal(attempt(offer,{collection:{revision:7,starRevision:8}}).retries,1);
+  for (const diff of [{epoch:5},{focused:true},{paused:true},{equipped:'other'},{formation:'other'},
+      {worn:{}},{collection:{revision:7}}]) assert.equal(attempt(offer,diff),undefined);
+  assert.equal(attempt({...offer,at:now-900000}),undefined);
+  assert.equal(attempt({...offer,pick:{...pick,quality:5}}),undefined);
+});
