@@ -447,8 +447,12 @@ async function run(expected,onReady,progress) {
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
                 soloOdds({snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training})
-                  .then(({evaluated,qualification,training})=>{
+                  .then(({evaluated,qualification,training,gear})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
+                  if (gear) {
+                    logEvent({event:'qualification-gear',...gear});
+                    forecastAt=Math.min(forecastAt,now+110000);
+                  }
                   if (sim.training || training) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
                       ...(reviewPath?{reason:'qualification-odds'}:{}),...training});

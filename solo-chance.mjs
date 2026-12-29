@@ -1,5 +1,5 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
-import {loadEstimator,replay,sameForecast} from './replay.mjs';
+import {changeGear,loadEstimator,replay,sameForecast} from './replay.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
 
@@ -141,6 +141,28 @@ export async function soloOdds(data) {
   }
 }
 
+// Before committing scarce stock, check compatible inventory on the
+// same control. Replacing a weapon must clear every starting phase.
+export async function qualificationGear(engine,snapshot,path,samples) {
+  const id=path.id,u=snapshot.world.units[id],owner=snapshot.world.equipment?.byUnit?.[id];
+  const from=owner?.equipped?.weapon;
+  if (!from || path.best!==9 || !snapshot.pool?.[id]?.length) return;
+  const current=snapshot.reference;
+  for(const item of snapshot.pool[id].filter(t=>t.slot==='weapon' && t.quality===6 &&
+      t.ownerUnitId===id && t.instanceId!==from && !t.locked && !t.legacy).slice(0,4)) {
+    const change={unitId:id,from,to:item.instanceId,slot:'weapon'};
+    const trial=changeGear(snapshot,change);
+    const q=qualifyOdds(engine,trial,{...path,predicted:Math.round(engine.soloReach(trial.world,u,trial.stats[id]))});
+    if (!q?.accepted || !q.checks[0].clears.every(n=>n===256)) continue;
+    const test=soloTrials(engine,trial,u,{seedStart:57800,samples:2048});
+    if (!test?.clears.every(n=>n===1024)) continue;
+    const next=await replay(engine.estimateDpsByUnit,trial,{seconds:30,samples});
+    if (next.damage>=current.damage && current.dps[id]>0 && next.dps[id]>=current.dps[id]*1.01)
+      return {id,name:u.name,change,qualification:q,clears:test.clears,median:test.median,
+        before:current.damage,after:next.damage,personal:next.dps[id]/current.dps[id]-1};
+  }
+}
+
 export async function reviewSolo(engine,{snapshot,watch,samples,path,training}) {
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
@@ -149,7 +171,8 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training}) 
   // forecast or an incomplete member check must not authorize spending.
   const fallback=checked.qualification?.accepted===false &&
     path?.route.won===2 && path.route.need===5;
-  if ((training && !path) || fallback)
+  if (fallback) checked.gear=await qualificationGear(engine,snapshot,path,samples);
+  if (!checked.gear && ((training && !path) || fallback))
     checked.training=await compareTraining(engine,snapshot,samples);
   return checked;
 }

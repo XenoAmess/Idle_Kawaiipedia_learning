@@ -152,3 +152,28 @@ test('charge a correction only if the first hit can settle in every sampled sign
   engine.getEquipmentModifiers=()=>({weaponSignature:{kind:'pair',seconds:5}});
   assert.equal(await compareTraining(engine,snapshot),undefined);
 });
+
+test('a compatible weapon can avoid a training dose only with full clears and positive personal output',async()=>{
+  const {engine,snapshot}=fixture(),w=snapshot.world;
+  const weapon=id=>({slot:'weapon',instanceId:id,quality:6,ownerUnitId:'d'});
+  w.equipment={byUnit:{d:{equipped:{weapon:'old'},items:[weapon('old')]}}};
+  snapshot.pool={d:[weapon('new')]};
+  w.satellite.byUnit.d={best:9,equipped:9};
+  w.satellite.byUnit.e={best:10,equipped:12};
+  const better=w=>w.equipment.byUnit.d.equipped.weapon==='new';
+  engine.soloFight=w=>better(w)?160:90;
+  engine.soloReach=(w,u)=>u.id==='a'?5000:better(w)?160:150;
+  const measure=engine.estimateDpsByUnit;
+  engine.estimateDpsByUnit=(w,...args)=>measure(w,...args).set('d',better(w)?2:1);
+  const path={id:'d',tier:10,best:9,predicted:150,
+    route:{kind:'qualify',need:5,won:2,members:['a','b','c','e'],contenders:['d']}};
+  const review=()=>reviewSolo(engine,{snapshot,path,samples:24,watch:[]});
+  const report=await review();
+  assert.equal(report.qualification.accepted,false);
+  assert.deepEqual(report.gear.clears,[1024,1024]);
+  assert.equal(report.gear.change.to,'new');
+  assert.equal(report.training,undefined);
+  assert.equal(better(w),false);
+  engine.estimateDpsByUnit=measure;
+  assert.equal((await review()).gear,undefined);
+});

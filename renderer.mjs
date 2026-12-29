@@ -1343,6 +1343,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const training=assess && !path && state.satellite?.raid?.best===2 && candidates.some(c=>c.tier===9);
     const snapshot=assess && (watch.length || path?.route.kind==='qualify' || training) ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
+    if (stable && path?.route.kind==='qualify' && path.best===9) {
+      const id=path.id,owner=state.equipment?.byUnit?.[id];
+      if (owner?.items) snapshot.pool={[id]:owner.items.filter(t=>t.slot==='weapon' &&
+        eligibleGear({unitId:id,slot:t.slot,from:owner.equipped.weapon,to:t.instanceId}))};
+    }
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
       ...(path?{path}:{}),...(watch.length?{watch}:{}),...(training?{training}:{}),
       ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
