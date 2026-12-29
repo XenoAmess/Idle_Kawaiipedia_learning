@@ -117,3 +117,25 @@ test('boost acquisition before the native curve, cap before pin odds, and price 
   assert.equal(row.rates.relic,.6);
   assert.equal(row.rates.zenith,.5*(10/11+40/42));
 });
+
+test('a near tie cannot idle the only guarantee or replace an equivalent incumbent',async()=>{
+  const {searchPlan}=await import('../hunt.mjs');
+  const ids=['carry','old','reserve'];
+  const review=(shift,real=0)=>{
+    const rows=['carry','a','b','old','reserve','collector'].map(id=>({
+      id,rare:1,eligible:true,off:0,
+      on:id==='carry'?2e-4:id==='reserve'?5e-5:id==='a'?1e-4+shift+real:id==='b'?1e-4-shift:1e-4,
+      searches:id==='collector'?[{id,kind:'relic',wins:30,bonus:1e-6}]:[]
+    }));
+    return optimizeHunts(rows,3,list=>rows.map(r=>list.includes(r.id)?1/list.length:0),{ids,star:'carry'});
+  };
+  const run=real=>[-2e-18,2e-18,-2e-18].map(move=>review(move,real));
+  const reviews=run(0),state={ids,search:null};
+  const p=searchPlan(reviews,state);
+  assert.deepEqual(p.next,['carry','old','collector']);
+  assert.deepEqual(p.goal,{id:'collector',kind:'relic'});
+  assert.ok(reviews.every(r=>r.best.score>r.current.score));
+  const stronger=run(1e-9);
+  assert.ok(searchPlan(stronger,state).next.includes('a'));
+  assert.notEqual(stronger[0].best.score,stronger[1].best.score);
+});

@@ -146,12 +146,17 @@ export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}])
 const sameGoal=(a,b)=>a?.id===b?.id && a?.kind===b?.kind;
 const extraTurns=3;
 
+// One last-bit difference in team damage can otherwise nominate three
+// different owners for the same return. Use a transitive rank key, not
+// pairwise tolerances. Always price the chosen roster at full precision.
+const rank=value=>Number(value.toPrecision(10));
+
 // Give every incomplete target one block. Spend the remaining blocks
 // on the highest incremental return per ordinary encounter.
 function queueFor(all,list,a) {
   const queue=all.filter(u=>u.pick && list.includes(u.id)).map(u=>({
     ...u.pick,name:u.name,rate:a[u.i]*u.pick.bonus
-  })).sort((x,y)=>y.rate-x.rate || y.wins-x.wins || list.indexOf(x.id)-list.indexOf(y.id));
+  })).sort((x,y)=>rank(y.rate)-rank(x.rate) || y.wins-x.wins || list.indexOf(x.id)-list.indexOf(y.id));
   return queue.map(({id,name,kind,wins,rate},i)=>({id,name,kind,wins,rate,
     turns:1+(i===0 && rate>0?extraTurns:0)}));
 }
@@ -163,7 +168,7 @@ function queueFor(all,list,a) {
 export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
   if (!Number.isSafeInteger(capacity) || capacity<1 || ids.length>capacity ||
       !rows.length || new Set(rows.map(r=>r.id)).size!==rows.length) throw Error('Invalid hunt dimensions');
-  const all=rows.map((u,i)=>({...u,i,pick:u.searches.toSorted((a,b)=>b.bonus-a.bonus ||
+  const all=rows.map((u,i)=>({...u,i,pick:u.searches.toSorted((a,b)=>rank(b.bonus)-rank(a.bonus) ||
     b.wins-a.wins || Number(sameGoal(b,search))-Number(sameGoal(a,search)))[0]}));
   const eligible=all.filter(u=>u.eligible);
   const required=Math.min(capacity,eligible.length);
@@ -206,7 +211,8 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
       const ranked=group.map(u=>{
         const share=(u.pick?.bonus || 0)*on/blocks;
         return {u,margin:on*u.on-off*u.off+share,extra:share*extraTurns};
-      }).sort((x,y)=>y.margin-x.margin || Number(ids.includes(y.u.id))-Number(ids.includes(x.u.id)));
+      }).sort((x,y)=>rank(y.margin)-rank(x.margin) ||
+        Number(ids.includes(y.u.id))-Number(ids.includes(x.u.id)) || x.u.i-y.u.i);
       part.ranked=ranked;
     }
     combinations+=Math.round(ways);
@@ -214,7 +220,7 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
     for (const {ranked,n} of parts) {
       for (const [i,x] of ranked.entries()) {
         const extra=x.extra+(i<n?0:x.margin-ranked[n-1].margin);
-        if (extra>gain) {
+        if (rank(extra)>rank(gain)) {
           gain=extra;
           replace=i<n?null:[ranked[n-1].u.id,x.u.id];
         }
@@ -223,7 +229,11 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
     const list=parts.flatMap(({ranked,n})=>ranked.slice(0,n).map(x=>x.u.id));
     if (replace) list[list.indexOf(replace[0])]=replace[1];
     const candidate=price(list);
-    if (!bySize[size] || candidate.score>bySize[size].score) bySize[size]=candidate;
+    const prior=bySize[size];
+    const kept=team=>team.ids.filter(id=>ids.includes(id)).length;
+    if (!prior || rank(candidate.score)>rank(prior.score) ||
+        (rank(candidate.score)===rank(prior.score) && kept(candidate)>kept(prior)))
+      bySize[size]=candidate;
   }
   function enumerate(start,parts,size) {
     if (size) evaluate(parts,size);
