@@ -683,7 +683,11 @@ async function run(expected,onReady,progress) {
           const batchDue=idle && !gearWatch.review && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
             !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing && speedReview.reserve(s,now);
           if (batchDue && scout.child) await scout.yieldForBatch(s,logEvent);
-          const wantsSpeed=batchDue && !scout.child;
+          const auditOpening=(batchDue || speedSlot.reserved) && idle && !reviewed && !priority &&
+            !dosing.saved.pending && !placing && !advance && !gearReview && !gearWatch.child &&
+            !scout.child && !speedReview.child && !zenith.child && !hunts.child &&
+            performance.now()-started<350 && formations.auditOpening(s,now);
+          const wantsSpeed=batchDue && !scout.child && !auditOpening;
           const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child || gearWatch.review),logEvent);
           if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
             const launched=await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
@@ -696,7 +700,8 @@ async function run(expected,onReady,progress) {
           // A slow forecast or missed capture is not a free slot for a
           // longer job. Re-read the clocks before starting any other scan.
           reviewed=reviewed || wantsSpeed || !!gearWatch.review || performance.now()-started>=350;
-          await formations.poll(api,s,now,logEvent,idle && !reviewed && !gearWatch.child && !scout.child && !speedReview.child && !speedSlot.reserved);
+          await formations.poll(api,s,now,logEvent,idle && !reviewed && !gearWatch.child &&
+            !scout.child && !speedReview.child && (!speedSlot.reserved || auditOpening));
           if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);
           if (idle && !reviewed && s.phase==='battle' && !dosing.saved.study && !dosing.saved.pending &&

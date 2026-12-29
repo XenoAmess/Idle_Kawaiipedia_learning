@@ -941,3 +941,42 @@ test('a timed out row comparison yields subsequent battles only for that slot an
   assert.equal(watch.priceReady(slot,181002),true);
   assert.equal(watch.priceTimeout(slot,181002),30000);
 });
+
+test('only one battle per minute can give a queued joint audit priority over the next speed scan',async()=>{
+  const f=trial(),{watch,s}=f;
+  s.fever.charge=800;
+  const p={joint:true,gains:{'10s@160':.11,'30s@160':.13,'60s@160':.12}};
+  const boot=at=>{
+    watch.layout=JSON.stringify([s.formation,s.positions]);
+    watch.epoch=s.epoch;
+    watch.queue={time:new Date(at).toISOString(),results:[p]};
+  };
+  boot(0);
+  const opening=(patch={},at=80000)=>watch.auditOpening({...s,...patch},at);
+  assert.equal(opening({},59999),false);
+  for (const patch of [{phase:'result'},{focused:true},{paused:true},{epoch:2},{formation:'different'},
+      {battleLeft:6.9},{endTick:null},{fever:{charge:1680}},{waiting:[['a',120]]}])
+    assert.equal(opening(patch),false);
+  p.joint=false;
+  assert.equal(opening(),false);
+  p.joint=true;
+  p.gains['60s@160']=.09;
+  assert.equal(opening(),false);
+  p.gains['60s@160']=.12;
+  assert.equal(opening(),true);
+  await f.poll(80000);
+  assert.equal(f.logs.at(-1).priority,true);
+  assert.ok(watch.child);
+  assert.equal(opening({battleLeft:6.1},82000),true);
+  assert.equal(opening({endTick:s.endTick+100},82000),false);
+  assert.equal(opening({},90000),false);
+  assert.equal(watch.reserveSpeed(true,e=>f.logs.push(e)),false);
+  assert.ok(f.sent.at(-1).hold);
+  f.child.emit('exit',0);
+  boot(0);
+  watch.next=0;
+  assert.equal(opening({},139999),false);
+  assert.equal(opening({},140000),true);
+  watch.close();
+  assert.equal(opening({},140001),false);
+});

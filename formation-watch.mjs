@@ -328,6 +328,22 @@ export class FormationWatch {
     this.waitingSince??=now;
     return now-this.waitingSince<25000;
   }
+  // Let a high-gain joint audit take one opening from a succession of
+  // speed reservations. Never preempt a running audit. The usual gate
+  // pauses this child for speed again on the next battle.
+  auditOpening(s,now) {
+    if (!free(s) || !Number.isSafeInteger(s.endTick) || this.epoch!==s.epoch ||
+        this.layout!==identity(s) || nearRecruit(s,120) || !(s.fever.charge<1680)) return false;
+    const last=this.auditPriority;
+    if (last && now-last.at<60000)
+      return last.tick===s.endTick && now>=last.at && now-last.at<10000 && !!this.child && !this.finished;
+    const q=this.queue;
+    if (!q || this.child || this.pending || this.audited || now<this.next || !(s.battleLeft>=7) ||
+        !(now-Date.parse(q.time)>=60000) || !q.results?.some(p=>p.joint===true &&
+          [10,30,60].every(h=>Number.isFinite(p.gains?.[h+'s@160']) && p.gains[h+'s@160']>=.10))) return false;
+    this.auditPriority={tick:s.endTick,at:now};
+    return true;
+  }
   serial=0;
   reserveSpeed(wanted,log) {
     const child=this.child;
@@ -372,6 +388,7 @@ export class FormationWatch {
     this.audited=undefined;
     this.candidate=undefined;
     this.nomination=undefined;
+    this.auditPriority=undefined;
     this.complete=undefined;
     this.earlierOnly=false;
     child?.kill();
@@ -590,7 +607,8 @@ export class FormationWatch {
       this.queue=undefined;
       if (queue) {
         child.send({snapshot:data,source:queue.time,plans:queue.results,seedStart:now});
-        log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:queue.results.length});
+        log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:queue.results.length,
+          ...(this.auditPriority?.at===now?{priority:true}:{})});
       } else {
         const request=resume?{frozen:data,checkpoint:sweep.checkpoint}:{frozen:data};
         child.send(earlierOnly ? {...request,earlierOnly} : resume ? request : data);
