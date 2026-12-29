@@ -734,14 +734,16 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   function eligibleGear({unitId,slot,from,to}) {
     const e=state.equipment.byUnit[unitId];
-    if (!e || !['jewel','weapon'].includes(slot) || e.equipped[slot]!==from || from===to ||
+    if (!e || e.pending || !['jewel','weapon'].includes(slot) || e.equipped[slot]!==from || from===to ||
         !(state.units[unitId]?.constellation>0)) return false;
     const [a,b]=[from,to].map(id=>e.items.find(t=>t.instanceId===id && t.ownerUnitId===unitId &&
-      t.slot===slot && !t.locked && !t.legacy && t.quality>=1 && t.quality<=5));
+      t.slot===slot && !t.locked && !t.legacy && Number.isInteger(t.quality) && t.quality>=1 && t.quality<=6));
     return !!a && !!b && a.quality===b.quality;
   }
   function wear({change,guard}) {
     if (!wearPlan || !eligibleGear(change) || blocked() || screen()!=='home') return false;
+    const owner=state.equipment.byUnit[change.unitId];
+    if (owner.items.find(t=>t.instanceId===change.from)?.quality===6 && guard?.reviewedSix!==true) return false;
     const s=snapshot();
     if (s.mode!=='normal' || s.phase!=='result' || s.resultLeft<1.5 || s.skillActive || s.invites.length ||
         s.fever.running || s.fever.ready || s.fever.charge>=1750 ||

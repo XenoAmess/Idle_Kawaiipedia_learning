@@ -227,3 +227,28 @@ test('carry only an available gear identity across doses and reprice on a new pr
     assert.equal(watch.protect(state,at+1600,log),false);
   }
 });
+
+test('a Q6 swap needs full independent evidence and a fresh current control before intent',async()=>{
+  const s=sample();
+  s.pool.x[0].quality=s.world.equipment.byUnit.x.items[0].quality=6;
+  const report=await review(s);
+  const state={epoch:4,mode:'normal',view:'home',phase:'result',resultLeft:9,
+    invites:[],fever:{charge:0},worn:{x:{weapon:'a'}}};
+  const writes=[];
+  const api={canWear:true,read:async()=>state,capture:async()=>s,
+    simulate:async()=>({epoch:4,damage:1000,units:[{id:'x',dps:1}]}),
+    wear:async(change,guard)=>{
+      assert.equal(guard.reviewedSix,true);
+      assert.deepEqual(writes,['pending']);
+      state.worn.x.weapon=change.to;
+      return true;
+    }};
+  const run=(proof,recover=false)=>tryGear(api,state,report.change,false,x=>writes.push(x.status),
+    ()=>false,recover,proof,workers);
+  await assert.rejects(run(),/Q1-Q5/);
+  await assert.rejects(run(undefined,true),/Q1-Q5/);
+  await assert.rejects(run({...report,pairs:report.pairs.slice(1)}));
+  assert.deepEqual(writes,[]);
+  assert.equal((await run(report)).status,'active');
+  assert.deepEqual(writes,['pending','active']);
+});

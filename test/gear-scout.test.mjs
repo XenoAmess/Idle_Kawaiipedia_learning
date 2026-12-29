@@ -67,7 +67,16 @@ test('only same-owner and same-slot ordinary gear, excluding locked and legacy e
     Object.assign(c.pool.a[0],invalid);
     assert.deepEqual(gearOptions(c),[]);
   }
-  s.world.equipment.byUnit.a.items[0].locked=true;
+  const owner=s.world.equipment.byUnit.a;
+  owner.items[0].quality=s.pool.a[0].quality=6;
+  assert.equal(gearOptions(s)[0].quality,6);
+  owner.pending={jewel:'new'};
+  assert.deepEqual(gearOptions(s),[]);
+  owner.pending=null;
+  owner.items[0].quality=s.pool.a[0].quality=7;
+  assert.deepEqual(gearOptions(s),[]);
+  owner.items[0].quality=s.pool.a[0].quality=6;
+  owner.items[0].locked=true;
   assert.deepEqual(gearOptions(s),[]);
 });
 

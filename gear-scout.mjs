@@ -14,12 +14,12 @@ export function gearOptions({pool,world}) {
   for (const [unitId,items] of Object.entries(pool)) {
     const owner=world.equipment.byUnit[unitId];
     const u=world.units[unitId];
-    if (!owner || !(u?.constellation>0)) continue;
+    if (!owner || owner.pending || !(u?.constellation>0)) continue;
     for (const item of items) {
       const {slot,instanceId:to,quality}=item;
       const from=owner.equipped[slot];
       if (!['weapon','jewel'].includes(slot) || !from || !to || from===to ||
-          !Number.isInteger(quality) || quality<1 || quality>5) continue;
+          !Number.isInteger(quality) || quality<1 || quality>6) continue;
       const old=owner.items.find(i=>i.instanceId===from);
       if ([old,item].every(i=>i && i.ownerUnitId===unitId && i.slot===slot &&
           i.quality===quality && !i.locked && !i.legacy))

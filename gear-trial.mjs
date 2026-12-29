@@ -272,7 +272,13 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
     estimates.push(...await priceGear(snapshot,change,()=>liveGearControl(api,first,snapshot,check),workers,(first.resultLeft-1.8)*1000-(performance.now()-started)));
     check(await api.read());
     if (!confirmGearEvidence(report,snapshot,first.epoch,Date.now())) throw new Error('Expired equipment review');
-  } else if (!undo) for (const [seconds,threshold] of [[10,recovered?1.02:1.05],[30,1.02]]) {
+  } else if (!undo && api.capture) {
+    const inventory=await api.capture(true);
+    check(await api.read());
+    const item=inventory?.pool?.[change.unitId]?.find(i=>i.instanceId===change.to && i.slot===change.slot);
+    if (!item || item.quality>5) throw new Error('Ordinary gear trial requires an eligible Q1-Q5 item');
+  }
+  if (!report && !undo) for (const [seconds,threshold] of [[10,recovered?1.02:1.05],[30,1.02]]) {
     const sim=gear=>api.simulate([],samples,null,null,seconds,gear,first.favoriteTimes);
     const before=await sim();
     check(await api.read());
@@ -285,6 +291,9 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   const now=Date.now();
   const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,status:'pending',
     ...(evidence?{evidence}:{})};
+  // Q6 is deliberately excluded from the ordinary CLI and recovery
+  // shortcuts. Only a fully checked trial or its explicit undo may wear it.
+  if (undo || (evidence?.eligible && report.change.quality===6)) guard.reviewedSix=true;
   persist(record);
   if (stopped() || !await api.wear(change,guard) ||
       (await api.read()).worn[change.unitId]?.[change.slot]!==change.to)
