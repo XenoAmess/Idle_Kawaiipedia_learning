@@ -389,6 +389,7 @@ export class FormationWatch {
     this.candidate=undefined;
     this.nomination=undefined;
     this.auditPriority=undefined;
+    this.confirming=undefined;
     this.complete=undefined;
     this.earlierOnly=false;
     child?.kill();
@@ -409,9 +410,21 @@ export class FormationWatch {
   // This only delays a routine recommendation. Manual changes invalidate
   // the pick as usual, and failed checks release the reservation early.
   holdEquipment(s,trial,now) {
+    if (s.focused || s.paused || !s.equipped) return false;
     const pick=this.candidate,age=now-Date.parse(pick?.time);
-    if (!(age>=0 && age<180000) || s.focused || s.paused || !s.equipped ||
-        !strongSwap(pick) || !strongSwap(pick.confirmation) ||
+    // A routine upgrade during the second audit loses both passes.
+    // Use the original snapshot clock so a delayed audit cannot extend
+    // this reservation. A single pass still cannot authorize a move.
+    if (!pick) {
+      const pass=this.queue?.confirmations?.find(strongSwap) ??
+        ((this.child || this.audited) && this.confirming);
+      const elapsed=now-Date.parse(pass?.time);
+      return !!(pass && elapsed>=0 && elapsed<180000 && pass.equipped===s.equipped &&
+        pass.guard?.epoch===s.epoch && pass.guard?.formation===s.formation &&
+        !gearTrials(trial).some(t=>t.status==='pending'));
+    }
+    if (!(age>=0 && age<180000) || !strongSwap(pick) || !strongSwap(pick.confirmation) ||
+        !(now-Date.parse(pick.confirmation.time)<300000) ||
         !(Date.parse(pick.confirmation.time)<Date.parse(pick.time)) ||
         [pick,pick.confirmation].some(a=>a.guard?.formation!==s.formation ||
           a.guard?.epoch!==s.epoch || a.equipped!==s.equipped)) return false;
@@ -497,7 +510,7 @@ export class FormationWatch {
       }
       if (this.audited && free(s)) {
         const {snapshot,report,queue:prior,equipped}=this.audited;
-        this.audited=undefined;
+        this.audited=this.confirming=undefined;
         this.save('row-audit-snapshot',snapshot);
         const passed=report.results.filter(r=>r.eligible && r.before?.length && r.holdout?.samples>=96)
           .map(r=>({...r,equipped}));
@@ -605,6 +618,7 @@ export class FormationWatch {
         else if (!this.finished && this.channelError) fail(this.channelError.message);
       });
       this.queue=undefined;
+      this.confirming=queue?.confirmations?.find(strongSwap);
       if (queue) {
         child.send({snapshot:data,source:queue.time,plans:queue.results,seedStart:now});
         log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:queue.results.length,

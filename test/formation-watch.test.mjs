@@ -980,3 +980,35 @@ test('only one battle per minute can give a queued joint audit priority over the
   watch.close();
   assert.equal(opening({},140001),false);
 });
+
+test('reserve routine gear briefly while a strong first result is waiting and being confirmed',async()=>{
+  const files=await interruptedReview(),f=trial(),{s,watch,child}=f;
+  s.equipped='current';
+  watch.resume(321,s,70000,()=>{},k=>files[k]);
+  const hold=(now=85000,patch={})=>watch.holdEquipment({...s,...patch},null,now);
+  const finish=async(at,eligible)=>{
+    const {snapshot,source}=f.sent.at(-1);
+    const r={time:snapshot.time,eligible,holdout:{samples:96},guard:{epoch:s.epoch,formation:s.formation},
+      before:[{id:'a'},{id:'b'}],after:[{id:'b'},{id:'a'}],from:48,to:48,
+      native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.2})),
+      frames:[{gain:.2},{gain:.2}]};
+    child.emit('message',{source,time:snapshot.time,results:[r]});
+    child.emit('exit',0);
+    await f.poll(at,false);
+  };
+  await f.poll(71000);
+  assert.equal(hold(),false);
+  await finish(85000,true);
+  assert.ok(hold());
+  assert.equal(watch.candidate,undefined);
+  assert.equal(watch.holdEquipment(s,{status:'pending'},85000),false);
+  for(const patch of [{equipped:'other'},{paused:true},{focused:true},{epoch:3},{formation:'other'}])
+    assert.equal(hold(85000,patch),false);
+  await f.poll(91000);
+  assert.equal(watch.queue,undefined);
+  assert.ok(hold(100000));
+  assert.equal(hold(251000),false);
+  await finish(120000,false);
+  assert.equal(hold(120001),false);
+  assert.equal(watch.candidate,undefined);
+});
