@@ -503,3 +503,37 @@ test('only a very weak fast screen can defer rechecks across doses on an unchang
     assert.equal(t.r.eligible(t.state,t.due),true);
   }
 });
+
+test('a changed build can retire one stale full-stack refill delay without a dose study',()=>{
+  const at=1_000_000,now=at+47000;
+  const attempt=(patch={},saved={},lastSeal=now-600000,time=now)=>{
+    const r=new SpeedReview(),events=[];
+    const state={...s,items:{speed_up:26,attack_up:0,crit_mult_up:0,crit_rate_up:5},
+      supply20:true,equipped:'new',...patch};
+    r.started=at-3500;
+    r.starting={...state,progress:'p',equipped:'e',formation:s.formation,epoch:s.epoch};
+    r.next=at+120000;
+    r.lowGain={at,amount:26,epoch:s.epoch,refill:{id:'a',amount:26,captured:r.started}};
+    r.observe(state,time,e=>events.push(e),saved,lastSeal);
+    r.observe(state,time+1,e=>events.push(e),saved,lastSeal);
+    assert.equal(r.current(state,time),undefined);
+    return {r,events,state};
+  };
+  for(const diff of [{},{equipped:'e',progress:'new'}]){
+    const {r,events,state}=attempt(diff);
+    assert.equal(r.next,now);
+    assert.equal(r.lowGain,undefined);
+    assert.equal(r.refill(state,now,{}),undefined);
+    assert.deepEqual(events,[{event:'speed-audit-refresh',stock:26,remaining:73000,reason:'stale refill'}]);
+    assert.equal(r.eligible(state,now),true);
+  }
+  for(const args of [[{equipped:'e'}],[{paused:true}],[{focused:true}],[{epoch:9}],
+    [{formation:'new'}],[{supply20:false}],[{fever:{charge:1620}}],[{battleLeft:5}],
+    [{items:{speed_up:26,attack_up:2,crit_mult_up:0,crit_rate_up:5}}],
+    [{},{pending:{}}],[{},{study:{}}],[{},{usedAt:{speed_up:at}}],[{},{},now-179998],
+    [{},{},now-300000,at+29998],[{},{},now-300000,at+110000]]) {
+    const {events,r}=attempt(...args);
+    assert.deepEqual(events,[]);
+    assert.equal(r.next,at+120000);
+  }
+});

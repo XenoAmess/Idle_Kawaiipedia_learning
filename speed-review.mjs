@@ -106,16 +106,23 @@ export class SpeedReview {
           stock===low.amount && stock===low.refill.amount && stock>13 &&
           [s.items.attack_up,s.items.crit_mult_up,s.items.crit_rate_up].every(n=>Number.isSafeInteger(n) && n>=0) &&
           s.items.attack_up+s.items.crit_mult_up+(s.surplusCarry?0:s.items.crit_rate_up)<=6 &&
-          now-lastSeal>=160000 &&
-          saved?.recent?.verified && !saved.pending && saved.last>low.at && now>=saved.last &&
+          now-lastSeal>=160000 && saved && !saved.pending) {
+        const a=this.starting;
+        const duringStudy=saved.recent?.verified && saved.last>low.at && now>=saved.last &&
           ['attack_up','crit_mult_up','crit_rate_up'].includes(saved.recent.item) &&
           saved.study?.epoch===s.epoch && saved.study.after?.length===1 &&
           s.endTick===saved.study.lastTick+100 && s.progress && s.progress===saved.study.progress &&
-          this.starting?.progress && this.starting.progress!==s.progress) {
-        // A dose changed the build, so even identical inventory no longer
-        // has a usable restock quote. Reprice during the second battle;
-        // the third settlement still needs its own proof and all gates.
-        log({event:'speed-audit-refresh',stock,remaining:this.next-now,item:saved.recent.item});
+          a?.progress && a.progress!==s.progress;
+        // Gear and other progression can invalidate a refill even when
+        // there was no dose study. Recompute once from a fresh snapshot
+        // when the seal is due. Never reinstate the old quote.
+        const changed=!saved.study && a?.epoch===s.epoch && a.formation===s.formation &&
+          now-lastSeal>=180000 && now-low.at>=30000 && s.progress && s.equipped &&
+          a.progress && a.equipped && (a.progress!==s.progress || a.equipped!==s.equipped) &&
+          !(saved.usedAt?.speed_up>=this.started) && !this.current(s,now,saved.usedAt?.speed_up);
+        if (!duringStudy && !changed) return;
+        log({event:'speed-audit-refresh',stock,remaining:this.next-now,
+          ...(duringStudy?{item:saved.recent.item}:{reason:'stale refill'})});
         this.next=now;
         this.lowGain=undefined;
       }
