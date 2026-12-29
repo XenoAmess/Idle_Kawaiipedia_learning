@@ -112,7 +112,7 @@ async function run(expected,onReady,progress) {
       try {
         const evidence = new Evidence();
         let weaponOffer;
-        let forecastAt = 0, favoriteRetry;
+        let forecastAt = 0, favoriteRetry, heldSpeedUntil;
         let lastFormation;
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
@@ -291,6 +291,10 @@ async function run(expected,onReady,progress) {
           const placing=waitingPin && !priority && !dosing.speedDuringStudy(s,now);
           const holdBoard=speedReview.holdBoard(s,now,batch);
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,waitingPin);
+          if (speedSlot.powerUntil && heldSpeedUntil!==speedSlot.powerUntil && speedReview.eligible(s,now)) {
+            heldSpeedUntil=speedSlot.powerUntil;
+            logEvent({event:'speed-audit-power-wait',stock:s.items.speed_up,remaining:heldSpeedUntil-now});
+          }
           const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy,
             {placing,wait:speedSlot.wait,powerUntil:speedSlot.powerUntil,gearReview});
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),

@@ -704,3 +704,36 @@ test('two independent matching 42-bottle reviews can share a minute only for the
     assert.equal(review.proof,undefined);
   }
 });
+
+test('a weak speed stack can wait for the unspent part of a recent stage 20 pack, without reserving work',()=>{
+  const at=800000;
+  const make=(n=39)=>{
+    const items={attack_up:56,crit_mult_up:0,crit_rate_up:100,speed_up:n};
+    const changes=['attack_up','crit_mult_up','crit_rate_up','speed_up'].map(item=>
+      ({at,item,count:item==='speed_up'?13:50}));
+    changes.push({at:at+23000,item:'crit_mult_up',count:-50});
+    const state={...s,items,rateCapped:'a',smallCarrySpeed:8296,stage20Pack:true};
+    return {state,flow:{stock:{...items},changes,epoch:s.epoch}};
+  };
+  const run=({state,flow},delay=30000,batch,placing)=>speedWindowPlan(state,{flow},null,at+delay,0,batch,placing);
+  for (const n of [26,39]) {
+    const f=make(n);
+    assert.deepEqual(run(f),{wait:true,reserved:false,powerUntil:at+150000});
+    assert.equal(run(f,149999).wait,true);
+    assert.equal(run(f,150000).wait,false);
+    assert.equal(run(f,-1).wait,false);
+    assert.equal(run(f,30000,{captured:at,amount:n}).wait,false);
+    assert.equal(run(f,30000,null,true).wait,false);
+  }
+  for (const n of [13,38,40,52]) assert.equal(run(make(n)).wait,false);
+  for (const edit of [
+    f=>f.state.stage20Pack=false,f=>f.state.rateCapped=null,f=>f.state.smallCarrySpeed=8033,
+    f=>f.state.epoch++,f=>f.state.items.crit_rate_up++,f=>f.state.fever={charge:1600},
+    f=>f.state.waiting=[[1,60]],f=>f.flow.changes[2].at++,f=>f.flow.changes[3].count=12,
+    f=>f.flow.changes.push({at:at+1,item:'speed_up',count:1}),
+    f=>f.flow.changes.push({at:at+1,item:'attack_up',count:-25}),
+    f=>f.state.items.attack_up=f.flow.stock.attack_up=23,
+  ]) {
+    const f=make(); edit(f); assert.equal(run(f).wait,false);
+  }
+});

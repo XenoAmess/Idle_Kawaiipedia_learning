@@ -536,10 +536,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const rateCapped=!reason && state.battleMode==='normal' && total>0 && getBaseStats
       ? owned.find(u=>damageOf(u.id)>=total*.9 &&
         (getBaseStats(u).critRate>=100 || rateRoom(u,true)===0))?.id : undefined;
-    // Only a negative speed screen uses this hint. Spending and refill
+    // Only speed audit scheduling uses this hint. Spending and refill
     // proofs still compare the full build and run their own checks.
     const smallCarrySpeed=rateCapped && damageOf(rateCapped)>=total*.999999 &&
-      state.itemInventory?.speed_up>=2 && state.itemInventory.speed_up<=13
+      state.itemInventory?.speed_up>=2 && state.itemInventory.speed_up<=39
       ? getBaseStats(state.units[rateCapped]).speed : undefined;
     const surplus=supplyTable && state.itemInventory.crit_rate_up>6;
     const surplusCarry=surplus && rateCapped && damageOf(rateCapped)>=total*.99 &&

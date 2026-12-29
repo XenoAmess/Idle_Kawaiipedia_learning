@@ -39,6 +39,27 @@ function pendingPower(s,saved,now) {
     !flow.changes.some(e=>e.at>=at && e.item===k && e.count<0))) return at+75000;
 }
 
+// An early rejection on 26 or 39 bottles becomes unusable as soon as
+// either power dose lands. Wait briefly for that exact pack to settle
+// on a very fast carry. This is a scheduling hint, never a refill price.
+function pendingPack(s,saved,now) {
+  const stock=s.items?.speed_up,flow=saved.flow;
+  if (![26,39].includes(stock) || !s.stage20Pack || !s.rateCapped ||
+      !Number.isFinite(s.smallCarrySpeed) || s.smallCarrySpeed<206*stock ||
+      !Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch || !Array.isArray(flow.changes) ||
+      !(s.fever?.charge<1600) || nearRecruit(s,220)) return;
+  const power=['attack_up','crit_mult_up'];
+  const items=[...power,'crit_rate_up','speed_up'];
+  if (!items.every(k=>Number.isSafeInteger(s.items[k]) && s.items[k]>=0 &&
+      flow.stock?.[k]===s.items[k])) return;
+  const last=flow.changes.findLast(e=>e.item==='speed_up');
+  const at=last?.at;
+  if (last?.count!==13 || !Number.isSafeInteger(at) || !(now>=at && now-at<150000) ||
+      !items.slice(0,3).every(k=>flow.changes.some(e=>e.at===at && e.item===k && e.count>=50))) return;
+  if (power.some(k=>s.items[k]>=24 && !flow.changes.some(e=>e.at>=at && e.item===k && e.count<0)))
+    return at+150000;
+}
+
 // A nomination cannot grow after capture. Under sustained simultaneous
 // drops, price the stock closer to the next turn. Reserve at least the
 // measured audit duration in a busy four-item rotation.
@@ -65,7 +86,7 @@ export function speedWindowPlan(s,saved,supply,now,elapsed=140000,batch,placing=
   // nomination and consumption if more speed stock is already waiting.
   const reserved=wait || (placing && s.items.speed_up>=2 && !nearRecruit(s,120)) || !!(batch && now-batch.captured<360000 &&
     (busy || s.items.speed_up-batch.amount>=2));
-  const powerUntil=!batch && !placing && !wait && pendingPower(s,saved,now);
+  const powerUntil=!batch && !placing && !wait && (pendingPack(s,saved,now) ?? pendingPower(s,saved,now));
   return powerUntil ? {wait:true,reserved,powerUntil} : {wait,reserved};
 }
 
