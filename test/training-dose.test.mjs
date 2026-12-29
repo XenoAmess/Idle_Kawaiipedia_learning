@@ -260,8 +260,12 @@ test('overlap the last equal pack requirements only with a verified stage 20 sup
     assert.ok(validate(request));
     assert.equal(validate({...request,item:'speed_up'}),false);
     setRate(301);
+    assert.ok(get('crit_mult_up'));
+    assert.ok(validate(request));
+    s.items.crit_rate_up=50;
     assert.equal(get('crit_mult_up'),undefined);
     assert.equal(validate(request),false);
+    s.items.crit_rate_up=126;
     setRate(299);
     assert.ok(validate(request));
     s.stage20Pack=false;
@@ -355,5 +359,39 @@ test('temporarily blocked training cannot feed the same critical stock to an ord
       assert.equal(trainingPlan(proof,state,'crit_rate_up',now,spent,report),undefined);
       assert.equal(report.reserveRate,undefined);
     }
+  }
+});
+
+test('a 110/100 route with 104/54 in hand saves one clear and blocks a second carry dose',async t=>{
+  t.mock.method(Date,'now',()=>5200);
+  const {s,state,p,proof,validate}=sevenParty(),[d,e]=p.picks;
+  p.rate=d.rate=110;
+  d.rateUsed=state.units.d.permanentItemUses.crit_rate_up=2290;
+  p.mult=d.mult=100;
+  e.mult=0;
+  e.multUsed=state.units.e.permanentItemUses.crit_mult_up=200;
+  s.stage20Pack=true;
+  s.items={attack_up:50,crit_rate_up:104,crit_mult_up:54,speed_up:13};
+  const plan=()=>trainingPlan(proof,s,'crit_mult_up',5200);
+  const dose=plan();
+  assert.equal(dose.amount,50);
+  assert.equal(validate({...dose,proof,stock:54}),true);
+  const first={verified:true,item:'attack_up',amount:50,id:'a',after:{stock:0},endTick:20,
+    observedShare:1,share:1,backlog:true};
+  const dosing=new Dosing({last:5200,study:{...first,after:[]},recent:first,flow:{
+    epoch:s.epoch,stock:{...s.items,attack_up:0},changes:[{at:5200,item:'attack_up',count:-50}]}});
+  let reads=0;
+  const api={canDose:true,read:async()=>{reads++;return {paused:true}}};
+  const pair=()=>dosing.pairPower(api,s,first,Array(3).fill({damage:100,byUnit:{a:100}}),()=>false,proof);
+  await pair();
+  assert.equal(reads,0);
+  s.items.crit_rate_up=59;
+  await pair();
+  assert.equal(reads,1);
+  for (const [r,m,allow] of [[59,54,false],[60,54,true],[104,49,false],[104,50,true],
+      [110,100,true],[104.1,50,false],[110,-1,false],[undefined,50,false],[110,NaN,false]]) {
+    s.items.crit_rate_up=r;
+    s.items.crit_mult_up=m;
+    assert.equal(!!plan(),allow);
   }
 });

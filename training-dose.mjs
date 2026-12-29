@@ -42,11 +42,17 @@ export function verifiedTraining(proof,s,now,item,report) {
     } else probability*=lower;
   }
   if (seven) {
-    // A verified stage 20 pack replenishes both at 50 per clear. Once
-    // multiplier is the longer leg, spending another pack on the leader
-    // first can delay qualification. Each transaction still needs a new quote.
+    // Stage 20 supplies 50 of each. Even when rate demand is larger,
+    // spending the multiplier stack on the carry can add a whole clear.
+    // Compare the two stock deficits before allowing that diversion.
     if (item==='crit_mult_up') {
-      if (!mult || rate>mult || (rate>0 && s.stage20Pack!==true)) return false;
+      if (!mult || (rate>0 && s.stage20Pack!==true)) return false;
+      if (rate>mult) {
+        const r=s.items?.crit_rate_up,m=s.items?.crit_mult_up;
+        if (![r,m].every(n=>Number.isSafeInteger(n) && n>=0)) return false;
+        const needed=Math.ceil(Math.max(0,rate-r,mult-m)/50);
+        if (needed>=Math.ceil(mult/50)) return false;
+      }
     } else if (item!==undefined && (item!=='crit_rate_up' || !rate)) return false;
     const expected=(p.base+probability*(p.upgraded-p.base))/p.alternative-1;
     const valid=s.rateCapped===p.lead && p.speed===0 && rate===p.rate && rate<=1500 &&
