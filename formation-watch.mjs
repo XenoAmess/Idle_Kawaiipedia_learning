@@ -311,6 +311,10 @@ export class FormationWatch {
       this.earlierOnly=report.deferredEarlier===true;
       if (!audited || retry) this.queue={time:report.time,results:report.results};
       this.layout=this.complete=key.layout;
+      // Use the sweep clock, not the restart or audit. Old snapshots
+      // lack a build signature, so refresh once at the normal deadline.
+      this.checked=Date.parse(report.time);
+      this.effects=typeof key.effects==='string'?key.effects:undefined;
       this.epoch=s.epoch;
       this.next=0;
       log({event:retry?'row-confirmation-restarted':audited?'row-remainder-resumed':'row-audit-resumed',roster:s.roster,
@@ -493,7 +497,7 @@ export class FormationWatch {
         const {snapshot,report}=this.pending;
         this.pending=undefined;
         this.save('row-review-snapshot',snapshot);
-        this.save('row-review',this.pid ? {...report,resume:{pid:this.pid,epoch:s.epoch,layout}} : report);
+        this.save('row-review',this.pid ? {...report,resume:{pid:this.pid,epoch:s.epoch,layout,effects:this.effects}} : report);
         this.complete=layout;
         this.earlierOnly=report.deferredEarlier===true;
         const finalists=auditCandidates(report.results);

@@ -1012,3 +1012,30 @@ test('reserve routine gear briefly while a strong first result is waiting and be
   assert.equal(hold(120001),false);
   assert.equal(watch.candidate,undefined);
 });
+
+test('a resumed shortlist with no winner can scan a changed build again after the original half hour',async()=>{
+  for(const mode of ['same','gear','zenith','legacy']) {
+    const files=await interruptedReview(),f=trial();
+    if(mode==='legacy')delete files['row-review'].resume.effects;
+    if(mode==='gear')f.s.equipped='later';
+    f.watch.resume(321,f.s,70000,()=>{},k=>files[k]);
+    assert.ok(f.watch.queue);
+    await f.poll(71000);
+    const {snapshot,source}=f.sent[0];
+    f.child.emit('message',{source,time:snapshot.time,results:[{eligible:false,
+      time:snapshot.time,guard:{epoch:f.s.epoch,formation:f.s.formation}}]});
+    f.child.emit('exit',0);
+    await f.poll(90000);
+    if(mode==='zenith')f.s.zenith={raised:1};
+    assert.equal(f.watch.queue,undefined);
+    assert.equal(f.watch.candidate,undefined);
+    await f.poll(1849999);
+    assert.equal(f.sent.length,1);
+    await f.poll(1850000);
+    assert.equal(f.sent.length,mode==='same'?1:2,mode);
+    if(mode!=='same') {
+      assert.equal(f.sent.at(-1).plans,undefined);
+      assert.equal(f.sent.at(-1).time,new Date(1850000).toISOString());
+    }
+  }
+});
