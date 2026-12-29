@@ -420,7 +420,8 @@ export class Dosing {
     if (this.saved.pending || now < this.next || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
-    const eligible = item=>(!skipSpeed || item!=='speed_up') && s.items[item] > 0 && !(now < this.hold[item]);
+    const eligible = item=>(!skipSpeed || item!=='speed_up') && s.items[item] > 0 && !(now < this.hold[item]) &&
+      !(item==='crit_rate_up' && now<this.rateWaitUntil);
     const interval=this.interval(s,now);
     if (interval<120000) {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;

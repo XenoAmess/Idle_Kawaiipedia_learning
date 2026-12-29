@@ -73,6 +73,8 @@ export class TenScout {
     this.child=undefined;
     child?.kill();
     this.targets=undefined;
+    this.wake=false;
+    this.waitUntil=0;
     this.next=0;
   }
   observe(s,now) {
@@ -83,15 +85,36 @@ export class TenScout {
       this.close();
       this.next=now+60000;
       this.log({event:'raid-search-error',reason:'timeout'});
+    } else if (this.wake && s.mode==='normal' && s.view==='home' && !s.fever?.running) {
+      this.wake=false;
+      return true;
     }
+  }
+  // A search may briefly defer ordinary surplus spending. This confers no
+  // permission to dose. A failed or stale review cannot lock the rotation.
+  rateWait(s,now) {
+    if (this.epoch===s.epoch && !s.paused && !s.focused && s.rateCapped &&
+        s.rateCapped===this.lead && now>=this.started && now<this.waitUntil) return this.waitUntil;
+    return 0;
+  }
+  reviewed(targets) {
+    if (targets && targets===this.targets) this.waitUntil=0;
   }
   request(snapshot,samples,s,now,log) {
     if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||
         s.view!=='home' || snapshot.world.satellite.raid?.best!==4 || !snapshot.rateCapped) return;
-    if (now<this.next) return this.targets;
+    if (now<this.next) {
+      if (this.targets && this.lead===snapshot.rateCapped) {
+        this.wake=false;
+        if (!this.waitUntil || now>=this.waitUntil) this.waitUntil=now+15000;
+      }
+      return this.targets;
+    }
     if (this.child) return;
     this.targets=undefined;
     this.started=now;
+    this.lead=snapshot.rateCapped;
+    this.waitUntil=now+90000;
     this.log=log;
     let child;
     const fail=error=>{
@@ -110,6 +133,8 @@ export class TenScout {
       if (msg.error || at<now || at-now>=180000) return fail(msg.error || 'stale');
       this.child=undefined;
       this.targets=msg.targets;
+      this.wake=!!this.targets;
+      this.waitUntil=this.targets?Math.min(this.waitUntil,at+20000):0;
       this.next=at+(this.targets?1800000:600000);
       log({event:'raid-search',elapsed:at-now,loaded:!!this.targets,summary:msg.summary});
     });

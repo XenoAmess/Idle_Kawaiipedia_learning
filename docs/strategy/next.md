@@ -1,6 +1,6 @@
 # 实验交接
 
-19:23 七人已实过，十人先投多余暴击率。检查 raid-search、raid-search-review、raid-training 和首笔 party=10 原生回执。排查 19:15:42 换装增益的保护和主动优化，研究十人资格的第九阶准备与攻击成本。
+19:32 核对部署后 raid-search 到 raid-search-review 的耗时和第二笔 Papijada 回执。检查重启或 30 分钟重搜后已投 73 是否导致网格重复取整。继续研究十人第九阶准备、攻击成本与 Cosme 支援装。
 
 ## 实时核对
 

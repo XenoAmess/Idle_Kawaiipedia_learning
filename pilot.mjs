@@ -146,7 +146,8 @@ async function run(expected,onReady,progress) {
           const starChange=stars.observe(s.collection);
           if (starChange) logEvent(starChange);
           const now = Date.now();
-          tenScout.observe(s,now);
+          if (tenScout.observe(s,now)) forecastAt=0;
+          dosing.rateWaitUntil=tenScout.rateWait(s,now);
           updateMap(s.collection,pins.saved,now);
           if (recheck) {
             logEvent({event:'challenge-recheck',reason:recheck.reason,endTick:recheck.endTick,
@@ -491,6 +492,7 @@ async function run(expected,onReady,progress) {
                     forecastAt=Math.min(forecastAt,now+110000);
                   }
                   if (ten && targets) {
+                    tenScout.reviewed(targets);
                     logEvent({event:'raid-search-review',elapsed:Date.now()-now,accepted:!!tenQuote?.passes,
                       packs:tenQuote?.packs,expected:tenQuote?.expected,offers:tenQuote?.offers,reason:tenQuote?.reason});
                   }
@@ -519,8 +521,10 @@ async function run(expected,onReady,progress) {
                   }
                   target.sort((a,b)=>b.gain-a.gain);
                 }).catch(e=>{
-                  if (policy.candidates===target && policy.forecast===damage)
+                  if (policy.candidates===target && policy.forecast===damage) {
+                    tenScout.reviewed(targets);
                     forecastAt=Math.min(forecastAt,now+60000);
+                  }
                   logEvent({event:'solo-odds-discarded',reason:e.message.slice(0,100)});
                 });
               }

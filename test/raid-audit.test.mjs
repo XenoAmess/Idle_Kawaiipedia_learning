@@ -278,3 +278,53 @@ test('only a capped carry with a four-block, repriced route can allocate surplus
   assert.equal(await resumed.reconcile(api,s,25000),undefined);
   assert.deepEqual(savedState.raidSpend,saved.raidSpend);
 });
+
+test('a search protects only capped surplus and wakes exactly one safe forecast before review',t=>{
+  let now=1000;
+  t.mock.method(Date,'now',()=>now);
+  const child=Object.assign(new EventEmitter(),{send(){},kill(){}});
+  const scout=new TenScout(()=>child),{snapshot}=fixture();
+  const s={epoch:7,view:'home',mode:'normal',phase:'result',resultLeft:8,rateCapped:'a',
+    items:{crit_rate_up:48},fever:{charge:250},invites:[]};
+  const request=()=>scout.request(snapshot,40,s,now,()=>{});
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  const pick=(state=s)=>{
+    d.rateWaitUntil=scout.rateWait(state,now);
+    return d.pick(state,now);
+  };
+  scout.observe(s,now);
+  assert.equal(pick(),'crit_rate_up');
+  request();
+  now+=39000;
+  assert.equal(pick(),undefined);
+  for (const item of ['attack_up','speed_up','crit_mult_up'])
+    assert.equal(pick({...s,items:{...s.items,[item]:50}}),item);
+  assert.equal(pick({...s,rateCapped:'b'}),'crit_rate_up');
+  assert.equal(scout.rateWait({...s,paused:true},now),0);
+  assert.equal(scout.rateWait({...s,epoch:8},now),0);
+  assert.equal(scout.rateWait(s,999),0);
+  assert.equal(scout.rateWait(s,91000),0);
+  now+=9000;
+  const targets={lead:'a',owners:[{id:'h'}]};
+  child.emit('message',{targets});
+  assert.equal(scout.observe({...s,mode:'challenge'},now),undefined);
+  assert.equal(scout.observe({...s,fever:{running:true}},now),undefined);
+  assert.equal(scout.observe(s,now),true);
+  assert.equal(scout.observe(s,now),undefined);
+  assert.equal(request(),targets);
+  scout.reviewed({...targets});
+  assert.equal(pick(),undefined);
+  now+=6600;
+  scout.reviewed(targets);
+  assert.equal(pick(),'crit_rate_up');
+  assert.equal(request(),targets);
+  assert.equal(pick(),undefined);
+  now+=15000;
+  assert.equal(pick(),'crit_rate_up');
+  scout.close();
+  request();
+  child.emit('message',{});
+  assert.equal(pick(),'crit_rate_up');
+  assert.equal(scout.observe(s,now),undefined);
+});
