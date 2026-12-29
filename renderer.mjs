@@ -352,7 +352,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // Only the base-stat callback differs between variants.
   function powerInputs({epoch,endTick,favoriteTimes,plans,stock}) {
     if (!Array.isArray(plans) || ![4,5].includes(plans.length) || !favoriteTimes ||
-        !Number.isSafeInteger(stock) || stock<24 || stock>96) return;
+        !Number.isSafeInteger(stock) || stock<24 || stock>192) return;
     const s=snapshot();
     if (s.paused || s.focused || s.epoch!==epoch || s.endTick!==endTick ||
         s.phase!=='result' || s.resultLeft<3 || s.fever.ready || s.invites.length) return;

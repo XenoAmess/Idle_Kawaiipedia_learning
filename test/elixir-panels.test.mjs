@@ -246,10 +246,11 @@ test('a dominant power batch still needs a live positive rival when the team tot
       resultLeft:9,view:'home',fever:{}};
     const byUnit={a:2**84,b:3e10,c:2e10,d:1e10,e:9e9};
     const rounds=Array(3).fill({byUnit,damage:byUnit.a+6.9e10});
+    let uses=1000;
     let bonuses={a:2**71,b:1100,c:1300,d:1700,e:9500};
     function price(p,detailed) {
       const units=Object.entries(byUnit).map(([id,v])=>({id,dps:Math.round(v/30),
-        rawAttack:100,base:{critRate:80,critMult:3},uses:{[item]:1000}}));
+        rawAttack:100,base:{critRate:80,critMult:3},uses:{[item]:uses}}));
       const values=Object.entries(byUnit).map(([id,v])=>[id,v+(p?.id===id?bonuses[id]*p.amount:0)]);
       const counters={},total=n=>{
         counters[n]=values.map(([id,v])=>[id,v*n]);
@@ -301,8 +302,8 @@ test('a dominant power batch still needs a live positive rival when the team tot
     api.previewPower=async(first,plans,stock)=>{
       order.push('preview');
       assert.equal(first.epoch,s.epoch);
-      assert.equal(stock,50);
-      assert.deepEqual(plans.map(p=>p.amount),full?[3,3,3,25,50]:[3,3,3,25]);
+      assert.equal(stock,s.items[item]);
+      assert.deepEqual(plans.map(p=>p.amount),[3,3,3,Math.floor(stock/2),...(full?[stock]:[])]);
       const panels=plans.map(p=>price(p,true));
       if (drift==='small') panels[0].screen*=2;
       else if (drift) panels.at(full?4:0).counters[40][2][1]++;
@@ -344,6 +345,23 @@ test('a dominant power batch still needs a live positive rival when the team tot
     assert.equal(retried.batchReview.parallel.status,'shortlist changed');
     assert.deepEqual(carry,[3,25,50]);
     assert.equal(retried.rivalGain,33000);
+    cores=32;
+    s.items[item]=154;
+    for (const [second,fault,prior] of [[false,false,15584],[true,false,14814],[false,true,15584],[false,false,7699]]) {
+      uses=prior;full=!second;drift=fault;
+      priced=[];carry=[];
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,30,{...prepared,stock:154},second);
+      const large=selectRecipient(finalists,rounds);
+      assert.equal(large.amount,154);
+      if (!fault && prior>=7700) {
+        assert.equal(large.curve.middle,77);
+        assert.deepEqual(carry,second?[3,154]:[154]);
+      } else {
+        assert.equal(large.curve.middle,undefined);
+        assert.equal(large.curve.step,38);
+      }
+    }
+    cores=16;uses=1000;s.items[item]=50;
     api.elixirControl=control;
     delete s.items[other];
     delete api.previewPower;

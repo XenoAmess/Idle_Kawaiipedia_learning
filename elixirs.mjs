@@ -242,8 +242,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const power=allowPower && limit===3 && stock>=4 && api.elixirPanels &&
     (item==='attack_up' || item==='crit_mult_up');
   const other=item==='attack_up'?'crit_mult_up':'attack_up';
-  const pairedPower=power && api.elixirControl && api.previewPower && stock>=24 && stock<=96 &&
-    resultTick!=null && (secondPower || first.items[other]>=24) && doseTarget(item,stock,supply)===stock &&
+  // A first-clear bundle can leave a single large power stack after a
+  // missed pair. Only quote a compact curve for a complete stock.
+  const largeOpening=stock>96 && first.resultLeft>=8 && os.availableParallelism()>=20;
+  const pairedPower=power && api.elixirControl && api.previewPower && stock>=24 && stock<=192 &&
+    resultTick!=null && (secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
     rounds.length>=3 && first.resultLeft>=5.8;
   // Only identities from the battle cross into this settlement. Capture
   // fresh inputs concurrently with the live control; discard all local
@@ -337,7 +340,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const cached=new Map();
   if (powerRivals && pairedPower && finalists.length===3) {
     const carry=finalists.find(p=>p.amount===3 && baseline.units.some(u=>u.id===p.id &&
-      u.dps*30>=base*.99 && u.uses[item]>=48) && rounds.every(r=>r.byUnit[p.id]>=r.damage*.99));
+      u.dps*30>=base*.99 && u.uses[item]>=48 && (stock<=96 || stock*50<=u.uses[item])) && rounds.every(r=>r.byUnit[p.id]>=r.damage*.99));
     if (carry) {
       const ids=[carry.id,...finalists.filter(p=>p!==carry).map(p=>p.id)];
       const order=early && prescreen && prepared.ids[0]===carry.id && ids.every(id=>prepared.ids.includes(id)) ?
@@ -506,7 +509,10 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       Number.isFinite(spent) && spent>0 && first.resultLeft>=(control?5.8:6);
     // For an established carry the three-bottle comparison can itself
     // supply the first measured segment. Only two new panels are needed.
-    const compact=powerRivals && amount===stock && amount>=24 && amount<=96 &&
+    // Above 96 require a matched live comparison and cap the dose at
+    // 2% of prior usage. Otherwise keep the regular quarter-step test.
+    const compact=powerRivals && amount===stock && amount>=24 && amount<=192 &&
+      (amount<=96 || (parallel?.status==='matched' && amount*50<=leader.used)) &&
       leader.share>=.99 && leader.gain>0 && Math.abs(leader.screen-leader.gain)<=.15*leader.gain &&
       rounds.every(r=>r.byUnit[leader.id]>=.99*r.damage);
     // A first dose with at least 48 bottles would otherwise price 6 and

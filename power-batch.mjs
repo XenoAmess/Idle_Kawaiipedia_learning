@@ -10,7 +10,8 @@ export function confirmedPowerBatch(p) {
   if (compact) {
     // The opening three are the very same trial used to rank the carry.
     // A smaller first segment requires stronger linearity in both panels.
-    if (curve.step!==3 || !Number.isSafeInteger(amount) || amount<24 || amount>96 ||
+    if (curve.step!==3 || !Number.isSafeInteger(amount) || amount<24 || amount>192 ||
+        (amount>96 && amount*50>used) ||
         stock!==amount || middle!==Math.floor(amount/2) || !(share>=.99 && observedShare>=.99)) return false;
   } else if (large) {
     if (!Number.isSafeInteger(amount) || amount<4 || step!==Math.floor(amount/4) ||
