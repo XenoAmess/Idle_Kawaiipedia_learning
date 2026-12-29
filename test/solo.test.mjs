@@ -145,3 +145,36 @@ test('one early qualification retry needs a matched tier-nine improvement and a 
   qualification.checks[0].clears[1]--;
   assert.equal(p.decide(state,301000),undefined);
 });
+
+test('only a well-supported qualification route may outrank a priced pack with residual power stock',()=>{
+  const route={kind:'qualify',won:2,need:5,gain:.03125,leader:'c',members:['c','d','e'],contenders:['A','B'],
+    solo:1e16,hp:17e9};
+  const qualification={accepted:true,goal:140,samples:512,checks:[
+    {id:'A',native:160,clears:[256,256]},{id:'B',native:145,clears:[252,254]}]};
+  const raid={route,id:'A',best:9,tier:10,predicted:160,qualification,epoch:2,at:299000,retryAt:1000};
+  const state={...s,epoch:2,levels:'same',endTick:42,resultLeft:9,items:{attack_up:2,crit_mult_up:0}};
+  const review={at:300000,endTick:42,epoch:2,levels:'same',bundleChecked:true,
+    values:[{id:20,bundle:true,gain:.0054865}]};
+  const p=Object.assign(policy(),{raid,candidates:[],soloAt:{A:1000},lastSolo:1000,review});
+  const choose=(st=state,hold=false,refill='supply')=>p.decide(st,301000,true,hold,refill);
+  const pick=choose();
+  assert.equal(pick.action,'solo');
+  assert.equal(pick.prediction.perFight,.03125*(252/256)/3);
+  assert.equal(pick.prediction.deferredPackGain,.0054865);
+  assert.equal(p.decide(state,301000).action,'solo');
+  assert.notEqual(choose(state,true)?.action,'solo');
+  for (const refill of [false,true]) assert.notEqual(choose(state,false,refill)?.action,'solo');
+  for (const diff of [{endTick:43},{focused:true},{paused:true},{fever:{charge:1700}},
+      {levels:'new'},{items:{attack_up:6,crit_mult_up:1}}])
+    assert.notEqual(choose({...state,...diff})?.action,'solo');
+  for (const edit of [(r,q)=>q.checks.pop(),(r,q)=>q.checks[1].clears[0]=230,
+    (r,q)=>q.checks[0].clears[1]=255,(r,q)=>q.checks[1].id='A',(r,q)=>q.samples=256,
+    (r,q)=>q.accepted=false,r=>r.solo=1,r=>r.members[0]='A',r=>r.need++]) {
+    p.raid=structuredClone(raid);
+    edit(p.raid.route,p.raid.qualification);
+    assert.notEqual(choose()?.action,'solo');
+  }
+  p.raid=raid;
+  review.values[0].gain=.0085;
+  assert.notEqual(choose()?.action,'solo');
+});

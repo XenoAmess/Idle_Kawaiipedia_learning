@@ -4,6 +4,27 @@ import { retryQualified,worthSolo } from './solo-chance.mjs';
 import { battleSeal,firstClear } from './seals.mjs';
 import { matchSealPrediction } from './seal-audit.mjs';
 
+// Estimate shared progress per remaining fight, including the rematch.
+// Charge every contender's worse half against the route without assuming
+// independent wins. The current selector and the live click recheck the team.
+export function qualificationValue(raid) {
+  const r=raid?.route,q=raid?.qualification,ids=r?.contenders;
+  if (r?.kind!=='qualify' || raid.tier!==10 || !Array.isArray(ids) || !ids.length || ids.length>5 ||
+      ids[0]!==raid.id || !Array.isArray(r.members) || ids.length+r.members.length!==r.need ||
+      new Set([...r.members,...ids]).size!==r.need || !(r.solo>=r.hp && r.hp>0) ||
+      !Number.isFinite(r.gain) || r.gain<.01 || q?.accepted!==true || q.samples!==512 ||
+      !(q.goal>0) || !Array.isArray(q.checks) || q.checks.length!==ids.length ||
+      q.checks[0]?.native!==raid.predicted) return 0;
+  let misses=0;
+  for (const [i,id] of ids.entries()) {
+    const c=q.checks[i];
+    if (c?.id!==id || !(c.native>=q.goal) || !Array.isArray(c.clears) || c.clears.length!==2 ||
+        !c.clears.every(n=>Number.isSafeInteger(n) && n>=231 && n<=256)) return 0;
+    misses+=256-Math.min(...c.clears);
+  }
+  return r.gain*(1-misses/256)/(ids.length+1);
+}
+
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
 export const attackReserve=12;
 
@@ -398,14 +419,15 @@ export class Policy {
     const pack=refill==='supply' && review?.bundleChecked && review.epoch===s.epoch &&
       review.endTick===s.endTick && review.levels===s.levels && now>=review.at && now-review.at<=10000 &&
       review.values?.[0];
-    const preferRematch=rematch && pack?.id===20 && pack.bundle &&
-      pack.gain>0 && pack.gain*2<route.gain;
+    const perFight=qualificationValue(raid);
+    const preferRaid=pack?.id===20 && pack.bundle && pack.gain>0 &&
+      ((rematch && pack.gain*2<route.gain) || pack.gain*1.25<perFight);
     // A FEVER drop can leave 1–6 power bottles just before the pack
     // comparison. The supply window itself admits this remainder.
     const power=[s.items?.attack_up,s.items?.crit_mult_up];
     const smallStock=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
-      power[0]+power[1]<=((rematch||train)?6:0);
-    if (route && this.forecast && !holdBuild && (preferRematch || (!reserveDose && !refill)) && !s.skillActive &&
+      power[0]+power[1]<=((rematch||train||perFight>0)?6:0);
+    if (route && this.forecast && !holdBuild && (preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         smallStock && raid.epoch===s.epoch &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
@@ -413,7 +435,8 @@ export class Policy {
         (now-(this.soloAt[rematch?'raid/'+raid.tier:train?'train/'+raid.id:raid.id]??-Infinity)>=3600000 ||
          retryQualified(raid,this.soloAt[raid.id],now))) {
       const {formation,equipped,progress,levels,endTick}=s;
-      return {...act('solo',raid.id,2500),prediction:preferRematch?{...raid,deferredPackGain:pack.gain}:raid,
+      return {...act('solo',raid.id,2500),prediction:preferRaid?
+        {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (gearDue) {
