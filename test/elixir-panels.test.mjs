@@ -336,6 +336,28 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.deepEqual(priced.sort(),fault?['a','d','e']:['a']);
       assert.deepEqual(order,['preview','control']);
     }
+    // Reproduce the short window after the first item has been spent.
+    // No cached price can rescue a mismatched live panel or an expired tick.
+    s.items[other]=0;
+    const readPair=api.read;
+    for(const [left,fault] of [[2.25,false],[1.9,false],[2.25,'small'],[2.25,'full']]) {
+      let reads=0;
+      full=true;drift=fault;priced=[];carry=[];order=[];
+      api.read=async()=>({...s,resultLeft:reads++?left:5.9});
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared,true);
+      const leader=finalists.find(x=>x.id==='a');
+      const accepted=!fault && left>=2;
+      assert.equal(leader.batchReview.started,accepted);
+      assert.equal(leader.batchReview.parallel.checked,50);
+      assert.equal(leader.batchReview.parallel.status,fault?'mismatch':'matched');
+      assert.equal(leader.batchReview.required,fault?1.5+.55*(5.9-left):2);
+      if (accepted) {
+        assert.equal(selectRecipient(finalists,rounds).amount,50);
+        assert.deepEqual(carry,[50]);
+        assert.equal(leader.batchReview.rivalGain,33000);
+      }
+    }
+    api.read=readPair;s.items[other]=50;full=false;
     cores=16;
     drift=false;
     const stale={...prepared,pool:prepared.pool.slice(0,-1)};

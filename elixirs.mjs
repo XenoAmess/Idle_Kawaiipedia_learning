@@ -251,7 +251,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // Only identities from the battle cross into this settlement. Capture
   // fresh inputs concurrently with the live control; discard all local
   // prices if the final shortlist or the dominant unit changes.
-  const fullCheck=pairedPower && !secondPower && os.availableParallelism()>=20 && first.resultLeft>=8;
+  const screened=pairedPower && prepared?.item===item && prepared.stock===stock &&
+    sameOpening(prepared,first) && prepared.ids?.length===3 &&
+    rounds.every(r=>r.damage>0 && r.byUnit[prepared.ids[0]]>=r.damage*.99);
+  const fullCheck=pairedPower && os.availableParallelism()>=20 &&
+    (secondPower ? screened && stock<=96 && first.items[other]===0 : first.resultLeft>=8);
   const preview=async ids=>{
     try {
       return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
@@ -259,10 +263,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         ...(fullCheck?[{id:ids[0],item,amount:stock}]:[])],stock);
     } catch { return; }
   };
-  const early=pairedPower && prepared?.item===item && prepared.stock===stock &&
-    sameOpening(prepared,first) && prepared.ids?.length===3 &&
-    rounds.every(r=>r.damage>0 && r.byUnit[prepared.ids[0]]>=r.damage*.99) ?
-    preview(prepared.ids) : undefined;
+  const early=screened ? preview(prepared.ids) : undefined;
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
     control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power));
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
@@ -521,9 +522,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const sameCost=!secondPower && compact && amount>=48 && leader.screen>0 &&
       finalists.every(p=>p===leader || p.gain<leader.gain);
     const midpoint=compact && half?.id===leader.id && half.amount===Math.floor(amount/2);
-    // The full trial may also be ready. Keep both time checks even
-    // then, including the independent final 1.2-second guard.
-    const required=midpoint ? 3 : timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
+    // With all three points measured, a second full-stack check only
+    // needs time for the guards. Keep the independent final 1.2s gate.
+    const complete=secondPower && midpoint && full?.id===leader.id && full.amount===amount &&
+      parallel?.early && parallel.status==='matched';
+    const required=complete ? 2 : midpoint ? 3 : timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
       sameCost ? 3.6 : 4.2;
     if (secondPower || sameCost || midpoint) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
     if (parallel) leader.batchReview.parallel={...parallel,midpoint:!!midpoint};
