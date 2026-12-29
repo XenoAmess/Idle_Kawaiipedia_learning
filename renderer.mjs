@@ -269,7 +269,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
     const earned=state.achievements?.earned || {};
-    return [Object.keys(state.zenith?.units||{}).join(','),prior.relic??state.relics?.revision,prior.star??state.stars?.revision,state.pinboard?.revision,
+    // Inventory and freshness also advance pinboard.revision. Only mounted
+    // pieces feed combat. Keep the raw revision in collection() for writes.
+    const board=state.pinboard;
+    const mounted=Array.isArray(board?.placed) ?
+      JSON.stringify(board.placed.map(p=>[p.id,p.board,p.unitId,p.kind || 'pin'])) : board?.revision;
+    return [Object.keys(state.zenith?.units||{}).join(','),prior.relic??state.relics?.revision,prior.star??state.stars?.revision,mounted,
       prior.sacrament??state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id] && id!==prior.milestone).sort().join(','),...owned.map(u=>
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');

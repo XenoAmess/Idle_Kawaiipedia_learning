@@ -1579,3 +1579,36 @@ test('price the original quarters above 192 only for the exact power stock and t
     {plans:plans.with(4,{...plans[4],amount:105})},{plans:[{id:'a',item:'speed_up',amount:210}]}])
     assert.equal(api.powerInputs({...input,...change}),undefined);
 });
+
+test('unmounted drops preserve normal rounds but still advance inventory guards',t=>{
+  const {state}=setup(t);
+  const piece={id:1,unitId:'v',board:'attack'};
+  const board={revision:3,boards:['attack','speed'],pins:{v:1},stickers:{},placed:[piece]};
+  Object.assign(state,{units:{v:{id:'v',position:1,constellation:1}},pinboard:board,
+    equipment:{byUnit:{}},challengeProgress:{stages:{}},fever:{},stars:{revision:5},
+    damageClockSeconds:0,battleTimer:10,battlePhase:'battle'});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1);
+  const tracker=new RoundTracker(),start=api.snapshot();
+  tracker.observe(start);
+  board.pins.v++;
+  board.stickers.v=1;
+  board.revision+=2;
+  Object.assign(state,{battlePhase:'result',battleTimer:0,damageClockSeconds:10,lastBattleDamage:{total:100}});
+  const end=api.snapshot();
+  assert.equal(end.progress,start.progress);
+  assert.equal(end.collection.revision,start.collection.revision+2);
+  assert.equal(end.collection.free.length,2);
+  assert.equal(tracker.observe(end).event,'round');
+  for (const change of [{unitId:'b'},{board:'speed'},{kind:'sticker'},{id:2}]) {
+    board.placed=[{...piece,...change}];
+    assert.notEqual(api.snapshot().progress,start.progress);
+  }
+  board.placed=[piece,{...piece,id:2}];
+  assert.notEqual(api.snapshot().progress,start.progress);
+  board.placed=[piece];
+  state.stars.revision++;
+  assert.notEqual(api.snapshot().progress,start.progress);
+  state.stars.revision--;
+  state.achievements={earned:{new:true}};
+  assert.notEqual(api.snapshot().progress,start.progress);
+});
