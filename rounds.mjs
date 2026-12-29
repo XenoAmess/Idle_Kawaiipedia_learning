@@ -118,6 +118,7 @@ export class RoundTracker {
       feverRound:s.fever.round, endTick:s.endTick, rare:s.enemyRare, boost:s.reelBoost };
     if (a?.endTick===s.endTick && Number.isFinite(a.firstLeft))
       result.firstLeft=Number(a.firstLeft.toFixed(3));
+    if (s.zenith?.roll) result.zenithRoll=s.zenith.roll;
     if (autoEquip) result.autoEquip=true;
     if (collectionDrop) result.collectionDrops=s.collectionDrops;
     if (leveled && (!reject || milestone)) result.levelReward=level;
