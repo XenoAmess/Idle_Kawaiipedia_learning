@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { soloPhaseReady } from '../raid-plan.mjs';
 import { Evidence } from '../evidence.mjs';
-import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloOpeningDelay,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -374,4 +374,18 @@ test('a verified thirteen-member preparation keeps the idle window only for the 
     p.raid={...raid,route:{...route,...delta}};
     assert.notEqual(choose()?.action,'solo');
   }
+});
+
+test('begin a fresh solo forecast outside the last three battle seconds and the first result second',()=>{
+  for (const battleLeft of [0,.1,1,2.5,2.9999]) {
+    const delay=soloOpeningDelay({phase:'battle',battleLeft});
+    assert.ok(delay>=1000*(1+battleLeft) && delay<=4000);
+  }
+  assert.equal(soloOpeningDelay({phase:'result',resultLeft:10}),1000);
+  assert.equal(soloOpeningDelay({phase:'result',resultLeft:9.25}),250);
+  for (const battleLeft of [3,10,NaN,-1,undefined])
+    assert.equal(soloOpeningDelay({phase:'battle',battleLeft}),0);
+  for (const resultLeft of [9,5,0,11,NaN,undefined])
+    assert.equal(soloOpeningDelay({phase:'result',resultLeft}),0);
+  assert.equal(soloOpeningDelay({phase:'other',resultLeft:10,battleLeft:0}),0);
 });

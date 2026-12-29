@@ -22,7 +22,7 @@ import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { TenScout } from './raid-scout.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,soloMisses,soloOdds,soloOpeningDelay,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -497,9 +497,25 @@ async function run(expected,onReady,progress) {
             const repriceOnly=!canReview && !s.invites.length &&
               (!!tenScout.targets || ['ten','thirteen'].some(k=>
                 Object.keys(dosing.saved.raidSpend?.[k]?.crit_rate_up??{}).length>0));
+            const opening=(canReview || repriceOnly) && soloOpeningDelay(s);
+            if (opening) {
+              forecastAt=now+opening;
+              logEvent({event:'solo-forecast-deferred',phase:s.phase,delay:opening,endTick:s.endTick});
+              continue;
+            }
             const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
             const misses=soloMisses(recent,policy.soloAt,now);
             const sim = await api.forecast(misses,canReview || repriceOnly);
+            if (sim?.drift) {
+              policy.forecast=null;
+              policy.candidates=[];
+              policy.raid=policy.training=dosing.qualification=weaponOffer=undefined;
+              const delay=soloSnapshotRetry(s);
+              forecastAt=now+delay;
+              logEvent({event:'solo-odds-discarded',reason:'snapshot',phase:s.phase,changed:sim.drift,
+                elapsed:Date.now()-now,battleLeft:s.battleLeft,resultLeft:s.resultLeft,delay});
+              continue;
+            }
             policy.forecast = sim?.damage ?? null;
             policy.candidates = sim?.candidates ?? [];
             const path=sim?.path,qualifying=path?.route.kind==='qualify';

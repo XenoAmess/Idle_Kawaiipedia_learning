@@ -1,6 +1,6 @@
 # 实验交接
 
-04:04 主控 b965f9d。短配对和大搜索续跑一起待加载，核对 row-review-start.source=03:45:51 及最终 reused。Melancia 已满，暂停累计 4958，维持既有授权。留意灵药新回执和 Zenith。
+04:08 主控 948f36b，后备续跑确认，单人评估避让待重载。按 solo-forecast-deferred 至下次 forecast / solo-odds-discarded 验证；后者分辨 changed 字段与超时。追踪 Melancia 空位，严守已授权范围，观察 FEVER 和灵药回执。
 
 ## 实时核对
 

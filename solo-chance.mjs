@@ -15,6 +15,17 @@ export function nextSoloForecast(sim,now,lastSolo) {
   return sim?.trainingPending && now<ready ? Math.min(regular,ready) : regular;
 }
 
+// Leave the last few seconds of a normal fight and its first settlement
+// tick free. The live estimator spans multiple ticks and cannot price
+// a solo route across a change to the party or reward inventory.
+export function soloOpeningDelay(s) {
+  if (s.phase==='battle' && Number.isFinite(s.battleLeft) && s.battleLeft>=0 && s.battleLeft<3)
+    return Math.ceil((1+s.battleLeft)*1000);
+  if (s.phase==='result' && Number.isFinite(s.resultLeft) && s.resultLeft>9 && s.resultLeft<=10)
+    return Math.ceil((s.resultLeft-9)*1000);
+  return 0;
+}
+
 // A late snapshot can cross the settlement twice if retried exactly
 // one normal cycle later. Aim one second into the next battle.
 export function soloSnapshotRetry(s) {

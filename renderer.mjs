@@ -1418,8 +1418,30 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const trainingDue=scoutTen || (!path && (won===2 || won===3) &&
       (wornNine || candidates.some(c=>c.tier===9)));
     const training=assess && trainingDue;
-    const snapshot=assess && (watch.length || path?.route.kind==='qualify' || training) ? combatSnapshot() : null;
+    const needsEvidence=assess && (watch.length || path?.route.kind==='qualify' || training);
+    const snapshot=needsEvidence ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
+    // Only report field categories. Do not export an inconsistent pair
+    // of snapshots or a partial comparison for the next decision.
+    let drift=needsEvidence && !snapshot ? ['unavailable'] : undefined;
+    if (snapshot && !stable) {
+      const prior=JSON.parse(initial);
+      if (!prior) drift=['unavailable'];
+      else {
+        const changed=(a,b)=>JSON.stringify(a)!==JSON.stringify(b);
+        drift=['rows','stats'].filter(k=>changed(prior[k],snapshot[k]));
+        const before=prior.world,after=snapshot.world;
+        if (changed(before.units,after.units)) {
+          const ids=new Set([...Object.keys(before.units),...Object.keys(after.units)]);
+          for (const key of ['constellation','favoriteSeconds','permanentItemUses'])
+            if ([...ids].some(id=>changed(before.units[id]?.[key],after.units[id]?.[key]))) drift.push(key);
+          if (!drift.some(k=>['constellation','favoriteSeconds','permanentItemUses'].includes(k))) drift.push('units');
+        }
+        for (const key of ['equipment','stars','pinboard','satellite','relics','sacraments','room','achievements','itemInventory'])
+          if (changed(before[key],after[key])) drift.push(key);
+        if (!drift.length) drift.push('other');
+      }
+    }
     // A native qualification may still fail the independent frame trials.
     if (stable && (training || path?.route.kind==='qualify') && [3,4,5].includes(won) && lead &&
         rateRoom(state.units[lead.id],true)===0)
@@ -1432,6 +1454,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
       ...(path?{path}:{}),...(watch.length?{watch}:{}),...(training?{training}:{}),
       ...(!assess && trainingDue?{trainingPending:true}:{}),
+      ...(drift?{drift}:{}),
       ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
   }
   return { snapshot, click, simulation, swap, forecast, dose, doseReceipt, combatSnapshot, powerInputs, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };

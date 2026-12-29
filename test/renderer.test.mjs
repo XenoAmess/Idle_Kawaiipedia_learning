@@ -591,7 +591,11 @@ test('attach solo evidence only when forecast inputs survive the entire native s
     challengeProgress:{stages:{}},fever:{charge:1},battlePhase:'battle',room:{},achievements:{earned:{}}});
   let advance=false;
   const estimate=async()=>{
-    if (advance) unit.favoriteSeconds++;
+    if (advance==='settlement') {
+      unit.constellation++;
+      f.state.itemInventory={attack_up:50};
+    } else if (advance==='lost') f.state.skillRun={};
+    else if (advance) unit.favoriteSeconds++;
     return new Map([['a',50]]);
   };
   const api=observe(f.state,()=>[],null,()=>false,()=>null,()=>1,estimate,()=>({}),()=>new Map(),null,
@@ -605,6 +609,16 @@ test('attach solo evidence only when forecast inputs survive the entire native s
   assert.equal(changed.watch.length,1);
   assert.equal(changed.snapshot,undefined);
   assert.equal(changed.dps,undefined);
+  assert.deepEqual(changed.drift,['favoriteSeconds']);
+  assert.equal(stable.drift,undefined);
+  advance='settlement';
+  const crossed=await api.forecast();
+  assert.deepEqual(crossed.drift,['constellation','itemInventory']);
+  assert.equal(crossed.snapshot,undefined);
+  advance='lost';
+  const lost=await api.forecast();
+  assert.deepEqual(lost.drift,['unavailable']);
+  assert.equal(lost.snapshot,undefined);
 });
 
 test('major single-step solo promotions have no direct fallback above the native threshold',async t=>{
