@@ -321,7 +321,7 @@ async function run(expected,onReady,progress) {
             policy.supplySoon(s,now,dosing.saved);
           const refill=supplyDue?'supply':!!(reserve && !gearReview && api.canStart && policy.refillWindow(s,now,dosing.saved));
           const holdBuild=gearReview || protectStudy(dosing.saved.study,s);
-          const holdGear=hunts.holdGear(s,now) || !!(lastWeapon?.verified && lastWeapon.epoch===s.epoch &&
+          const holdGear=formations.holdEquipment(s,trial,now) || hunts.holdGear(s,now) || !!(lastWeapon?.verified && lastWeapon.epoch===s.epoch &&
             now>=lastWeapon.at && now-lastWeapon.at<240000 && lastWeapon.at>policy.lastSolo &&
             s.worn?.[lastWeapon.id]?.weapon===lastWeapon.change.to);
           const prepWindow=!advance && !batch && !speedReview.child && !gearReview && !placing &&
@@ -647,9 +647,10 @@ async function run(expected,onReady,progress) {
                 logEvent,()=>fs.existsSync(stop),dosing.saved.study);
             } catch (error) { logEvent({event:'gear-scan-error',message:error.message.slice(0,120)}); }
           }
-          const pendingRow=idle && !reviewed && trial && !gearReview && !speedReview.child &&
+          const rowSlot=idle && !reviewed && trial && !gearReview && !speedReview.child &&
             !dosing.saved.pending && !advance && canPriceSwap(s,formations.candidate,dosing.saved.study) &&
             rowCheckNeeded(trial,s,formations.candidate,now);
+          const pendingRow=rowSlot && formations.priceReady(rowSlot,now) && rowSlot;
           const priceFirst=pendingRow && s.phase==='battle' && s.battleLeft>=8 &&
             strongSwap(swap) && strongSwap(swap.confirmation);
           if (idle && !reviewed && !priceFirst && performance.now()-started<300) {
@@ -662,8 +663,12 @@ async function run(expected,onReady,progress) {
           if (idle && !reviewed && performance.now()-started<500 && trial) {
             for (const t of gearTrials(trial).sort((a,b)=>a.until-b.until)) {
               if (performance.now()-started>=500) break;
-              const result=await reviewRetention(t,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld.get(t.at),undefined,logEvent,
-                pendingRow===t?formations.candidate:undefined);
+              const result=await reviewRetention(t,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld.get(t.at),undefined,event=>{
+                if (pendingRow===t && event.reason==='Equipment review timed out') {
+                  logEvent({...event,pick:formations.candidate.time,id:t.change.unitId,slot:t.change.slot,
+                    retryMs:formations.priceTimeout(t,Date.now())});
+                } else logEvent(event);
+              },pendingRow===t?formations.candidate:undefined);
               if (!result) continue;
               Object.assign(t,result);
               saveTrial(trial);

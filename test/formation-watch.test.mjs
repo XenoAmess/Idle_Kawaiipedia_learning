@@ -795,6 +795,18 @@ test('a strong swap interrupted after equipment checks only restarts independent
   Object.assign(s,{progress:'p',equipped:'e',battleLeft:9});
   const study={progress:'p',equipped:'e',epoch:s.epoch,formation:s.formation,lastTick:s.endTick-100};
   assert.equal(canPriceSwap(s,pick,study),true);
+  const {watch}=trial(),first={...r,equipped:'e',time:new Date(1000).toISOString()};
+  watch.candidate={...r,equipped:'e',confirmation:first};
+  const hold=(patch={},at=64000)=>watch.holdEquipment({...s,...patch},null,at);
+  assert.ok(hold());
+  assert.equal(hold({},243000),false);
+  assert.equal(hold({},62000),false);
+  for(const edit of [{paused:true},{focused:true},{equipped:'new'},{epoch:3},{formation:'new'}])
+    assert.equal(hold(edit),false);
+  assert.equal(watch.holdEquipment(s,{status:'pending'},64000),false);
+  first.eligible=false;
+  assert.equal(hold(),false);
+  first.eligible=true;
   assert.equal(canPriceSwap(s,r,study),false);
   for(const diff of [{focused:true},{paused:true},{phase:'result'},{battleLeft:7.9},{endTick:study.lastTick},
     {epoch:99},{formation:'new'},{progress:'new'},{equipped:'new'}])
@@ -805,6 +817,13 @@ test('a strong swap interrupted after equipment checks only restarts independent
   r.time=files['row-audit'].time=newer;
   assert.ok(boot([newerCheck],1500000));
   assert.equal(boot([],1500000),undefined);
+  files['row-audit'].confirmationDue=true;
+  assert.deepEqual(boot([],1500000),{time:files['row-review'].time,results:files['row-review'].results});
+  assert.equal(boot([],1800001),undefined);
+  r.eligible=false;
+  assert.equal(boot([],1500000),undefined);
+  r.eligible=true;
+  files['row-audit'].confirmationDue=false;
   assert.equal(boot([newerCheck],1800001),undefined);
   r.time=files['row-audit'].time=new Date(1750000).toISOString();
   assert.equal(boot([{...check,pick:r.time}],1900000),undefined);
@@ -905,4 +924,20 @@ test('screen old supports with live reach and both element switches without dupl
   assert.equal(earlySupport([pick],4,.1),false);
   pick.gains['60s@160']=.1;
   assert.equal(earlySupport([pick],4,.1),true);
+});
+
+test('a timed out row comparison yields subsequent battles only for that slot and pick',()=>{
+  const watch=new FormationWatch(),slot={at:5},other={at:6};
+  watch.candidate={time:'first'};
+  assert.equal(watch.priceReady(slot,0),true);
+  assert.equal(watch.priceTimeout(slot,1000),30000);
+  assert.equal(watch.priceReady(slot,30999),false);
+  assert.equal(watch.priceReady(other,1001),true);
+  assert.equal(watch.priceReady(slot,31000),true);
+  assert.equal(watch.priceTimeout(slot,31001),60000);
+  assert.equal(watch.priceTimeout(slot,91001),90000);
+  assert.equal(watch.priceTimeout(slot,181001),90000);
+  watch.candidate={time:'second'};
+  assert.equal(watch.priceReady(slot,181002),true);
+  assert.equal(watch.priceTimeout(slot,181002),30000);
 });

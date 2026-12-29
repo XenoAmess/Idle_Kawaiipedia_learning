@@ -7,7 +7,7 @@ import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {autoRows} from './row-trial.mjs';
-import {permitsRowReview,gearTrials,readTrial} from './gear-trial.mjs';
+import {permitsRowReview,rowCheckNeeded,gearTrials,readTrial} from './gear-trial.mjs';
 import {settledSupports,jointPool,jointSupport} from './support-combinations.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
@@ -300,10 +300,13 @@ export class FormationWatch {
         Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true && hasFrameSignal(r.frames) &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation &&
           r.before?.length && r.holdout?.samples>=96);
-      // A long interrupted sweep can outlive the shortlist TTL. Only
-      // a recent, independently checked nomination justifies a restart
-      // after 15 minutes. Still require both new audits after restart.
-      if (age>900000 && !(retry && checked && now-Date.parse(audit.time)<=600000)) return;
+      // A long interrupted sweep or a recheck after new gear can outlive
+      // the shortlist TTL. Require a recent audit to restart after 15
+      // minutes. The restarted shortlist still needs two new audits.
+      const fresh=retry && now-Date.parse(audit.time)<=600000 && (checked ||
+        (audit.confirmationDue===true && audit.results.some(r=>strongSwap(r) &&
+          r.time===audit.time && r.guard?.epoch===s.epoch && r.guard?.formation===s.formation)));
+      if (age>900000 && !fresh) return;
       if (audited && !retry && !report.deferredEarlier) return;
       this.earlierOnly=report.deferredEarlier===true;
       if (!audited || retry) this.queue={time:report.time,results:report.results};
@@ -384,6 +387,31 @@ export class FormationWatch {
       this.next=now+1000;
     }
     log({event:'row-gear-change',scheduled,retained:scheduled?passed.length:0});
+  }
+  // Do not throw away both audits halfway through checking four slots.
+  // This only delays a routine recommendation. Manual changes invalidate
+  // the pick as usual, and failed checks release the reservation early.
+  holdEquipment(s,trial,now) {
+    const pick=this.candidate,age=now-Date.parse(pick?.time);
+    if (!(age>=0 && age<180000) || s.focused || s.paused || !s.equipped ||
+        !strongSwap(pick) || !strongSwap(pick.confirmation) ||
+        !(Date.parse(pick.confirmation.time)<Date.parse(pick.time)) ||
+        [pick,pick.confirmation].some(a=>a.guard?.formation!==s.formation ||
+          a.guard?.epoch!==s.epoch || a.equipped!==s.equipped)) return false;
+    return !!rowCheckNeeded(trial,s,pick,now) || permitsRowReview(trial,s,pick,now);
+  }
+  // Only throttle the timed-out read. Never postpone an item's renewal,
+  // or transfer a delay to a different slot or independent nomination.
+  priceReady(slot,now) {
+    const retry=this.priceRetry;
+    return !retry || retry.pick!==this.candidate || retry.slot!==slot || now>=retry.until;
+  }
+  priceTimeout(slot,now) {
+    const prior=this.priceRetry;
+    const delay=prior?.pick===this.candidate && prior?.slot===slot ?
+      Math.min(prior.delay*2,90000) : 30000;
+    this.priceRetry={pick:this.candidate,slot,delay,until:now+delay};
+    return delay;
   }
   async apply(api,s,now,log,stopped,trial) {
     if (!this.candidate) return;
