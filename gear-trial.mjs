@@ -22,15 +22,15 @@ const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
 // After full protection lapses, a single exact reverse may still be
 // harmful to the team. This only nominates a comparison with the live
 // row. No owner-wide hold, new trial or automatic re-equip is allowed.
-export function measuredReversal(trial,request,s,now) {
-  const r=trial?.review,c=trial?.change;
+function measuredPair(trial,s,now) {
+  const r=trial?.review,c=trial?.change,fresh=trial?.recheck;
   if (trial?.status!=='expired' || trial.undo || trial.recovered || !c ||
-      request?.action!=='equip' || !Array.isArray(request.bestUnits) ||
-      request.bestUnits.filter(id=>id===c.unitId).length!==1 ||
-      request.omitInactive?.includes(c.unitId) || s.worn?.[c.unitId]?.[c.slot]!==c.to ||
-      !Number.isSafeInteger(r?.epoch) || s.epoch!==r.epoch || s.epoch!==request.epoch ||
+      s.worn?.[c.unitId]?.[c.slot]!==c.to ||
+      !Number.isSafeInteger(r?.epoch) || s.epoch!==r.epoch ||
+      (fresh && (fresh.samples!==160 || fresh.epoch!==s.epoch || fresh.estimates?.length!==2 ||
+        !(fresh.at>=trial.until && fresh.at<=now))) ||
       r.until!==trial.until || r.renew!==false || r.samples!==80 || r.confirmed!==false ||
-      !(now>=trial.until && trial.until>r.at && trial.until-r.at<=180000 && now-r.at<1800000) ||
+      !(now>=trial.until && trial.until>r.at && trial.until-r.at<=180000) ||
       trial.samples!==160 || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
       trial.estimates?.length!==2 || r.estimates?.length!==2) return;
   const gains=[];
@@ -39,9 +39,26 @@ export function measuredReversal(trial,request,s,now) {
     if (a?.seconds!==seconds || b?.seconds!==seconds || !(a.before>0 && b.prior>0) ||
         !Number.isFinite(a.after) || !Number.isFinite(b.current) ||
         !(a.after>=1.01*a.before && b.current>=1.01*b.prior)) return;
-    gains.push(b.current/b.prior-1);
+    const actual=fresh ? fresh.estimates[i] : b;
+    if (actual?.seconds!==seconds || !(actual.prior>0) || !Number.isFinite(actual.current) ||
+        !(actual.current>=1.01*actual.prior)) return;
+    gains.push(actual.current/actual.prior-1);
   }
-  return {...reverse(c),retention:gains,expires:r.at+1800000};
+  return {...reverse(c),retention:gains,expires:(fresh??r).at+1800000};
+}
+
+export function measuredReversal(trial,request,s,now) {
+  const c=trial?.change;
+  if (!c || request?.action!=='equip' || !Array.isArray(request.bestUnits) ||
+      request.bestUnits.filter(id=>id===c.unitId).length!==1 ||
+      request.omitInactive?.includes(c.unitId) || s.epoch!==request.epoch) return;
+  const pair=measuredPair(trial,s,now);
+  if (pair && now<pair.expires) return pair;
+}
+
+export function heldPair(trial,event) {
+  return event?.success && event.checks?.some(c=>c.hold && c.retention &&
+    c.id===trial?.change?.unitId && c.slot===trial?.change?.slot);
 }
 
 // The first renewal of a frame-tested item can use its original margin.
@@ -105,9 +122,14 @@ function safe(s,epoch) {
 
 // Re-evaluate an exact reversal near expiry without wearing either
 // item. A conclusive failure leaves the original expiry in force.
-export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now) {
+export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now,lastHeld=0) {
   const confirm=confirmRetention(trial,now);
-  if (!confirm && (trial?.status!=='active' || !(trial.until>now && trial.until-now<=180000) ||
+  // Demand must recur on each new price. An expired quote cannot veto a
+  // recommendation, even during the short window for a fresh comparison.
+  const pair=lastHeld && measuredPair(trial,first,now);
+  const reprice=pair && now>=pair.expires-180000 && now<pair.expires+180000 &&
+    lastHeld>pair.expires-1800000 && lastHeld<pair.expires && lastHeld<=now;
+  if (!reprice && !confirm && (trial?.status!=='active' || !(trial.until>now && trial.until-now<=180000) ||
       trial.review?.until===trial.until)) return;
   if (!api.canWear || stopped()) return;
   const change=reverse(trial.change);
@@ -116,10 +138,10 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
     ['levels','formation','progress','equipped','gear','endTick'].every(k=>s[k]===first[k]);
   if (!valid(first) || !(first.battleLeft>=8) || (confirm && first.endTick===trial.review.endTick)) return;
   const estimates=[];
-  const samples=confirm?160:80;
-  const margin=confirm ? retentionMargin(trial) : 1.02;
+  const samples=confirm || reprice ? 160 : 80;
+  const margin=reprice ? 1.01 : confirm ? retentionMargin(trial) : 1.02;
   if (margin===1.01 && trial.review.epoch!==first.epoch) return;
-  for (const [seconds,minimum] of [[10,confirm?margin:1.05],[30,margin]]) {
+  for (const [seconds,minimum] of [[10,confirm || reprice ? margin : 1.05],[30,margin]]) {
     const damage=[];
     for (const gear of [null,change]) {
       const result=await api.simulate([],samples,null,null,seconds,gear,first.favoriteTimes);
@@ -131,7 +153,12 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
     estimates.push({seconds,current,prior,pass:current>=minimum*prior});
   }
   const at=clock();
-  if (stopped() || !(at>=now && at<trial.until+(confirm?180000:0))) return;
+  if (stopped() || !(at>=now)) return;
+  if (reprice) {
+    if (at<pair.expires+180000) return {recheck:{at,estimates,samples,endTick:first.endTick,epoch:first.epoch}};
+    return;
+  }
+  if (!(at<trial.until+(confirm?180000:0))) return;
   const renew=estimates.every(t=>t.pass);
   const until=renew?at+1800000:trial.until;
   return {until,...(renew?{status:'active'}:{}),

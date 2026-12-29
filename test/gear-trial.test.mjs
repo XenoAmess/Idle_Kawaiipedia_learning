@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { automaticReversal,filterTrial, measuredReversal, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
+import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
 const back={...change,from:'b',to:'a'};
@@ -218,7 +218,7 @@ test('only a fully evidenced first term may reconfirm a 1–2 percent advantage 
   assert.equal(await run({...renewed,...again},3500050),undefined);
 });
 
-test('after trial expiry nominate only a recent measured reverse in the same control period',()=>{
+test('after trial expiry nominate only a recent measured reverse in the same control period',async()=>{
   const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
   const trial={...record,status:'expired',at:5,until:3600000,samples:160,
     estimates:[10,30].map(seconds=>({seconds,before:1000,after:1015})),
@@ -238,4 +238,30 @@ test('after trial expiry nominate only a recent measured reverse in the same con
   assert.equal(candidate(trial,request,{...s,epoch:5}),undefined);
   assert.equal(candidate(trial,request,state()),undefined);
   assert.equal(candidate(trial,request,s,5300000),undefined);
+  const checked={success:true,checks:[{id:'x',slot:'weapon',hold:true,retention:[.015,.015]}]};
+  assert.ok(heldPair(trial,checked));
+  assert.ok(!heldPair(trial,{...checked,success:false}));
+  assert.ok(!heldPair(trial,{...checked,checks:[{id:'x',slot:'weapon',hold:true}]}));
+  const world={...state(),...s,phase:'battle',battleLeft:9,endTick:200};
+  let gain=1.013;
+  const api={canWear:true,read:async()=>world,simulate:async(_,n,a,b,seconds,gear)=>{
+    assert.equal(n,160);
+    return {epoch:4,damage:gear?100:100*gain};
+  }};
+  const refresh=(t=trial,held=5000000,at=5200000,first=world)=>
+    reviewRetention(t,api,first,at,()=>false,()=>at+1,held);
+  for (const [held,at] of [[0,5200000],[5000000,5100000],[5300000,5310000],[5000000,5480000]])
+    assert.equal(await refresh(trial,held,at),undefined);
+  for (const change of [{epoch:5},{focused:true},{battleLeft:7},{worn:{}}])
+    assert.equal(await refresh(trial,5000000,5200000,{...world,...change}),undefined);
+  const priced={...trial,...await refresh()};
+  assert.equal(priced.status,'expired');
+  assert.equal(candidate(priced,request,s,5300000).expires,7000001);
+  assert.equal(candidate(priced,request,s,7000001),undefined);
+  assert.equal(await refresh(priced,5000000,6900000),undefined);
+  assert.ok((await refresh(priced,5500000,6900000)).recheck);
+  gain=1.009;
+  const weak={...trial,...await refresh()};
+  assert.equal(candidate(weak,request,s,5200002),undefined);
+  assert.equal(await refresh(weak,5300000,6900000),undefined);
 });

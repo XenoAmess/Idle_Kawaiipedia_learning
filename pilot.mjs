@@ -24,7 +24,7 @@ import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
-import { filterTrial, measuredReversal, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
+import { filterTrial, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
 import { GearWatch } from './gear-watch.mjs';
@@ -101,6 +101,8 @@ async function run(expected,onReady,progress) {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
+        const hold=history.findLast(e=>e.event==='gear-reversal-check' && heldPair(trial,e));
+        let lastHeld=hold?Date.parse(hold.time):0;
         const launch=policy.recoverLaunch(initial,attachedPid,Date.now());
         if (launch) {
           persistPolicy();
@@ -338,6 +340,7 @@ async function run(expected,onReady,progress) {
             const checked=prior.length ? await api.checkGear?.(req,prior,()=>fs.existsSync(stop)) : undefined;
             if (checked) {
               success=checked.success;
+              if (heldPair(trial,checked)) lastHeld=Date.now();
               if (checked.action) req={...req,action:checked.action,omitUnstable:checked.omitted};
               if (checked.checks?.length) logEvent({event:'gear-reversal-check',success,
                 checks:checked.checks,held:checked.omitted.length});
@@ -504,12 +507,13 @@ async function run(expected,onReady,progress) {
             }
           }
           if (idle && !reviewed && performance.now()-started<500 && trial) {
-            const result=await reviewRetention(trial,api,s,now,()=>fs.existsSync(stop));
+            const result=await reviewRetention(trial,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld);
             if (result) {
               Object.assign(trial,result);
               saveTrial(trial);
-              logEvent({event:'gear-review',id:trial.change.unitId,slot:trial.change.slot,
-                ...trial.review,expires:trial.until});
+              const quote=result.recheck??result.review;
+              logEvent({event:result.recheck?'gear-reprice':'gear-review',id:trial.change.unitId,
+                slot:trial.change.slot,...quote,expires:result.recheck?quote.at+1800000:trial.until});
               reviewed=true;
             }
           }
