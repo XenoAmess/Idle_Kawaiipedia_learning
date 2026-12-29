@@ -248,7 +248,7 @@ export class FormationWatch {
       if (key?.pid!==pid || key.epoch!==s.epoch || key.layout!==identity(s) ||
           report.roster!==s.roster || !Array.isArray(report.results) || !report.results.length) return;
       const age=now-Date.parse(report.time);
-      if (!(age>=0 && age<=900000) || !auditCandidates(report.results).length) return;
+      if (!(age>=0 && age<=1800000) || !auditCandidates(report.results).length) return;
       const audit=read('row-audit');
       const audited=audit?.source===report.time;
       // A first pass can be on disk while the second pass is interrupted.
@@ -263,6 +263,10 @@ export class FormationWatch {
         Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true && hasFrameSignal(r.frames) &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation &&
           r.before?.length && r.holdout?.samples>=96);
+      // A long interrupted sweep can outlive the shortlist TTL. Only
+      // a recent, independently checked nomination justifies a restart
+      // after 15 minutes. Still require both new audits after restart.
+      if (age>900000 && !(retry && checked && now-Date.parse(audit.time)<=600000)) return;
       if (audited && !retry && !report.deferredEarlier) return;
       this.earlierOnly=report.deferredEarlier===true;
       if (!audited || retry) this.queue={time:report.time,results:report.results};

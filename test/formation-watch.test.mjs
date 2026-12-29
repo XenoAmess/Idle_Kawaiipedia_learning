@@ -783,9 +783,9 @@ test('a strong swap interrupted after equipment checks only restarts independent
     native:Array.from({length:4},()=>({gain:.014})),frames:[{gain:.075},{gain:.065}]};
   files['row-audit']={time,results:[r],confirmationDue:false,source:files['row-review'].time};
   const check={event:'gear-row-check',pick:time};
-  const boot=history=>{
+  const boot=(history,at=70000)=>{
     const {watch,s}=trial();
-    watch.resume(321,s,70000,()=>{},k=>files[k],history);
+    watch.resume(321,s,at,()=>{},k=>files[k],history);
     assert.equal(watch.candidate,undefined);
     return watch.queue;
   };
@@ -799,6 +799,15 @@ test('a strong swap interrupted after equipment checks only restarts independent
     {epoch:99},{formation:'new'},{progress:'new'},{equipped:'new'}])
     assert.equal(canPriceSwap({...s,...diff},pick,study),false);
   assert.deepEqual(boot([check]),{time:files['row-review'].time,results:files['row-review'].results});
+  const newer=new Date(1200000).toISOString();
+  const newerCheck={...check,pick:newer};
+  r.time=files['row-audit'].time=newer;
+  assert.ok(boot([newerCheck],1500000));
+  assert.equal(boot([],1500000),undefined);
+  assert.equal(boot([newerCheck],1800001),undefined);
+  r.time=files['row-audit'].time=new Date(1750000).toISOString();
+  assert.equal(boot([{...check,pick:r.time}],1900000),undefined);
+  r.time=files['row-audit'].time=time;
   for(const history of [[],[{...check,pick:'other'}],[check,{event:'row-applied'}],
     [check,{event:'row-deferred'}]]) assert.equal(boot(history),undefined);
   for(const edit of [p=>p.eligible=false,p=>p.before.pop(),p=>p.to++,p=>p.holdout.samples=48,
