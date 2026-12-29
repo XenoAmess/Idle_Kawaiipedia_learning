@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {confirmGearEvidence,gearEvidence,reviewGear,priceGear} from '../gear-evidence.mjs';
+import {gearPanelIssues,confirmGearEvidence,gearEvidence,reviewGear,priceGear} from '../gear-evidence.mjs';
 import {tryGear} from '../gear-trial.mjs';
 
 const gear=instanceId=>({instanceId,ownerUnitId:'x',slot:'weapon',quality:5});
@@ -360,4 +360,17 @@ test('two independent owners keep separate terms and a pending receipt protects 
   assert.deepEqual(filterTrial(req,second,req),{...req,omitOwner:'y'});
   state.worn.y.jewel='manual';
   assert.equal(monitorTrial(second.partner,state,now+1),'slot-changed');
+});
+
+test('explain the failing independent gear block without saving the replay or inventory',async()=>{
+  const data=await review(sample());
+  assert.deepEqual(gearPanelIssues(data),[]);
+  const row=data.blocks[1].short;
+  Object.assign(row,{gain:.0385,standardError:.021,wins:80,halves:[.08,-.003]});
+  const [issue]=gearPanelIssues(data);
+  assert.deepEqual(issue,{seedStart:660,seconds:10,failed:['error','wins','halves'],
+    gain:.0385,standardError:.021,wins:80,halves:[.08,-.003]});
+  assert.equal(gearPanelIssues({...data,native:[.08,.07,0]})[0].reason,'native');
+  data.blocks[1].seedStart--;
+  assert.equal(gearPanelIssues(data)[0].reason,'seeds');
 });

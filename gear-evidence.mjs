@@ -20,15 +20,35 @@ function build(snapshot) {
     milestones:Object.keys(w.achievements.earned||{}).filter(k=>w.achievements.earned[k]).sort()};
 }
 
-export function provenGearPanels({native,blocks}={}) {
-  const passes=h=>h?.samples===160 && Number.isFinite(h.gain) && h.gain>=.01 &&
-    Number.isFinite(h.standardError) && h.standardError>=0 && h.gain>2*h.standardError &&
-    Number.isInteger(h.wins) && h.wins>80 && h.wins<=160 && Array.isArray(h.halves) &&
-    h.halves.length===2 && h.halves.every(v=>Number.isFinite(v) && v>0);
-  return Array.isArray(native) && native.length===3 && native.every(g=>Number.isFinite(g) && g>=.01) &&
-    Array.isArray(blocks) && blocks.length===2 && blocks.every((b,i)=>
-      Number.isSafeInteger(b?.seedStart) && b.seedStart>=(i?blocks[0].seedStart+160:256) &&
-      Number.isSafeInteger(b.seedStart+160) && passes(b.short) && passes(b.full));
+// Keep the verdict and its diagnostics on the same checks. Mean gain
+// alone cannot explain a losing half or a high-variance rejection.
+export function gearPanelIssues({native,blocks}={}) {
+  const issues=[];
+  if (!Array.isArray(native) || native.length!==3 || !native.every(g=>Number.isFinite(g) && g>=.01))
+    issues.push({reason:'native'});
+  if (!Array.isArray(blocks) || blocks.length!==2) return [...issues,{reason:'blocks'}];
+  let start=256;
+  for (const b of blocks) {
+    if (!Number.isSafeInteger(b?.seedStart) || b.seedStart<start || !Number.isSafeInteger(b.seedStart+160))
+      return [...issues,{reason:'seeds'}];
+    start=b.seedStart+160;
+    for (const [key,seconds] of [['short',10],['full',30]]) {
+      const {samples,gain,standardError,wins,halves}=b[key]??{};
+      const failed=[];
+      if (samples!==160) failed.push('samples');
+      if (!(Number.isFinite(gain) && gain>=.01)) failed.push('gain');
+      if (!(Number.isFinite(standardError) && standardError>=0 && gain>2*standardError)) failed.push('error');
+      if (!(Number.isInteger(wins) && wins>80 && wins<=160)) failed.push('wins');
+      if (!Array.isArray(halves) || halves.length!==2 || !halves.every(v=>Number.isFinite(v) && v>0))
+        failed.push('halves');
+      if (failed.length) issues.push({seedStart:b.seedStart,seconds,failed,gain,standardError,wins,halves});
+    }
+  }
+  return issues;
+}
+
+export function provenGearPanels(data) {
+  return gearPanelIssues(data).length===0;
 }
 
 export function gearEvidence(data) {

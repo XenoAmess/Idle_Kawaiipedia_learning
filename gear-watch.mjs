@@ -4,7 +4,7 @@ import os from 'node:os';
 import {analysisChild} from './analysis-child.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {canPairGear,gearTrials,tryGear} from './gear-trial.mjs';
-import {reviewGear} from './gear-evidence.mjs';
+import {gearPanelIssues,reviewGear} from './gear-evidence.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {gearFocus,compareGear,gearOptions} from './gear-scout.mjs';
 import {equippedReach} from './support.mjs';
@@ -141,6 +141,7 @@ export class GearWatch {
       log({event:'gear-scan',checked:offer.checked,best:offer.best,eligible:!!this.ready,elapsed:Date.now()-now,
         name:offer.pick.name,slot:offer.pick.slot,native:msg.report?.native,
         frames:msg.report?.blocks?.map(b=>[b.short.gain,b.full.gain]),
+        ...(!msg.report?.eligible?{issues:gearPanelIssues(msg.report)}:{}),
         ...(!this.ready?{reason:msg.report?.eligible?'mismatched report':'insufficient evidence'}:{})});
     });
     child.once('error',()=>log({event:'gear-scan-error'}));
