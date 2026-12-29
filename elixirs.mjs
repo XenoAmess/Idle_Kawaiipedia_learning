@@ -151,9 +151,11 @@ export async function screenPower(api,s,item,stopped,report={}) {
   // seconds for the last in-flight sample and a new settlement read.
   const other=item==='attack_up'?'crit_mult_up':'attack_up';
   const pair=s.items[item]>=24 && s.items[other]>=24 && s.battleLeft>=4.8;
+  // Even a six-bottle remainder screens the same five recipients.
+  // Let a single stack use the opening regardless of how many are left.
   const budget=pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
-    s.battleLeft>=7 && s.items[item]>=24 ? 2400 : 1550;
-  if (pair) report.budget=budget;
+    s.battleLeft>=7 ? 2400 : 1550;
+  if (pair || s.items[item]<24) report.budget=budget;
   const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (base?.epoch!==s.epoch) return reject('control');
   const plans=choices(base.units,{[item]:3},item);
