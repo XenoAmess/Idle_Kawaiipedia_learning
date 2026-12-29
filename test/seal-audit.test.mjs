@@ -62,3 +62,30 @@ test('include verified later first clears but exclude the story and unknown stag
   for (const id of [11,12,13,14,20,21,30,40,45,46])
     assert.equal(auditSeals(events(id)).rows.length,id>=12 && id<=45?1:0);
 });
+
+test('freeze the forecast range before settlement and separate legacy and clocked predictions',async()=>{
+  const {frameMetrics}=await import('../carry.mjs');
+  const values=Array.from({length:24},(_,i)=>111-i);
+  const stats=frameMetrics({results:values,mean:100,median:100},100,24);
+  assert.deepEqual(stats.frameRange,[88,90,109,111]);
+  assert.equal(stats.frameHz,20);
+  assert.equal(stats.frameClears,12);
+  assert.equal(values[0],111);
+  for (const results of [values.slice(1),[NaN,...values.slice(1)],[],null])
+    assert.throws(()=>frameMetrics({results},undefined,24),/distribution/);
+  const group=[...events()];
+  for (const [i,damage] of [77,89,90,109,110,112].entries()) {
+    const batch=events(7,70*(i+1));
+    batch[2].model={...model,...stats};
+    batch[3].damage=damage;
+    group.push(...batch);
+  }
+  const broken=events(7,700);
+  broken[2].model={...model,...stats,frameRange:[80,91,90,100]};
+  const {rows,summary,coverage}=auditSeals([...group,...broken]);
+  assert.equal(rows.length,8);
+  assert.equal(rows.at(-1).frameRange,undefined);
+  assert.deepEqual(coverage,[{stage:7,frameHz:20,samples:6,belowMin:1,belowMiddle:2,
+    insideMiddle:2,aboveMiddle:2,aboveMax:1}]);
+  assert.deepEqual(summary.filter(x=>x.model==='frame').map(r=>[r.frameHz,r.samples]),[[undefined,1],[20,7]]);
+});

@@ -234,8 +234,18 @@ async function capture(seconds) {
   } finally { cdp.close(); }
 }
 
-function frameMetrics(frame,hp,samples) {
-  const metrics={frame:frame.mean,frame50:frame.median};
+export function frameMetrics(frame,hp,samples) {
+  const metrics={frame:frame.mean,frame50:frame.median,frameHz:battleHz};
+  if (samples===24) {
+    const values=frame.results;
+    if (!Array.isArray(values) || values.length!==24 ||
+        !values.every(n=>Number.isFinite(n) && n>0))
+      throw new Error('Invalid seal frame distribution');
+    const sorted=values.toSorted((a,b)=>a-b);
+    // Record only the extremes and middle 20 order statistics before
+    // the outcome. This is a sample range, not a confidence guarantee.
+    metrics.frameRange=[sorted[0],sorted[2],sorted[21],sorted[23]];
+  }
   if (hp!==undefined) {
     if (!Number.isInteger(hp) || hp<=0 || frame.results?.length!==samples)
       throw new Error('Invalid seal threshold or frame samples');
