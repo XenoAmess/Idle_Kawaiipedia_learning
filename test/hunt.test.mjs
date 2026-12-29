@@ -674,3 +674,35 @@ test('recover one interrupted disagreement timer only for its exact unchanged sc
   assert.equal(restore({}, {},{...schedule,queue:[]}),undefined);
   assert.equal(restore({}, {},schedule,{...s,focused:true}),undefined);
 });
+
+test('a star cap or a changed focus retires the prior hunt price without spending the queue',async()=>{
+  for (const kind of ['active','other','changed']) {
+    const {s,c}=fixture();
+    s.roster=c.huntLimit=2;
+    c.starId='outside';
+    c.starCount=198;
+    c.copies.a={star:199};
+    const h=new HuntController(null,()=>{});
+    h.observe(c,1,2,s);
+    const queue=[{id:'b',kind:'star',turns:1}];
+    const plan={next:c.huntIds,goal:h.saved.search,queue};
+    await h.apply({},s,2,plan);
+    c.starCount++;
+    assert.equal(h.observe(c,3,2,s),undefined);
+    if (kind==='active') c.starCount++;
+    if (kind==='other') c.copies.a.star++;
+    if (kind==='changed') c.starId='a';
+    for (const extra of [{manualUntil:88},{pending:{}}]) {
+      const held=new HuntController({...h.saved,...extra},()=>{});
+      assert.equal(held.observe(c,4,2,s),undefined);
+    }
+    const r=new HuntController(h.saved,()=>{});
+    assert.equal(r.observe(c,5,2,s).reason,kind==='changed'?'star focus changed':'personal star cap reached');
+    assert.equal(r.next,0);
+    assert.equal(r.saved.remaining,h.saved.remaining);
+    assert.equal(r.observe(c,6,2,s),undefined);
+    await r.apply({},s,7,plan);
+    assert.equal(r.observe(c,8,2,s),undefined);
+    assert.equal(r.next,1800007);
+  }
+});

@@ -341,6 +341,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return {search,huntIds:targets,huntLimit,q6Jewels,copies,bags,free,boards,mounted,revision:p.revision,nextId:p.nextId,hunt:targets.map(id=>state.units[id]?.name),
       star:state.units[state.stars?.selectedUnitId]?.name || null,
       starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
+      starCount:state.stars?.byUnit?.[state.stars?.selectedUnitId]?.count,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
   }
   function favoriteClocks() {

@@ -310,3 +310,40 @@ test('use spare result time before capped critical quotes or during a confirmed 
   worker.observe({starId:'b'});
   assert.equal(check(s,rounds,8000),undefined);
 });
+
+test('a real cap crossing cancels the hold once, survives restart and requires a fresh review',async()=>{
+  const f=trial(),c=f.s.collection;
+  const saves=[],persist=x=>saves.push(x);
+  const before=new StarFocus({expected:'a',reviewed:100},persist);
+  before.observe(c);
+  before.observe({...c,starCount:198});
+  before.observe({...c,starCount:199});
+  assert.equal(saves.length,1);
+  const h=new StarFocus(saves.at(-1),persist);
+  h.nextBattle=4000;
+  c.starCount=201;
+  assert.equal(h.observe(c).event,'star-reprice');
+  assert.deepEqual([h.next,h.nextBattle],[0,0]);
+  const restart=new StarFocus(saves.at(-1),persist);
+  assert.equal(restart.next,0);
+  assert.equal(await restart.attempt(f.api,f.s,200,()=>true),undefined);
+  const api={...f.api,encounters:async()=>({...profile,cases:profile.cases.slice(0,1)})};
+  assert.equal((await restart.attempt(api,f.s,300,()=>false)).event,'star-review');
+  const held=new StarFocus(saves.at(-1),persist);
+  assert.equal(held.observe({...c,starCount:202}),undefined);
+  assert.equal(held.next,900300);
+  assert.deepEqual(f.count(),[0,0]);
+});
+
+test('a missing count, an already capped selection or a manual change never overrides a hold',()=>{
+  const c={starId:'a',copies:{a:{star:200}}};
+  for(const diff of [{manual:true,belowCap:true},{pending:{},belowCap:true},{},{expected:'b',belowCap:true}]) {
+    const h=new StarFocus({expected:'a',reviewed:100,...diff},()=>{});
+    assert.notEqual(h.observe(c)?.event,'star-reprice');
+    assert.equal(h.next,900100);
+  }
+  const h=new StarFocus({expected:'a',reviewed:100,belowCap:true},()=>{});
+  for(const starCount of [201.1,-1,NaN,'200',undefined])
+    assert.equal(h.observe({starId:'a',starCount}),undefined);
+  assert.equal(h.observe(c).event,'star-reprice');
+});

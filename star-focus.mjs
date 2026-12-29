@@ -1,5 +1,14 @@
 import {nearRecruit} from './rounds.mjs';
 
+export const personalStarCap=200;
+export const selectedCount=c=>c?.starCount ?? c?.copies?.[c?.starId]?.star;
+function trackCap(state,c) {
+  const count=selectedCount(c);
+  if (!Number.isSafeInteger(count) || count<0) return state;
+  const belowCap=count<personalStarCap;
+  return state.belowCap===belowCap ? state : {...state,belowCap};
+}
+
 // Compare opportunities to earn personal star bonuses. This is a
 // relative score, not a drop rate or an estimate of realized damage.
 // Avoid trading away progress on an ongoing collection search.
@@ -23,7 +32,7 @@ export function rankStars(profile,sim,scenario=1,measured) {
   if (measured && cases.some(c=>!Number.isFinite(measured.get(c.id)))) return [];
   const values=listed.map(({id,count,global})=>{
     if (measured?.has(id)) return measured.get(id);
-    const personal=count>=200 ? 0 : (dps.get(id) || 0)*30/sim.damage/(20+count);
+    const personal=count>=personalStarCap ? 0 : (dps.get(id) || 0)*30/sim.damage/(20+count);
     return personal+(modeled?global:0);
   });
   const options=[];
@@ -104,6 +113,7 @@ export class StarFocus {
     for (const at of [saved?.changed,saved?.reviewed]) {
       if (Number.isFinite(at)) this.next=Math.max(this.next,at+900000);
     }
+    if (saved?.capDue) this.next=0;
     this.persist=persist;
   }
   observe(c) {
@@ -113,6 +123,16 @@ export class StarFocus {
       this.persist(this.saved={...state,manual:true});
       return {event:'star-preserved',selected:c.star};
     }
+    // Persist the edge, including the time between observing it and the
+    // next safe settlement. Extra copies cannot keep cancelling backoff.
+    const tracked=trackCap(state,c);
+    if (tracked===state) return;
+    if (state.belowCap && !tracked.belowCap) {
+      this.next=this.nextBattle=0;
+      this.persist(this.saved={...tracked,capDue:true});
+      return {event:'star-reprice',reason:'personal star cap reached',selected:c.star};
+    }
+    this.persist(this.saved=tracked);
   }
   // Use an already idle cooldown or the start of a low-priority
   // critical quote. No power stack or imminent restock may lose its slot.
@@ -188,7 +208,7 @@ export class StarFocus {
     if (!plan) {
       const [winner,runner]=rankStars(profile,sims[1]);
       if (!winner) return;
-      this.persist(this.saved={...state,reviewed:now});
+      this.persist(this.saved=trackCap({...state,reviewed:now,capDue:false},end.collection));
       this.next=now+900000;
       return {event:'star-review',checked:profile.cases.length,selected:s.collection.star,
         ...(holdOnly?{holdOnly:true}:{}),
@@ -209,7 +229,7 @@ export class StarFocus {
     const verified=result?.verified===true && last.collection?.starId===pending.to;
     if (verified) {
       this.next=now+900000;
-      this.persist(this.saved={expected:pending.to,changed:now});
+      this.persist(this.saved=trackCap({expected:pending.to,changed:now},last.collection));
     }
     return {event:'star-focus',...plan,actual,verified};
   }

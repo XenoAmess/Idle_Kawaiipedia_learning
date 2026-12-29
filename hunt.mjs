@@ -1,3 +1,4 @@
+import {personalStarCap,selectedCount} from './star-focus.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {analysisChild} from './analysis-child.mjs';
 import {fork} from 'node:child_process';
@@ -9,12 +10,31 @@ const roundsPerTurn=6;
 const goalOf=x=>x?{id:x.id,kind:x.kind}:null;
 const selected=(queue,goal)=>queue.findIndex(x=>x.id===goal?.id && x.kind===goal?.kind);
 const emptyPairs=s=>s?.worn && Object.values(s.worn).filter(x=>!x?.weapon && !x?.jewel).length;
+// Only a change of focus or the loss of the personal bonus changes this
+// part of the quote. Ordinary star drops do not restart a full valuation.
+const starQuote=c=>{
+  if (!c?.huntIds || !Object.hasOwn(c,'starId')) return;
+  const ids=new Set([...c.huntIds,c.starId].filter(Boolean));
+  const below=[...ids].filter(id=>{
+    const n=id===c.starId ? selectedCount(c) : c.copies?.[id]?.star;
+    return Number.isSafeInteger(n) && n>=0 && n<personalStarCap;
+  });
+  return {id:c.starId,below};
+};
 const poolChange=(prev,s,roster=s?.roster)=>{
   if (!prev.queue || !Number.isSafeInteger(roster)) return;
   const empty=emptyPairs(s);
   if (empty!==undefined && empty!==(prev.emptyPairs ?? 0)) return 'empty equipment slots changed';
   if (prev.pricedRoster!==roster) return 'candidate pool changed';
-  const owned=s?.collection?.q6Jewels;
+  const c=s?.collection;
+  if (prev.starQuote && c && Object.hasOwn(c,'starId')) {
+    if (prev.starQuote.id!==c.starId) return 'star focus changed';
+    if (prev.starQuote.below.some(id=>{
+      const n=id===c.starId ? selectedCount(c) : c.copies?.[id]?.star;
+      return Number.isSafeInteger(n) && n>=personalStarCap;
+    })) return 'personal star cap reached';
+  }
+  const owned=c?.q6Jewels;
   if (Array.isArray(owned) && (!prev.q6Pursuit || prev.q6Pursuit.some(id=>owned.includes(id))))
     return 'jewel inventory changed';
 };
@@ -164,10 +184,12 @@ export class HuntController {
           this.record({ids,search,capacity,roster,next:0});
           return {event:'hunt-reprice',reason:'queued item acquired'};
         }
+        const quote=prev.starQuote || (prev.queue && starQuote(c));
         if (prev.queue?.length>1 && prev.remaining>0 && s?.mode==='normal' && s.view==='home' &&
             s.phase==='result' && !s.fever.running && !s.focused && !s.paused &&
             Number.isSafeInteger(s.endTick) && s.endTick!==prev.lastTick)
-          this.record({...prev,lastTick:s.endTick,remaining:prev.remaining-1});
+          this.record({...prev,starQuote:quote,lastTick:s.endTick,remaining:prev.remaining-1});
+        else if (quote && !prev.starQuote) this.record({...prev,starQuote:quote});
         return;
       }
       this.close();
@@ -277,7 +299,7 @@ export class HuntController {
       } else {
         this.next=at+1800000;
         this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,recheck:false,
-          pricedRoster:s.roster,emptyPairs:emptyPairs(s),q6Pursuit});
+          pricedRoster:s.roster,emptyPairs:emptyPairs(s),starQuote:starQuote(s.collection),q6Pursuit});
       }
     });
     child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));
@@ -294,6 +316,7 @@ export class HuntController {
     const updated={ids:next,search:goal,next:nextReview,recheck,capacity:c.huntLimit,roster:s.roster ?? state.roster,
       pricedRoster:rotate?state.pricedRoster:(s.roster ?? state.roster),
       emptyPairs:rotate?state.emptyPairs:emptyPairs(s),
+      starQuote:rotate?state.starQuote:starQuote(c),
       q6Pursuit:rotate?state.q6Pursuit:(plan.q6Pursuit ?? []),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
     if (same(next,state.ids) && same(goal,state.search)) {
@@ -317,7 +340,7 @@ export class HuntController {
     const verified=result?.verified===true && same(next,last?.huntIds) && same(goal,target(last));
     if (verified) {
       this.next=nextReview;
-      this.record(updated);
+      this.record(rotate ? updated : {...updated,starQuote:starQuote(last)});
     }
     return {event:'hunt-selected',previous:c.hunt,targets:last?.hunt,search:last?.search,rotate,queue,
       verified,slots:next.length,capacity:c.huntLimit};
