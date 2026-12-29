@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Dosing} from '../dosing.mjs';
+import {Dosing,compactPairWindow} from '../dosing.mjs';
 import {auditElixirs} from '../elixir-audit.mjs';
 
 const at=1000000;
@@ -169,4 +169,17 @@ test('a pending ten-person reprice also protects the second half of an ordinary 
   assert.equal(calls.length,1);
   assert.equal(saved().pending,undefined);
   assert.equal(saved().study.pair,undefined);
+});
+
+test('shorter second opening requires two compact screens and a fast matched full first panel',()=>{
+  const first={verified:true,item:'attack_up',prescreen:{saved:2},amount:50,after:{stock:0},id:'a',
+    batchReview:{parallel:{status:'matched',early:true,midpoint:true,live:3300,elapsed:3300,checked:50}}};
+  const second={item:'crit_mult_up',stock:52,ids:['a','b','c']};
+  assert.ok(compactPairWindow(first,second));
+  for (const patch of [{verified:false},{id:'b'},{item:'speed_up'},{amount:97},{after:{stock:1}},{prescreen:null}])
+    assert.ok(!compactPairWindow({...first,...patch},second));
+  for (const patch of [{early:false},{elapsed:3301},{live:3301},{live:NaN},{checked:3},{status:'mismatch'},{midpoint:false}])
+    assert.ok(!compactPairWindow({...first,batchReview:{parallel:{...first.batchReview.parallel,...patch}}},second));
+  for (const patch of [{stock:97},{stock:23},{ids:['a','b','b']},{item:'attack_up'},{afterSpeed:true}])
+    assert.ok(!compactPairWindow(first,{...second,...patch}));
 });

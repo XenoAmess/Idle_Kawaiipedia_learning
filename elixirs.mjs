@@ -270,9 +270,10 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // The amount is still chosen by doseTarget. Only the quotes overlap.
   const widePower=power && stock>192 && (secondPower || first.resultLeft>=8) && os.availableParallelism()>=20;
   const quartersPower=smallPower || widePower;
+  const shortPair=secondPower && prepared?.shortPair===true;
   const pairedPower=power && api.elixirControl && api.previewPower && (smallPower || stock>=24) && (stock<=192 || widePower) &&
     resultTick!=null && (smallPower || secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
-    rounds.length>=3 && powerWindow(first.resultLeft,5.8);
+    rounds.length>=3 && powerWindow(first.resultLeft,shortPair?5.4:5.8);
   // Only identities from the battle cross into this settlement. Capture
   // fresh inputs concurrently with the live control; discard all local
   // prices if the final shortlist or the dominant unit changes.
@@ -280,6 +281,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const fullCheck=pairedPower && !quartersPower && os.availableParallelism()>=20 &&
     (secondPower ? screened && stock<=96 && (first.items[other]===0 ||
       (prepared.afterSpeed && first.items.speed_up===0)) : first.resultLeft>=8);
+  if (shortPair && (!fullCheck || first.items[other]!==0 || !screened))
+    throw Error('Short pair opening changed');
   const begin=performance.now();
   const preview=async ids=>{
     try {
@@ -326,6 +329,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       plans=shortlist;
     }
   }
+  if (shortPair && !prescreen) throw Error('Short pair shortlist changed');
   if (!plans.length) return {item,available:false};
   // Rate finalists are ranked by measured critical expectation, never
   // by the eight-sample screen. Avoid pricing rows we always discard.
@@ -414,6 +418,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         } else half={id:carry.id,amount:Math.floor(stock/2),result:copy.panels[3]};
       }
     }
+  }
+  if (shortPair) {
+    if (parallel?.status!=='matched' || !parallel.early || full?.amount!==stock || !half)
+      throw Error('Short pair control mismatch');
+    parallel.shortPair=true;
   }
   let speedPanel;
   for (const plan of finalists) {
@@ -580,6 +589,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // needs time for the guards. Keep the independent final 1.2s gate.
     const complete=secondPower && midpoint && full?.id===leader.id && full.amount===amount &&
       parallel?.early && parallel.status==='matched';
+    if (shortPair && !complete) throw Error('Incomplete short pair curve');
     const required=complete ? 2 : midpoint ? 3 : timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
       sameCost ? 3.6 : 4.2;
     if (secondPower || sameCost || midpoint) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
