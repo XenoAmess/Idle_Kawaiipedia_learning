@@ -1,6 +1,6 @@
 // Shared with the renderer. Only a currently attainable team
 // promotion with no outstanding prerequisite can justify diverting stock.
-export function verifiedTraining(proof,s,now) {
+export function verifiedTraining(proof,s,now,item) {
   const p=proof?.plan,seven=p?.need===7 && p.won===3;
   if (!p || s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
       s.phase!=='result' || !(s.resultLeft>=4) || s.skillActive || s.fever?.running ||
@@ -40,6 +40,12 @@ export function verifiedTraining(proof,s,now) {
     } else probability*=lower;
   }
   if (seven) {
+    // A verified stage 20 pack replenishes both at 50 per clear. Once
+    // multiplier is the longer leg, spending another pack on the leader
+    // first can delay qualification. Each transaction still needs a new quote.
+    if (item==='crit_mult_up') {
+      if (!mult || rate>mult || (rate>0 && !s.supply20 && !s.supply20Extra)) return false;
+    } else if (item!==undefined && (item!=='crit_rate_up' || !rate)) return false;
     const expected=(p.base+probability*(p.upgraded-p.base))/p.alternative-1;
     return s.rateCapped===p.lead && p.speed===0 && rate===p.rate && rate<=1500 &&
       mult===p.mult && mult<=300 && expected>=.01 && Math.abs(p.expected-expected)<1e-12;
@@ -50,7 +56,7 @@ export function verifiedTraining(proof,s,now) {
 }
 
 export function trainingPlan(proof,s,item,now,spent={}) {
-  if (!verifiedTraining(proof,s,now)) return;
+  if (!verifiedTraining(proof,s,now,item)) return;
   if (proof.plan.need===7) return sevenDose(proof.plan,s,item,spent.seven);
   if (!['speed_up','crit_mult_up'].includes(item)) return;
   const speed=item==='speed_up',correction=proof.plan.speed===16;
@@ -76,8 +82,8 @@ export function trainingPlan(proof,s,item,now,spent={}) {
 // The previous five-member investment is already included in the
 // observed build. Keep one independent, durable budget for tier fourteen.
 function sevenDose(plan,s,item,spent={}) {
-  const rate=plan.rate>0;
-  if (item!==(rate?'crit_rate_up':'crit_mult_up') || !Number.isSafeInteger(s.items?.[item])) return;
+  const rate=item==='crit_rate_up';
+  if (!Number.isSafeInteger(s.items?.[item])) return;
   for (const [key,field,limit] of [['crit_rate_up','rate',1500],['crit_mult_up','mult',300]]) {
     let total=plan[field];
     for (const [id,used] of Object.entries(spent[key]??{})) {
@@ -113,10 +119,10 @@ export function noteTraining(saved,pending) {
 // and compare its reaches again before allowing even a single bottle.
 export function confirmTrainingDose(plan,s,state,now,verify,angel,price,stats) {
   const proof=plan?.proof,sat=state.satellite;
-  if (!plan?.training || !verify(proof,s,now) || !angel || !price || !stats ||
+  if (!plan?.training || !verify(proof,s,now,plan.item) || !angel || !price || !stats ||
       sat?.raid?.best!==proof.plan.won || !sat.byUnit || !['speed_up','crit_mult_up','crit_rate_up'].includes(plan.item)) return false;
   const p=proof.plan,next=angel(11+p.won),seven=p.need===7;
-  if (seven && (plan.party!==7 || plan.item!==(p.rate?'crit_rate_up':'crit_mult_up'))) return false;
+  if (seven && plan.party!==7) return false;
   if (!seven && (plan.item==='crit_rate_up' || plan.party!==undefined)) return false;
   if (!next?.rematch || next.members!==p.need || !(next.total>0) || next.total!==p.hp) return false;
   const excluded=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));

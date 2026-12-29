@@ -237,3 +237,33 @@ test('a lost reply recovers the exact seven-member allocation once in its own le
   assert.equal(await resumed.reconcile(lookup,s,15000),undefined);
   assert.deepEqual(disk.raidSpend,{seven:{crit_rate_up:{d:96}}});
 });
+
+test('overlap the last equal pack requirements only with a verified stage 20 supply',()=>{
+  const {s,state,p,proof,validate}=sevenParty();
+  const q=p.picks[0],uses=state.units[q.id].permanentItemUses;
+  const get=item=>trainingPlan(proof,s,item,5200);
+  const setRate=n=>{
+    p.rate=q.rate=n;
+    q.rateUsed=uses.crit_rate_up=2400-n;
+  };
+  setRate(300);
+  assert.equal(get('crit_mult_up'),undefined);
+  for (const key of ['supply20','supply20Extra']) {
+    s[key]=true;
+    const power=get('crit_mult_up');
+    assert.equal(power.amount,50);
+    assert.equal(get('crit_rate_up').amount,96);
+    const request={...power,stock:66,proof};
+    assert.ok(validate(request));
+    assert.equal(validate({...request,item:'speed_up'}),false);
+    setRate(301);
+    assert.equal(get('crit_mult_up'),undefined);
+    assert.equal(validate(request),false);
+    setRate(299);
+    assert.ok(validate(request));
+    s[key]=false;
+    assert.equal(validate(request),false);
+    assert.equal(get('crit_mult_up'),undefined);
+    assert.ok(get('crit_rate_up'));
+  }
+});
