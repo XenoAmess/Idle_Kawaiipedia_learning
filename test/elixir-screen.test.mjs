@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Dosing} from '../dosing.mjs';
+import {Dosing,pairedIdentities} from '../dosing.mjs';
 import {compareElixirs} from '../elixirs.mjs';
 
 const s={view:'home',mode:'normal',phase:'battle',battleLeft:9,invites:[],fever:{},epoch:2,
@@ -96,4 +96,50 @@ test('skip an unsafe preview and ignore stale shortlists without skipping a norm
     assert.equal(c.prescreen,undefined);
     assert.equal(calls.filter(([n,,a])=>n===8 && a===3).length,5);
   }
+});
+
+test('only rescreened identities can cross the first verified receipt for a pair',async()=>{
+  const {api,d,calls}=fixture();
+  api.previewPower=()=>assert.fail('no prices while screening');
+  const state={...s,items:{attack_up:50,crit_mult_up:50}};
+  api.state=state;
+  const event=await d.prepare(api,state,42000,()=>false);
+  assert.ok(event.pair.ready);
+  assert.equal(calls.length,12);
+  const opening={...state,phase:'result',levels:19};
+  const second=event.pair.item;
+  const current={...opening,progress:'new',items:{...opening.items,[event.item]:0}};
+  const first={id:'a',item:event.item,verified:true,prescreen:{saved:2},after:{stock:0},amount:50,
+    batchReview:{parallel:{midpoint:true}}};
+  const data={first,opening,current,prepared:d.prepared};
+  const transfer=({first,opening,current,prepared})=>pairedIdentities(prepared,opening,first,current,second);
+  d.prepared.pair.damage=123;
+  const hint=transfer(data);
+  assert.deepEqual(hint.ids,d.prepared.pair.ids);
+  assert.equal(hint.progress,'new');
+  assert.equal(hint.damage,undefined);
+  for (const alter of [a=>a.first.verified=false,a=>a.first.id='d',a=>a.first.amount=49,
+    a=>a.current.items[second]++,a=>a.current.epoch++,a=>a.current.equipped='other',
+    a=>a.opening.endTick++,a=>a.opening.progress='new',a=>a.prepared.pair.ids.reverse(),
+    a=>a.prepared.pair.progress='old',a=>delete a.first.prescreen,a=>delete a.first.batchReview]) {
+    const copy=structuredClone(data);
+    alter(copy);
+    assert.equal(transfer(copy),undefined);
+  }
+});
+
+test('a failed second screen keeps the first valid shortlist intact',async()=>{
+  const {api,d,calls}=fixture();
+  api.previewPower=()=>assert.fail();
+  const state={...s,items:{attack_up:50,crit_mult_up:50}};
+  api.state=state;
+  const first=api.simulate;
+  api.simulate=(...args)=>{
+    if (calls.length===6) throw Error('unavailable');
+    return first(...args);
+  };
+  const event=await d.prepare(api,state,42000,()=>false);
+  assert.equal(event.ready,true);
+  assert.equal(event.pair.reason,'interrupted');
+  assert.equal(d.prepared.pair,undefined);
 });

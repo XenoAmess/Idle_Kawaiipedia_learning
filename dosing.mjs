@@ -59,6 +59,24 @@ function backlogHead(order,s,saved,now) {
   return s.items[second]-added>=4 ? second : first;
 }
 
+// Only the two speculative ID lists may cross a verified first dose.
+// The next live control still has to reproduce the full ranked pool.
+// Never transfer an amount to spend, a panel, or a damage estimate.
+export function pairedIdentities(prepared,opening,first,s,item) {
+  const next=prepared?.pair;
+  if (!next || !first.verified || !first.prescreen || !first.batchReview?.parallel?.midpoint ||
+      first.id!==prepared.ids[0] || first.id!==next.ids[0] ||
+      first.item!==prepared.item || first.item===item || next.item!==item ||
+      first.amount!==prepared.stock || first.after?.stock!==0 || s.items[first.item]!==0 ||
+      next.stock!==s.items[item] || next.stock!==opening.items[item] ||
+      opening.progress===s.progress || next.progress!==opening.progress || prepared.progress!==opening.progress ||
+      ['epoch','formation','equipped','endTick','roster'].some(k=>
+        next[k]!==opening[k] || prepared[k]!==opening[k] || s[k]!==opening[k])) return;
+  const {epoch,formation,equipped,endTick,roster,progress}=s;
+  return {epoch,formation,equipped,endTick,roster,progress,item,stock:next.stock,
+    ids:next.ids,pool:next.pool,elapsed:next.elapsed};
+}
+
 async function settlementExpired(api,s,error) {
   if (error.message==='Elixir settlement expired') return true;
   if (!['Simulation interrupted','Paired simulation interrupted'].includes(error.message)) return false;
@@ -481,6 +499,19 @@ export class Dosing {
     try {
       const start=performance.now(),report={};
       this.prepared=await screenPower(api,s,item,stopped,report);
+      const other=item==='attack_up'?'crit_mult_up':'attack_up';
+      if (this.prepared && api.previewPower && !stopped() &&
+          [item,other].every(k=>s.items[k]>=24 && s.items[k]<=96) &&
+          s.battleLeft-(performance.now()-start)/1000>=5) {
+        const pair={};
+        try {
+          const battle=await api.read();
+          if (battle.battleLeft>=4.8 && ['epoch','formation','equipped','progress','endTick','roster','levels']
+              .every(k=>s[k]===battle[k]) && !stopped())
+            this.prepared.pair=await screenPower(api,battle,other,stopped,pair);
+        } catch { pair.reason='interrupted'; }
+        report.pair={item:other,ready:!!this.prepared.pair,elapsed:this.prepared.pair?.elapsed,...pair};
+      }
       return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,...report,
         ...(behindSpeed?{behindSpeed}:{}),elapsed:this.prepared?.elapsed??Math.round(performance.now()-start)};
     } catch (err) {
@@ -559,7 +590,7 @@ export class Dosing {
   // The previous three battles identify the carry for the whole pair.
   // Price the second item from scratch *after* the first verified dose.
   // Only an attack or multiplier curve can follow. Never reuse critical
-  // windows, speed proofs, a shortlist, or a price from before the change.
+  // windows, speed proofs or prices from before the change.
   async pairPower(api,opening,first,rounds,stopped) {
     const {study,recent,flow,last}=this.saved;
     const now=Date.now();
@@ -587,7 +618,8 @@ export class Dosing {
     if (!(s.resultLeft>=(api.elixirControl && api.elixirPanels ? 5.8 : 6))) return skip('short settlement');
     let comparison;
     try {
-      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,undefined,true);
+      const identities=pairedIdentities(this.prepared,opening,first,s,item);
+      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,identities,true);
     } catch (err) { return skip(err.message.slice(0,120)); }
     const plan=selectRecipient(comparison.finalists || [],rounds);
     const review=comparison.finalists?.find(p=>p.id===first.id)?.batchReview;
