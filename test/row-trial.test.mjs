@@ -263,3 +263,44 @@ test('pilot joins two audits to one guarded position and element change, preserv
   assert.equal(calls(),1);
   assert.equal(JSON.parse(fs.readFileSync(trialFile(dir,true))).apply.verified,true);
 });
+
+test('two-sided support pricing verifies native short panels and never carries a partial review',async()=>{
+  const {supportComparison}=await import('../row-trial.mjs');
+  const {live:s,state}=fixture();
+  delete state.units['6'];
+  s.positions=Object.fromEntries(Object.values(state.units).map(u=>[u.id,u.position]));
+  s.favoriteTimes={4:60};
+  state.units['4'].favoriteSeconds=120;
+  const guard={epoch:s.epoch,formation:s.formation,positions:s.positions};
+  const r={guard,from:0,to:0,before,after:before.map((u,i)=>({...u,position:before[1-i].position}))};
+  let fault,panels;
+  const api={capture:async()=>({world:structuredClone(state),rows:[]}),
+    read:async()=>fault==='focus'&&panels?{...s,focused:true}:fault==='tick'&&panels?{...s,endTick:s.endTick+1}:s,
+    previewRows:async(layout,samples,seconds,fav,tick)=>{
+      panels++;
+      assert.deepEqual([samples,seconds,fav,tick],[80,10,s.favoriteTimes,s.endTick]);
+      return {epoch:s.epoch,damage:layout?110:100,
+        units:Object.values(state.units).map(u=>({...u,pos:u.position,dps:u.id==='4'?1:0}))};
+    }};
+  const workers=(data,task,{count})=>{
+    assert.ok([1,2,3].includes(count));
+    const moved=data.world.units['4'].position===5;
+    assert.equal(data.world.units['4'].favoriteSeconds,60);
+    return task(async({seconds})=>({damage:seconds===60 && fault==='empty'?0:moved?110:100,
+      dps:{4:fault===(moved?'proposed':'original')?2:1}}));
+  };
+  const attempt=()=>{panels=0;return supportComparison(api,s,r,()=>fault==='stop',workers);};
+  const gains=await attempt();
+  assert.deepEqual(gains.map(g=>[g.seconds,g.samples]),[[10,80],[30,80],[60,40]]);
+  assert.ok(gains.every(g=>g.gain>.09));
+  assert.equal(panels,2);
+  assert.equal(state.units['4'].favoriteSeconds,120);
+  for (fault of ['original','proposed','empty','focus','tick','stop']) {
+    await assert.rejects(attempt(),/support/i);
+    if (fault==='focus'||fault==='tick') assert.equal(panels,1);
+  }
+  fault=undefined;
+  s.favoriteTimes[4]=121;
+  await assert.rejects(attempt(),/favorite/i);
+  assert.equal(panels,0);
+});

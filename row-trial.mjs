@@ -1,9 +1,13 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {attach,local,profile} from './game.mjs';
 import {bind} from './renderer.mjs';
+import {rowVariant} from './row-audit.mjs';
+import {sameForecast} from './replay.mjs';
+import {withReplayWorkers} from './replay-worker.mjs';
 import {withPilotLock} from './worker-lock.mjs';
 
 // Keep each application separately. Undo only the most recent change, since
@@ -118,6 +122,64 @@ export async function liveComparison(api,first,before,after) {
   return gains;
 }
 
+// Price the two proposed support layouts from one settlement. The two
+// 80-sample native openings must reproduce every unit in both worker
+// copies. Never combine horizons across an automatic level-up.
+export async function supportComparison(api,s,r,stopped,workers=withReplayWorkers) {
+  const deadline=performance.now()+Math.min(7800,(s.resultLeft-2)*1000);
+  const valid=end=>!stopped() && safe(end,s.epoch) && end.phase==='result' && end.resultLeft>=2 &&
+    !invitationDue(end) && matchesReview(end,r) &&
+    ['levels','progress','equipped','endTick'].every(k=>end[k]===s[k]);
+  if (!valid(s) || !Number.isFinite(deadline) || !s.favoriteTimes) throw new Error('No support window');
+  const data=await api.capture();
+  if (!data || !valid(await api.read()) || data.rows.length!==r.from ||
+      Object.keys(data.world.units).length!==s.roster ||
+      !r.before.every(({id,position,element})=>{
+        const u=data.world.units[id];
+        return u?.position===position && u.element===element;
+      })) throw new Error('Support layout changed');
+  for (const u of Object.values(data.world.units)) {
+    const t=s.favoriteTimes[u.id]??0;
+    if (!(Number.isFinite(t) && t>=0 && t<=(u.favoriteSeconds??0))) throw new Error('Favorite time changed');
+    u.favoriteSeconds=t;
+  }
+  const values=k=>Object.fromEntries(r.after.map(u=>[u.id,u[k]]));
+  const {next}=rowVariant(data,{positions:values('position'),elements:values('element'),rows:r.to});
+  const windows=[[60,40],[30,80],[10,80]];
+  const measure=send=>Promise.all(windows.map(([seconds,samples])=>send({seconds,samples})));
+  const controls=async()=>{
+    const results=[];
+    for (const layout of [null,r.after]) {
+      if (stopped() || performance.now()>=deadline) throw new Error('Support control expired');
+      const panel=await api.previewRows(layout,80,10,s.favoriteTimes,s.endTick);
+      if (!panel || panel.epoch!==s.epoch || !valid(await api.read()) ||
+          panel.units.length!==s.roster || !r.before.every(u=>panel.units.some(v=>
+            v.id===u.id && v.pos===u.position && v.element===u.element)))
+        throw new Error('Interrupted support control');
+      results.push({damage:panel.damage,dps:Object.fromEntries(panel.units.map(u=>[u.id,u.dps]))});
+    }
+    return results;
+  };
+  // At most one worker per horizon on large machines, leaving at
+  // least three quarters of the logical cores outside this comparison.
+  const count=Math.max(1,Math.min(3,Math.floor(os.availableParallelism()/8)));
+  return workers(data,left=>workers(next,async right=>{
+    let timer;
+    try {
+      const timeout=new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error('Support review timed out')),Math.max(0,deadline-performance.now()));
+      });
+      const [a,b,[original,proposed]]=await Promise.race([
+        Promise.all([measure(left),measure(right),controls()]),timeout]);
+      if (!sameForecast(original,a[2]) || !sameForecast(proposed,b[2]) ||
+          ![...a,...b].every(t=>Number.isFinite(t.damage) && t.damage>0))
+        throw new Error('Live support control mismatch');
+      return windows.map(([seconds,samples],i)=>({seconds,samples,damage:[a[i].damage,b[i].damage],
+        gain:b[i].damage/a[i].damage-1})).reverse();
+    } finally { clearTimeout(timer); }
+  },{count}),{count});
+}
+
 // The pilot already holds the single-writer lock. Never wait inside a
 // settlement or replay an ambiguous write. The normal undo command reads
 // the same numbered trial records.
@@ -133,7 +195,8 @@ export async function autoRows(api,s,pick,now,stopped,directory=local) {
   const file=trialFile(directory);
   if (fs.existsSync(file)) throw new Error('Check previous row trial');
   const {before,after}=r;
-  const gains=await liveComparison(api,s,before,after);
+  const gains=support && before.length===2 ? await supportComparison(api,s,r,stopped) :
+    await liveComparison(api,s,before,after);
   const end=await api.read();
   if (stopped() || !safe(end,s.epoch) || end.phase!=='result' || !(end.resultLeft>=2) ||
       invitationDue(end) || !matchesReview(end,r) ||

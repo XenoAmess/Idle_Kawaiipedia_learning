@@ -1833,9 +1833,9 @@ export async function bind(cdp) {
       if (reply.exceptionDetails) throw new Error('Check the collection target before retrying');
       return reply.result.value;
     },
-    previewRows: (layout,samples,seconds,favoriteTimes)=>call(function (input) {
-      return this.simulation([],input.samples,null,null,input.seconds,null,input.layout,false,input.favoriteTimes);
-    },{layout,samples,seconds,favoriteTimes}),
+    previewRows: (layout,samples,seconds,favoriteTimes,resultTick)=>call(function (input) {
+      return this.simulation([],input.samples,null,null,input.seconds,null,input.layout,false,input.favoriteTimes,input.resultTick);
+    },{layout,samples,seconds,favoriteTimes,resultTick}),
     applyRows: async request=>{
       const inputs=['gameState','applyFormation','positionsFromCells','computeRowElementBonuses'].map(name=>{
         const objectId=vars.find(p=>p.name===name)?.value?.objectId;

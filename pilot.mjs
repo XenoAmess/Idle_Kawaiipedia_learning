@@ -487,7 +487,8 @@ async function run(expected,onReady,progress) {
             catch (error) { logEvent({event:'hunt-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
-              !speedReview.child && !zenith.child && performance.now()-started<300)
+              !speedReview.child && !zenith.child && !hunts.child && !gearWatch.child && !scout.child &&
+              performance.now()-started<300)
             reviewed=!!await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop),trial);
           // The expensive shortlist never reserves a turn. A confirmed
           // candidate must be able to use its own reserved settlement.
