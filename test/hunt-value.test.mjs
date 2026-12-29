@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {optimizeHunts,pityBonus,dropValues} from '../hunt-value.mjs';
+import {optimizeHunts,pityBonus,dropValues,huntRolls} from '../hunt-value.mjs';
 
 test('truncated first-copy expectation includes natural drops exactly once',()=>{
   assert.equal(pityBonus(0,250),1/250);
@@ -77,4 +77,43 @@ test('room-only and unpriced collection choices survive the real pricing filter'
   profile.listed[0].missing=missing.slice(0,3);
   const room=dropValues(engine,profile,{},1000);
   assert.deepEqual(optimizeHunts(room,1,()=>[1],{ids:['a']}).best.search,{id:'a',kind:'plate'});
+});
+
+test('split seven and jackpot outcomes, and draw one mutually exclusive enemy boost',()=>{
+  const enemies=[{chance:.02,multiplier:2},{chance:.005,multiplier:5}];
+  const reel={odds:{seven:.003,double:.01,prism:.02,element:.05,pickup:.01},
+    boost:{element:2.5,prism:4,double:6,pickup:6,seven:8,jackpot:25},
+    trinityShare:.05,trinityBonusSeven:.6,bonusSeven:.3};
+  const rolls=huntRolls(enemies,reel);
+  const sum=f=>rolls.filter(f).reduce((v,r)=>v+r.weight,0);
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-12);
+  near(sum(()=>true),1);
+  near(sum(x=>x.boost>1),.093);
+  near(sum(x=>x.boost===25),.003*.315);
+  near(sum(x=>x.enemy===2),.02);
+  near(sum(x=>x.enemy===5 && x.boost===6),.005*.02);
+  assert.throws(()=>huntRolls([{chance:1,multiplier:1},enemies[1]],reel));
+  assert.throws(()=>huntRolls(enemies,{...reel,odds:{...reel.odds,seven:1}}));
+  assert.throws(()=>huntRolls(enemies,{...reel,trinityShare:NaN}));
+});
+
+test('boost acquisition before the native curve, cap before pin odds, and price Zenith separately',()=>{
+  const zenith=[];
+  const engine={stars:{starQualityBonus:q=>q,starFinalDropRate:({acquisition:a})=>a/40,
+    starAdjustedDropRate:v=>v},relics:{relicDropRate:(o,a)=>a/50},
+    sacraments:{sacramentDropRate:(o,a)=>a/100},pinboard:{pinDropChance:rate=>rate/2,
+      stickerDropChance:({acquisition:a})=>a/80},
+    zenith:{zenithDropChance:({acquisition,boost})=>{
+      zenith.push([acquisition,boost]);
+      return boost/(boost+acquisition);
+    }}};
+  const profile={quality:1,targetMultiplier:10,listed:[{id:'a',hp:10,tier:'c',missing:[]}]};
+  const [row]=dropValues(engine,profile,{},1000,[{enemy:1,boost:1,weight:.5},{enemy:2,boost:4,weight:.5}]);
+  assert.deepEqual(zenith,[[1,1],[2,4],[1,10],[2,40]]);
+  assert.equal(row.rates.star,.625);
+  assert.equal(row.rates.pin,.3125);
+  assert.equal(row.rates.sacrament,.45);
+  assert.equal(row.rates.sticker,.5625);
+  assert.equal(row.rates.relic,.6);
+  assert.equal(row.rates.zenith,.5*(10/11+40/42));
 });

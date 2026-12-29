@@ -1888,7 +1888,14 @@ export async function bind(cdp) {
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
         functionDeclaration:encounterProfile.toString(),arguments:inputs,returnByValue:true,userGesture:false});
       if (reply.exceptionDetails) throw new Error('Cannot read encounter model');
-      return reply.result.value;
+      const profile=reply.result.value;
+      if (profile && compareStars==='economy') {
+        const read=name=>vars.find(p=>p.name===name)?.value?.value;
+        profile.enemyBoost=['SILVER','GOLD'].map(kind=>({
+          chance:read('DROP_BOOST_'+kind+'_CHANCE'),multiplier:read('DROP_BOOST_'+kind+'_MULTIPLIER')
+        }));
+      }
+      return profile;
     },
     capture: (includeGear=false) => call(function (input) {
       return this.combatSnapshot(input.gear);

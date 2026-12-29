@@ -61,7 +61,7 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     const system=name=>modules.get('src/renderer/systems/'+name+'.js').namespace;
     system('achievements').configureAchievements(data('achievements'),data('achievement-launch-units'));
     system('satellite').configureSatellites(data('satellite-angels'));
-    if (collection) return {estimate:root.namespace.estimateDpsByUnit,
+    if (collection) return {estimate:root.namespace.estimateDpsByUnit,reel:system('lucky-reel').REEL,
       ...Object.fromEntries(['stars','relics','sacraments','zenith','pinboard'].map(k=>[k,system(k)])),
       zenithTable:data('zenith').units};
     if (combat && !frames) {

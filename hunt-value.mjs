@@ -83,22 +83,52 @@ export function pityBonus(p,n) {
   return p/(-Math.expm1(n*Math.log1p(-p)))-p;
 }
 
-export function dropValues(e,p,values,damage) {
+// Long-run ordinary battles. Pacing can postpone reel wins; the
+// unboosted and bonus draws are priced before mixing, never afterwards.
+export function huntRolls(enemyBoost,reel) {
+  const chance=n=>Number.isFinite(n) && n>=0 && n<=1;
+  const multiplier=n=>Number.isFinite(n) && n>=1;
+  if (!Array.isArray(enemyBoost) || enemyBoost.length!==2 ||
+      !enemyBoost.every(b=>chance(b?.chance) && multiplier(b.multiplier)) ||
+      !reel || ![reel.trinityShare,reel.bonusSeven,reel.trinityBonusSeven].every(chance))
+    throw Error('Unknown hunt boost distribution');
+  const enemies=[[1,1-enemyBoost[0].chance-enemyBoost[1].chance],
+    ...enemyBoost.map(b=>[b.multiplier,b.chance])];
+  const {odds,boost}=reel,tiers=['element','prism','double','pickup','seven'];
+  const jackpot=odds.seven*((1-reel.trinityShare)*reel.bonusSeven+reel.trinityShare*reel.trinityBonusSeven);
+  const draws=[[1,1-tiers.reduce((sum,k)=>sum+odds[k],0)],
+    ...tiers.map(k=>[boost[k],odds[k]-(k==='seven'?jackpot:0)]),[boost.jackpot,jackpot]];
+  if (![...enemies,...draws].every(([value,weight])=>multiplier(value)&&chance(weight)))
+    throw Error('Invalid hunt boost odds');
+  return enemies.flatMap(([enemy,p])=>draws.map(([boost,q])=>({enemy,boost,weight:p*q})))
+    .filter(x=>x.weight>0);
+}
+
+export function dropValues(e,p,values,damage,rolls=[{enemy:1,boost:1,weight:1}]) {
   if (!(Number.isFinite(damage) && damage>0 && Number.isFinite(p.quality) && p.targetMultiplier>=1))
     throw Error('Invalid hunt inputs');
   return p.listed.map(u=>{
     const v=values[u.id] || {};
     const matches=u.id===p.star,qualityBonus=e.stars.starQualityBonus(p.quality,matches);
     const overkill=damage/u.hp;
-    function rates(acquisition) {
-      const common={overkill,acquisition,qualityBonus,matches};
-      const star=e.stars.starFinalDropRate(common);
-      const adjust=rate=>e.stars.starAdjustedDropRate(rate(overkill,acquisition,qualityBonus),matches);
-      const rates={star,relic:adjust(e.relics.relicDropRate),sacrament:adjust(e.sacraments.sacramentDropRate),
-        pin:e.pinboard.pinDropChance(star),sticker:e.pinboard.stickerDropChance(common),
-        zenith:u.tier?e.zenith.zenithDropChance({overkill,acquisition:1,qualityBonus,boost:acquisition}):0};
-      if (!Object.values(rates).every(n=>Number.isFinite(n) && n>=0 && n<=1)) throw Error('Invalid drop odds');
-      return rates;
+    function rates(target) {
+      const mean={star:0,relic:0,sacrament:0,pin:0,sticker:0,zenith:0};
+      for (const {enemy,boost,weight} of rolls) {
+        const acquisition=target*enemy;
+        const common={overkill,acquisition,qualityBonus,matches};
+        const boosted=value=>Math.min(1,value*boost);
+        const star=boosted(e.stars.starFinalDropRate(common));
+        const adjust=rate=>boosted(e.stars.starAdjustedDropRate(rate(overkill,acquisition,qualityBonus),matches));
+        const rates={star,relic:adjust(e.relics.relicDropRate),sacrament:adjust(e.sacraments.sacramentDropRate),
+          pin:e.pinboard.pinDropChance(star),sticker:boosted(e.pinboard.stickerDropChance(common)),
+          zenith:u.tier?e.zenith.zenithDropChance({overkill,acquisition:enemy,qualityBonus,boost:target*boost}):0};
+        for (const [k,n] of Object.entries(rates)) {
+          if (!Number.isFinite(n) || n<0 || n>1) throw Error('Invalid drop odds');
+          mean[k]+=weight*n;
+        }
+      }
+      for (const k of Object.keys(mean)) mean[k]=Math.min(1,mean[k]);
+      return mean;
     }
     const off=rates(1),on=rates(p.targetMultiplier);
     const price=r=>overkill>=1?Object.keys(r).reduce((sum,k)=>sum+(v[k] || 0)*r[k],0):0;
@@ -214,6 +244,7 @@ export function compareHunts(e,p,values,damage) {
   const native=odds(p.hunted);
   if (native.length!==p.baseline.length || native.some((n,i)=>Math.abs(n-p.baseline[i])>1e-12))
     throw Error('Live encounter mismatch');
-  return [.65,1,1.35].map(k=>optimizeHunts(dropValues(e,p,values,k*damage),p.capacity,odds,
+  const rolls=huntRolls(p.enemyBoost,e.reel);
+  return [.65,1,1.35].map(k=>optimizeHunts(dropValues(e,p,values,k*damage,rolls),p.capacity,odds,
     {ids:p.hunted,search:p.search,star:p.star,cd:p.cd?.id}));
 }
