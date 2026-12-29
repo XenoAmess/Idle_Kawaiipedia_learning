@@ -20,7 +20,7 @@ function grid(limit,spacing,used=0) {
 
 // The native median is discontinuous. Passing the last tier directly
 // also removes the ninth-tier promotion from the path. Avoid binary search.
-export function screenAlly(engine,control,u) {
+export function screenAlly(engine,control,u,center) {
   const {world:w}=control.snapshot,id=u.id,entry=w.satellite.byUnit[id];
   const best=entry?.best??0;
   if (!u.name || !u.permanentItemUses || !(u.constellation>0) || engine.isAngelUnit(id) ||
@@ -58,13 +58,24 @@ export function screenAlly(engine,control,u) {
   }
   const options=[];
   if (![uses.crit_rate_up,uses.attack_up,uses.crit_mult_up].every(n=>Number.isSafeInteger(n)&&n>=0)) return [];
-  const rates=grid(max,100,uses.crit_rate_up);
-  // The endpoints probe two kinds of investment, not a proof that an
-  // excluded unit cannot qualify with a different allocation.
-  const axes=[[200,0],[0,150]].filter(([a,b])=>trial(a,b,max,false));
-  if (!axes.length && !trial(0,0,0,false)) return [];
-  const budgets=[[0,0],...axes.flatMap(([a,b])=>
-    grid(a+b,25,a?uses.attack_up:uses.crit_mult_up).slice(1).map(n=>a?[n,0]:[0,n]))];
+  let rates,budgets;
+  if (center) {
+    // Probe one coarse interval on the same power axis and two on
+    // chance. Align to cumulative uses even after a partial receipt.
+    const a=center.attack;
+    if (center.name!==u.name || !(a || center.mult)) return [];
+    rates=grid(max,25,uses.crit_rate_up).filter(n=>Math.abs(n-center.rate)<=200);
+    budgets=grid(a?200:150,5,a?uses.attack_up:uses.crit_mult_up)
+      .filter(n=>Math.abs(n-(a||center.mult))<25).map(n=>a?[n,0]:[0,n]);
+  } else {
+    rates=grid(max,100,uses.crit_rate_up);
+    // The endpoints probe two kinds of investment, not a proof that an
+    // excluded unit cannot qualify with a different allocation.
+    const axes=[[200,0],[0,150]].filter(([a,b])=>trial(a,b,max,false));
+    if (!axes.length && !trial(0,0,0,false)) return [];
+    budgets=[[0,0],...axes.flatMap(([a,b])=>
+      grid(a+b,25,a?uses.attack_up:uses.crit_mult_up).slice(1).map(n=>a?[n,0]:[0,n]))];
+  }
   for (const [attack,mult] of budgets) {
     for (const rate of rates) {
       const row=trial(attack,mult,rate,true);
@@ -213,12 +224,36 @@ export async function searchTen(engine,control,{limit=6,spent}={}) {
   const pool=budget ? Object.values(w.units).filter(u=>
     budget.required.size<(control.missing??3) || budget.required.has(u.name)) : [];
   const groups=pool.map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
-  const results=await auditShortlist(groups,rows=>rankTen(control,rows,gain,limit,spent),
-    offers=>auditTen(engine,control,offers));
+  const rank=rows=>rankTen(control,rows,gain,limit,spent);
+  const anchor=control.won===5 && limit>1 && rank(groups)[0];
+  let refined=0;
+  if (anchor && tenTiming(control,anchor).refills>=4) {
+    for (const offer of anchor) {
+      const owners=pool.filter(u=>u.name===offer.name && u.constellation>0);
+      if (owners.length!==1) continue;
+      const group=groups.find(g=>g[0].name===offer.name);
+      const seen=new Set(group.map(variant));
+      for (const row of screenAlly(engine,control,owners[0],offer)) {
+        if (seen.has(variant(row))) continue;
+        group.push(row);
+        refined++;
+      }
+    }
+  }
+  // Reserve one of the existing audits for the coarse winner. After a
+  // failed qualification the ordinary reranker can still replace a dose.
+  const shortlist=rows=>{
+    const choices=rank(rows);
+    if (!refined || rows!==groups) return choices;
+    const key=JSON.stringify(anchor);
+    return [anchor,...choices.filter(c=>JSON.stringify(c)!==key)].slice(0,limit);
+  };
+  const results=await auditShortlist(groups,shortlist,offers=>auditTen(engine,control,offers));
   const passed=results.filter(r=>r.passes);
   const value=r=>r.expected/tenTiming(control,r.offers).windows;
   const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
   return {candidates:groups.length,screened:groups.reduce((n,g)=>n+g.length,0),
+    ...(refined?{refined,coarseTiming:tenTiming(control,anchor)}:{}),
     ...(best?{timing:tenTiming(control,best.offers)}:{}),
     tested:results.length,passed:passed.length,best,results};
 }

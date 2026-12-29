@@ -915,3 +915,40 @@ test('switching rematch tier cancels the old search even with the same epoch and
   assert.equal(start(snapshot),current);
   scout.close();
 });
+
+test('refine a long thirteen-member route without losing the coarse full audit or exceeding its budget',async()=>{
+  const {engine,snapshot}=thirteenFixture();
+  const lead=snapshot.world.units.a;
+  lead.baseAttack=snapshot.stats.a.attack=1e7;
+  engine.estimateDpsByUnit=(w,h,opts,{getBaseStats})=>new Map([['a',
+    10300+(w.satellite.raid.best-5)*300+(getBaseStats(w.units.a).attack-1e7)/200]]);
+  const reach=engine.soloReach;
+  engine.soloReach=(w,u,s)=>{
+    if (u.id!=='h') return reach(w,u,s);
+    const {attack_up:a,crit_rate_up:r}=u.permanentItemUses;
+    return r>=(a>=180?440:a>=175?600:1200)?120:5;
+  };
+  const hit=(w,u,s)=>engine.soloReach(w,u,s);
+  engine.soloFight=hit;
+  const before=structuredClone(snapshot);
+  const c=await tenControl(engine,snapshot);
+  const run=()=>searchTen(engine,c,{limit:3});
+  const r=await run();
+  assert.ok(r.refined>0);
+  assert.equal(r.tested,3);
+  assert.equal(r.coarseTiming.refills,10);
+  assert.equal(r.timing.refills,9);
+  assert.equal(r.results[0].cost.rate,500);
+  assert.deepEqual(r.best.cost,{rate:450,attack:180,mult:0,speed:0});
+  assert.deepEqual(r.best.allies[0].steps[0].hits,[1024,1024,1024,1024]);
+  const one=await searchTen(engine,c,{limit:1});
+  assert.equal(one.refined,undefined);
+  assert.deepEqual(one.best,r.results[0]);
+  // Newly found prices may fail the independent 4096-sample check.
+  engine.soloFight=(w,u,s,seed)=>u.id==='h' && u.permanentItemUses.crit_rate_up<500 &&
+    seed.startsWith('preparation:58')?0:hit(w,u,s);
+  const fallback=await run();
+  assert.equal(fallback.best.cost.rate,500);
+  assert.ok(fallback.tested<=3 && fallback.passed<fallback.tested);
+  assert.deepEqual(snapshot,before);
+});
