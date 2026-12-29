@@ -165,18 +165,24 @@ export class TenScout {
     // Even an unmounted drop can invalidate the strict write receipt.
     // A new quote must observe both revisions itself. Bound extra work
     // from frequent drops without throttling rank or favorite changes.
-    if (!changed.length && rate && (this.collectionRefresh==null || now-this.collectionRefresh>=60000)) {
+    // A paid route can have only power left. Its receipt still binds
+    // both collection revisions, even with a zero chance requirement.
+    if (!changed.length && (this.collectionRefresh==null || now-this.collectionRefresh>=60000)) {
       for (const [field,from] of [['revision',proof.revision],['starRevision',proof.star]]) {
         const to=s.collection?.[field];
         if (Number.isSafeInteger(from) && from>=0 && Number.isSafeInteger(to) && to>from)
           changed.push({field,from,to});
       }
-      if (changed.length) this.collectionRefresh=now;
+      if (changed.length) {
+        // Don't pay for another review just to defer non-urgent power.
+        if (!rate && !this.reservePower(s,now,proof,p.cost,true)) return;
+        this.collectionRefresh=now;
+      }
     }
     if (!changed.length) return;
     this.refreshedAt=proof.at;
     if (rate) this.waitUntil=now+30000;
-    if (power) this.reservePower(s,now,proof,p.cost);
+    if (power && this.powerReview?.proof!==proof) this.reservePower(s,now,proof,p.cost);
     return changed;
   }
   // An unfinished price may briefly delay a normal dose, never authorize
@@ -199,7 +205,7 @@ export class TenScout {
         const until=Math.min(now+20000,this.powerWindow+30000);
         if (now>=this.powerWindow && now<until) {
           this.powerReview={items,until,proof,targets:this.targets,pricing};
-          if (pricing) this.waitUntil=Math.max(this.waitUntil,until);
+          if (pricing) this.waitUntil=Math.max(this.waitUntil??0,until);
           return until;
         }
       }

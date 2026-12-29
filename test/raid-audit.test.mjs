@@ -1229,3 +1229,32 @@ test('a weapon that loses ordinary party or individual damage is rejected before
     assert.equal(result.results[0].reason,'weapon comparison');
   }
 });
+
+test('a collection drop on the final power-only refill holds both stacks across the FEVER cutoff',()=>{
+  const common={epoch:80,formation:'f',equipped:'e',progress:'p'};
+  const s={...common,items:{attack_up:50,crit_mult_up:50,crit_rate_up:50,speed_up:42},
+    rateCapped:'a',mode:'normal',view:'home',collection:{revision:1113,starRevision:610},fever:{charge:1634}};
+  const proof={...common,at:1000,revision:1112,star:610,plan:{won:5,need:13,lead:'a',
+    picks:[],cost:{rate:0,attack:20,mult:30}}};
+  const scout=new TenScout();
+  Object.assign(scout,{targets:{won:5,lead:'a'},lead:'a',epoch:80,started:1});
+  for (const patch of [{focused:true},{paused:true},{mode:'challenge'},{items:{...s.items,attack_up:0,crit_mult_up:0}},
+    {collection:{revision:1112,starRevision:610}},{fever:{running:true}}])
+    assert.equal(scout.refreshTraining({...s,...patch},96000,proof),undefined);
+  const excess={...proof,plan:{...proof.plan,cost:{rate:200,attack:20,mult:30}}};
+  assert.equal(scout.refreshTraining({...s,items:{...s.items,crit_rate_up:0}},96000,excess),undefined);
+  assert.equal(scout.powerWait(s,96001),undefined);
+  assert.deepEqual(scout.refreshTraining(s,96000,proof),[{field:'revision',from:1112,to:1113}]);
+  const holds={attack_up:116000,crit_mult_up:116000};
+  assert.deepEqual(scout.powerWait(s,96001),holds);
+  assert.equal(scout.rateWait(s,96001),116000);
+  assert.equal(scout.refreshTraining(s,96002,proof),undefined);
+  s.fever.charge=1650;
+  assert.deepEqual(scout.powerWait(s,110000),holds);
+  assert.equal(scout.powerWait(s,116000),undefined);
+  assert.equal(scout.powerWait(s,110000,proof),undefined);
+  const renewed={...proof,at:105000,revision:1113};
+  assert.deepEqual(scout.powerWait(s,110000,renewed),{attack_up:225000,crit_mult_up:225000});
+  assert.equal(scout.refreshTraining(s,120000,{...proof,at:102000}),undefined);
+  assert.equal(proof.revision,1112);
+});
