@@ -4,7 +4,7 @@ import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {analysisChild} from './analysis-child.mjs';
 import {tenControl,auditTen} from './raid-audit.mjs';
-import {searchTen} from './raid-search.mjs';
+import {screenAlly,searchTen,tenTiming} from './raid-search.mjs';
 import {loadEstimator,workerEstimator} from './replay.mjs';
 
 const fields={attack:'attack_up',rate:'crit_rate_up',mult:'crit_mult_up',speed:'speed_up'};
@@ -51,12 +51,53 @@ export function remainingTen(source,targets) {
   return remaining.length?remaining:undefined;
 }
 
+// Between full searches, a more developed ally may clear the same
+// sequence with less. Screen only one owner's cheaper offers and spend
+// at most one extra full audit. Never move any part of the bill to a peer.
+export async function trimTen(engine,control,offers,original,screen=screenAlly,audit=auditTen) {
+  if (control.won!==5 || !original?.passes) return;
+  const before=tenTiming(control,offers);
+  if (before.refills<4) return;
+  const anchor=offers.filter(o=>o.attack || o.mult).toSorted((a,b)=>b.rate-a.rate)[0];
+  if (!anchor || anchor.rate<100) return;
+  const owners=Object.values(control.snapshot.world.units).filter(u=>u.name===anchor.name && u.constellation>0);
+  if (owners.length!==1) return;
+  let best;
+  for (const row of screen(engine,control,owners[0],anchor)) {
+    if (row.name!==anchor.name || row.loss!==0 || !['rate','attack','mult'].every(k=>
+        Number.isSafeInteger(row[k]) && row[k]>=0 && row[k]<=anchor[k])) continue;
+    const next=offers.map(o=>o===anchor?{...o,rate:row.rate,attack:row.attack,mult:row.mult}:o);
+    const {refills,windows}=tenTiming(control,next);
+    if (refills>=before.refills || windows>=before.windows) continue;
+    const power=row.attack+row.mult;
+    if (!best || refills<best.refills || (refills===best.refills &&
+        (power<best.power || (power===best.power && row.rate<best.rate))))
+      best={next,refills,power,rate:row.rate};
+  }
+  if (!best) return;
+  const check=await audit(engine,control,best.next);
+  if (!check.passes || !(check.expected>=original.expected) ||
+      check.allies?.length!==offers.length || !check.allies.every(a=>a.steps?.length && a.steps.every(t=>t.lower===1))) return;
+  const trimmed={offers:best.next,...check};
+  const reduced=tenTargets(control,trimmed);
+  if (reduced) return {...trimmed,reduced,trim:{before:before.refills,after:best.refills,
+    rate:original.cost.rate-check.cost.rate,attack:original.cost.attack-check.cost.attack,
+    mult:original.cost.mult-check.cost.mult}};
+}
+
+function paidRate(spent) {
+  const amounts=Object.values(spent?.crit_rate_up??{});
+  if (amounts.every(n=>Number.isSafeInteger(n) && n>0)) return amounts.reduce((a,b)=>a+b,0);
+}
+
 export async function repriceTen(engine,source,samples,targets) {
   const offers=remainingTen(source,targets);
   if (!offers) return;
   const control=await tenControl(engine,source,{samples});
   if (control.missing!==offers.length) return;
-  const result=await auditTen(engine,control,offers);
+  const original=await auditTen(engine,control,offers);
+  const trimmed=targets.tryTrim && await trimTen(engine,control,offers,original);
+  const result=trimmed || original;
   return {offers,...result,members:[...engine.raidMemberIds(source.world.satellite)].sort(),
     won:control.won,need:control.need,hp:engine.satelliteDefinition().angels[10+control.won].total};
 }
@@ -74,7 +115,7 @@ export class TenScout {
     const child=this.child;
     this.child=undefined;
     child?.kill();
-    this.targets=undefined;
+    this.targets=this.trimBase=undefined;
     this.won=undefined;
     this.wake=false;
     this.refreshedAt=this.collectionRefresh=undefined;
@@ -181,8 +222,9 @@ export class TenScout {
         s.rateCapped===this.lead && now>=this.started && now<this.waitUntil) return this.waitUntil;
     return 0;
   }
-  reviewed(targets) {
+  reviewed(targets,quote) {
     if (targets && targets===this.targets) {
+      if (targets.tryTrim && quote?.passes && quote.reduced) this.targets=quote.reduced;
       this.waitUntil=0;
       this.powerReview=undefined;
     }
@@ -197,6 +239,21 @@ export class TenScout {
     this.won=won;
     if (now<this.next) {
       if (this.targets && this.lead===snapshot.rateCapped) {
+        // An idle forecast can revisit the cost after a full rate batch.
+        // Keep both the ordinary 30-minute search and the next power
+        // receipt independent of this opportunistic check.
+        if (this.targets.tryTrim) {
+          const {tryTrim,...plain}=this.targets;
+          this.targets=plain;
+        }
+        const paid=paidRate(spent);
+        if (won===5 && this.trimBase && now-this.trimBase.at>=300000 && paid-this.trimBase.paid>=96 &&
+            s.rateCapped===this.lead && !s.fever?.running && !s.fever?.ready &&
+            s.items?.crit_rate_up===0 && [s.items.attack_up,s.items.crit_mult_up].every(n=>
+              Number.isSafeInteger(n) && n>=0 && n<6)) {
+          this.trimBase={paid,at:now};
+          this.targets={...this.targets,tryTrim:true};
+        }
         this.wake=false;
         if (!this.waitUntil || now>=this.waitUntil) this.waitUntil=now+15000;
         if (s.rateCapped===this.lead && (s.items?.attack_up>0 || s.items?.crit_mult_up>0)) {
@@ -236,6 +293,7 @@ export class TenScout {
       if (msg.error || at<now || at-now>=180000) return fail(msg.error || 'stale');
       this.child=undefined;
       this.targets=msg.targets;
+      this.trimBase={paid:paidRate(spent),at:now};
       this.wake=!!this.targets;
       this.waitUntil=this.targets?Math.min(this.waitUntil,at+20000):0;
       this.next=at+(this.targets?1800000:600000);

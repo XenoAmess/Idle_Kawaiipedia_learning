@@ -1,6 +1,6 @@
 import test from 'node:test';
 import {EventEmitter} from 'node:events';
-import {TenScout,tenTargets,remainingTen,repriceTen} from '../raid-scout.mjs';
+import {TenScout,tenTargets,remainingTen,repriceTen,trimTen} from '../raid-scout.mjs';
 import {permanentStats} from '../growth.mjs';
 import {tenTrainingPlan,tenTrainingDose} from '../ten-dose.mjs';
 import {Dosing} from '../dosing.mjs';
@@ -975,4 +975,68 @@ test('refresh a stale collection receipt once a minute while the training plan n
   assert.deepEqual(scout.refreshTraining({...s,ranks:{lead:901}},65000,{...next,at:64000}),
     [{id:'lead',from:900,to:901}]);
   assert.equal(proof.revision,1062);
+});
+
+test('a cheaper same-owner offer needs fewer refills, a clean full audit and no expected loss',async()=>{
+  const {snapshot}=fixture(),control={won:5,lead:'a',snapshot,missing:2};
+  const original={passes:true,expected:.011,cost:{rate:447,attack:295,mult:0}};
+  const offers=[{name:'h',rate:447,attack:175,mult:0,speed:0},{name:'i',rate:0,attack:120,mult:0,speed:0}];
+  const row={name:'h',rate:297,attack:170,mult:0,loss:0};
+  const screen=()=>[{...row,name:'i'},{...row,rate:0,attack:180},{...row,loss:.01,rate:0},
+    {...row,rate:100,mult:1},{...row,attack:175},row,{...row,rate:392,attack:140}];
+  const audit={passes:true,expected:.012,cost:{rate:297,attack:290,mult:0},
+    allies:[{steps:[{lower:1}]},{steps:[{lower:1}]}]};
+  let calls=0;
+  const run=(change={})=>trimTen({},control,offers,original,screen,async(e,c,picks)=>{
+    calls++;
+    assert.deepEqual(picks,[{...offers[0],rate:297,attack:170},offers[1]]);
+    return {...audit,...change};
+  });
+  const result=await run();
+  assert.equal(calls,1);
+  assert.deepEqual(result.trim,{before:9,after:6,rate:150,attack:5,mult:0});
+  snapshot.world.satellite.raid.best=5;
+  assert.deepEqual(remainingTen(snapshot,result.reduced),result.offers);
+  for(const diff of [{passes:false},{expected:.01099},{allies:[]},{allies:[audit.allies[0],{steps:[{lower:.999}]}]}])
+    assert.equal(await run(diff),undefined);
+  assert.equal(await trimTen({},control,offers,original,()=>[{...row,rate:425}],assert.fail),undefined);
+  assert.equal(await trimTen({},{...control,won:4},offers,original,assert.fail,assert.fail),undefined);
+  assert.equal(await trimTen({},control,offers,{},assert.fail,assert.fail),undefined);
+  assert.equal(offers[0].rate,447);
+});
+
+test('revisit only a paid 13-member route in a quiet forecast and discard a stale reduction',t=>{
+  let now=1000;
+  t.mock.method(Date,'now',()=>now);
+  const {snapshot}=fixture();
+  snapshot.world.satellite.raid.best=5;
+  const child=Object.assign(new EventEmitter(),{send(){},kill(){}});
+  const scout=new TenScout(()=>child);
+  const s={epoch:7,view:'home',mode:'normal',rateCapped:'a',fever:{charge:9},
+    items:{crit_rate_up:0,attack_up:2,crit_mult_up:0}};
+  const targets={won:5,lead:'a',owners:[]};
+  const request=(paid,patch={})=>scout.request(snapshot,40,{...s,...patch},now,()=>{},{crit_rate_up:{h:paid}});
+  scout.observe(s,now);
+  request(100);
+  child.emit('message',{targets});
+  now+=299999;
+  assert.equal(request(200),targets);
+  now++;
+  assert.equal(request(195),targets);
+  assert.equal(request(200,{items:{...s.items,attack_up:50}}),targets);
+  assert.equal(request(200,{fever:{ready:true}}),targets);
+  const first=request(196);
+  assert.equal(first.tryTrim,true);
+  const quote={passes:true,reduced:{...targets,owners:[{id:'h'}]}};
+  assert.equal(request(292).tryTrim,undefined);
+  scout.reviewed(first,quote);
+  assert.notEqual(scout.targets,quote.reduced);
+  now+=300000;
+  const fresh=request(292);
+  assert.equal(fresh.tryTrim,true);
+  scout.reviewed(fresh,quote);
+  assert.equal(request(292),quote.reduced);
+  assert.equal(scout.next,1801000);
+  scout.observe({...s,focused:true},now);
+  assert.equal(scout.targets,undefined);
 });

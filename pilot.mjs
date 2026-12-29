@@ -594,9 +594,10 @@ async function run(expected,onReady,progress) {
                     forecastAt=Math.min(forecastAt,now+110000);
                   }
                   if (ten && targets) {
-                    tenScout.reviewed(targets);
+                    tenScout.reviewed(targets,tenQuote);
                     logEvent({event:'raid-search-review',elapsed:Date.now()-now,accepted:!!tenQuote?.passes,
-                      packs:tenQuote?.packs,expected:tenQuote?.expected,offers:tenQuote?.offers,reason:tenQuote?.reason});
+                      packs:tenQuote?.packs,expected:tenQuote?.expected,offers:tenQuote?.offers,reason:tenQuote?.reason,
+                      ...(targets.tryTrim?{trim:tenQuote?.trim??false}:{})});
                   }
                   if ((!ten && sim.training) || training) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
