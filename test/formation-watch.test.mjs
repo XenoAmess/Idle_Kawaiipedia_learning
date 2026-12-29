@@ -795,6 +795,17 @@ test('a strong swap interrupted after equipment checks only restarts independent
   Object.assign(s,{progress:'p',equipped:'e',battleLeft:9});
   const study={progress:'p',equipped:'e',epoch:s.epoch,formation:s.formation,lastTick:s.endTick-100};
   assert.equal(canPriceSwap(s,pick,study),true);
+  const result={...s,phase:'result',resultLeft:9,play:140};
+  const measured={...study,before:{count:3},after:[{}],lastTick:s.endTick,play:100};
+  for (const after of [[{}],[{},{}]])
+    assert.equal(canPriceSwap(result,pick,{...measured,after}),true);
+  for (const patch of [{lastTick:s.endTick-100},{after:[]},{after:[{},{},{}]},{before:{count:2}},
+      {equipped:'changed'},{formation:'other'},{progress:'other'},{epoch:0},{play:60}])
+    assert.equal(canPriceSwap(result,pick,{...measured,...patch}),false);
+  for (const patch of [{paused:true},{focused:true},{resultLeft:7.9},{skillActive:true},
+      {fever:{ready:true}},{fever:{running:true}},{invites:['a']},{mode:'challenge'},{view:'equipment'}])
+    assert.equal(canPriceSwap({...result,...patch},pick,measured),false);
+  assert.equal(canPriceSwap(result,r,measured),false);
   const {watch}=trial(),first={...r,equipped:'e',time:new Date(1000).toISOString()};
   watch.candidate={...r,equipped:'e',confirmation:first};
   const hold=(patch={},at=64000)=>watch.holdEquipment({...s,...patch},null,at);

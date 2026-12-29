@@ -10,6 +10,7 @@ import {autoRows,confirmedPairs} from './row-trial.mjs';
 import {permitsRowReview,rowCheckNeeded,recentRowPrice,gearTrials,readTrial} from './gear-trial.mjs';
 import {settledSupports,jointPool,jointSupport} from './support-combinations.mjs';
 import {nearRecruit} from './rounds.mjs';
+import {protectStudy} from './dose-study.mjs';
 import {rowChoices} from './elements.mjs';
 import {supportPlans,indirectSpeedPlans,equippedReach} from './support.mjs';
 import {loadEstimator} from './replay.mjs';
@@ -279,8 +280,9 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
 
 const conditionalMinimum=[.20,.12,.03];
 const identity=s=>JSON.stringify([s.formation,s.positions]);
-const free=s=>s && !s.focused && !s.paused && s.view==='home' && s.mode==='normal' &&
-  s.phase==='battle' && !s.fever.running && !s.fever.ready && !s.skillActive && !s.invites.length;
+const freeHome=s=>s && !s.focused && !s.paused && s.view==='home' && s.mode==='normal' &&
+  !s.fever.running && !s.fever.ready && !s.skillActive && !s.invites.length;
+const free=s=>freeHome(s) && s.phase==='battle';
 const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
   execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
 const persist=(name,value)=>{
@@ -312,12 +314,15 @@ function conditionalPriority(pass) {
     pass.native.slice(1).every((h,i)=>h.gain>=conditionalMinimum[i]) && pass.frames.every(h=>h.gain>=.10);
 }
 
-// The equipment control reads both loadouts on copies. It can fit
-// inside a matching observation battle without changing the next result.
+// During a study only prepare detached prices after a measured round.
+// RowGearPrices still requires an exact match and a live battle control.
 export function canPriceSwap(s,pick,study) {
-  return !study || (strongSwap(pick) && strongSwap(pick.confirmation) && free(s) &&
-    s.battleLeft>=8 && s.endTick>study.lastTick &&
-    ['epoch','formation','equipped','progress'].every(k=>s[k]!==undefined && s[k]===study[k]));
+  if (!study) return true;
+  if (!strongSwap(pick) || !strongSwap(pick.confirmation) || !freeHome(s) ||
+      !['epoch','formation','equipped','progress'].every(k=>s[k]!==undefined && s[k]===study[k])) return false;
+  if (s.phase==='result') return s.resultLeft>=8 && study.before?.count===3 &&
+    [1,2].includes(study.after?.length) && protectStudy(study,s);
+  return s.phase==='battle' && s.battleLeft>=8 && s.endTick>study.lastTick;
 }
 
 // A large deferred sweep may take longer than the shortlist's lifetime.
