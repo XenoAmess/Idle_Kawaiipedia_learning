@@ -139,3 +139,25 @@ test('an unclaimed or interrupted power pool releases and cannot answer a later 
   }
   assert.equal(closed,4);
 });
+
+test('reserve five seconds for the final small dose after a slow quarter-step quote',async()=>{
+  for (let stock=4;stock<24;stock++) {
+    const step=Math.floor(stock/4);
+    const n=3+[step,step*2].filter(k=>k!==3).length;
+    assert.equal(powerBudget(9.8,9.55,stock,n),4400);
+    assert.equal(powerBudget(8.6,9.1,stock,n),3600);
+    assert.equal(powerBudget(9.1,8.25,stock,n),3250);
+    for (const [a,b,k] of [[7.9,9,n],[9,8,n],[9,9,9-n],[9,undefined,n]])
+      assert.equal(powerBudget(a,b,stock,k),3000);
+  }
+  const plans=['a','b','c','a','a'].map((id,i)=>({id,amount:[3,3,3,1,2][i],item:'attack_up'}));
+  const capture=()=>({snapshot:{},variants:plans,remaining:9.4});
+  const trace={};
+  const quote=await previewPower(capture,{resultLeft:9.6},plans,6,async(_,v,budget)=>{
+    assert.equal(budget,4400);
+    throw Error('Power preview timeout');
+  },trace);
+  assert.equal(quote,undefined);
+  assert.equal(trace.timeout,true);
+  assert.equal(trace.valid,undefined);
+});

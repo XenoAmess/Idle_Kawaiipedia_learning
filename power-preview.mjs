@@ -33,7 +33,14 @@ if (!isMainThread && workerData?.power) {
 // midpoint gate for the independent live check, final reads and write.
 export function powerBudget(first,remaining,stock,count) {
   const left=Math.min(first,remaining);
-  if (count!==5 || !(stock>=24) || !Number.isFinite(left) || left<8) return 3000;
+  if (!Number.isFinite(left) || left<8) return 3000;
+  // The small curve also prices three rivals and two quarter steps
+  // (one when the first step is already the three-bottle panel). It
+  // still needs a separate live full dose after the workers return.
+  if (Number.isSafeInteger(stock) && stock>=4 && stock<24 &&
+      count===(Math.floor(stock/4)===3?4:5))
+    return Math.min(4400,Math.floor(left*1000)-5000);
+  if (count!==5 || !(stock>=24)) return 3000;
   return Math.min(5200,Math.floor(left*1000)-3600);
 }
 
