@@ -24,6 +24,34 @@ function recentGap(data,last) {
   return [last-1,last-2].find(i=>i>=0 && !data.rows.some(([r])=>r===i));
 }
 
+// After recruitment slows, several older gaps can be left behind. A
+// single exchange or a double repair can beat another three-way search.
+// Round-robin the target rows so one large donor pool cannot fill the cap.
+export function olderRepairs(all,rows,forTarget,skip,known) {
+  const seen=new Set(known.map(arrangement));
+  const groups=[];
+  for (const [target,group] of Map.groupBy(all,line)) {
+    if (group.length!==5 || skip.includes(target) || rows.some(([r])=>r===target)) continue;
+    const options=[];
+    for (const p of repairs(all,forTarget(target),target,undefined,2)) {
+      if (p.swaps.length>1 && p.rows<rows.length+2) continue;
+      const key=arrangement(p);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push(p);
+    }
+    if (options.length) groups.push(options.sort((a,b)=>b.rows-a.rows || a.swaps.length-b.swaps.length));
+  }
+  const selected=[];
+  for (let i=0;groups.some(g=>i<g.length);i++) {
+    for (const group of groups) {
+      if (group[i]) selected.push(group[i]);
+      if (selected.length===64) return selected;
+    }
+  }
+  return selected;
+}
+
 export function reviewPlans(data,partners=[],engine) {
   const all=Object.values(data.world.units);
   const {dps}=data.reference;
@@ -89,7 +117,9 @@ export function reviewPlans(data,partners=[],engine) {
   // can still be completed together. Keep all older partners fixed.
   const end=full ? last : last-1;
   const paired=end>0 ? pairedRepairs(all,new Set([...frozen,...protectedIds]),end-1,end) : [];
-  return {support,equipped,choices,fill,donors,mixed,earlier,paired};
+  const older=all.length>=250 && full ? olderRepairs(all,data.rows,forTarget,[last,gap],
+    [...fill,...donors,...mixed,...earlier,...paired]) : [];
+  return {support,equipped,choices,fill,donors,mixed,earlier,paired,older};
 }
 
 export function splitRepairs(fill) {
@@ -117,10 +147,10 @@ export function formationWorkers(groups,cpus=os.availableParallelism()) {
 
 export async function analyzeFormation(data,notify,gate,checkpoint) {
   const engine=await loadEstimator({combat:true});
-  const {support,equipped,choices,fill,donors,mixed,earlier,paired}=reviewPlans(data,priorPartners(data),engine);
+  const {support,equipped,choices,fill,donors,mixed,earlier,paired,older}=reviewPlans(data,priorPartners(data),engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
-  const groups=[paired,singles,doubles,plans,equipped,donors,mixed,earlier];
+  const groups=[paired,singles,doubles,plans,equipped,donors,mixed,earlier,older];
   const workers=formationWorkers(groups);
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
   const sweep=notify && largest.length>=1024 ? {checkpoint,save:progress=>
@@ -129,7 +159,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint) {
     const passed=[];
     for (const group of groups) {
       if (!group.length) continue;
-      const results=await screenRepairs(data,group,send,group===largest?sweep:undefined);
+      const results=await screenRepairs(data,group,send,group===largest?sweep:undefined,group===older);
       passed.push(...results);
       if (group===doubles) notify?.({partial:true,time:data.time,roster:Object.keys(data.world.units).length,
         doubles:doubles.length,fill:fill.length,results});
@@ -138,7 +168,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint) {
   },{count:workers,gate});
   return {time:data.time,workers,reused:sweep?.reused,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
-    donors:donors.length,mixed:mixed.length,earlier:earlier.length,paired:paired.length,results};
+    donors:donors.length,mixed:mixed.length,earlier:earlier.length,older:older.length,paired:paired.length,results};
 }
 
 const identity=s=>JSON.stringify([s.formation,s.positions]);
@@ -304,7 +334,7 @@ export class FormationWatch {
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
           workers:report.workers,reused:report.reused,elapsed:now-Date.parse(report.time),
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,
-          mixed:report.mixed,earlier:report.earlier,paired:report.paired,passed:report.results.length,
+          mixed:report.mixed,earlier:report.earlier,older:report.older,paired:report.paired,passed:report.results.length,
           gain:report.results[0]?.gains['30s@160']});
       }
       if (this.audited && free(s)) {

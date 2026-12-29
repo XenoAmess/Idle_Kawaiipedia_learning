@@ -156,7 +156,7 @@ async function coarseSweep(snapshot,candidates,base,measure,{checkpoint,save}) {
   return reused;
 }
 
-export async function screenRepairs(snapshot,plans,send,sweep) {
+export async function screenRepairs(snapshot,plans,send,sweep,checkOpening=false) {
   const measure=(plan,seconds,samples)=>send({swaps:plan.swaps,elements:plan.elements,seconds,samples});
   const baseline=await measure({},30,40);
   if (!sameForecast(snapshot.reference,baseline)) throw new Error('Replay mismatch');
@@ -164,7 +164,10 @@ export async function screenRepairs(snapshot,plans,send,sweep) {
   // Short simulations can rank a stable layout just below several noisy
   // ones. For a small review carry all eight finalists into the long runs.
   const keep=plans.length<=32 ? 8 : 4;
-  const stages=[[30,8,32],[30,40,8],[10,40,keep],[30,160,keep],[10,160,keep],[60,160,keep]];
+  // For supplemental older rows check the live 10s/40-sample floor
+  // before paying for longer trials. Never relax the other panels.
+  const early=checkOpening ? [[10,40,32],[30,40,keep]] : [[30,40,8],[10,40,keep]];
+  const stages=[[30,8,32],...early,[30,160,keep],[10,160,keep],[60,160,keep]];
   if (plans.length>500) stages.unshift([30,2,256]);
   for (const [seconds,samples,limit] of stages) {
     if (!candidates.length) break;
@@ -175,7 +178,9 @@ export async function screenRepairs(snapshot,plans,send,sweep) {
     else await Promise.all(candidates.map(async p=>{
       p.gains[key]=(await measure(p,seconds,samples)).damage/base.damage-1;
     }));
-    const ranked=candidates.filter(p=>p.gains[key]>0).sort((a,b)=>b.gains[key]-a.gains[key]);
+    const opening=checkOpening && seconds===10 && samples===40;
+    const ranked=candidates.filter(p=>opening ? p.gains[key]>=.001 : p.gains[key]>0)
+      .sort((a,b)=>b.gains[key]-a.gains[key]);
     candidates=shortlist(ranked,limit);
   }
   return candidates.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);

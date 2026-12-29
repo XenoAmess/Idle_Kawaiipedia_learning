@@ -167,3 +167,18 @@ test('resume exactly the original coarse ranking and rerun every longer horizon'
   damaged.damages[50]++;
   assert.equal((await run(damaged)).reused,0);
 });
+
+test('a late-roster supplemental search checks the live opening floor before any long panels',async()=>{
+  const reference={damage:100000,dps:{}};
+  const plans=['weak','strong'].map(id=>({id,swaps:[[id,'donor']]}));
+  const inspected=[];
+  const results=await screenRepairs({reference},plans,async ({swaps,samples,seconds})=>{
+    if (!swaps) return reference;
+    const id=swaps[0][0];
+    inspected.push([id,seconds,samples]);
+    return {damage:seconds===10 && samples===40 && id==='weak'?100099:100200};
+  },undefined,true);
+  assert.deepEqual(inspected.filter(([id])=>id==='weak'),[['weak',30,8],['weak',10,40]]);
+  assert.deepEqual(results.map(p=>p.id),['strong']);
+  assert.equal(results[0].gains['60s@160']>0,true);
+});

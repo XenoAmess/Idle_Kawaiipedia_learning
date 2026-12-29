@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,reviewPlans,splitRepairs,formationWorkers} from '../formation-watch.mjs';
+import {FormationWatch,reviewPlans,splitRepairs,formationWorkers,olderRepairs} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -643,4 +643,28 @@ test('a pause racing a final row report neither writes again nor masks a missing
     assert.equal(f.logs.some(e=>e.event==='row-review-error' && e.message==='write EPIPE'),!delivered);
     assert.equal(reserve(),true);
   }
+});
+
+test('earlier inactive rows can complete two bonuses or exchange one member and switch element',()=>{
+  const units=['fire','fire','fire','water','water','water','water','water','fire','fire']
+    .map((element,position)=>({id:String(position),position,element,elementOptions:[element]}));
+  const plans=olderRepairs(units,[],()=>new Set(),[],[]);
+  assert.equal(plans.length,2);
+  assert.ok(plans.every(p=>p.rows===2 && p.swaps.length===2));
+  assert.equal(olderRepairs(units,[],()=>new Set(),[],plans).length,0);
+  assert.equal(olderRepairs(units,[],()=>new Set(['8']),[1],[]).length,0);
+  units[3].elementOptions.push('fire');
+  const options=olderRepairs(units,[],()=>new Set(['9']),[1],[]);
+  assert.equal(options.length,1);
+  assert.deepEqual(options[0].swaps,[['4','8']]);
+  assert.deepEqual(options[0].elements,{'3':'fire'});
+  assert.equal(options[0].rows,1);
+});
+
+test('bound supplemental plans across many gaps and reserve room for later targets',()=>{
+  const units=Array.from({length:20},(_,i)=>[...Array(4).fill(i%2?'fire':'water'),i%2?'water':'fire'])
+    .flat().map((element,position)=>({id:String(position),position,element,elementOptions:[element]}));
+  const plans=olderRepairs(units,[],()=>new Set(),[],[]);
+  assert.equal(plans.length,64);
+  assert.equal(new Set(plans.map(p=>p.row)).size,20);
 });
