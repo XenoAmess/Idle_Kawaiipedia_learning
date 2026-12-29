@@ -1,11 +1,13 @@
 // Shared with the renderer. Only a currently attainable team
 // promotion with no outstanding prerequisite can justify diverting stock.
-export function verifiedTraining(proof,s,now,item) {
+export function verifiedTraining(proof,s,now,item,report) {
   const p=proof?.plan,seven=p?.need===7 && p.won===3;
-  if (!p || s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
+  if (!p || !s) return false;
+  const windowOpen=s.fever?.charge<1650 && !s.waiting?.some(([,sec])=>sec<=35);
+  if (s.paused || s.focused || s.mode!=='normal' || s.view!=='home' ||
       s.phase!=='result' || !(s.resultLeft>=4) || s.skillActive || s.fever?.running ||
-      s.fever?.ready || !(s.fever?.charge<1650) || s.invites?.length ||
-      s.waiting?.some(([,sec])=>sec<=35) || !Number.isSafeInteger(proof.at) ||
+      s.fever?.ready || (!seven && !windowOpen) || s.invites?.length ||
+      !Number.isSafeInteger(proof.at) ||
       now<proof.at || now-proof.at>120000 || proof.epoch!==s.epoch ||
       ['formation','progress','equipped'].some(k=>!s[k] || s[k]!==proof[k]) ||
       proof.revision!==s.collection?.revision || proof.star!==s.collection?.starRevision ||
@@ -47,16 +49,23 @@ export function verifiedTraining(proof,s,now,item) {
       if (!mult || rate>mult || (rate>0 && !s.supply20 && !s.supply20Extra)) return false;
     } else if (item!==undefined && (item!=='crit_rate_up' || !rate)) return false;
     const expected=(p.base+probability*(p.upgraded-p.base))/p.alternative-1;
-    return s.rateCapped===p.lead && p.speed===0 && rate===p.rate && rate<=1500 &&
+    const valid=s.rateCapped===p.lead && p.speed===0 && rate===p.rate && rate<=1500 &&
       mult===p.mult && mult<=300 && expected>=.01 && Math.abs(p.expected-expected)<1e-12;
+    if (valid && !windowOpen && report && item==='crit_rate_up' && Number.isFinite(s.fever?.charge))
+      report.wait=true;
+    return valid && windowOpen;
   }
   // Discount the unlock by the weaker half of each independent solo.
   return speed===p.speed && mult===p.mult && (speed<=1 || (speed===16 && mult===0)) && mult<=150 &&
     p.base+probability*(p.upgraded-p.base)>=p.alternative*1.01;
 }
 
-export function trainingPlan(proof,s,item,now,spent={}) {
-  if (!verifiedTraining(proof,s,now,item)) return;
+export function trainingPlan(proof,s,item,now,spent={},report) {
+  const timing={};
+  if (!verifiedTraining(proof,s,now,item,timing)) {
+    if (report && timing.wait && sevenBudget(proof.plan,spent.seven)) report.reserveRate=true;
+    return;
+  }
   if (proof.plan.need===7) return sevenDose(proof.plan,s,item,spent.seven);
   if (!['speed_up','crit_mult_up'].includes(item)) return;
   const speed=item==='speed_up',correction=proof.plan.speed===16;

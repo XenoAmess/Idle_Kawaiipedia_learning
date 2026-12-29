@@ -567,8 +567,15 @@ export class Dosing {
   async attempt(api, s, now, stopped = () => false, speedHints = [], training) {
     let item = this.pick(s,now);
     if (!item || !api.canDose || stopped()) return;
+    const timing={};
     const assist=!this.saved.pending && !this.saved.study && this.rounds.length>=3 &&
-      trainingPlan(training,s,item,now,this.saved.raidSpend);
+      trainingPlan(training,s,item,now,this.saved.raidSpend,timing);
+    // A looming invitation or FEVER can block an otherwise current quote.
+    // Do not let the ordinary fallback spend its stock on a different ally.
+    if (timing.reserveRate) {
+      this.hold[item]=now+Math.ceil(s.resultLeft*1000);
+      return {event:'elixir-deferred',item,reason:'training window',endTick:s.endTick};
+    }
     if (assist) {
       this.next=now+12000;
       return this.commitDose(api,s,now,assist,{stock:s.items[item],baseline:training.plan.base},

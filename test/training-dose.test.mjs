@@ -333,3 +333,25 @@ test('only a verified solo training request can use room hidden by shared critic
   assert.equal(api.dose(req)?.verified,true);
   assert.equal(calls,1);
 });
+
+test('temporarily blocked training cannot feed the same critical stock to an ordinary fallback',async()=>{
+  for (const diff of [{fever:{charge:1650}},{waiting:[['guest',35]]}]) {
+    const {s,proof}=sevenParty(),busy={...s,...diff};
+    const d=new Dosing(),api={canDose:true,simulate:assert.fail,dose:assert.fail};
+    d.pick=()=> 'crit_rate_up';
+    d.rounds=[{},{},{}];
+    const event=await d.attempt(api,busy,5100,()=>false,[],proof);
+    assert.equal(event.reason,'training window');
+    assert.equal(d.hold.crit_rate_up,5100+s.resultLeft*1000);
+    assert.equal(d.hold.attack_up,undefined);
+    assert.equal(d.saved.pending,undefined);
+    assert.equal(verifiedTraining(proof,busy,5100),false);
+    assert.equal(trainingPlan(proof,s,'crit_rate_up',25100).amount,96);
+    for (const [state,now,spent] of [[{...busy,epoch:8},5100],[busy,125001],
+      [{...busy,rateCapped:'x'},5100],[busy,5100,{seven:{crit_rate_up:{d:49}}}]]) {
+      const report={};
+      assert.equal(trainingPlan(proof,state,'crit_rate_up',now,spent,report),undefined);
+      assert.equal(report.reserveRate,undefined);
+    }
+  }
+});
