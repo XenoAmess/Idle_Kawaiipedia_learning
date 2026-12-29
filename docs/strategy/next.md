@@ -1,6 +1,6 @@
 # 实验交接
 
-15:11 资格和再战接入游玩进程，部署后核对 forecast、solo、outcome、recruit 顺序，优先验证 El 资格及 Melancia 2 人再战。继续检查 Mina 和第 5 位缺口。收集 3/3，前台接管暂停。
+15:16 El 实机资格通过，Melancia 2 人再战尚待 FEVER 和用药窗口结束。部署再战排期调整，核对 raid、实际佩戴和新天使招募，再验 Mina。离线验证 Aurusil 出手门槛与第五人选。
 
 ## 实时核对
 

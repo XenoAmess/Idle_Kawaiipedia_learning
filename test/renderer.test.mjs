@@ -1325,9 +1325,21 @@ test('qualify a low-damage ally and recheck membership, manual loadout and comba
   assert.equal(p.raid,undefined);
   state.satellite.byUnit.b={best:10,equipped:10};
   assert.equal(api.click(request),false);
-  const next=await load(40000),again=api.snapshot();
+  const next=await load(19500),again=api.snapshot();
   assert.equal(next.route.kind,'rematch');
-  assert.notEqual(p.decide(again,42000)?.action,'solo');
+  assert.notEqual(p.decide(again,20000)?.action,'solo');
+  assert.equal(p.decide(again,25000)?.action,'solo');
+  const pack={id:20,bundle:true,gain:.00579};
+  p.review={at:24000,endTick:again.endTick,epoch:again.epoch,levels:again.levels,bundleChecked:true,values:[pack]};
+  const supply=(state=again,hold=false,refill='supply',at=25000)=>p.decide(state,at,true,hold,refill);
+  assert.equal(supply()?.prediction?.deferredPackGain,.00579);
+  for(const diff of [{endTick:again.endTick+1},{levels:again.levels+1},{epoch:1}])
+    assert.notEqual(supply({...again,...diff})?.action,'solo');
+  assert.notEqual(supply(again,true)?.action,'solo');
+  assert.notEqual(supply(again,false,true)?.action,'solo');
+  assert.notEqual(supply(again,false,'supply',35000)?.action,'solo');
+  pack.gain=.02;
+  assert.notEqual(supply()?.action,'solo');
   const raid=p.decide(again,51000);
   assert.equal(raid.action,'solo');
   assert.equal(raid.value,'a');

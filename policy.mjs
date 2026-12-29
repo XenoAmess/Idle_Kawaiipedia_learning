@@ -386,14 +386,22 @@ export class Policy {
     // One real solo can qualify a support for the next shared tier.
     // The rematch itself requires a new forecast and fresh member list.
     const raid=this.raid,route=raid?.route;
-    if (route && this.forecast && !holdBuild && !reserveDose && !refill && !s.skillActive &&
+    // Rare, already-unlocked rematches can be worth several full refills.
+    // Only displace an actually priced supply, never a pending dose or study.
+    const rematch=route?.kind==='rematch',review=this.review;
+    const pack=refill==='supply' && review?.bundleChecked && review.epoch===s.epoch &&
+      review.endTick===s.endTick && review.levels===s.levels && now>=review.at && now-review.at<=10000 &&
+      review.values?.[0];
+    const preferRematch=rematch && pack?.id===20 && pack.bundle &&
+      pack.gain>0 && pack.gain*2<route.gain;
+    if (route && this.forecast && !holdBuild && (preferRematch || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         s.items?.attack_up===0 && s.items.crit_mult_up===0 && raid.epoch===s.epoch &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
-        now-this.lastSolo>=(route.kind==='rematch'?45000:240000) &&
-        now-(this.soloAt[route.kind==='rematch'?'raid/'+raid.tier:raid.id]??-Infinity)>=3600000) {
+        now-this.lastSolo>=(rematch?15000:240000) &&
+        now-(this.soloAt[rematch?'raid/'+raid.tier:raid.id]??-Infinity)>=3600000) {
       const {formation,equipped,progress,levels,endTick}=s;
-      return {...act('solo',raid.id,2500),prediction:raid,
+      return {...act('solo',raid.id,2500),prediction:preferRematch?{...raid,deferredPackGain:pack.gain}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (gearDue) {
@@ -421,7 +429,6 @@ export class Policy {
     if (!s.canChallenge || s.fever.running || s.fever.charge > 1750 || s.skillActive ||
         s.resultLeft < 2 || !this.damage.length ||
         now - this.lastSeal < 180000 || this.advanceWindow(s,now)) return;
-    const review = this.review;
     if (!review || review.epoch !== s.epoch || review.endTick !== s.endTick ||
         review.levels !== s.levels) return;
     const pick = review.values[0];
