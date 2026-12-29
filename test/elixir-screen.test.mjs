@@ -197,3 +197,25 @@ test('a settled speed dose passes only screened power identities to a new live c
     assert.equal(transfer(copy),undefined);
   }
 });
+
+test('allow the two power screens extra battle time only when both stacks can form a pair',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  for (const [left,stock,ms,budget,success] of [[9,50,516,3200,true],[9,50,645,3200,false],
+    [6,50,518,3000,true],[4.8,50,353,1800,true],[4.8,50,370,1800,false],
+    [4.7,50,355,undefined,false],[9,23,516,undefined,false]]) {
+    const {api}=fixture(),sim=api.simulate;
+    const m={...s,battleLeft:left,items:{attack_up:50,crit_mult_up:stock}};
+    api.state=m;
+    api.simulate=async(...args)=>{now+=ms;return sim(...args);};
+    const report={};
+    const result=await screenPower(api,m,'attack_up',()=>false,report);
+    assert.equal(report.budget,budget);
+    assert.equal(!!result,success);
+    if (success) assert.equal(result.elapsed,ms*6);
+    else {
+      assert.equal(report.reason,'time budget');
+      assert.ok(report.elapsed>0);
+    }
+  }
+});

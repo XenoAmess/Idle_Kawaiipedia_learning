@@ -147,9 +147,13 @@ export async function screenPower(api,s,item,stopped,report={}) {
   if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4 ||
       s.phase!=='battle' || !sameOpening(s,s)) return reject('opening');
   const tick=performance.now();
-  // The last large stack still needs the same five recipient previews.
-  // Keep the short limit for a second pass late in the battle.
-  const budget=s.battleLeft>=7 && s.items[item]>=24 ? 2400 : 1550;
+  // Two pending stacks can use the spare battle clock. Reserve three
+  // seconds for the last in-flight sample and a new settlement read.
+  const other=item==='attack_up'?'crit_mult_up':'attack_up';
+  const pair=s.items[item]>=24 && s.items[other]>=24 && s.battleLeft>=4.8;
+  const budget=pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
+    s.battleLeft>=7 && s.items[item]>=24 ? 2400 : 1550;
+  if (pair) report.budget=budget;
   const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (base?.epoch!==s.epoch) return reject('control');
   const plans=choices(base.units,{[item]:3},item);
@@ -157,7 +161,10 @@ export async function screenPower(api,s,item,stopped,report={}) {
   const pool=plans.map(p=>p.id);
   for (const p of plans) {
     if (stopped()) return reject('stopped');
-    if (performance.now()-tick>budget) return reject('time budget');
+    if (performance.now()-tick>budget) {
+      report.elapsed=Math.round(performance.now()-tick);
+      return reject('time budget');
+    }
     const sim=await api.simulate([],8,p,null,30,null,s.favoriteTimes);
     if (!sim || sim.epoch!==s.epoch) return reject('interrupted');
     p.gain=previewGain(sim,base);
