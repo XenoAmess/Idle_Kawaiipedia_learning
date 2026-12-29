@@ -295,7 +295,9 @@ export class FormationWatch {
         this.earlierOnly=progress.earlierOnly===true;
         this.layout=progress.layout;
         this.epoch=s.epoch;
-        return;
+        // A parked fallback sweep can continue after a more recent
+        // high-margin nomination receives its final two fresh audits.
+        if (!this.earlierOnly || !report) return;
       }
       const key=report?.resume;
       if (key?.pid!==pid || key.epoch!==s.epoch || key.layout!==identity(s) ||
@@ -311,7 +313,21 @@ export class FormationWatch {
       const checked=audited && audit.confirmationDue===false &&
         Array.isArray(audit.results) && audit.results.some(strongSwap) &&
         history.findLast(e=>['gear-row-check','gear-row-control','row-deferred','row-applied'].includes(e.event))?.pick===audit.time;
-      const retry=audited && (audit.confirmationDue===true || checked) &&
+      // If maintenance follows a second gear change, a strong joint
+      // finalist may still justify two *new* passes. Recover no prices
+      // and do not restart the same exhausted shortlist twice.
+      const last=history.findLastIndex(e=>['row-audit','row-confirmation-restarted',
+        'row-applied','row-deferred','control-change'].includes(e.event));
+      const lastAudit=history[last],change=history[last-1];
+      const finalists=audited && !audit.finalGear && audit.confirmationDue===false && now-Date.parse(audit.time)<600000 &&
+        lastAudit?.event==='row-audit' && lastAudit.source===report.time && lastAudit.passed>0 &&
+        change?.event==='row-gear-change' && change.scheduled===false && !change.finalGear &&
+        Date.parse(lastAudit.time)>=Date.parse(audit.time) && Date.parse(lastAudit.time)<=now &&
+        Array.isArray(audit.results) && audit.results.filter(r=>strongSwap(r) && r.before.length>=4 &&
+          r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation);
+      const retryGear=finalists?.length>0;
+      if (this.sweep && !retryGear) return;
+      const retry=audited && (audit.confirmationDue===true || checked || retryGear) &&
         Date.parse(audit.time)>=Date.parse(report.time) && Date.parse(audit.time)<=now &&
         Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true && hasFrameSignal(r.frames) &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation &&
@@ -319,13 +335,16 @@ export class FormationWatch {
       // A long interrupted sweep or a recheck after new gear can outlive
       // the shortlist TTL. Require a recent audit to restart after 15
       // minutes. The restarted shortlist still needs two new audits.
-      const fresh=retry && now-Date.parse(audit.time)<=600000 && (checked ||
+      const fresh=retry && now-Date.parse(audit.time)<=600000 && (checked || retryGear ||
         (audit.confirmationDue===true && audit.results.some(r=>strongSwap(r) &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard?.formation===s.formation)));
       if (age>900000 && !fresh) return;
       if (audited && !retry && !report.deferredEarlier) return;
       this.earlierOnly=report.deferredEarlier===true;
-      if (!audited || retry) this.queue={time:report.time,results:report.results};
+      if (retryGear && retry) this.queue={time:report.time,results:confirmationPlans(report.results,finalists),
+        rechecked:true,finalGear:true};
+      else if (!audited || retry) this.queue={time:report.time,results:report.results,
+        ...(audited && audit.finalGear?{rechecked:true,finalGear:true}:{})};
       this.layout=this.complete=key.layout;
       // Use the sweep clock, not the restart or audit. Old snapshots
       // lack a build signature, so refresh once at the normal deadline.
@@ -334,7 +353,8 @@ export class FormationWatch {
       this.epoch=s.epoch;
       this.next=0;
       log({event:retry?'row-confirmation-restarted':audited?'row-remainder-resumed':'row-audit-resumed',roster:s.roster,
-        source:report.time,candidates:report.results.length});
+        source:report.time,candidates:this.queue?.results.length??report.results.length,
+        ...(this.queue?.finalGear?{finalGear:true}:{})});
     } catch (error) {
       log({event:'row-resume-error',message:error.message.slice(0,120)});
     }
@@ -442,13 +462,18 @@ export class FormationWatch {
   // when multiple bulk upgrades land while the same shortlist is running.
   refreshGear(prior,passed,now,log) {
     const age=now-Date.parse(prior?.time);
-    const scheduled=!!prior && !prior.rechecked && age>=0 && age<=1800000;
+    // A second change *between* passes can leave one valid new
+    // measurement. Allow exactly one confirmation on that same build.
+    const finalGear=prior?.rechecked && !prior.finalGear && prior.confirmations?.length &&
+      passed.some(r=>strongSwap(r) && r.before.length>=4);
+    const scheduled=!!prior && (!prior.rechecked || !!finalGear) && age>=0 && age<=1800000;
     if (scheduled) {
       this.queue={time:prior.time,results:prior.results,rechecked:true,
-        ...(passed.length?{confirmations:passed}:{})};
+        ...(finalGear?{finalGear:true}:{}),...(passed.length?{confirmations:passed}:{})};
       this.next=now+1000;
     }
-    log({event:'row-gear-change',scheduled,retained:scheduled?passed.length:0});
+    log({event:'row-gear-change',scheduled,retained:scheduled?passed.length:0,
+      ...(finalGear || prior?.finalGear?{finalGear:true}:{})});
   }
   // Do not throw away both audits halfway through checking four slots.
   // This only delays a routine recommendation. Manual changes invalidate
@@ -575,7 +600,8 @@ export class FormationWatch {
             }
           }
         }
-        this.save('row-audit',{...report,confirmationDue:!!this.queue});
+        this.save('row-audit',{...report,confirmationDue:!!this.queue,
+          ...(this.queue?.finalGear || prior?.finalGear?{finalGear:true}:{})});
         log({event:'row-audit',roster:s.roster,checked:report.results.length,
           passed:report.results.filter(r=>r.eligible).length,source:report.source});
       }
@@ -584,8 +610,8 @@ export class FormationWatch {
       if (!allow || this.child || this.pending || (this.complete===layout && !queue && !earlierOnly) || now<this.next ||
           !free(s) || nearRecruit(s,queue?120:40) || s.battleLeft<7 || (queue && s.fever.charge>=1680)) return;
       this.next=now+20000;
-      const sweep=this.sweep;
-      this.sweep=undefined;
+      const sweep=!queue && this.sweep;
+      if (!queue) this.sweep=undefined;
       const resume=sweep && now>=Date.parse(sweep.time) && now-Date.parse(sweep.time)<=900000;
       const data=resume ? sweep.snapshot : await api.capture();
       if (!data) return;

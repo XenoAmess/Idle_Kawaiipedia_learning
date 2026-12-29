@@ -1143,3 +1143,55 @@ test('a high-gain joint confirmation can briefly finish before a low-yield speed
   record.native[3].gain=.049;
   assert.equal(check(190000),false);
 });
+
+test('a strong joint pass on the newest loadout can earn just one extra confirmation',async()=>{
+  const {watch,logs}=trial(),log=e=>logs.push(e);
+  const time=new Date(63000).toISOString();
+  const r={time,eligible:true,holdout:{samples:96},guard:{epoch:1,formation:'0:water'},
+    before:[{id:'a'},{id:'b'},{id:'c'},{id:'d'}],after:[{id:'b'},{id:'a'},{id:'d'},{id:'c'}],
+    from:48,to:48,equipped:'new',
+    native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.1})),
+    frames:[{gain:.2},{gain:.2}]};
+  const files=await interruptedReview(),report=files['row-review'];
+  const prior={...report,confirmations:[{...r,equipped:'old'}],rechecked:true};
+  watch.refreshGear(prior,[],70000,log);
+  assert.equal(watch.queue,undefined);
+  watch.refreshGear(prior,[r],70000,log);
+  assert.deepEqual(watch.queue.confirmations,[r]);
+  assert.equal(watch.queue.finalGear,true);
+  assert.equal(watch.candidate,undefined);
+  const final=watch.queue;
+  watch.queue=undefined;
+  watch.refreshGear(final,[r],72000,log);
+  assert.equal(logs.at(-1).scheduled,false);
+  assert.equal(watch.queue,undefined);
+  files['row-audit']={time,results:[r],source:report.time,confirmationDue:false};
+  const stop={event:'row-gear-change',scheduled:false},done={event:'row-audit',source:report.time,
+    time:new Date(70000).toISOString(),passed:1};
+  const boot=(history,at=80000)=>{
+    const f=trial();
+    f.watch.resume(321,f.s,at,()=>{},k=>files[k],history);
+    assert.equal(f.watch.candidate,undefined);
+    return f.watch.queue;
+  };
+  const q=boot([stop,done]);
+  assert.equal(q.finalGear,true);
+  assert.equal(q.confirmations,undefined);
+  for(const history of [[done],[stop,{...done,passed:0}],[stop,{...done,source:'wrong'}],
+      [{...stop,finalGear:true},done],[stop,done,{event:'row-confirmation-restarted'}],
+      [stop,done,{event:'control-change'}],[stop,done,{event:'row-applied'}]])
+    assert.equal(boot(history),undefined);
+  assert.equal(boot([stop,done],663000),undefined);
+  const f=trial(),timestamp=new Date(76000).toISOString();
+  const progress=files['row-progress']={...report.resume,roster:1,time:timestamp,earlierOnly:true,
+    snapshot:{epoch:1,formation:'0:water',reference:{},time:timestamp},checkpoint:{damages:Array(1024)}};
+  f.watch.resume(321,f.s,80000,()=>{},k=>files[k],[stop,done]);
+  assert.equal(f.watch.sweep,progress);
+  assert.equal(f.watch.queue.finalGear,true);
+  await f.poll(81000);
+  assert.equal(f.sent[0].snapshot.time,new Date(81000).toISOString());
+  assert.equal(f.watch.sweep,progress);
+  delete files['row-progress'];
+  files['row-audit'].finalGear=true;
+  assert.equal(boot([stop,done]),undefined);
+});
