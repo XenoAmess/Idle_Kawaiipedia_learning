@@ -619,6 +619,100 @@ test('one stale favorite clock requests a full rerun without an open-ended rate 
   assert.equal(scout.rateWait(s,41000),0);
 });
 
+test('a verified refill diverts surplus rotation only when the power dose saves a pack',async()=>{
+  const {engine,snapshot}=fixture();
+  const common={epoch:60,formation:'f',equipped:'e',progress:'p'};
+  const s={...common,mode:'normal',view:'home',phase:'result',resultLeft:6.6,rateCapped:'a',
+    fever:{charge:1401},invites:[],collection:{revision:1,starRevision:2},
+    items:{attack_up:50,crit_rate_up:324,crit_mult_up:52,speed_up:0},
+    ranks:Object.fromEntries(Object.keys(snapshot.world.units).map(id=>[id,1]))};
+  // The fixture's unadjusted promotion barely misses the 1% cutoff
+  // against 200 attack bottles. Price a qualifying 4% promotion.
+  const estimate=engine.estimateDpsByUnit;
+  engine.estimateDpsByUnit=(w,...args)=>{
+    const values=estimate(w,...args);
+    if (w.satellite.raid.best===5) values.set('a',values.get('a')+100);
+    return values;
+  };
+  const offers=['h','i','j'].map((name,i)=>({name,attack:[50,150,0][i],rate:0,mult:0,speed:0}));
+  const quote={...await auditTen(engine,await tenControl(engine,snapshot),offers),offers,
+    hp:150,members:engine.raidMemberIds(snapshot.world.satellite)};
+  const plan=tenTrainingPlan(snapshot,quote);
+  assert.ok(plan);
+  const proof={...common,at:10000,revision:1,star:2,plan};
+  const testDose=async(edit=()=>{})=>{
+    const d=new Dosing();
+    d.rounds=[{},{},{}];
+    d.commitDose=async(api,state,now,ticket,comparison,{training})=>{
+      assert.equal(training,proof);
+      assert.equal(comparison.stock,50);
+      return ticket;
+    };
+    const state=structuredClone(s);
+    edit(d,state);
+    return d.attempt({canDose:true},state,23255,()=>false,[],proof);
+  };
+  const ticket=await testDose();
+  assert.equal(ticket.item,'attack_up');
+  assert.equal(ticket.amount,50);
+  assert.equal(ticket.party,10);
+  for(const edit of [(d,s)=>s.focused=true,(d,s)=>s.progress='changed',
+    (d,s)=>s.items.attack_up=49,(d,s)=>s.ranks.i++,
+    d=>d.hold.attack_up=30000,d=>d.powerWaitUntil={attack_up:30000},
+    d=>d.saved.raidSpend={ten:{attack_up:{a:101}}}]) {
+    const result=await testDose(edit);
+    assert.equal(result?.party,undefined);
+  }
+});
+
+test('a refill reaching a known route waits for the first full price before either power dose',()=>{
+  const {snapshot}=fixture(),w=snapshot.world,scout=new TenScout(),events=[];
+  const s={epoch:60,formation:'f',equipped:'e',progress:'p',mode:'normal',view:'home',
+    phase:'result',resultLeft:10,rateCapped:'a',fever:{charge:1401},invites:[],
+    items:{attack_up:50,crit_rate_up:324,crit_mult_up:52,speed_up:0}};
+  const targets={lead:'a',owners:['h','i','j'].map((id,i)=>({id,name:id,
+    goal:{attack:[50,150,0][i],rate:0,mult:0,speed:0}}))};
+  Object.assign(scout,{targets,lead:'a',epoch:s.epoch,started:1,next:600000});
+  const begin=(at,state=s)=>scout.request(snapshot,40,state,at,e=>events.push(e));
+  assert.equal(begin(10000),targets);
+  assert.deepEqual(events[0],{event:'raid-power-wait',cost:{rate:0,attack:200,mult:0},remaining:20000});
+  const d=new Dosing();
+  d.rounds=[{},{},{}];
+  d.powerWaitUntil=scout.powerWait(s,20000);
+  d.rateWaitUntil=scout.rateWait(s,20000);
+  assert.equal(d.pick(s,20000),undefined);
+  assert.deepEqual(d.powerWaitUntil,{attack_up:30000,crit_mult_up:30000});
+  assert.equal(scout.powerWait(s,30000),undefined);
+  assert.deepEqual(scout.powerWait({...s,items:{...s.items,attack_up:51}},20000),{});
+  scout.reviewed(targets);
+  assert.equal(scout.powerWait(s,23255),undefined);
+  assert.equal(scout.rateWait(s,23255),0);
+  d.powerWaitUntil=scout.powerWait(s,23255);
+  d.rateWaitUntil=scout.rateWait(s,23255);
+  assert.equal(d.pick(s,23255),'crit_rate_up');
+  begin(32000);
+  assert.equal(events.at(-1).remaining,8000);
+  scout.reviewed(targets);
+  begin(45000);
+  assert.equal(scout.powerWait(s,45001),undefined);
+  w.units.h.permanentItemUses.attack_up=50;
+  w.satellite.byUnit.i={best:10,equipped:14};
+  begin(74000);
+  assert.equal(scout.powerWait(s,74001),undefined);
+  delete w.satellite.byUnit.i;
+  targets.owners[1].goal.rate=500;
+  begin(76000);
+  assert.equal(scout.powerWait(s,76001),undefined);
+  targets.owners[1].goal.rate=0;
+  begin(78000,{...s,waiting:[['x',30]]});
+  begin(80000,{...s,fever:{charge:1700}});
+  assert.equal(events.length,2);
+  begin(82000);
+  assert.equal(events.at(-1).cost.attack,150);
+  assert.equal(scout.powerWait({...s,focused:true},82001),undefined);
+  assert.equal(scout.powerWait({...s,progress:'new'},82001),undefined);
+});
+
 test('hold only pack-saving power for a stale ten-person price and release it promptly',()=>{
   const scout=new TenScout();
   const common={epoch:60,formation:'f',equipped:'e',progress:'p'};

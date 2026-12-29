@@ -119,27 +119,33 @@ export class TenScout {
     if (!changed.length) return;
     this.refreshedAt=proof.at;
     if (rate) this.waitUntil=now+30000;
-    // A stale plan can only delay a normal dose. Reserve a power
-    // stack if diverting it would cost the team another 50-bottle pack.
-    // Multiple changes within one minute share one short deadline.
-    const available=s.items.crit_rate_up,need=p.cost.rate;
+    if (power) this.reservePower(s,now,proof,p.cost);
+    return changed;
+  }
+  // An unfinished price may briefly delay a normal dose, never authorize
+  // one. Rank changes and fresh quotes share the same per-minute limit.
+  reservePower(s,now,proof,cost,pricing=false) {
+    const available=s.items?.crit_rate_up,need=cost.rate;
     const valid=n=>Number.isSafeInteger(n) && n>=0;
-    if (power && valid(available) && valid(need) && s.fever?.charge<1650 &&
+    if (valid(available) && valid(need) && s.fever?.charge<1650 &&
+        !s.fever.running && !s.fever.ready && !s.invites?.length &&
         !s.waiting?.some(([,left])=>left<=35)) {
       const items={};
       for (const field of ['attack','mult']) {
-        const key=fields[field],stock=s.items[key],cost=p.cost[field];
-        if (valid(stock) && stock>0 && valid(cost) && cost>0 &&
-            Math.ceil(Math.max(0,need-available,cost-stock)/50)<Math.ceil(cost/50)) items[key]=stock;
+        const key=fields[field],stock=s.items[key],requested=cost[field];
+        if (valid(stock) && stock>0 && valid(requested) && requested>0 &&
+            Math.ceil(Math.max(0,need-available,requested-stock)/50)<Math.ceil(requested/50)) items[key]=stock;
       }
       if (Object.keys(items).length) {
         if (this.powerWindow==null || now-this.powerWindow>=60000) this.powerWindow=now;
         const until=Math.min(now+20000,this.powerWindow+30000);
-        if (now>=this.powerWindow && now<until)
-          this.powerReview={items,until,proof,targets:this.targets};
+        if (now>=this.powerWindow && now<until) {
+          this.powerReview={items,until,proof,targets:this.targets,pricing};
+          if (pricing) this.waitUntil=Math.max(this.waitUntil,until);
+          return until;
+        }
       }
     }
-    return changed;
   }
   powerWait(s,now) {
     const r=this.powerReview;
@@ -148,8 +154,13 @@ export class TenScout {
         s.fever?.ready || s.fever?.running || !(s.fever?.charge<1650) ||
         s.rateCapped!==this.lead || ['epoch','formation','equipped','progress'].some(k=>r.proof[k]!==s[k]))
       return;
-    return Object.fromEntries(Object.entries(r.items).filter(([k,v])=>s.items[k]===v)
+    const held=Object.fromEntries(Object.entries(r.items).filter(([k,v])=>s.items[k]===v)
       .map(([k])=>[k,r.until]));
+    // Spending the other half of a new refill would invalidate the
+    // in-flight control before the pack-saving dose can be evaluated.
+    if (r.pricing && Object.keys(held).length)
+      for (const key of ['attack_up','crit_mult_up']) if (s.items[key]>0) held[key]=r.until;
+    return held;
   }
   rateWait(s,now) {
     if (this.epoch===s.epoch && !s.paused && !s.focused && s.rateCapped &&
@@ -169,6 +180,16 @@ export class TenScout {
       if (this.targets && this.lead===snapshot.rateCapped) {
         this.wake=false;
         if (!this.waitUntil || now>=this.waitUntil) this.waitUntil=now+15000;
+        if (s.rateCapped===this.lead && (s.items?.attack_up>0 || s.items?.crit_mult_up>0)) {
+          const offers=remainingTen(snapshot,this.targets);
+          if (offers) {
+            const total=k=>offers.reduce((sum,row)=>sum+row[k],0);
+            const cost={rate:total('rate'),attack:total('attack'),mult:total('mult')};
+            const {epoch,formation,progress,equipped}=s;
+            const until=this.reservePower(s,now,{epoch,formation,progress,equipped},cost,true);
+            if (until) log({event:'raid-power-wait',cost,remaining:until-now});
+          }
+        }
       }
       return this.targets;
     }

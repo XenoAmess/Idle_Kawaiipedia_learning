@@ -619,8 +619,23 @@ export class Dosing {
     if (resumed) item='crit_rate_up';
     if (!item) return;
     const timing={};
-    const assist=resumed || (!this.saved.pending && !this.saved.study && this.rounds.length>=3 &&
-      trainingPlan(training,s,item,now,this.saved.raidSpend,timing));
+    const ready=!this.saved.pending && !this.saved.study && this.rounds.length>=3;
+    let assist=resumed || (ready && trainingPlan(training,s,item,now,this.saved.raidSpend,timing));
+    // The ordinary rotation can lead with surplus chance or the wrong
+    // half of a refill. Prefer a fully priced pack-saving dose while the
+    // control still matches. Never use an early repeat or a speed turn.
+    if (!assist && ready && !timing.reserveRate && training?.plan?.need===10 &&
+        item!=='speed_up' && now-(this.saved.last??-Infinity)>=this.interval(s,now)) {
+      for (const key of ['attack_up','crit_mult_up']) {
+        if (key===item || now<this.hold[key] || now<this.powerWaitUntil?.[key]) continue;
+        const plan=trainingPlan(training,s,key,now,this.saved.raidSpend);
+        if (plan) {
+          assist=plan;
+          item=key;
+          break;
+        }
+      }
+    }
     // A looming invitation or FEVER can block an otherwise current quote.
     // Do not let the ordinary fallback spend its stock on a different ally.
     if (timing.reserveRate) {
