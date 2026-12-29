@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Dosing, recoverRotation, selectRecipient } from '../dosing.mjs';
+import { Dosing, recoverRotation, secondaryDelay, selectRecipient } from '../dosing.mjs';
 import { beginStudy } from '../dose-study.mjs';
 import { observe } from '../renderer.mjs';
 
@@ -9,6 +9,25 @@ const s = {view:'home',mode:'normal',phase:'result',resultLeft:8,invites:[],feve
 const unit = {id:'a',name:'A',dps:2,rawAttack:100,base:{},uses:{attack_up:0}};
 const mock = {canDose:true,read:async()=>s,
   simulate:async(_,n,plan)=>({units:[unit],damage:plan ? 150 : 100,epoch:0})};
+
+test('reserve negligible large secondary batches only against unused ten-member capacity',()=>{
+  const control={...s,rateCapped:'a',items:{crit_rate_up:438}};
+  const proof={epoch:0,at:1000,plan:{need:10,won:4,lead:'a',expected:.02}};
+  const plan={share:2.04e-13,amount:192,expectedGain:1.59e14};
+  const spent={ten:{crit_rate_up:{x:1856,y:506,z:200}}};
+  const check=(p=plan,t=proof,state=control,ledger=spent,at=20000)=>
+    secondaryDelay(state,p,1.067e28,t,at,ledger);
+  assert.equal(check(),'preserving rate for ten-member training');
+  assert.equal(check({...plan,amount:3},null),'waiting for measured secondary batch');
+  for (const t of [null,{...proof,epoch:1},...[
+    {won:5},{need:7},{lead:'b'},{expected:.009}].map(diff=>({...proof,plan:{...proof.plan,...diff}}))])
+    assert.equal(check(plan,t),undefined);
+  for (const patch of [{share:.001},{expectedGain:2e22}]) assert.equal(check({...plan,...patch}),undefined);
+  assert.equal(check(plan,proof,control,spent,121000),undefined);
+  assert.equal(check(plan,proof,control,{ten:{crit_rate_up:{x:3754}}}),undefined);
+  assert.ok(check(plan,proof,control,{ten:{crit_rate_up:{x:3753}}}));
+  assert.equal(check(plan,proof,{...control,items:{crit_rate_up:1630}}),undefined);
+});
 
 function ready() {
   const d = new Dosing();

@@ -273,6 +273,25 @@ export function selectRecipient(finalists, rounds) {
   return confirmedRateBatch(full) ? full : {...six,rateReview:{...six.rateReview,declined:curve}};
 }
 
+// Tiny team gains can survive all per-unit tests, even on a large lot.
+// Preserve stock that a recently verified ten-member route could still
+// use. This guard can defer an ordinary dose only, never approve one.
+export function secondaryDelay(s,plan,baseline,training,now,spent) {
+  const stock=s.items?.crit_rate_up;
+  if (!s.rateCapped || !(stock>=48 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
+  if (plan.amount<=3) return 'waiting for measured secondary batch';
+  const p=training?.plan;
+  if (p?.need!==10 || p.won!==4 || p.lead!==s.rateCapped || training.epoch!==s.epoch ||
+      !(now>=training.at && now-training.at<120000 && p.expected>=.01) ||
+      !Number.isSafeInteger(plan.amount) || !Number.isSafeInteger(stock) || plan.amount>stock) return;
+  let remaining=4000;
+  for (const n of Object.values(spent?.ten?.crit_rate_up??{})) {
+    if (!Number.isSafeInteger(n) || n<=0) return;
+    remaining-=n;
+  }
+  if (stock-plan.amount<remaining) return 'preserving rate for ten-member training';
+}
+
 export class Dosing {
   critical = new CriticalWindow();
   rounds = [];
@@ -715,11 +734,12 @@ export class Dosing {
       this.followup=undefined;
       return {event:'elixir-deferred',item,reason:'early repeat not confirmed'};
     }
-    if (item==='crit_rate_up' && s.rateCapped && s.items[item]>=48 && plan?.amount<=3 &&
-        plan.share<.001 && plan.expectedGain<comparison.baseline*1e-6) {
+    const secondary=item==='crit_rate_up' &&
+      secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend);
+    if (secondary) {
       this.hold[item]=now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped};
-      return {event:'elixir-deferred',item,reason:'waiting for measured secondary batch'};
+      return {event:'elixir-deferred',item,reason:secondary};
     }
     const rejection={reason:'insufficient evidence'};
     if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan,rejection))) {
