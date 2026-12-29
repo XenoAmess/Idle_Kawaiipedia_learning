@@ -1,4 +1,4 @@
-import { soloPhaseReady } from './raid-plan.mjs';
+import { lateParty,soloPhaseReady } from './raid-plan.mjs';
 import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets,worthPack } from './rewards.mjs';
 import { retryQualified,worthSolo } from './solo-chance.mjs';
@@ -29,11 +29,11 @@ export function qualificationValue(raid) {
 }
 
 // After a tier-nine preparation, a second idle settlement may be the
-// first one with a fresh price for all remaining ten-member contenders.
+// first one with a fresh price for all remaining contenders.
 // Never compete with a quoted refill or bypass the live qualification.
 export function tenQualificationOpening(raid,s,now) {
   const r=raid?.route;
-  return !!(r?.kind==='qualify' && r.won===4 && r.need===10 && r.solo>=4*r.hp &&
+  return !!(r?.kind==='qualify' && lateParty(r) && r.solo>=4*r.hp &&
     now>=raid.at && now-raid.at<60000 && raid.epoch===s.epoch &&
     qualificationValue(raid)>=.008 && r.members.includes(r.leader) &&
     Array.isArray(raid.inputs) && raid.inputs.length===r.contenders.length &&
@@ -470,9 +470,9 @@ export class Policy {
       (perFight>=.008 || (rematch && raid.id===route.leader && raid.tier===4 &&
         route.gain>=.02 && route.members?.length===7 && new Set(route.members).size===7 &&
         route.members.includes(raid.id)));
-    const tenPrep=train && route.won===4 && route.need===10 && route.hp>0 &&
+    const tenPrep=train && lateParty(route) && route.hp>0 &&
       route.expected>=.01 && route.expected<=route.gain && now-raid.at<120000 &&
-      route.members?.length>=7 && route.members.length<10 && route.members.includes(route.leader) &&
+      route.members?.length>=route.need-3 && route.members.length<route.need && route.members.includes(route.leader) &&
       new Set(route.members).size===route.members.length && !route.members.includes(raid.id) &&
       raid.tier===9 && raid.best<9 && raid.rank>0 && s.ranks?.[raid.id]===raid.rank &&
       raid.prep?.native===raid.predicted && raid.prep?.n===4096 &&

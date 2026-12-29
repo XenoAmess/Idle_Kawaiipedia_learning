@@ -492,10 +492,11 @@ async function run(expected,onReady,progress) {
           } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
             const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
-            // The solo cooldown still applies to battles. A known ten-member
+            // The solo cooldown still applies to battles. A known late raid
             // route can reprice surplus immediately after a preparation.
             const repriceOnly=!canReview && !s.invites.length &&
-              (!!tenScout.targets || Object.keys(dosing.saved.raidSpend?.ten?.crit_rate_up??{}).length>0);
+              (!!tenScout.targets || ['ten','thirteen'].some(k=>
+                Object.keys(dosing.saved.raidSpend?.[k]?.crit_rate_up??{}).length>0));
             const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
             const misses=soloMisses(recent,policy.soloAt,now);
             const sim = await api.forecast(misses,canReview || repriceOnly);
@@ -523,7 +524,7 @@ async function run(expected,onReady,progress) {
             if (qualifying && !reviewPath)
               forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
             const repriceTen=repriceOnly && sim?.training &&
-              (!sim.snapshot || sim.snapshot.world.satellite?.raid?.best===4);
+              (!sim.snapshot || [4,5].includes(sim.snapshot.world.satellite?.raid?.best));
             if (repriceTen || (canReview && (watch?.length || reviewPath || sim?.training))) {
               const {snapshot}=sim;
               if (!snapshot) {
@@ -537,8 +538,10 @@ async function run(expected,onReady,progress) {
                 snapshot.reference={damage,dps};
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
-                const ten=sim.training && snapshot.world.satellite?.raid?.best===4;
-                const targets=ten ? tenScout.request(snapshot,samples,s,now,logEvent,dosing.saved.raidSpend?.ten) : undefined;
+                const won=snapshot.world.satellite?.raid?.best;
+                const ten=sim.training && [4,5].includes(won);
+                const targets=ten ? tenScout.request(snapshot,samples,s,now,logEvent,
+                  dosing.saved.raidSpend?.[won===5?'thirteen':'ten']) : undefined;
                 if (ten && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
                 if (!ten || targets || watch?.length) soloOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
@@ -561,7 +564,7 @@ async function run(expected,onReady,progress) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
                       ...(reviewPath?{reason:'qualification-odds'}:{}),...training});
                     policy.raid=trainingBattle(training,s.epoch,now);
-                    if (training && (!policy.raid || training.need===10)) {
+                    if (training && (!policy.raid || [10,13].includes(training.need))) {
                       forecastAt=Math.min(forecastAt,now+110000);
                       const {epoch,formation,progress,equipped,collection}=s;
                       policy.training={epoch,formation,progress,equipped,at:now,plan:training,

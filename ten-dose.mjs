@@ -3,7 +3,9 @@
 // entire stack would require more packs than the remaining rate deficit.
 export function tenTrainingPlan(snapshot,quote) {
   const {world:w,rateCapped:lead}=snapshot,sat=w.satellite;
-  if (!lead || sat?.raid?.best!==4 || !quote?.passes || quote.projectedSeven ||
+  const won=sat?.raid?.best,need=won===4?10:13;
+  if (!lead || ![4,5].includes(won) || !quote?.passes || quote.projectedSeven ||
+      (quote.won??4)!==won || (quote.need??10)!==need ||
       quote.base!==snapshot.reference?.damage || !Number.isSafeInteger(quote.cost?.rate) || quote.cost.rate<0 ||
       quote.cost.speed!==0 || !Array.isArray(quote.offers) ||
       quote.offers.length!==quote.allies?.length) return;
@@ -20,14 +22,14 @@ export function tenTrainingPlan(snapshot,quote) {
   const {base,alternative,upgraded,expected,cost}=quote;
   // Prefer an ally whose only remaining cost is otherwise surplus chance.
   picks.sort((a,b)=>Number(b.rate>0)-Number(a.rate>0) || (a.attack+a.mult)-(b.attack+b.mult) || a.rate-b.rate);
-  return {need:10,won:4,lead,rank:w.units[lead].constellation,picks,
+  return {need,won,lead,rank:w.units[lead].constellation,picks,
     members:quote.members,base,alternative,upgraded,expected,cost,hp:quote.hp};
 }
 
 // Shared by the local planner and the live renderer. Keep self-contained.
 export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   const p=proof?.plan;
-  if (!p || p.won!==4 || p.need!==10 || !['crit_rate_up','attack_up','crit_mult_up'].includes(item) || !s ||
+  if (!p || !((p.won===4 && p.need===10) || (p.won===5 && p.need===13)) || !['crit_rate_up','attack_up','crit_mult_up'].includes(item) || !s ||
       s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.phase!=='result' ||
       s.skillActive || !(s.resultLeft>=4) || s.fever?.running || s.fever?.ready || s.invites?.length ||
       !Number.isSafeInteger(proof.at) || !(now>=proof.at && now-proof.at<120000) ||
@@ -37,7 +39,7 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
       !(p.base>0 && p.alternative>=p.base && p.upgraded>p.alternative && Number.isFinite(p.upgraded)) ||
       !(p.hp>0) || !Array.isArray(p.members) || !p.members.includes(p.lead) ||
       !Array.isArray(p.picks) || p.picks.length<1 || p.picks.length>3 ||
-      p.picks.length+p.members.length!==10 || new Set([...p.members,...p.picks.map(t=>t?.id)]).size!==10) return;
+      p.picks.length+p.members.length!==p.need || new Set([...p.members,...p.picks.map(t=>t?.id)]).size!==p.need) return;
   const stock=s.items?.[item];
   if (!Number.isSafeInteger(stock) || stock<1) return;
   let loss=0,rate=0,attack=0,mult=0;
@@ -85,10 +87,10 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   }
   if (live) {
     const {state,angel,price,stats}=live,sat=state.satellite;
-    if (!angel || !price || !stats || sat?.raid?.best!==4 || !sat.byUnit ||
-        sat.byUnit[p.lead]?.equipped!==14 || state.units[p.lead]?.constellation!==p.rank) return;
-    const next=angel(15),nine=angel(9)?.total,goal=angel(10)?.total;
-    if (!next?.rematch || next.members!==10 || next.total!==p.hp || !(goal>nine && nine>0)) return;
+    if (!angel || !price || !stats || sat?.raid?.best!==p.won || !sat.byUnit ||
+        sat.byUnit[p.lead]?.equipped!==10+p.won || state.units[p.lead]?.constellation!==p.rank) return;
+    const next=angel(11+p.won),nine=angel(9)?.total,goal=angel(10)?.total;
+    if (!next?.rematch || next.members!==p.need || next.order!==11+p.won || next.total!==p.hp || !(goal>nine && nine>0)) return;
     const angels=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));
     const ids=Object.keys(sat.byUnit).filter(id=>!angels.has(id) && sat.byUnit[id].best===10 &&
       state.units[id]?.constellation>0).sort();
@@ -113,5 +115,5 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   }
   const q=p.picks.find(t=>t[field]>0);
   return {id:q.id,name:q.name,item,amount:Math.min(field==='rate'?96:50,stock,q[field]),used:q.used[item],
-    training:true,party:10,conditionalGain:p.expected};
+    training:true,party:p.need,conditionalGain:p.expected};
 }

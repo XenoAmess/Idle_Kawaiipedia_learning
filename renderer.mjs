@@ -1102,7 +1102,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const u = state.units[id];
     if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used) return null;
     if (item==='crit_rate_up') {
-      const solo=plan.training===true && (plan.party===7 || plan.party===10);
+      const solo=plan.training===true && [7,10,13].includes(plan.party);
       const room=rateRoom(u,false,stock,solo);
       if (used+amount>rateLimit(u) || amount>(room??(solo?0:Infinity))) return null;
     }
@@ -1111,10 +1111,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
         s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels ||
         s.progress !== plan.progress) return null;
-    if (plan.training && plan.party===10) {
+    if (plan.training && [10,13].includes(plan.party)) {
       const request=tenRequest(plan.proof,s,item,Date.now(),plan.tenSpent,undefined,
         {state,angel:satelliteAngel,price:soloReach,stats:getBaseStats});
-      if (!request || request.id!==id || request.amount!==amount || request.used!==used) return null;
+      if (!request || request.party!==plan.party || request.id!==id || request.amount!==amount || request.used!==used) return null;
     } else if (plan.training && !confirmTraining(plan,s,state,Date.now(),verifyTraining,satelliteAngel,soloReach,getBaseStats)) return null;
     if (plan.curve?.toCap!==undefined && (item!=='crit_rate_up' ||
         getBaseStats(u).critRate!==plan.curve.toCap ||
@@ -1404,13 +1404,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     // A worn ninth tier is no longer a promotion candidate, but can
     // still need a new price for the final qualification.
     let scoutTen=false;
-    if (!path && won===4 && lead && satelliteAngel && state.satellite.byUnit?.[lead.id]?.equipped===14) {
-      const next=satelliteAngel(15);
+    if (!path && [4,5].includes(won) && lead && satelliteAngel && state.satellite.byUnit?.[lead.id]?.equipped===10+won) {
+      const next=satelliteAngel(11+won),need=won===4?10:13;
       const excluded=new Set(Array.from({length:10},(_,i)=>satelliteAngel(i+1)?.unitId));
       const ids=Object.keys(state.satellite.byUnit).filter(id=>!excluded.has(id) &&
         state.units[id]?.constellation>0 && state.satellite.byUnit[id].best===10);
-      scoutTen=next?.rematch===true && next.members===10 && next.order===15 &&
-        excluded.size===10 && !excluded.has(undefined) && ids.includes(lead.id) && ids.length>=7 && ids.length<10;
+      scoutTen=next?.rematch===true && next.members===need && next.order===11+won &&
+        excluded.size===10 && !excluded.has(undefined) && ids.includes(lead.id) && ids.length>=need-3 && ids.length<need;
     }
     const trainingDue=scoutTen || (!path && (won===2 || won===3) &&
       (wornNine || candidates.some(c=>c.tier===9)));
@@ -1418,7 +1418,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const snapshot=assess && (watch.length || path?.route.kind==='qualify' || training) ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
     // A native qualification may still fail the independent frame trials.
-    if (stable && (training || path?.route.kind==='qualify') && (won===3 || won===4) && lead &&
+    if (stable && (training || path?.route.kind==='qualify') && [3,4,5].includes(won) && lead &&
         rateRoom(state.units[lead.id],true)===0)
       snapshot.rateCapped=lead.id;
     if (stable && path?.route.kind==='qualify' && path.best===9) {

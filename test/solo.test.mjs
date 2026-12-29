@@ -360,3 +360,18 @@ test('a freshly checked ten-member qualification may use either idle opening bef
   p.damage.push(500);
   assert.notEqual(get()?.action,'solo');
 });
+
+test('a verified thirteen-member preparation keeps the idle window only for the next tier',()=>{
+  const route={kind:'train',leader:'a',won:5,need:13,gain:.017,expected:.012,hp:180e9,
+    members:[...'abcdefghij']};
+  const raid={route,id:'k',tier:9,best:0,rank:99,predicted:430e6,at:300000,epoch:64,
+    prep:{native:430e6,n:4096,hits:Array(4).fill(1024)}};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[100]});
+  const state={...s,epoch:64,resultLeft:8,ranks:{k:99},items:{attack_up:50,crit_mult_up:50}};
+  const choose=()=>p.decide(state,301000,true,false,false,false,true);
+  assert.equal(choose()?.prediction?.idleOpening,true);
+  for(const delta of [{need:10},{won:4},{members:[...'abcdefghi']},{expected:.009}]) {
+    p.raid={...raid,route:{...route,...delta}};
+    assert.notEqual(choose()?.action,'solo');
+  }
+});

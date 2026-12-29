@@ -1464,7 +1464,7 @@ test('a worn ninth tier keeps training available after the last prerequisite has
     units:{a:member('a',0),b:member('b',1)},itemInventory:{attack_up:0,crit_mult_up:0},
     room:{},achievements:{earned:{}},satellite:{byUnit:{a:{best:10,equipped:13},b:other},raid:{best:3}}});
   const angel=order=>({order,unitId:'angel-'+((order-1)%10+1),rematch:order>10,
-    members:order===15?10:order>10?7:1,damage:order/20,total:order*10});
+    members:order===16?13:order===15?10:order>10?7:1,damage:order/20,total:order*10});
   const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,
     async()=>new Map([['a',100000],['b',1]]),()=>({}),()=>new Map(),null,
     (_,u)=>u.id==='a'?5000:95,n=>({defeated:n>=100?10:9}),angel,()=>true);
@@ -1488,6 +1488,19 @@ test('a worn ninth tier keeps training available after the last prerequisite has
   state.satellite.byUnit.a.equipped=14;
   assert.equal((await api.forecast()).training,true);
   state.satellite.byUnit.member5.best=9;
+  assert.equal((await api.forecast()).training,undefined);
+  state.satellite.byUnit.member5.best=10;
+  state.satellite.raid.best=5;
+  for (let i=6;i<9;i++) {
+    const id='member'+i;
+    state.units[id]=member(id,i+2);
+    state.satellite.byUnit[id]={best:10,equipped:15};
+  }
+  assert.equal((await api.forecast()).training,undefined);
+  state.satellite.byUnit.a.equipped=15;
+  assert.equal((await api.forecast()).training,true);
+  assert.equal((await api.forecast({},false)).trainingPending,true);
+  state.satellite.byUnit.member8.best=9;
   assert.equal((await api.forecast()).training,undefined);
 });
 

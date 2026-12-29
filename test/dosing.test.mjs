@@ -1007,3 +1007,18 @@ test('a recent ten-member qualification bridges the training gap after a direct 
   assert.equal(run(q,{...state,items:{crit_rate_up:1630}}),undefined);
   assert.equal(run(q,state,52000,{...plan,expectedGain:2e22}),undefined);
 });
+
+test('thirteen-member rate reservation ignores completed ten-member spending',()=>{
+  const build={formation:'rows',progress:'trained',equipped:'gear',epoch:64};
+  const state={...build,rateCapped:'a',items:{crit_rate_up:158}};
+  const plan={share:1e-13,amount:96,expectedGain:1.26e14};
+  const route={kind:'qualify',need:13,won:5,leader:'a',members:[...'abcdefghij'],
+    contenders:['k','l','m'],solo:4e17,hp:180e9,gain:1/35};
+  const q={...build,id:'k',at:1000,route};
+  const run=(proof=q,total=0)=>secondaryDelay(state,plan,2e28,undefined,52000,
+    {ten:{crit_rate_up:{a:4000}},thirteen:{crit_rate_up:total?{k:total}:{}}},proof);
+  assert.equal(run(),'preserving rate for thirteen-member qualification');
+  assert.equal(run(q,3938),undefined);
+  for (const diff of [{won:4},{need:10},{members:[...'abcdefghi']},{contenders:['l','k','m']}])
+    assert.equal(run({...q,route:{...route,...diff}}),undefined);
+});

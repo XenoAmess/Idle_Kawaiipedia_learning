@@ -1,3 +1,4 @@
+import {lateParty} from './raid-plan.mjs';
 import {fork} from 'node:child_process';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -25,12 +26,13 @@ export function tenTargets(control,result) {
     }
     owners.push({id:u.id,name:u.name,goal});
   }
-  return {lead:control.lead,owners};
+  return {lead:control.lead,won:control.won,owners};
 }
 
 export function remainingTen(source,targets) {
   const w=source.world;
-  if (w.satellite.raid?.best!==4 || !source.rateCapped || source.rateCapped!==targets?.lead ||
+  if (![4,5].includes(w.satellite.raid?.best) || w.satellite.raid.best!==(targets?.won??4) ||
+      !source.rateCapped || source.rateCapped!==targets?.lead ||
       !targets.owners?.length || targets.owners.length>3) return;
   const remaining=[];
   for (const {name,id,goal} of targets.owners) {
@@ -56,7 +58,7 @@ export async function repriceTen(engine,source,samples,targets) {
   if (control.missing!==offers.length) return;
   const result=await auditTen(engine,control,offers);
   return {offers,...result,members:[...engine.raidMemberIds(source.world.satellite)].sort(),
-    hp:engine.satelliteDefinition().angels[14].total};
+    won:control.won,need:control.need,hp:engine.satelliteDefinition().angels[10+control.won].total};
 }
 
 const launch=()=>fork(import.meta.filename,[],{
@@ -73,6 +75,7 @@ export class TenScout {
     this.child=undefined;
     child?.kill();
     this.targets=undefined;
+    this.won=undefined;
     this.wake=false;
     this.refreshedAt=undefined;
     this.powerReview=this.powerWindow=undefined;
@@ -98,7 +101,7 @@ export class TenScout {
     const p=proof?.plan;
     const rate=p?.cost?.rate>0 && s.items?.crit_rate_up>0;
     const power=(p?.cost?.attack>0 && s.items?.attack_up>0) || (p?.cost?.mult>0 && s.items?.crit_mult_up>0);
-    if (!this.targets || !p || p.won!==4 || p.need!==10 || (!rate && !power) ||
+    if (!this.targets || !lateParty(p) || p.won!==(this.targets.won??4) || (!rate && !power) ||
         this.refreshedAt===proof.at || !(now>=proof.at && now-proof.at<120000) ||
         this.epoch!==s.epoch || proof.epoch!==s.epoch || s.paused || s.focused ||
         s.view!=='home' || s.mode!=='normal' || s.fever?.running || s.fever?.ready ||
@@ -109,7 +112,7 @@ export class TenScout {
       Number.isSafeInteger(q.rank) && q.rank>0 && Number.isSafeInteger(s.ranks?.[q.id]) &&
       s.ranks[q.id]>q.rank).map(q=>({id:q.id,from:q.rank,to:s.ranks[q.id]}));
     // A room stand can advance one ally's solo damage between two
-    // settlements. It invalidates the entire ten-member route, including
+    // settlements. It invalidates the entire route, including
     // doses intended for someone else. Never adjust the old price by hand.
     for (const q of p.picks) {
       const from=q.favoriteSeconds,to=s.favoriteTimes?.[q.id];
@@ -175,7 +178,12 @@ export class TenScout {
   }
   request(snapshot,samples,s,now,log,spent) {
     if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||
-        s.view!=='home' || snapshot.world.satellite.raid?.best!==4 || !snapshot.rateCapped) return;
+        s.view!=='home' || !snapshot.rateCapped) return;
+    const won=snapshot.world.satellite.raid?.best;
+    if (![4,5].includes(won)) return;
+    if ((this.won!==undefined && this.won!==won) || (this.targets && (this.targets.won??4)!==won))
+      this.close();
+    this.won=won;
     if (now<this.next) {
       if (this.targets && this.lead===snapshot.rateCapped) {
         this.wake=false;
@@ -213,6 +221,7 @@ export class TenScout {
     child.once('message',msg=>{
       if (child!==this.child) return;
       const at=Date.now();
+      if (msg.targets && (msg.targets.won??4)!==won) return fail('wrong rematch');
       if (msg.error || at<now || at-now>=180000) return fail(msg.error || 'stale');
       this.child=undefined;
       this.targets=msg.targets;
@@ -230,12 +239,12 @@ export class TenScout {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   analysisChild(async ({snapshot,samples,spent})=>{
-    if (snapshot.world.satellite.raid.best!==4) throw Error('Need an actual tier-fourteen promotion');
+    if (![4,5].includes(snapshot.world.satellite.raid.best)) throw Error('Need an actual tier fourteen or fifteen promotion');
     const native=await loadEstimator({solo:true});
     const engine={...native,estimateDpsByUnit:workerEstimator(native.estimateDpsByUnit)};
     const control=await tenControl(engine,snapshot,{samples});
     const {best,results,...counts}=await searchTen(engine,control,{spent});
-    return {targets:tenTargets(control,best),summary:{...counts,offers:best?.offers,
+    return {targets:tenTargets(control,best),summary:{...counts,need:control.need,offers:best?.offers,
       packs:best?.packs,expected:best?.expected}};
   });
 }

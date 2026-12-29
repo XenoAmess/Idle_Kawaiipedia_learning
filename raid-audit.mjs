@@ -1,4 +1,5 @@
 // Offline only. A projected seventh member never counts as a live qualification.
+import {lateParty} from './raid-plan.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,7 +80,7 @@ function auditStage(engine,s,id,goal) {
 // A projected ninth-tier clear may rely on thousands of future doses.
 // Test the current stats separately before proposing a real preparation.
 export function tenPreparation(engine,source,plan) {
-  if (plan?.won!==4 || plan.need!==10 || source.world.satellite.raid?.best!==4 ||
+  if (!lateParty(plan) || source.world.satellite.raid?.best!==plan.won ||
       !plan.picks?.length || plan.lead!==source.rateCapped || plan.base!==source.reference?.damage ||
       !(plan.expected>=.01 && plan.expected<=plan.upgraded/plan.alternative-1)) return;
   const {angels}=engine.satelliteDefinition(),w=source.world;

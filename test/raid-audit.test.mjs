@@ -844,3 +844,74 @@ test('reject mixed tier, leader, party size and stale native qualification in a 
   engine.satelliteDefinition().angels[15].members=10;
   await assert.rejects(tenControl(engine,snapshot),/ten to twelve/);
 });
+
+test('tier sixteen requires a new search and four-block reprice before a separate dose receipt',async()=>{
+  const {engine,snapshot}=thirteenFixture(),state=snapshot.world;
+  const angel=n=>({...engine.satelliteDefinition().angels[n-1],unitId:'angel'+n});
+  const price=id=>engine.soloReach(state,state.units[id],snapshot.stats[id]);
+  const control=await tenControl(engine,snapshot);
+  const offers=['h','i','j'].map(name=>({name,rate:name==='h'?200:0,mult:0,attack:0,speed:0}));
+  const targets=tenTargets(control,{...await auditTen(engine,control,offers),offers});
+  assert.equal(targets.won,5);
+  for(const won of [undefined,4,6])
+    assert.equal(remainingTen(snapshot,{...targets,won}),undefined);
+  const {training:plan,tenQuote}=await reviewSolo(engine,{snapshot,watch:[],samples:40,training:true,targets});
+  assert.equal(plan.need,13);
+  assert.equal(plan.hp,160);
+  assert.equal(tenTrainingPlan(snapshot,{...tenQuote,won:4}),undefined);
+  const battle=trainingBattle(plan,4,5000);
+  assert.equal(battle.id,'h');
+  assert.equal(trainingReady(battle,state,angel,price),true);
+  assert.equal(trainingReady({...battle,rank:2},state,angel,price),false);
+  const common={epoch:4,formation:'x',progress:'p',equipped:'e'};
+  const s={...common,view:'home',mode:'normal',phase:'result',resultLeft:7,fever:{charge:100},
+    collection:{revision:1,starRevision:2},rateCapped:'a',items:{crit_rate_up:98},
+    ranks:Object.fromEntries(Object.keys(state.units).map(id=>[id,1]))};
+  const proof={...common,at:5000,revision:1,star:2,plan},item='crit_rate_up';
+  const live={state,stats:permanentStats,price:engine.soloReach,angel};
+  const run=(p=proof,v=s)=>tenTrainingDose(p,v,item,5100,{},undefined,live);
+  const request=run(),saved={raidSpend:{ten:{crit_rate_up:{a:4000}}}};
+  assert.equal(request.party,13);
+  assert.equal(request.amount,96);
+  assert.deepEqual(trainingPlan(proof,s,item,5100,saved.raidSpend),request);
+  noteTraining(saved,request);
+  assert.deepEqual(saved.raidSpend.thirteen,{crit_rate_up:{h:96}});
+  assert.deepEqual(saved.raidSpend.ten,{crit_rate_up:{a:4000}});
+  assert.equal(trainingPlan(proof,s,item,5100,saved.raidSpend),undefined);
+  for (const diff of [{paused:true},{focused:true},{epoch:5},{favoriteTimes:{i:60}}])
+    assert.equal(run(proof,{...s,...diff}),undefined);
+  for (const mutate of [p=>p.need=10,p=>p.won=4,p=>p.members.pop(),p=>p.hp--,
+    p=>p.picks.at(-1).steps[0].hits[3]=962,p=>p.picks[1].steps[0].native++]) {
+    const copy=structuredClone(proof);
+    mutate(copy.plan);
+    assert.equal(run(copy),undefined);
+  }
+  state.satellite.byUnit.a.equipped=14;
+  assert.equal(run(),undefined);
+  state.satellite.byUnit.a.equipped=15;
+  state.satellite.raid.best=4;
+  assert.equal(run(),undefined);
+});
+
+test('switching rematch tier cancels the old search even with the same epoch and leader',t=>{
+  t.mock.method(Date,'now',()=>1000);
+  const children=[],scout=new TenScout(()=>{
+    const child=Object.assign(new EventEmitter(),{send(){},kill(){this.killed=true;}});
+    children.push(child);
+    return child;
+  });
+  const s={epoch:3,mode:'normal',view:'home'};
+  scout.observe(s,1000);
+  const start=snapshot=>scout.request(snapshot,40,s,1000,()=>{});
+  start(fixture().snapshot);
+  const {snapshot}=thirteenFixture();
+  start(snapshot);
+  assert.equal(children.length,2);
+  assert.ok(children[0].killed);
+  children[0].emit('message',{targets:{won:4}});
+  assert.equal(scout.targets,undefined);
+  const current={won:5,lead:'a',owners:[]};
+  children[1].emit('message',{targets:current});
+  assert.equal(start(snapshot),current);
+  scout.close();
+});

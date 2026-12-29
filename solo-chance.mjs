@@ -181,11 +181,11 @@ async function evaluateSolo(engine,snapshot,watch,samples,path) {
   return {evaluated,qualification:qualifyOdds(engine,snapshot,path)};
 }
 
-// A targeted ten-member price may include both tiers per remaining
+// A targeted late raid price may include both tiers per remaining
 // ally plus a separate preparation. Give only this detached job a full
 // battle cycle. The live controls and power reservation never extend.
 export function soloReviewBudget({training,path,targets,snapshot}) {
-  return training===true && !path && snapshot?.world?.satellite?.raid?.best===4 &&
+  return training===true && !path && [4,5].includes(snapshot?.world?.satellite?.raid?.best) &&
     snapshot.rateCapped && targets?.lead===snapshot.rateCapped &&
     Array.isArray(targets.owners) && targets.owners.length>=1 && targets.owners.length<=3
     ? 20000 : 15000;
@@ -239,7 +239,7 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
     ((path?.route.won===2 && path.route.need===5) ||
      (path?.route.won===3 && path.route.need===7));
   if (fallback) checked.gear=await qualificationGear(engine,snapshot,path,samples);
-  if (training && !path && snapshot.world.satellite?.raid?.best===4) {
+  if (training && !path && [4,5].includes(snapshot.world.satellite?.raid?.best)) {
     if (targets) {
       checked.tenQuote=await repriceTen(engine,snapshot,samples,targets);
       checked.training=tenTrainingPlan(snapshot,checked.tenQuote);

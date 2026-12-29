@@ -5,6 +5,7 @@ import { beginStudy, observeStudy } from './dose-study.mjs';
 import { confirmedPowerBatch } from './power-batch.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { matchesSpeedProof,speedBatchReady } from './speed-batch.mjs';
+import {lateParty} from './raid-plan.mjs';
 import { CriticalWindow } from './crit-window.mjs';
 
 import { kinds as rotation,observeSupply,recordSpend,supplyRates } from './elixir-flow.mjs';
@@ -274,35 +275,36 @@ export function selectRecipient(finalists, rounds) {
 }
 
 // Tiny team gains can survive all per-unit tests, even on a large lot.
-// Preserve stock that a recently verified ten-member route could still
+// Preserve stock that a recently verified late raid route could still
 // use. This guard can defer an ordinary dose only, never approve one.
 export function secondaryDelay(s,plan,baseline,training,now,spent,qualification) {
   const stock=s.items?.crit_rate_up;
   if (!s.rateCapped || !(stock>=48 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
   if (plan.amount<=3) return 'waiting for measured secondary batch';
   const p=training?.plan;
-  const trained=p?.need===10 && p.won===4 && p.lead===s.rateCapped && training.epoch===s.epoch &&
+  const trained=lateParty(p) && p.lead===s.rateCapped && training.epoch===s.epoch &&
     now>=training.at && now-training.at<120000 && p.expected>=.01;
   // A preparation can reach tier ten outright. A native path then
   // replaces training while the remaining contenders await frame checks.
   // This hint may defer a dose. It never grants permission to fight.
   const q=qualification,r=q?.route;
-  const qualifying=r?.kind==='qualify' && r.need===10 && r.won===4 && r.leader===s.rateCapped &&
+  const qualifying=r?.kind==='qualify' && lateParty(r) && r.leader===s.rateCapped &&
     q.epoch===s.epoch && now>=q.at && now-q.at<120000 &&
     ['formation','progress','equipped'].every(k=>s[k] && q[k]===s[k]) &&
     Number.isFinite(r.gain) && r.gain>=.01 && r.hp>0 && Number.isFinite(r.solo) && r.solo>=4*r.hp &&
-    Array.isArray(r.members) && r.members.length>=7 && r.members.length<10 && r.members.includes(r.leader) &&
-    Array.isArray(r.contenders) && r.contenders.length===10-r.members.length &&
-    r.contenders[0]===q.id && new Set([...r.members,...r.contenders]).size===10;
+    Array.isArray(r.members) && r.members.length>=r.need-3 && r.members.length<r.need && r.members.includes(r.leader) &&
+    Array.isArray(r.contenders) && r.contenders.length===r.need-r.members.length &&
+    r.contenders[0]===q.id && new Set([...r.members,...r.contenders]).size===r.need;
   if ((!trained && !qualifying) || !Number.isSafeInteger(plan.amount) ||
       !Number.isSafeInteger(stock) || plan.amount>stock) return;
+  const thirteen=(trained?p:r).need===13;
   let remaining=4000;
-  for (const n of Object.values(spent?.ten?.crit_rate_up??{})) {
+  for (const n of Object.values(spent?.[thirteen?'thirteen':'ten']?.crit_rate_up??{})) {
     if (!Number.isSafeInteger(n) || n<=0) return;
     remaining-=n;
   }
-  if (stock-plan.amount<remaining) return trained?'preserving rate for ten-member training':
-    'preserving rate for ten-member qualification';
+  if (stock-plan.amount<remaining)
+    return 'preserving rate for '+(thirteen?'thirteen':'ten')+'-member '+(trained?'training':'qualification');
 }
 
 export class Dosing {
@@ -656,7 +658,7 @@ export class Dosing {
     // The ordinary rotation can lead with surplus chance or the wrong
     // half of a refill. Prefer a fully priced pack-saving dose while the
     // control still matches. Never use an early repeat or a speed turn.
-    if (!assist && ready && !timing.reserveRate && training?.plan?.need===10 &&
+    if (!assist && ready && !timing.reserveRate && [10,13].includes(training?.plan?.need) &&
         item!=='speed_up' && now-(this.saved.last??-Infinity)>=this.interval(s,now)) {
       for (const key of ['attack_up','crit_mult_up']) {
         if (key===item || now<this.hold[key] || now<this.powerWaitUntil?.[key]) continue;
@@ -750,7 +752,7 @@ export class Dosing {
     const secondary=item==='crit_rate_up' &&
       secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend,this.qualification);
     if (secondary) {
-      this.hold[item]=secondary==='preserving rate for ten-member qualification' ?
+      this.hold[item]=secondary.endsWith('-member qualification') ?
         this.qualification.at+120000 : now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped};
       return {event:'elixir-deferred',item,reason:secondary};
@@ -786,7 +788,7 @@ export class Dosing {
     const item=['attack_up','crit_mult_up'].filter(k=>k!==first.item && flow.stock[k]>=24 &&
       !(now<this.hold[k]) && !(now<this.powerWaitUntil?.[k])).sort((a,b)=>flow.stock[b]-flow.stock[a])[0];
     if (!item) return;
-    if (training?.plan.need===10 && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
+    if ([10,13].includes(training?.plan?.need) && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
     const s=await api.read();
     if (stopped() || s.focused || s.paused || s.phase!=='result' || s.mode!=='normal' || s.view!=='home' ||
         s.skillActive || s.fever.ready || s.fever.running || s.invites.length ||
@@ -818,7 +820,7 @@ export class Dosing {
     const {epoch, endTick, formation, equipped, levels} = s;
     const {stock, baseline} = comparison;
     const pending = {id:plan.id, item, amount:plan.amount, used:plan.used, stock, endTick, now,
-      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...([7,10].includes(plan.party)?{party:plan.party}:{}),
+      token:randomUUID(),epoch,name:plan.name,promoted,...(training?{training:true}:{}),...([7,10,13].includes(plan.party)?{party:plan.party}:{}),
       ...(s.doseTicket?{ticket:s.doseTicket}:{}),...(paired?{paired}:{})};
     // Any lost reply leaves a durable hold, even across reconnects. Never blindly repeat a dose.
     this.saved.pending = pending;
@@ -830,7 +832,8 @@ export class Dosing {
       return {event:'elixir-deferred',item,endTick,reason:'stopped before submission'};
     }
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
-      ...(training?{proof:training}:{}),...(plan.party===10?{tenSpent:this.saved.raidSpend?.ten}:{}),
+      ...(training?{proof:training}:{}),...([10,13].includes(plan.party)?
+        {tenSpent:this.saved.raidSpend?.[plan.party===13?'thirteen':'ten']}:{}),
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),
       ...(plan.speedProof?{speedProof:plan.speedProof,screen:plan.screen,gain:plan.gain,
