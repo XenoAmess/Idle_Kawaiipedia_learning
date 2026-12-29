@@ -325,7 +325,7 @@ export function canPriceSwap(s,pick,study) {
   return s.phase==='battle' && s.battleLeft>=8 && s.endTick>study.lastTick;
 }
 
-// A large deferred sweep may take longer than the shortlist's lifetime.
+// Large sweeps may take longer than the shortlist's lifetime.
 // Only its offline prices can survive longer, never an audit or a write.
 // coarseSweep revalidates the digest, plan signature and two prices.
 function resumableSweep(progress,now) {
@@ -337,14 +337,18 @@ function resumableSweep(progress,now) {
     (b.damages.length%1024===0 || b.damages.length===b.total) &&
     [b.signature,b.digest].every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key));
   const first=progress.checkpoint;
-  if (progress.earlierOnly!==true || !block(first) || first.total<32768 ||
-      first.damages.length<first.total/4) return false;
+  if (!block(first) || first.total<32768 || first.damages.length<first.total/4) return false;
+  const active=Number.isSafeInteger(progress.savedAt) && progress.savedAt<=now && now-progress.savedAt<=300000;
+  // The main search can enter the same expensive repairs without a
+  // prior nomination. Allow one extra 15-minute window for an active
+  // majority prefix. Recheck at dispatch after any battle wait.
+  if (progress.earlierOnly===false) return active && age<=30*60000 && first.damages.length>=first.total/2;
+  if (progress.earlierOnly!==true) return false;
   if (age<=45*60000) return true;
   // Only an active second large sweep may extend recovery beyond 45
   // minutes. Never refresh the original snapshot's absolute deadline.
-  return first.damages.length===first.total && Array.isArray(first.additional) &&
-    first.additional.some(b=>block(b) && b.signature!==first.signature && b.total>=8192) &&
-    Number.isSafeInteger(progress.savedAt) && progress.savedAt<=now && now-progress.savedAt<=300000;
+  return active && first.damages.length===first.total && Array.isArray(first.additional) &&
+    first.additional.some(b=>block(b) && b.signature!==first.signature && b.total>=8192);
 }
 
 // Observe stable, unattended rounds only. A shortlist has no write path

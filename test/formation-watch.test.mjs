@@ -1297,6 +1297,43 @@ test('park a mixed prefix across a support nomination and restart only its fresh
   assert.equal(h.watch.candidate,undefined);
 });
 
+test('keep a recently saved main repair sweep across the battle wait at minute 15',async()=>{
+  const f=trial();
+  f.watch.resume(321,f.s,40000,()=>{},()=>{});
+  await f.poll();
+  const frozen=f.sent[0],checkpoint={damages:Array(32768).fill(30),total:39220,
+    signature:'a'.repeat(64),digest:'0'.repeat(64)};
+  f.child.emit('message',{time:frozen.time,progress:checkpoint});
+  const now=50000+921359;
+  const progress={...Object.fromEntries(f.saved)['row-progress'],savedAt:now-49218};
+  f.watch.close();
+  const restore=(t,data=progress)=>{
+    const g=trial();
+    g.watch.resume(321,g.s,t,()=>{},k=>k==='row-progress'?data:undefined);
+    return g;
+  };
+  const g=restore(50000+899000);
+  await g.poll(now);
+  assert.deepEqual(g.sent[0],{frozen,checkpoint});
+  g.child.emit('message',{time:frozen.time,roster:1,results:[
+    {swaps:[],elements:{a:'wind'},positions:{},gains:{'10s@160':.01,'30s@160':.01,'60s@160':.01}}]});
+  g.child.emit('exit',0);
+  g.sim.damage=80;
+  await g.poll(now+1);
+  assert.equal(g.sent[1].snapshot.reference.damage,80);
+  assert.equal(g.watch.candidate,undefined);
+  const limit=50000+30*60000;
+  assert.equal(restore(limit,{...progress,savedAt:limit-300000}).watch.sweep.checkpoint,checkpoint);
+  assert.equal(restore(limit+1,{...progress,savedAt:limit}).watch.sweep,undefined);
+  for (const patch of [{savedAt:now+1},{savedAt:now-300001},{savedAt:undefined},{earlierOnly:undefined},
+      {checkpoint:{...checkpoint,damages:Array(19456)}},{checkpoint:{...checkpoint,signature:'bad'}}])
+    assert.equal(restore(now,{...progress,...patch}).watch.sweep,undefined);
+  const delayed=restore(now);
+  await delayed.poll(progress.savedAt+300001);
+  assert.equal(delayed.sent[0].checkpoint,undefined);
+  assert.notEqual(delayed.sent[0].time,frozen.time);
+});
+
 test('extend only a substantial deferred coarse prefix, with a fixed deadline and fresh audits',async()=>{
   const f=trial();
   f.watch.resume(321,f.s,40000,()=>{},()=>{});
