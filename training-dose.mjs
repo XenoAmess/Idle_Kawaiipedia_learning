@@ -18,12 +18,14 @@ export function verifiedTraining(proof,s,now) {
   let speed=0,mult=0,probability=1;
   for (const q of p.picks) {
     const check=q?.check;
+    const correction=q?.cycle===5 && q.best===9 && q.speedUsed===1 && q.speed===16 &&
+      Array.isArray(check?.hits) && check.hits.every(n=>n===1024);
     if (!q?.id || q.prep || !Number.isInteger(q.best) || q.best<0 || q.best>=10 ||
-        !(q.rank>0 && s.ranks?.[q.id]===q.rank) || ![0,1].includes(q.speed) ||
+        !(q.rank>0 && s.ranks?.[q.id]===q.rank) || (!correction && ![0,1].includes(q.speed)) ||
         !Number.isSafeInteger(q.mult) || q.mult<0 || (q.speed && q.mult) ||
         !Number.isSafeInteger(q.speedUsed) || q.speedUsed<0 ||
         !Number.isSafeInteger(q.multUsed) || q.multUsed<0 ||
-        (q.speed && q.speedUsed!==0) || (q.mult && q.multUsed+q.mult>150) ||
+        (q.speed && !correction && q.speedUsed!==0) || (q.mult && q.multUsed+q.mult>150) ||
         check?.n!==2048 || !Array.isArray(check.hits) || check.hits.length!==2 ||
         !check.hits.every(n=>Number.isInteger(n)&&n>=922&&n<=1024)) return false;
     speed+=q.speed;
@@ -31,24 +33,28 @@ export function verifiedTraining(proof,s,now) {
     probability*=Math.min(...check.hits)/1024;
   }
   // Discount the unlock by the weaker half of each independent solo.
-  return speed===p.speed && mult===p.mult && speed<=1 && mult<=150 &&
+  return speed===p.speed && mult===p.mult && (speed<=1 || (speed===16 && mult===0)) && mult<=150 &&
     p.base+probability*(p.upgraded-p.base)>=p.alternative*1.01;
 }
 
 export function trainingPlan(proof,s,item,now,spent={}) {
   if (!['speed_up','crit_mult_up'].includes(item) || !verifiedTraining(proof,s,now)) return;
-  const speed=item==='speed_up',max=speed?1:150;
+  const speed=item==='speed_up',correction=proof.plan.speed===16;
+  if (correction && spent.speed_up?.amount!==1) return;
+  const speedLimit=correction?17:1,max=speed?speedLimit:150;
   for (const key of ['speed_up','crit_mult_up']) {
     const prior=spent[key],field=key==='speed_up'?'speed':'mult';
     if (!prior) continue;
     if (!(Number.isSafeInteger(prior.amount) && prior.amount>0) ||
         proof.plan.picks.some(q=>q[field] && q.id!==prior.id) ||
-        prior.amount+proof.plan[field]>(field==='speed'?1:150)) return;
+        prior.amount+proof.plan[field]>(field==='speed'?speedLimit:150)) return;
   }
   const q=proof.plan.picks.find(q=>speed?q.speed:q.mult);
   if (!q || !Number.isSafeInteger(s.items?.[item])) return;
   const used=speed?q.speedUsed:q.multUsed;
-  const amount=Math.min(speed?1:q.mult,50,s.items[item]);
+  // Never spend a partial correction. It would leave uncovered phases.
+  const amount=speed?q.speed:Math.min(q.mult,50,s.items[item]);
+  if (amount>s.items[item]) return;
   if (amount<1 || amount+used>max) return;
   return {id:q.id,name:q.name,item,amount,used,training:true,conditionalGain:proof.plan.gain};
 }
@@ -83,6 +89,11 @@ export function confirmTrainingDose(plan,s,state,now,verify,angel,price,stats) {
     const copy={...u,permanentItemUses:{...uses,speed_up:q.speedUsed+q.speed,
       crit_mult_up:q.multUsed+q.mult}};
     const projected=stats(copy),before=stats(u);
+    if (q.speed===16) {
+      const sig=u.equipmentCombat?.weaponSignature;
+      if (before.speed!==51 || projected.speed!==67 || sig?.kind!=='glass' || sig.seconds!==5 ||
+          !(entry?.attempts>0 && entry.bestDamage>0 && entry.bestDamage<angel(10)?.total)) return false;
+    }
     if (projected.speed!==before.speed+q.speed ||
         !(Math.abs(projected.critMult-before.critMult-q.mult/100)<1e-8) ||
         !(q.check.native>=angel(10)?.total) ||
@@ -90,6 +101,6 @@ export function confirmTrainingDose(plan,s,state,now,verify,angel,price,stats) {
   }
   const q=p.picks.find(x=>x.id===plan.id);
   if (!q || !(plan.amount>=1)) return false;
-  return plan.item==='speed_up' ? q.speed===1 && plan.amount===1 && plan.used===0 :
+  return plan.item==='speed_up' ? q.speed>0 && plan.amount===q.speed && plan.used===q.speedUsed :
     q.mult>0 && plan.used===q.multUsed && plan.amount===Math.min(50,plan.stock,q.mult);
 }

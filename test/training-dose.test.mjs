@@ -106,3 +106,37 @@ test('send one training dose through the normal ledger and preserve the remainin
   d.saved.raidSpend.crit_mult_up.id='other';
   assert.equal(trainingPlan(proof,s,'crit_mult_up',5200,d.saved.raidSpend),undefined);
 });
+
+test('a missed five-second signature only takes a complete, phase-safe correction once',()=>{
+  const {s,state,proof,validate}=setup();
+  const [d,e]=proof.plan.picks;
+  Object.assign(proof.plan,{speed:16,mult:0});
+  Object.assign(d,{best:9,cycle:5,speed:16,speedUsed:1});
+  d.check.hits=[1024,1024];
+  Object.assign(e,{mult:0,multUsed:150});
+  state.units.d.equipmentCombat={weaponSignature:{kind:'glass',seconds:5}};
+  state.units.d.permanentItemUses.speed_up=1;
+  state.units.e.permanentItemUses.crit_mult_up=150;
+  state.satellite.byUnit.d={best:9,equipped:9,attempts:1,bestDamage:65};
+  const spent={speed_up:{id:'d',amount:1},crit_mult_up:{id:'e',amount:150}};
+  const get=(prior=spent)=>trainingPlan(proof,s,'speed_up',5200,prior);
+  assert.equal(get(),undefined);
+  s.items.speed_up=26;
+  assert.equal(get({}),undefined);
+  assert.equal(get({speed_up:{id:'x',amount:1}}),undefined);
+  const plan={...get(),proof,stock:26};
+  assert.equal(plan.amount,16);
+  assert.equal(validate(plan),true);
+  assert.equal(validate({...plan,amount:15}),false);
+  d.check.hits[1]--;
+  assert.equal(get(),undefined);
+  d.check.hits[1]++;
+  state.units.d.equipmentCombat.weaponSignature.seconds=4;
+  assert.equal(validate(plan),false);
+  state.units.d.equipmentCombat.weaponSignature.seconds=5;
+  state.satellite.byUnit.d.attempts=0;
+  assert.equal(validate(plan),false);
+  noteTraining({raidSpend:spent},plan);
+  assert.equal(spent.speed_up.amount,17);
+  assert.equal(get(),undefined);
+});

@@ -54,6 +54,17 @@ function findStep(engine,snapshot,id) {
   const first=engine.satelliteProgress(native).defeated;
   const options=[{speed:0,mult:0}];
   if (uses.speed_up===0) options.push({speed:1,mult:0});
+  // A slow first strike needs at least one full signature period left.
+  // Only revisit an already worn ninth tier after a real missed clear.
+  if (best===9 && current.attempts>0 && current.bestDamage>0 && current.bestDamage<goal &&
+      uses.speed_up===1 && stats[id].speed===51 && native>=goal) {
+    const sig=engine.getEquipmentModifiers?.(world.equipment,id)?.weaponSignature;
+    const {duration}=engine.satelliteDefinition();
+    if (sig?.kind==='glass' && sig.seconds===5 && duration===20) {
+      const speed=Math.ceil(1000/(duration-sig.seconds))-stats[id].speed;
+      options.push({speed,mult:0,cycle:sig.seconds});
+    }
+  }
   if (Number.isSafeInteger(uses.crit_mult_up) && uses.crit_mult_up>=0)
     for (let total=25;total<=150;total+=25)
       if (total>uses.crit_mult_up) options.push({speed:0,mult:total-uses.crit_mult_up});
@@ -64,7 +75,7 @@ function findStep(engine,snapshot,id) {
     const result=engine.commitSatelliteResult(copy,id,native,1);
     if (result?.equipped===9) after=copy;
   }
-  for (const {speed,mult} of options) {
+  for (const {speed,mult,cycle} of options) {
     const base=project(stats[id],speed,mult);
     const direct=engine.soloReach(world,u,base)>=goal;
     const target=direct?world:after;
@@ -72,12 +83,12 @@ function findStep(engine,snapshot,id) {
     const screen=scores(engine,target,u,base,goal,20000,64);
     if (!screen || Math.min(...screen.hits)<26) continue;
     const check=confirm(target,base,goal);
-    if (!reliableStep(check)) continue;
+    if (!reliableStep(check) || (cycle && check.hits.some(n=>n!==1024))) continue;
     // Only price the prerequisite after confirming that it leads to a
     // viable clear. Most tier-nine allies never clear within the budget.
     const prep=direct ? undefined : confirm(world,stats[id],angels[8].total);
     if (!direct && !reliableStep(prep)) continue;
-    return {id,name:u.name,best,speed,mult,rank:u.constellation,
+    return {id,name:u.name,best,speed,mult,rank:u.constellation,...(cycle?{cycle}:{}),
       speedUsed:uses.speed_up,multUsed:uses.crit_mult_up,...(direct?{}:{prep}),check};
   }
 }
@@ -94,11 +105,13 @@ export function chooseMembers(gate,options) {
   const groups=missing===1 ? ranked.map(p=>[p]) :
     ranked.flatMap((p,i)=>ranked.slice(i+1).map(q=>[p,q]));
   for (const picks of groups) {
+    const correction=picks.find(p=>p.cycle===5 && p.best===9 && p.speedUsed===1 &&
+      p.speed===16 && p.check.hits.every(n=>n===1024));
     if (new Set(picks.map(p=>p.id)).size!==missing ||
-        picks.some(p=>gate.members.includes(p.id) || ![0,1].includes(p.speed) ||
+        picks.some(p=>gate.members.includes(p.id) || (p!==correction && ![0,1].includes(p.speed)) ||
           !Number.isSafeInteger(p.mult) || p.mult<0)) continue;
     const speed=picks.reduce((sum,p)=>sum+p.speed,0),mult=picks.reduce((sum,p)=>sum+p.mult,0);
-    if (speed>1 || mult>150) continue;
+    if (correction ? speed!==16 || mult!==0 || picks.some(p=>p.prep) : speed>1 || mult>150) continue;
     if (!best || mult+3*speed<best.mult+3*best.speed) best={picks,speed,mult};
   }
   if (best?.picks.some(x=>x.prep||x.speed||x.mult)) return best;

@@ -129,3 +129,26 @@ test('launch the actual prerequisite only after fresh party, estimate, and worn 
   world.satellite.byUnit.d={best:10,equipped:12};
   assert.equal(trainingReady(p,world,angel,price),false);
 });
+
+test('charge a correction only if the first hit can settle in every sampled signature phase',async()=>{
+  const {engine,snapshot}=fixture();
+  const {world,stats}=snapshot;
+  world.units.d.permanentItemUses.speed_up=1;
+  stats.d.speed=51;
+  world.units.e.permanentItemUses.crit_mult_up=150;
+  stats.e.critMult=4.5;
+  world.satellite.byUnit.d={best:9,equipped:9,bestDamage:93,attempts:1};
+  world.satellite.byUnit.e={best:9,equipped:9};
+  engine.getEquipmentModifiers=()=>({weaponSignature:{kind:'glass',seconds:5}});
+  engine.soloFight=(w,u,s,seed,opts)=>{
+    if(u.id!=='d')return engine.soloReach(w,u,s);
+    const hit=opts.startMs+Math.ceil(20000/s.speed)*50;
+    return Math.floor(hit/5000)<Math.floor((opts.startMs+20000)/5000)?150:93;
+  };
+  const r=await compareTraining(engine,snapshot);
+  assert.equal(r.speed,16);
+  assert.equal(r.mult,0);
+  assert.deepEqual(r.picks.find(q=>q.id==='d').check.hits,[1024,1024]);
+  engine.getEquipmentModifiers=()=>({weaponSignature:{kind:'pair',seconds:5}});
+  assert.equal(await compareTraining(engine,snapshot),undefined);
+});
