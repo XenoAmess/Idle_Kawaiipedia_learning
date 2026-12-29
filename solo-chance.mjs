@@ -44,7 +44,29 @@ export function worthSolo(p,now=Date.now()) {
   return lower*horizon>=25 && Math.abs(p.gain-lower)<1e-10;
 }
 
-async function evaluateSolo(engine,snapshot,watch,samples) {
+// A 0.1s solo median can include an attack that never fires at the
+// actual tick rate. Count full clears, including for allies starting at 0.
+export function qualifyOdds(engine,snapshot,path) {
+  const route=path?.route,ids=route?.contenders;
+  if (route?.kind!=='qualify' || !Array.isArray(ids) || !ids.length || ids.length>5 ||
+      new Set(ids).size!==ids.length || ids[0]!==path.id ||
+      ids.length+route.members?.length!==route.need ||
+      snapshot.world.satellite?.raid?.best!==route.won) return;
+  const {angels,base}=engine.satelliteDefinition();
+  if (path.tier!==base || base!==10) return;
+  const samples=512,seedStart=4096,goal=angels[base-1].total,checks=[];
+  for (const id of ids) {
+    const u=snapshot.world.units[id];
+    if (!u || u.id!==id || !(u.constellation>0)) return;
+    const result=soloTrials(engine,snapshot,u,{samples,seedStart});
+    if (!result || !(result.native>=goal) ||
+        (id===path.id && (result.native!==path.predicted || result.best!==path.best))) return;
+    checks.push({id,name:u.name,native:result.native,clears:result.clears,median:result.median});
+  }
+  return {goal,samples,seedStart,checks,accepted:checks.every(c=>c.clears.every(n=>n>=192))};
+}
+
+async function evaluateSolo(engine,snapshot,watch,samples,path) {
   if (!snapshot.reference || !sameForecast(snapshot.reference,
     await replay(engine.estimateDpsByUnit,snapshot,{seconds:30,samples}))) throw new Error('Solo forecast mismatch');
   const {angels,base}=engine.satelliteDefinition();
@@ -61,7 +83,7 @@ async function evaluateSolo(engine,snapshot,watch,samples) {
     const chance={seedStart,samples:count,halves,need,share,step,median};
     evaluated.push({id,name:unit.name,best,tier:best+1,predicted,gain,chance,retryAt});
   }
-  return evaluated;
+  return {evaluated,qualification:qualifyOdds(engine,snapshot,path)};
 }
 
 export async function soloOdds(data) {
@@ -81,6 +103,6 @@ export async function soloOdds(data) {
 }
 
 if (!isMainThread && workerData?.soloReview) {
-  const {snapshot,watch,samples}=workerData;
-  parentPort.postMessage(await evaluateSolo(await loadEstimator({solo:true}),snapshot,watch,samples));
+  const {snapshot,watch,samples,path}=workerData;
+  parentPort.postMessage(await evaluateSolo(await loadEstimator({solo:true}),snapshot,watch,samples,path));
 }

@@ -1289,7 +1289,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return report;
   }
-  async function forecast(misses={}) {
+  async function forecast(misses={},assess=true) {
     const samples=24;
     // Capture before starting the async estimator. The game may change
     // favorite time or settle a battle while checking the 24 solo leaders.
@@ -1328,7 +1328,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const path=lead && soloReach && startSoloBattle && satelliteAngel && satelliteProgress &&
       planRaid(state,satelliteAngel,{...lead,share:lead.dps*30/sim.damage},candidates,
         id=>soloReach(state,state.units[id],getBaseStats(state.units[id])));
-    const snapshot=watch.length ? combatSnapshot() : null;
+    const snapshot=assess && (watch.length || path?.route.kind==='qualify') ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
       ...(path?{path}:{}),...(watch.length?{watch}:{}),
@@ -1998,7 +1998,7 @@ export async function bind(cdp) {
     plate: request=>call(function (input) {return this.plate(input);},request),
     doseReceipt: (token,cancel) => call(function (input) { return this.doseReceipt(input); }, {token,cancel}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
-    forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
+    forecast: (misses={},assess=true) => call(function (v) { return this.forecast(v.misses,v.assess); },{misses,assess}),
     previewPower: factory?.objectId ? async (first,plans,stock)=>{
       const {previewPower}=await import('./power-preview.mjs');
       return previewPower(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock);

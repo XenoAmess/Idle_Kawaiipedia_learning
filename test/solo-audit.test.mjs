@@ -40,6 +40,7 @@ test('expected gain weights each attained tier, including no change and jumps',(
   const s=snapshot({best:1,equipped:1});
   const a=soloTrials(engine,s,unit,{samples:4,cost:20});
   assert.deepEqual(a.halves,[1,2]);
+  assert.deepEqual(a.clears,[1,0]);
   assert.equal(a.hits,3);
   assert.equal(a.need,20);
   assert.equal(a.native,18);

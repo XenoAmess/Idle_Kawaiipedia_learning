@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { Evidence } from '../evidence.mjs';
-import { soloMisses,worthSolo } from '../solo-chance.mjs';
+import { qualifyOdds,soloMisses,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -81,4 +81,28 @@ test('first attempts above the native target must recover their cost on both sam
   assert.equal(worthSolo({...first,predicted:3e6}),false);
   assert.equal(worthSolo({...first,gain:50/512*.5*.04,chance:{...chance,halves:[400,50]}}),false);
   assert.equal(worthSolo({...first,chance:{...chance,seedStart:2560}}),false);
+});
+
+test('qualification requires full clears in both frame samples for every missing member',()=>{
+  const world={units:{a:{id:'a',constellation:1},b:{id:'b',constellation:2}},
+    satellite:{raid:{best:2},byUnit:{b:{best:9,equipped:9}}}};
+  const snapshot={world,stats:{a:{},b:{}},reference:{damage:1000,dps:{a:1,b:1}}};
+  const path={id:'a',best:0,tier:10,predicted:120,
+    route:{kind:'qualify',contenders:['a','b'],need:5,members:['c','d','e'],won:2}};
+  const engine={
+    satelliteDefinition:()=>({base:10,angels:Array.from({length:10},(_,i)=>({total:(i+1)*10,damage:i*.05})),duration:20}),
+    soloReach:()=>120,seededRandom:key=>Number(key.split(':').at(-1))-4096,
+    soloFight:(_,u,stats,i,opts)=>u.id==='a'||i%256<192?120:90,
+    satelliteProgress:d=>({defeated:Math.min(10,Math.floor(d/10))})
+  };
+  const report=qualifyOdds(engine,snapshot,path);
+  assert.equal(report.accepted,true);
+  assert.deepEqual(report.checks.map(c=>c.clears),[[256,256],[192,192]]);
+  for(const soloFight of [()=>0,()=>90,(_,u,s,i)=>u.id==='b'||i<447?120:90])
+    assert.equal(qualifyOdds({...engine,soloFight},snapshot,path).accepted,false);
+  assert.equal(qualifyOdds(engine,snapshot,{...path,predicted:121}),undefined);
+  for(const diff of [{won:1},{contenders:['a','a']},{need:4},{kind:'rematch'}])
+    assert.equal(qualifyOdds(engine,snapshot,{...path,route:{...path.route,...diff}}),undefined);
+  world.satellite.byUnit.b.equipped=8;
+  assert.equal(qualifyOdds(engine,snapshot,path),undefined);
 });

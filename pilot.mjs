@@ -203,7 +203,7 @@ async function run(expected,onReady,progress) {
               }
               persistPolicy();
             }
-            if (outcome.result === 'observed' && ['recruit','equip','solo'].includes(outcome.action)) {
+            if (outcome.result === 'observed' && ['recruit','equip','solo','angel'].includes(outcome.action)) {
               forecastAt = now + 10000;
               policy.forecast = null;
             }
@@ -402,17 +402,26 @@ async function run(expected,onReady,progress) {
             const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
             const misses=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000)
               ? soloMisses(recentEvents(),policy.soloAt,now) : {};
-            const sim = await api.forecast(misses);
+            const sim = await api.forecast(misses,canReview);
             policy.forecast = sim?.damage ?? null;
             policy.candidates = sim?.candidates ?? [];
-            policy.raid=sim?.path ? {...sim.path,epoch:s.epoch,at:now} : undefined;
+            const path=sim?.path,qualifying=path?.route.kind==='qualify';
+            const raid=path && {...path,epoch:s.epoch,at:now};
+            policy.raid=qualifying ? undefined : raid;
             if (sim) logEvent({event:'forecast',damage:sim.damage,samples:sim.samples,solo:sim.candidates.length,
               ...(sim.path?{raid:sim.path.route.kind,unit:sim.path.name,need:sim.path.route.need,
                 members:sim.path.route.members.length,raidGain:sim.path.route.gain}:{})});
             forecastAt = now + (sim ? 300000 : 15000);
             const watch=sim?.watch?.filter(u=>u.retryAt!==undefined ||
               now-(policy.soloAt[u.id] ?? -Infinity)>=3600000);
-            if (canReview && watch?.length) {
+            // An ally's personal gain may be negligible. Publish the route
+            // only after all missing members pass the independent full clear.
+            const reviewAt=qualifying && Math.max(policy.lastSolo+240000,
+              (policy.soloAt[path.id]??-Infinity)+3600000);
+            const reviewPath=qualifying && canReview && now>=reviewAt ? path : undefined;
+            if (qualifying && !reviewPath)
+              forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
+            if (canReview && (watch?.length || reviewPath)) {
               const {snapshot}=sim;
               if (!snapshot) {
                 forecastAt=now+20000;
@@ -423,9 +432,14 @@ async function run(expected,onReady,progress) {
                 snapshot.reference={damage,dps};
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
-                soloOdds({snapshot,samples,watch}).then(results=>{
+                soloOdds({snapshot,samples,watch:watch??[],path:reviewPath}).then(({evaluated,qualification})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
-                  for (const p of results) {
+                  if (reviewPath) {
+                    logEvent({event:'qualification-odds',name:path.name,accepted:false,...qualification});
+                    if (qualification?.accepted) policy.raid={...raid,qualification};
+                    else if (!qualification) forecastAt=Math.min(forecastAt,now+60000);
+                  }
+                  for (const p of evaluated) {
                     const accepted=worthSolo(p);
                     logEvent({event:'solo-odds',name:p.name,best:p.best,gain:p.gain,
                       hits:p.chance.halves,samples:p.chance.samples,retryAt:p.retryAt,accepted,

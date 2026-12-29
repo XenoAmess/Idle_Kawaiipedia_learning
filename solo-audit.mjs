@@ -45,7 +45,7 @@ export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cos
   const old=bonus(best);
   const need=angels[best].total,goal=angels[base-1].total;
   const native=Math.round(engine.soloReach(world,unit,stats[unit.id]));
-  const halves=[0,0],damages=[];
+  const halves=[0,0],clears=[0,0],damages=[];
   let sum=0;
   for (let i=0;i<samples;i++) {
     const rng=engine.seededRandom('audit:solo:'+(seedStart+i));
@@ -53,13 +53,14 @@ export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cos
     if (!Number.isFinite(damage) || damage<0) throw new Error('Invalid solo damage');
     damages.push(damage);
     const tier=engine.satelliteProgress(damage).defeated;
+    if (tier>=base) clears[i<samples/2 ? 0 : 1]++;
     if (tier<=best) continue;
     halves[i<samples/2 ? 0 : 1]++;
     sum+=share*(bonus(Math.min(tier,base))-old)/(1+old);
   }
   const gain=sum/samples;
   return {name:unit.name,best,need,share,native,median:Math.round(median(damages)),
-    max:Math.round(Math.max(...damages)),samples,halves,hits:halves[0]+halves[1],
+    max:Math.round(Math.max(...damages)),samples,halves,clears,hits:halves[0]+halves[1],
     gain,paybackSeconds:gain>0 && cost>0 ? Math.round(cost/gain) : null};
 }
 
