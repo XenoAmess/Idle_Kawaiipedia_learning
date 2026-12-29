@@ -177,3 +177,85 @@ test('a compatible weapon can avoid a training dose only with full clears and po
   engine.estimateDpsByUnit=measure;
   assert.equal((await review()).gear,undefined);
 });
+
+function seven() {
+  const {engine,snapshot:s}=fixture(),w=s.world;
+  const ids=['a','b','c','d','e','f','g'];
+  for (const id of ['f','g']) {
+    w.units[id]={...w.units.d,id,name:id,permanentItemUses:{crit_rate_up:0,speed_up:0,crit_mult_up:0}};
+    s.stats[id]={speed:50,critMult:3,critRate:48};
+  }
+  w.satellite.raid.best=3;
+  for (const id of ids.slice(0,5)) w.satellite.byUnit[id]={best:10,equipped:13};
+  const angels=[...engine.satelliteDefinition().angels,{total:140,order:14,members:7,rematch:true}];
+  engine.satelliteDefinition=()=>({angels,base:10,duration:20});
+  engine.raidStageLimit=()=>4;
+  engine.soloReach=(w,u,s)=>{
+    if (u.id==='a') return 5000;
+    if (!['f','g'].includes(u.id)) return 0;
+    const enough=u.id==='f'?s.critMult>=5:s.critRate>=78 && s.critMult>=4;
+    return w.satellite.byUnit[u.id]?.best===9 && enough?110:93;
+  };
+  engine.soloFight=engine.soloReach;
+  engine.commitSatelliteResult=function(w,id,damage) {
+    const best=this.satelliteProgress(damage).defeated;
+    return w.satellite.byUnit[id]={best,equipped:best===10?13:best,qualified:best===10};
+  };
+  engine.commitRaidResult=w=>{
+    w.satellite.byUnit.a.equipped=14;
+    return w.satellite.raid={best:4};
+  };
+  const values=top=>ids.map(k=>[k,k==='a'?top:0]);
+  engine.estimateDpsByUnit=(w,h,opts,{getBaseStats})=>
+    new Map(values(10000+(w.satellite.raid.best-3)*300+50*(getBaseStats(w.units.a).critMult-3)));
+  s.reference={damage:300000,dps:Object.fromEntries(values(10000))};
+  s.rateCapped='a';
+  return {s,w,engine,angel:n=>({...angels[n-1],unitId:'angel-'+n}),
+    price:id=>engine.soloReach(w,w.units[id],s.stats[id])};
+}
+
+test('project a seven-member team but launch only the current unelevated solo',async()=>{
+  const {s,w,engine,angel,price}=seven(),copy=structuredClone(s);
+  const plan=await compareTraining(engine,s);
+  assert.deepEqual(s,copy);
+  assert.deepEqual([plan.need,plan.won,plan.rate,plan.mult,plan.speed],[7,3,1500,300,0]);
+  assert.ok(plan.expected>=.01);
+  const battle=trainingBattle(plan,7,123);
+  assert.equal(battle.predicted,93);
+  assert.equal(trainingReady(battle,w,angel,price),true);
+  const bad=structuredClone(battle);
+  bad.prep.hits[0]--;
+  assert.equal(trainingReady(bad,w,angel,price),false);
+  assert.equal(trainingReady(battle,w,n=>n===14?{...angel(n),members:8}:angel(n),price),false);
+  w.satellite.byUnit.a.equipped=12;
+  assert.equal(trainingReady(battle,w,angel,price),false);
+  assert.equal(trainingGate(s,engine),undefined);
+  w.satellite.byUnit.a.equipped=13;
+  engine.commitSatelliteResult(w,battle.id,93);
+  assert.equal(trainingReady(battle,w,angel,price),false);
+  const next=trainingBattle(await compareTraining(engine,s),7,456);
+  assert.notEqual(next.id,battle.id);
+  engine.commitSatelliteResult(w,next.id,93);
+  assert.equal(trainingBattle(await compareTraining(engine,s),7,789),undefined);
+});
+
+test('decline unsupported seventh-member plans, incomplete preparations and costly alternatives',async()=>{
+  for (const edit of [
+    ({s})=>delete s.rateCapped,({s})=>s.rateCapped='g',({s})=>s.stats.g.critRate=40,
+    ({w})=>w.satellite.byUnit.g={best:8,equipped:7},
+    ({w})=>w.units.g.permanentItemUses.crit_rate_up=2000,
+    ({engine})=>engine.soloFight=(w,u,s,rand)=>rand==='preparation:24000'?0:engine.soloReach(w,u,s),
+    ({engine})=>{
+      const estimate=engine.estimateDpsByUnit;
+      engine.estimateDpsByUnit=(...args)=>{
+        const result=estimate(...args);
+        if(result.get('a')===10150)result.set('a',10250);
+        return result;
+      };
+    }
+  ]) {
+    const f=seven();
+    edit(f);
+    assert.equal(await compareTraining(f.engine,f.s),undefined);
+  }
+});

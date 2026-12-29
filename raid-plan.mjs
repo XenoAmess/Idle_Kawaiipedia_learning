@@ -38,20 +38,22 @@ export function raidPath(state,angel,lead,options,reach) {
 // estimate. Never project an elixir into the fight being launched.
 export function trainingReady(p,state,angel,price) {
   const r=p?.route,q=p?.prep,sat=state.satellite;
+  const need=r?.won===2?5:r?.won===3?7:0;
   if (r?.kind!=='train' || p.tier!==9 || !(p.best>=0 && p.best<9) ||
-      r.won!==2 || sat?.raid?.best!==r.won || r.need!==5 || !(r.gain>=.01) ||
+      !need || sat?.raid?.best!==r.won || r.need!==need || !(r.gain>=.01) ||
       !Number.isFinite(r.gain) || q?.native!==p.predicted ||
       q?.n!==2048 || !Array.isArray(q.hits) || q.hits.length!==2 ||
       !q.hits.every(n=>Number.isInteger(n)&&n>=922&&n<=1024)) return false;
-  const next=angel(13);
-  if (next?.members!==5 || !next.rematch || next.total!==r.hp) return false;
+  if (need===7 && q.hits.some(n=>n!==1024)) return false;
+  const next=angel(11+r.won);
+  if (next?.members!==need || !next.rematch || next.total!==r.hp) return false;
   const angels=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));
   const ids=Object.keys(sat.byUnit).filter(id=>!angels.has(id) && sat.byUnit[id].best===10 &&
     state.units[id]?.constellation>0).sort();
   const entry=sat.byUnit[p.id];
   return !angels.has(p.id) && !angels.has(undefined) && angels.size===10 &&
-    ids.length>=3 && ids.length<5 && JSON.stringify(ids)===JSON.stringify(r.members) &&
-    ids.includes(r.leader) && sat.byUnit[r.leader].equipped===12 &&
+    ids.length>=need-2 && ids.length<need && JSON.stringify(ids)===JSON.stringify(r.members) &&
+    ids.includes(r.leader) && sat.byUnit[r.leader].equipped===10+r.won &&
     (entry?.best??0)===p.best && (entry?.equipped??0)===p.best &&
     price(r.leader)>=4*r.hp && Math.round(price(p.id))===p.predicted &&
     p.predicted>=angel(9)?.total && p.predicted<angel(10)?.total;

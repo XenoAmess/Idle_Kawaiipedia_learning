@@ -1351,9 +1351,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const path=lead && soloReach && startSoloBattle && satelliteAngel && satelliteProgress &&
       planRaid(state,satelliteAngel,{...lead,share:lead.dps*30/sim.damage},candidates,
         id=>soloReach(state,state.units[id],getBaseStats(state.units[id])));
-    const training=assess && !path && state.satellite?.raid?.best===2 && candidates.some(c=>c.tier===9);
+    const won=state.satellite?.raid?.best;
+    const training=assess && !path && (won===2 || won===3) && candidates.some(c=>c.tier===9);
     const snapshot=assess && (watch.length || path?.route.kind==='qualify' || training) ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
+    if (stable && training && won===3 && lead && rateRoom(state.units[lead.id],true)===0)
+      snapshot.rateCapped=lead.id;
     if (stable && path?.route.kind==='qualify' && path.best===9) {
       const id=path.id,owner=state.equipment?.byUnit?.[id];
       if (owner?.items) snapshot.pool={[id]:owner.items.filter(t=>t.slot==='weapon' &&

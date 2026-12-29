@@ -1,24 +1,26 @@
 import {battleHz,soloStartMs} from './battle-clock.mjs';
 import {replay,sameForecast} from './replay.mjs';
 
-// Only price the observed jump from three members to five. All changes
+// Price the observed five- and seven-member gates. All changes
 // here are confined to a detached copy of the combat snapshot.
 export function trainingGate(snapshot,engine) {
   const {world,reference}=snapshot;
   const sat=world.satellite,won=sat?.raid?.best;
-  if (won!==2 || !reference?.dps || !(reference.damage>0)) return;
+  const need=won===2?5:won===3?7:0;
+  if (!need || !reference?.dps || !(reference.damage>0)) return;
   const {angels,base}=engine.satelliteDefinition();
   const members=[...engine.raidMemberIds(sat)].sort(),next=angels[base+won];
-  if (base!==10 || next?.rematch!==true || next.members!==5 || next.order!==13 ||
-      !(next.total>0) || members.length<3 || members.length>=5 ||
+  if (base!==10 || next?.rematch!==true || next.members!==need || next.order!==base+won+1 ||
+      !(next.total>0) || members.length<need-2 || members.length>=need ||
       members.some(id=>!(world.units[id]?.constellation>0))) return;
   const top=Object.keys(reference.dps).sort((a,b)=>reference.dps[b]-reference.dps[a]).slice(0,24);
   const lead=top[0],share=30*reference.dps[lead]/reference.damage;
-  if (!members.includes(lead) || sat.byUnit[lead].equipped!==12 ||
+  if (!members.includes(lead) || sat.byUnit[lead].equipped!==base+won ||
       !(share>=.99 && share<=1.000001)) return;
   const solo=engine.soloReach(world,world.units[lead],snapshot.stats[lead]);
   if (!(Number.isFinite(solo) && solo>=4*next.total)) return;
-  return {lead,share,solo,members,top,won,need:5,hp:next.total};
+  if (won===3 && (share<.999999 || snapshot.rateCapped!==lead)) return;
+  return {lead,share,solo,members,top,won,need,hp:next.total};
 }
 
 function scores(engine,world,u,stats,goal,start,n) {
@@ -39,8 +41,41 @@ export function reliableStep(check) {
     check.hits.every(n=>Number.isInteger(n) && n>=922 && n<=1024);
 }
 
-function project(stats,speed,mult) {
-  return {...stats,speed:stats.speed+speed,critMult:stats.critMult+mult/100};
+function project(stats,speed,mult,rate=0) {
+  return {...stats,speed:stats.speed+speed,critMult:stats.critMult+mult/100,
+    ...(rate?{critRate:stats.critRate+rate/50}:{})};
+}
+
+// After five qualifications the next pair may need more than one pack.
+// Price the whole route on copies before scheduling even a free attempt.
+function sevenStep(engine,snapshot,id) {
+  const {world,stats}=snapshot,u=world.units[id],entry=world.satellite.byUnit[id];
+  const uses=u?.permanentItemUses,best=entry?.best??0,s=stats[id];
+  if (!uses || !(u.constellation>0) || engine.isAngelUnit(id) || best>=10 ||
+      (entry?.equipped??0)!==best || !s || !Number.isFinite(s.critRate)) return;
+  const {crit_mult_up:multUsed,crit_rate_up:rateUsed,speed_up:speedUsed}=uses;
+  if (![multUsed,rateUsed,speedUsed].every(n=>Number.isSafeInteger(n)&&n>=0)) return;
+  const {angels}=engine.satelliteDefinition(),nine=angels[8].total,goal=angels[9].total;
+  const reach=engine.soloReach(world,u,s);
+  if (!(reach>=nine)) return;
+  const target={...world,satellite:structuredClone(world.satellite)};
+  const prepare=best<9 && reach<goal;
+  if (prepare && engine.commitSatelliteResult(target,id,reach,1)?.equipped!==9) return;
+  const room=Math.min(1500,2500-rateUsed,Math.floor((100-s.critRate)*50));
+  for (const rate of room>0?[0,room]:[0]) {
+    for (const total of [multUsed,100,125,150,175,200]) {
+      if (total<multUsed) continue;
+      const mult=total-multUsed,base=project(s,0,mult,rate);
+      const screen=scores(engine,target,u,base,goal,20000,64);
+      if (!screen || Math.min(...screen.hits)<28) continue;
+      const check=scores(engine,target,u,base,goal,24000,2048);
+      if (!reliableStep(check) || Math.min(...check.hits)<963) continue;
+      const prep=prepare?scores(engine,world,u,s,nine,24000,2048):undefined;
+      if (prepare && (!reliableStep(prep) || prep.hits.some(n=>n!==1024))) return;
+      return {id,name:u.name,best,rank:u.constellation,speed:0,speedUsed,mult,multUsed,rate,rateUsed,
+        ...(prep?{prep}:{}),check};
+    }
+  }
 }
 
 function findStep(engine,snapshot,id) {
@@ -111,10 +146,12 @@ export function chooseMembers(gate,options) {
         picks.some(p=>gate.members.includes(p.id) || (p!==correction && ![0,1].includes(p.speed)) ||
           !Number.isSafeInteger(p.mult) || p.mult<0)) continue;
     const speed=picks.reduce((sum,p)=>sum+p.speed,0),mult=picks.reduce((sum,p)=>sum+p.mult,0);
-    if (correction ? speed!==16 || mult!==0 || picks.some(p=>p.prep) : speed>1 || mult>150) continue;
+    if (gate.need===7) {
+      if (speed || mult>300 || picks.reduce((sum,p)=>sum+p.rate,0)>1500) continue;
+    } else if (correction ? speed!==16 || mult!==0 || picks.some(p=>p.prep) : speed>1 || mult>150) continue;
     if (!best || mult+3*speed<best.mult+3*best.speed) best={picks,speed,mult};
   }
-  if (best?.picks.some(x=>x.prep||x.speed||x.mult)) return best;
+  if (best?.picks.some(x=>x.prep||x.speed||x.mult||x.rate)) return best;
 }
 
 export async function compareTraining(engine,snapshot,samples=24) {
@@ -123,27 +160,34 @@ export async function compareTraining(engine,snapshot,samples=24) {
   const measure=s=>replay(engine.estimateDpsByUnit,s,{seconds:30,samples});
   if (!sameForecast(snapshot.reference,await measure(snapshot)))
     throw new Error('Training control mismatch');
-  const selection=chooseMembers(gate,gate.top.map(id=>findStep(engine,snapshot,id)));
+  const step=gate.need===7?sevenStep:findStep;
+  const selection=chooseMembers(gate,gate.top.map(id=>step(engine,snapshot,id)));
   if (!selection) return;
   const {picks,speed,mult}=selection,{lead,hp,won,need,members}=gate;
   const built=structuredClone(snapshot),carry=structuredClone(snapshot);
   for (const p of picks) {
     const id=p.id;
     if (p.prep) engine.commitSatelliteResult(built.world,id,p.prep.native,1);
-    built.stats[id]=project(built.stats[id],p.speed,p.mult);
+    built.stats[id]=project(built.stats[id],p.speed,p.mult,p.rate);
     const result=engine.commitSatelliteResult(built.world,id,p.check.native,2);
-    if (!result?.qualified || result.equipped!==12) return;
+    if (!result?.qualified || result.equipped!==10+won) return;
   }
   const ids=engine.raidMemberIds(built.world.satellite);
   if (ids.length!==need) return;
   const promotion=engine.commitRaidResult(built.world,ids,hp,3,engine.raidStageLimit(ids.length));
-  if (promotion?.best!==won+1 || built.world.satellite.byUnit[lead]?.equipped!==13) return;
+  if (promotion?.best!==won+1 || built.world.satellite.byUnit[lead]?.equipped!==11+won) return;
   carry.stats[lead]=project(carry.stats[lead],speed,mult);
   const base=snapshot.reference.damage,alternative=(await measure(carry)).damage;
   const upgraded=(await measure(built)).damage;
   const gain=upgraded/alternative-1;
   if (!(Number.isFinite(gain) && gain>=.01 && upgraded>base && alternative>=base)) return;
-  return {lead,hp,won,need,members,picks,speed,mult,base,alternative,upgraded,gain};
+  const plan={lead,hp,won,need,members,picks,speed,mult,base,alternative,upgraded,gain};
+  if (need!==7) return plan;
+  const rate=picks.reduce((n,p)=>n+p.rate,0);
+  const probability=1-picks.reduce((n,p)=>n+1-Math.min(...p.check.hits)/1024,0);
+  const expected=(base+probability*(upgraded-base))/alternative-1;
+  if (!(expected>=.01)) return;
+  return {...plan,rate,expected};
 }
 
 export function trainingBattle(plan,epoch,at) {
