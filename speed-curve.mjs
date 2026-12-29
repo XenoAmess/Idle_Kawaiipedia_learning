@@ -63,6 +63,14 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
       const [extended,fast,full]=await Promise.all([pair(60,160),pair(10,160),pair(30,160)]);
       horizons={fast,full,extended};
     }
+    // A complete high-speed stack has already passed 10s at 160 and
+    // both longer prefixes. Start 60s first to reuse its worker totals.
+    // Apply 30s first as before. A weak prefix stays on the serial path.
+    if (small && key==='full' && active.length===1 && active[0].subPercent &&
+        active[0].gains.fast>=.0055 && active[0].gains.long>=.005 && active[0].gains.check>=.005) {
+      const [extended,full]=await Promise.all([pair(60,160),pair(30,160)]);
+      horizons={extended,full};
+    }
     const [{damage:base},...trials]=horizons?.[key] ?? await pair(seconds,samples);
     active.forEach((row,i)=>{
       row.deltas[key]=trials[i].damage-base;

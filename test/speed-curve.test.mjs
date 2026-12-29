@@ -215,3 +215,32 @@ test('only a full dominant speed stack with four precise paired horizons earns t
   assert.equal(blocks[1].audit,'firstTen-margin');
   assert.ok(blocks.every(b=>b.failed==='fast-below-1pct' && b.gain===.007));
 });
+
+test('overlap full-stack speed horizons only after the decisive short and prefix screens',async()=>{
+  const data=structuredClone(snapshot);
+  data.stats.a.speed=8500;
+  data.world.itemInventory.speed_up=52;
+  for(const [fast,long,check,expected] of [
+    [6,6,6,[60,60,30,30]], [5.4,6,6,[30,30]], [6,4,6,[30,30]], [6,6,4,[30,30]], [4,6,6,[]]
+  ]) {
+    const gate=Promise.withResolvers(),calls=[];
+    const task=speedCurve(data,['A'],[52],async ({seconds,samples,speedId,frames})=>{
+      assert.ok(!frames);
+      if (samples===160 && seconds!==10) {
+        calls.push(seconds);
+        await gate.promise;
+        return speedId ? {damage:990} : snapshot.reference;
+      }
+      const gain=seconds===60?long:seconds===30?check:fast;
+      return speedId?{damage:1000+gain}:snapshot.reference;
+    },{screen:true,seedStart:480,nomination:true});
+    await new Promise(resolve=>setImmediate(resolve));
+    const launched=calls.slice();
+    gate.resolve();
+    const {rows:[r]}=await task;
+    assert.deepEqual(launched,expected);
+    assert.equal(r.failedAt,fast<5?'fast-below-1pct':'full');
+    assert.equal(r.deltas.extended,undefined);
+    assert.equal(r.holdout,undefined);
+  }
+});
