@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {nominateSpeed,speedCurve,speedAuditFailure} from '../speed-curve.mjs';
+import {matchesSpeedProof,speedBatchReady} from '../speed-batch.mjs';
+import {batchBlocks} from '../speed-review.mjs';
 import {speedVariant} from '../replay-worker.mjs';
 
 const snapshot={reference:{damage:1000,dps:{a:33}},world:{
@@ -167,4 +169,49 @@ test('overlap long comparisons only after strong screens and preserve the first 
     assert.equal(row.deltas.extended,undefined);
     assert.equal(row.holdout,undefined);
   }
+});
+
+test('only a full dominant speed stack with four precise paired horizons earns the smaller live floor',async()=>{
+  const now=Date.now();
+  const data={...structuredClone(snapshot),time:new Date(now).toISOString(),epoch:8,formation:'1:water'};
+  data.stats.a.speed=5600;
+  data.world={pinboard:{revision:2},stars:{revision:3},units:{a:{name:'A',id:'a',element:'water',position:1,
+    permanentItemUses:{speed_up:1}}},itemInventory:{speed_up:39},equipment:{byUnit:{}}};
+  const send=async ({frames,samples,seedStart,speedId})=>{
+    if (!frames) return speedId?{damage:1007}:snapshot.reference;
+    const hits=Array(samples).fill(speedId?1007:1000);
+    return {seedStart,firstTen:hits,results:hits};
+  };
+  const audit=(d,amount,seedStart)=>speedCurve(d,['A'],[amount],send,{screen:true,seedStart,nomination:true});
+  const reports=await Promise.all([800,960].map(seed=>audit(data,39,seed)));
+  const proof=nominateSpeed(data,reports,now);
+  assert.equal(proof.subPercent,true);
+  assert.equal(batchBlocks({proof,reports})[0].failed,undefined);
+  const state={epoch:8,formation:'1:water',collection:{revision:2,starRevision:3},worn:{a:{}},
+    positions:{a:1},items:data.world.itemInventory};
+  assert.equal(matchesSpeedProof(proof,state,now),true);
+  for (const change of [p=>p.blocks[0].firstTen.wins=151,p=>p.blocks[1].full.halves[0]=.004,
+    p=>p.blocks[1].firstTen.standardError=.0011,p=>p.blocks[0].full.gain=.0049,
+    p=>p.native[30]=.0049,p=>p.amount=38,p=>p.subPercent=false]) {
+    const bad=structuredClone(proof);
+    change(bad);
+    assert.equal(matchesSpeedProof(bad,state,now),false);
+  }
+  const plan={speedProof:proof,item:'speed_up',id:'a',amount:39,used:1,share:.999,
+    observedShare:.999,gain:7,screen:7,gainPercent:.7,horizons:{10:.007,60:.006}};
+  assert.equal(speedBatchReady(plan),true);
+  for (const patch of [{share:.98},{observedShare:.98},{gainPercent:.5},{horizons:{10:.004,60:.007}}])
+    assert.equal(speedBatchReady({...plan,...patch}),false);
+  for (const change of [d=>d.reference.dps.a=32,d=>d.world.itemInventory.speed_up=40,d=>d.stats.a.speed=1000]){
+    const other=structuredClone(data);
+    change(other);
+    const simulate=async opt=>opt.speedId?send(opt):other.reference;
+    const trial=await speedCurve(other,['A'],[39],simulate,{screen:true,seedStart:800,nomination:true});
+    assert.match(trial.rows[0].failedAt,/below-1pct$/);
+  }
+  reports[1].rows[0].failedAt='firstTen-margin';
+  assert.equal(nominateSpeed(data,reports,now),undefined);
+  const blocks=batchBlocks({reports});
+  assert.equal(blocks[1].audit,'firstTen-margin');
+  assert.ok(blocks.every(b=>b.failed==='fast-below-1pct' && b.gain===.007));
 });

@@ -264,13 +264,23 @@ export class SpeedReview {
   }
 }
 
+// If the extra frame checks reject a sub-percent estimate, keep the
+// original native rejection for restocking. It can never certify a dose.
+export function batchBlocks({proof,reports}) {
+  return reports.map(({rows:[r]})=>{
+    const low=!proof && r.subPercent && ['fast','full','extended'].find(k=>
+      r.gains[k]>0 && r.gains[k]<.01);
+    const failed=low?low+'-below-1pct':r.failedAt;
+    return {failed,gain:r.gains[failed?.split('-')[0]],...(low?{audit:r.failedAt}:{}),
+      firstTen:r.holdout?.firstTen.gain,full:r.holdout?.full.gain,
+      seed:r.holdout?.seedStart,directGauge:r.directGauge};
+  });
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   analysisChild(async ({data,name,amount,seeds})=>{
     const {proof,reports}=await evaluateSpeedBatch(data,name,amount,seeds);
-    const blocks=reports.map(({rows:[r]})=>({failed:r.failedAt,gain:r.gains[r.failedAt?.split('-')[0]],
-      firstTen:r.holdout?.firstTen.gain,
-      full:r.holdout?.full.gain,seed:r.holdout?.seedStart,directGauge:r.directGauge}));
-    return {proof,blocks};
+    return {proof,blocks:batchBlocks({proof,reports})};
   });
 }

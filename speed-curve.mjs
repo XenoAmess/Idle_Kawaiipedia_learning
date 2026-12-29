@@ -11,6 +11,15 @@ import { stableSpeed,speedStage,passesFrames } from './speed-scout.mjs';
 import {matchesSpeedProof,speedAuditFailure} from './speed-batch.mjs';
 export {speedAuditFailure};
 
+// Three ordinary stage-20 supplies, all stock, one dominant recipient.
+// Spending below 1% requires stronger evidence on both frame blocks.
+function smallStack(snapshot,id,amount) {
+  const {reference,world,stats}=snapshot;
+  const share=reference?.dps?.[id]*30/reference?.damage;
+  return amount>=39 && amount===world.itemInventory.speed_up &&
+    amount<=Math.ceil(stats?.[id]?.speed/50) && share>=.99 && share<=1;
+}
+
 // Curve and audit reports alone never authorize a dose.
 export async function speedCurve(snapshot,names,limit,send,{screen=false,seedStart,nomination=false}={}) {
   const {reference,world,referenceSamples=40}=snapshot;
@@ -61,8 +70,10 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
       if (screen && !speedStage(row.deltas,key)) row.failedAt=key;
       // A batch must pass all three 160-sample horizons in matchesSpeedProof.
       // Shorter screens and diagnostic sweeps do not have this cutoff.
-      else if (nomination && ['fast','full','extended'].includes(key) && !(row.gains[key]>=.01))
-        row.failedAt=key+'-below-1pct';
+      else if (nomination && ['fast','full','extended'].includes(key) && !(row.gains[key]>=.01)) {
+        if (row.gains[key]>=.005 && smallStack(snapshot,row.speedId,row.amount)) row.subPercent=true;
+        else row.failedAt=key+'-below-1pct';
+      }
     });
     if (screen) active=active.filter(row=>!row.failedAt);
   }
@@ -78,7 +89,7 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
         full:pairedDamage(a.results,b.results)};
       if (strict) {
         row.directGauge=!!(a.directGauge && b.directGauge);
-        row.failedAt=speedAuditFailure(row.holdout);
+        row.failedAt=speedAuditFailure(row.holdout,row.subPercent);
         row.passesFrames=!row.failedAt;
       } else row.passesFrames=passesFrames(row.holdout);
     }));
@@ -105,6 +116,8 @@ export function nominateSpeed(snapshot,reports,now=Date.now()) {
     boardRevision:world.pinboard?.revision,starRevision:world.stars?.revision,
     worn,epoch,formation,captured:Date.parse(time),blocks:rows.map(r=>r.holdout),
     native:{10:gains.fast,30:gains.full,60:gains.extended}};
+  if (Object.values(proof.native).some(g=>g<.01) && smallStack(snapshot,id,amount))
+    proof.subPercent=true;
   const collection={revision:world.pinboard?.revision,starRevision:world.stars?.revision};
   const original={epoch,formation,collection,positions:{[id]:u.position},worn:{[id]:worn},items:world.itemInventory};
   if (matchesSpeedProof(proof,original,now)) return proof;
