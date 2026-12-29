@@ -264,3 +264,31 @@ test('a verified seven-member qualification can use an idle opening with eight p
   p.raid.route.members.pop();
   assert.notEqual(choose()?.action,'solo');
 });
+
+test('a live ten-member preparation can only borrow the first idle result with all four perfect blocks',()=>{
+  const route={kind:'train',leader:'c',won:4,need:10,gain:.018,expected:.016,hp:10000,
+    members:['a','b','c','d','e','f','g']};
+  const raid={route,id:'A',tier:9,best:0,rank:82,predicted:193,at:300000,epoch:2,
+    prep:{native:193,n:4096,hits:[1024,1024,1024,1024]}};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[300]});
+  const state={...s,epoch:2,resultLeft:9,ranks:{A:82},items:{attack_up:50,crit_mult_up:50}};
+  const choose=(patch={},time=301000)=>p.decide({...state,...patch},time,true,false,false,false,true);
+  assert.equal(choose()?.action,'solo');
+  assert.equal(choose()?.prediction.idleOpening,true);
+  for (const patch of [{paused:true},{focused:true},{resultLeft:4.9},{fever:{charge:1650}},
+      {epoch:3},{ranks:{A:83}},{items:{attack_up:60,crit_mult_up:51}}])
+    assert.notEqual(choose(patch)?.action,'solo');
+  assert.notEqual(choose({},420000)?.action,'solo');
+  for (const [hold,refill,window] of [[false,false,false],[false,'supply',true],[true,false,true]])
+    assert.notEqual(p.decide(state,301000,true,hold,refill,false,window)?.action,'solo');
+  p.damage.push(400);
+  assert.notEqual(choose()?.action,'solo');
+  p.damage.pop();
+  for(const change of [r=>r.route.expected=.009,r=>r.route.won=3,r=>r.prep.hits[2]--,
+      r=>r.prep.native++,r=>r.prep.n=2048,r=>r.tier=10,r=>r.route.members.pop(),
+      r=>r.route.members[0]='b',r=>r.route.members[0]='A']) {
+    p.raid=structuredClone(raid);
+    change(p.raid);
+    assert.notEqual(choose()?.action,'solo');
+  }
+});

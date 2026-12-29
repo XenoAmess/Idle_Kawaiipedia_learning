@@ -456,9 +456,16 @@ export class Policy {
       (perFight>=.008 || (rematch && raid.id===route.leader && raid.tier===4 &&
         route.gain>=.02 && route.members?.length===7 && new Set(route.members).size===7 &&
         route.members.includes(raid.id)));
-    const early=prepWindow && !refill && route?.won===3 && route.need===7 &&
-      (prepared || finish) && (this.damage.length<=1 ||
-        (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)));
+    const tenPrep=train && route.won===4 && route.need===10 && route.hp>0 &&
+      route.expected>=.01 && route.expected<=route.gain && now-raid.at<120000 &&
+      route.members?.length>=7 && route.members.length<10 && route.members.includes(route.leader) &&
+      new Set(route.members).size===route.members.length && !route.members.includes(raid.id) &&
+      raid.tier===9 && raid.best<9 && raid.rank>0 && s.ranks?.[raid.id]===raid.rank &&
+      raid.prep?.native===raid.predicted && raid.prep?.n===4096 &&
+      raid.prep.hits?.length===4 && raid.prep.hits.every(n=>n===1024);
+    const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) ||
+      (route?.won===3 && route.need===7 && (prepared || finish) && (this.damage.length<=1 ||
+        (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)))));
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
       power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0);
     if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
@@ -471,7 +478,7 @@ export class Policy {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRaid?
         {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:
-        early && finish?{...raid,idleOpening:true,...(perFight?{perFight}:{})}:raid,
+        early && (finish || tenPrep)?{...raid,idleOpening:true,...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (reserveDose && !refill) return;
