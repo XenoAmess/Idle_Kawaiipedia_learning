@@ -196,7 +196,7 @@ export async function autoRows(api,s,pick,now,stopped,directory=local) {
   const file=trialFile(directory);
   if (fs.existsSync(file)) throw new Error('Check previous row trial');
   const {before,after}=r;
-  const gains=support && before.length===2 ? await supportComparison(api,s,r,stopped) :
+  const gains=support && (before.length===2 || pairs) ? await supportComparison(api,s,r,stopped) :
     await liveComparison(api,s,before,after);
   const end=await api.read();
   if (stopped() || !safe(end,s.epoch) || end.phase!=='result' || !(end.resultLeft>=2) ||

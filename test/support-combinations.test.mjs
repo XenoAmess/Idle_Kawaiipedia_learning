@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {settledSupports,jointSupport} from '../support-combinations.mjs';
+import {strongSwap} from '../formation-watch.mjs';
+import {rowCheckNeeded,permitsRowReview} from '../gear-trial.mjs';
+
+test('historical groups need an intact last known position, including later row corrections',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'supports-'));
+  const write=(name,r)=>fs.writeFileSync(path.join(dir,name+'.json'),JSON.stringify(r));
+  t.after(()=>{
+    for (const name of ['formation-group.json','row-trial-3.json']) fs.rmSync(path.join(dir,name),{force:true});
+    fs.rmdirSync(dir);
+  });
+  const units={a:{name:'A',position:7},b:{name:'B',position:0}};
+  const group={time:new Date(1000),pairs:[[{id:'a',pos:0,name:'A'},{id:'b',pos:1,name:'B'}]],applied:1};
+  write('formation-group',group);
+  assert.deepEqual(settledSupports(units,dir),new Set(['b']));
+  const row={after:[{id:'a',position:7}],apply:{verified:true,time:new Date(2000)}};
+  write('row-trial-3',row);
+  assert.deepEqual(settledSupports(units,dir),new Set(['a','b']));
+  write('row-trial-3',{...row,pending:{}});
+  assert.equal(settledSupports(units,dir).size,0);
+  write('row-trial-3',row);
+  write('formation-group',{...group,applied:0});
+  assert.equal(settledSupports(units,dir).size,0);
+});
+
+test('rank the actual combined layout, retaining old rows and never adding separate gains',async()=>{
+  const units=Object.fromEntries(Array.from({length:10},(_,i)=>[String(i),
+    {id:String(i),position:i,element:'water',elementOptions:['water']}]));
+  const m={world:{units},rows:[[0,{}],[1,{}]],reference:{damage:1000,dps:{a:1}}};
+  const swap=(a,b)=>({names:[a,b],swaps:[[a,b]],positions:{[a]:+b,[b]:+a},elements:{},rows:2,
+    gains:{'10s@160':.2,'30s@160':.2,'60s@160':.2}});
+  const a=swap('0','1'),b=swap('2','3'),c=swap('4','5'),duplicate=swap('0','6');
+  let gain=1500;
+  const send=async({swaps,seconds,samples})=>{
+    if (!swaps) return m.reference;
+    if (swaps.length===1) return {damage:1200};
+    const damage=swaps.length>2?1250:swaps[1][0]==='2'?gain:1100;
+    return {damage:seconds===60 && samples===160 && gain===1600?1150:damage};
+  };
+  const nominate=(locked=[])=>jointSupport(m,[a],[b,c,duplicate],send,locked);
+  const proposal=await nominate();
+  assert.equal(proposal.joint,true);
+  assert.deepEqual(proposal.swaps,[...a.swaps,...b.swaps]);
+  assert.equal(proposal.gains['30s@160'],.5);
+  assert.equal(await nominate(['2']),undefined);
+  gain=1250;
+  assert.equal(await nominate(),undefined);
+  gain=1600;
+  assert.equal(await nominate(),undefined);
+});
+
+test('joint moves require two independent matching reports and a reversal price on the entire layout',()=>{
+  const before=['a','b','c','d'].map((id,position)=>({id,position,element:'wind'}));
+  const after=before.map(u=>({...u,position:u.position^1}));
+  const guard={epoch:4,formation:'rows',positions:{a:0,b:1,c:2,d:3}};
+  const row=(at,seedStart)=>({time:new Date(at).toISOString(),before,after,guard,eligible:true,from:48,to:48,
+    equipped:'kit',holdout:{samples:96,seedStart},
+    native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.3})),
+    frames:[10,30].map(()=>({gain:.2,samples:96,standardError:.01,wins:94,halves:[.15,.22]}))});
+  const pick={...row(1800001,700),confirmation:row(1700000,500)};
+  assert.ok(strongSwap(pick));
+  const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
+  const estimates=[10,30].map(seconds=>({seconds,current:1070,prior:1000,pass:true}));
+  const trial={status:'active',at:1,until:3600000,samples:160,change:{unitId:'x',slot:'weapon',to:'b'},
+    review:{at:1800000,renew:true,confirmed:true,samples:160,epoch:4,estimates},
+    evidence:{eligible:true,native:[.015,.016,.015],blocks:[300,460].map(seedStart=>({
+      seedStart,short:horizon,full:horizon}))}};
+  const s={epoch:4,equipped:'kit',formation:'rows',worn:{x:{weapon:'b'}}},now=1810000;
+  assert.equal(permitsRowReview(trial,s,pick,now),false);
+  assert.equal(rowCheckNeeded(trial,s,pick,now),trial);
+  trial.rowReview={at:now,pick:pick.time,renewedAt:1800000,epoch:4,estimates,samples:160,layout:JSON.stringify(after)};
+  assert.ok(permitsRowReview(trial,s,pick,now));
+  for (const mutate of [(t,q)=>q.confirmation.holdout.seedStart=680,
+      (t,q)=>q.confirmation.guard.epoch++, (t,q)=>q.frames[1].gain=.015,(t,q)=>q.native[0].gain=.005,
+      (t,q)=>q.before[0].id='x',(t,q)=>q.after[0].position=2,t=>delete t.rowReview.layout,
+      t=>t.rowReview.layout='partial',t=>t.rowReview.estimates[0].pass=false]) {
+    const [t,q]=structuredClone([trial,pick]);
+    mutate(t,q);
+    assert.equal(permitsRowReview(t,s,q,now),false);
+  }
+});

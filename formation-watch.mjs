@@ -7,7 +7,8 @@ import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {autoRows} from './row-trial.mjs';
-import {permitsRowReview} from './gear-trial.mjs';
+import {permitsRowReview,gearTrials,readTrial} from './gear-trial.mjs';
+import {settledSupports,jointPool,jointSupport} from './support-combinations.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {rowChoices} from './elements.mjs';
 import {supportPlans,indirectSpeedPlans,equippedReach} from './support.mjs';
@@ -170,11 +171,12 @@ export function earlySupport(results,rows,minimum=.01) {
 
 export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=false) {
   const engine=await loadEstimator({combat:true});
-  const {support,equipped,established,choices,fill,donors,mixed,earlier,paired,older}=reviewPlans(data,priorPartners(data),engine);
+  const partners=priorPartners(data);
+  const {support,equipped,established,choices,fill,donors,mixed,earlier,paired,older}=reviewPlans(data,partners,engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
   const plans=[...support,...choices,...others];
   const groups=earlierOnly ? [earlier] : [paired,singles,doubles,plans,equipped,established,donors,mixed,older,earlier];
-  let deferredEarlier=false;
+  let deferredEarlier=false,jointChecked=0,jointPairs=0;
   const workers=formationWorkers(groups);
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
   const sweep=notify && largest.length>=1024 ? {checkpoint,save:progress=>
@@ -186,18 +188,31 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
       // A large, consistent gain may also preempt a resumed coarse
       // sweep. Only the nomination goes to fresh independent audits.
       if (group===earlier && group===largest && sweep && !earlierOnly &&
-          earlySupport(passed,data.rows.length,checkpoint?.damages?.length ? .10 : .01)) {
+          (jointPairs || earlySupport(passed,data.rows.length,checkpoint?.damages?.length ? .10 : .01))) {
         deferredEarlier=true;
         break;
       }
       const results=await screenRepairs(data,group,send,group===largest?sweep:undefined,group===older);
       passed.push(...results);
+      if (group===established && notify && data.rows.length && Object.keys(data.world.units).length>=250) {
+        const trials=gearTrials(readTrial());
+        if (!trials.some(t=>t.status==='pending')) {
+          const guarded=trials.filter(t=>t.status==='active').map(t=>t.change.unitId);
+          const pool=jointPool(data,engine,partners,settledSupports(data.world.units),guarded);
+          jointChecked=pool.length;
+          const joint=await jointSupport(data,passed,pool,send,guarded);
+          if (joint) {
+            jointPairs=joint.swaps.length;
+            passed.push(joint);
+          }
+        }
+      }
       if (group===doubles) notify?.({partial:true,time:data.time,roster:Object.keys(data.world.units).length,
         doubles:doubles.length,fill:fill.length,results});
     }
     return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
   },{count:workers,gate});
-  return {time:data.time,workers,reused:sweep?.reused,deferredEarlier,earlierOnly,roster:Object.keys(data.world.units).length,active:data.rows.length,
+  return {time:data.time,workers,reused:sweep?.reused,deferredEarlier,earlierOnly,jointChecked,jointPairs,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,established:established.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
     donors:donors.length,mixed:mixed.length,earlier:earlier.length,older:older.length,paired:paired.length,results};
 }
@@ -219,7 +234,7 @@ const readLocal=name=>{
 // A material support swap can lose every opening to routine restocking.
 // Admit one final live comparison, never a write based on these scores alone.
 export function strongSwap(r) {
-  return !!(r?.eligible===true && Number.isSafeInteger(r.from) && r.from===r.to && r.before?.length===2 && r.after?.length===2 &&
+  return !!(r?.eligible===true && Number.isSafeInteger(r.from) && r.from===r.to && [2,4,6,8].includes(r.before?.length) && r.after?.length===r.before.length &&
     r.holdout?.samples>=96 && Array.isArray(r.frames) && r.frames.length===2 &&
     r.frames.every(h=>Number.isFinite(h?.gain) && h.gain>=.02) &&
     // Keep the small screening panel above the final live minimum.
@@ -428,7 +443,7 @@ export class FormationWatch {
         this.next=0;
         this.waitingSince=undefined;
         log({event:'row-review',roster:report.roster,active:report.active,support:report.support,equipped:report.equipped,
-          established:report.established,
+          established:report.established,jointChecked:report.jointChecked,jointPairs:report.jointPairs,
           workers:report.workers,reused:report.reused,elapsed:now-Date.parse(report.time),
           deferredEarlier:report.deferredEarlier,earlierOnly:report.earlierOnly,
           choices:report.choices,fill:report.fill,singles:report.singles,doubles:report.doubles,donors:report.donors,

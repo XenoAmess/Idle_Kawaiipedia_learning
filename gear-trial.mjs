@@ -9,6 +9,7 @@ import { attach,local,profile } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
 import { rowVariant } from './row-audit.mjs';
+import { confirmedPairs } from './row-trial.mjs';
 import { nearRecruit } from './rounds.mjs';
 import { compareGear, confirmGearEvidence, priceGear, provenGearPanels, strongSix, confirmsSix } from './gear-evidence.mjs';
 
@@ -197,17 +198,21 @@ function rowCheck(trial,s,pick,now) {
         })) return false;
   } else if (r.renew!==true || !Number.isSafeInteger(r.epoch) || r.epoch!==s.epoch ||
       !(trial.at<r.at && r.at<=now) || trial.until!==r.at+1800000 || !strongReview(r)) return false;
+  const joint=pick?.before?.length>2;
+  if (joint && !confirmedPairs(pick,pick.confirmation)) return false;
   const matching=!!s.equipped && [pick,pick?.confirmation].every(a=>
     a?.equipped===s.equipped && a.guard?.epoch===s.epoch &&
     Date.parse(a.time)>=trial.at && Date.parse(a.time)<=now &&
-    a.from===a.to && a.before?.length===2 && a.after?.length===2 &&
+    a.from===a.to && (joint ? a.native.every(h=>h.gain>=.01) && a.frames.every(h=>h.gain>=.02) :
+      a.before?.length===2 && a.after?.length===2) &&
     [...a.before,...a.after].every(u=>u.id!==c.unitId));
   if (!matching) return false;
-  if (r?.samples===160 && r.confirmed===true) return true;
-  if ((r && (r.samples!==80 || r.confirmed!==false)) || !pick.eligible || !pick.confirmation?.eligible) return false;
+  const confirmed=r?.samples===160 && r.confirmed===true;
+  if (!joint && confirmed) return true;
+  if ((r && !confirmed && (r.samples!==80 || r.confirmed!==false)) || !pick.eligible || !pick.confirmation?.eligible) return false;
   const v=trial.rowReview,anchor=r?.at??trial.at;
   if (v?.renewedAt!==anchor || v.pick!==pick.time) return 'compare';
-  if ((!r || v.layout) && v.layout!==JSON.stringify(pick.after)) return false;
+  if ((joint || !r || v.layout) && v.layout!==JSON.stringify(pick.after)) return false;
   return v.epoch===s.epoch && v.samples===160 && v.at>=Date.parse(pick.time) &&
     v.at>anchor && v.at<=now && strongReview(v);
 }
@@ -286,7 +291,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   if (margin===1.01 && (!forRow || trial.review) && trial.review?.epoch!==first.epoch) return;
   const parallel=samples===160 && api.capture && (workers || os.availableParallelism()>=16);
   const layout=forRow && parallel && api.previewRows ? pick.after : undefined;
-  if (forRow && !trial.review && !layout) return;
+  if (forRow && (!trial.review || pick.before.length>2) && !layout) return;
   if (parallel) {
     const started=performance.now();
     const check=s=>{
