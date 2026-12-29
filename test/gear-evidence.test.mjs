@@ -530,3 +530,65 @@ test('an overwhelming Q6 still requires full independent panels and a matched fr
     assert.ok(jobs.every(job=>job.samples===40 && job.gearPanel===true));
   }
 });
+
+test('a proven carry can test only its other Q6 slot with two current renewals and a live DPS lead',async()=>{
+  const {canPairGear,gearTrials,filterTrial}=await import('../gear-trial.mjs');
+  const {carrySixPool}=await import('../gear-watch.mjs');
+  const m=sample(),now=Date.now(),owner=m.world.equipment.byUnit.x;
+  m.reference={damage:3000,dps:{x:95}};
+  owner.items[0].quality=6;
+  owner.items.push({...gear('k'),slot:'jewel',quality:6});
+  owner.equipped.jewel='k';
+  const jewel={...gear('j'),slot:'jewel',quality:6};
+  m.pool.x=[{...gear('b'),quality:6},jewel];
+  const runners=(s,run)=>run(async r=>r.frames?
+    {seedStart:r.seedStart,samples:160,seconds:30,carry:false,
+      firstTen:Array(160).fill(r.gear?150:100),results:Array(160).fill(r.gear?450:300)}:
+    r.gear?{damage:4500}:s.reference);
+  const proof=await reviewGear(m,'X','weapon','b',500,runners);
+  const renewal=unitId=>({status:'active',change:{unitId,slot:'jewel',from:'prev',to:'equipped'},
+    at:now-2400000,until:now+1200000,samples:160,evidence:gearEvidence(proof),
+    review:{renew:true,at:now-600000,epoch:4,samples:80,estimates:[10,30].map(seconds=>({
+      seconds,pass:true,current:110,prior:100}))}});
+  const lead={status:'active',change:proof.change,epoch:4,samples:40,evidence:gearEvidence(proof),
+    at:now-300000,until:now+1500000,partner:renewal('y'),third:renewal('z'),
+    estimates:[10,30].map(seconds=>({seconds,before:3000,after:4500}))};
+  owner.equipped.weapon='b';
+  owner.items[0]=m.pool.x[0];
+  const state={epoch:4,mode:'normal',view:'home',phase:'result',resultLeft:9,invites:[],fever:{charge:0},
+    worn:{x:{weapon:'b',jewel:'k'},y:{jewel:'equipped'},z:{jewel:'equipped'}}};
+  const report=await reviewGear(m,'X','jewel','j',1000,runners);
+  const c=report.change;
+  assert.deepEqual(carrySixPool(m,lead.change),{x:[jewel]});
+  assert.deepEqual(carrySixPool(m,{...lead.change,unitId:'y'}),{});
+  assert.equal(canPairGear(lead,state,now),true);
+  assert.equal(canPairGear(lead,state,now,c),true);
+  assert.equal(canPairGear({...lead,epoch:undefined},state,now,c),true);
+  assert.equal(canPairGear(lead,state,lead.at+179999,c),false);
+  for(const diff of [{unitId:'w'},{slot:'weapon',from:'b'},{quality:5},{from:'stale'}])
+    assert.equal(canPairGear(lead,state,now,{...c,...diff}),false);
+  for(const diff of [{epoch:3},{review:{renew:false}},{until:now+180000},{estimates:[]},
+    {third:{...lead.third,review:undefined}},{partner:{...lead.partner,status:'pending'}}])
+    assert.equal(canPairGear({...lead,...diff},state,now,c),false);
+  const writes=[],save=t=>writes.push(structuredClone(t));
+  let dps=80;
+  const api={canWear:true,read:async()=>state,capture:async()=>m,
+    simulate:async()=>({epoch:4,damage:3000,units:[{id:'x',dps}]}),
+    wear:async change=>{state.worn.x[change.slot]=change.to;return true;}};
+  const apply=()=>tryGear(api,state,c,false,save,()=>false,false,report,runners,lead);
+  await assert.rejects(apply(),/Carry changed/);
+  assert.deepEqual(writes,[]);
+  dps=95;
+  const current=await apply();
+  assert.deepEqual(gearTrials(current).map(t=>t.change.unitId),['x','x','y','z']);
+  assert.equal(current.partner.third,undefined);
+  assert.equal(canPairGear(current,state,now+300000),false);
+  assert.equal(canPairGear(writes[0],state,now),false);
+  const req={action:'equip',bestUnits:['x','y','free']};
+  assert.deepEqual(filterTrial(req,current,req),{...req,omitOwner:'x',omitPartner:'y'});
+  const undo=await tryGear(api,state,{...c,from:'j',to:'k'},true,save,()=>false,false,undefined,runners,current);
+  assert.deepEqual(state.worn.x,{weapon:'b',jewel:'k'});
+  assert.deepEqual(gearTrials(undo).map(t=>t.status),['restored','active','active','active']);
+  assert.deepEqual(undo.fourth,lead.third);
+  assert.equal(canPairGear(undo,state,Date.now(),c),true);
+});

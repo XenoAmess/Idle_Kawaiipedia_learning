@@ -20,10 +20,17 @@ export function saveTrial(data) {
 
 const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
 
-// A third Q6 comparison may join two independently renewed trials.
+// Two renewed support terms can coexist with both slots on the carry.
 // Keep receipts flat, with one undo target and at most one pending write.
-export const gearTrials=trial=>[trial,trial?.partner,trial?.third].filter(Boolean);
-function flatTrial({partner,third,retained,...proof}) { return proof; }
+export const gearTrials=trial=>[trial,trial?.partner,trial?.third,trial?.fourth].filter(Boolean);
+function flatTrial({partner,third,fourth,retained,...proof}) { return proof; }
+function companions(others) {
+  return Object.fromEntries(others.map((t,i)=>[['partner','third','fourth'][i],flatTrial(t)]));
+}
+
+export function carriesTeam({damage,dps},id) {
+  return Number.isFinite(damage) && damage>0 && Number.isFinite(dps?.[id]) && dps[id]*30>=damage*.9;
+}
 
 function reviewedPrice(trial) {
   return trial.samples===160 || (trial.samples===40 && strongSix(trial.change,trial.evidence) &&
@@ -35,14 +42,27 @@ export function canPairGear(trial,s,now,change) {
   if (records.some(t=>t.status==='pending')) return false;
   const active=records.filter(t=>t.status==='active');
   if (!active.length) return true;
-  if (active.length>2 || new Set(active.map(t=>t.change?.unitId)).size!==active.length) return false;
-  if (active.length===2 && change && change.quality!==6) return false;
+  if (active.length>3 || new Set(active.map(t=>t.change?.unitId)).size!==active.length) return false;
+  if (active.length>=2 && change && change.quality!==6) return false;
+  // After the carry wins a decisive Q6 trial only its opposite slot can
+  // join. Older receipts without epoch need a preceding uninterrupted
+  // renewal in this epoch. A weak or failed renewal closes the window.
+  const anchor=active.length===3 ? active[0] : undefined;
+  if (anchor) {
+    const c=anchor.change;
+    if (!strongSix(c,anchor.evidence) || !confirmsSix(anchor.estimates,anchor.evidence) ||
+        !['weapon','jewel'].includes(c.slot) ||
+        (anchor.epoch===undefined ? !active.slice(1).some(t=>t.review?.at<anchor.at) : anchor.epoch!==s.epoch) ||
+        (!anchor.review && anchor.until!==anchor.at+1800000) ||
+        (change && (change.unitId!==c.unitId || change.slot!==(c.slot==='weapon'?'jewel':'weapon') ||
+          !change.from || change.from!==s.worn?.[c.unitId]?.[change.slot]))) return false;
+  }
   return active.every(other=>{
     const c=other.change,r=other.review;
-    if (active.length===2 && !(r?.renew===true && strongReview(r) &&
+    if (active.length>=2 && (other!==anchor || r) && !(r?.renew===true && strongReview(r) &&
         [80,160].includes(r.samples) && r.epoch===s.epoch && Number.isSafeInteger(s.epoch) &&
         r.at>other.at && r.at<=now && other.until===r.at+1800000)) return false;
-    return !!c?.unitId && c.unitId!==change?.unitId &&
+    return !!c?.unitId && (other===anchor || c.unitId!==change?.unitId) &&
       !!c.to && s.worn?.[c.unitId]?.[c.slot]===c.to && !other.recovered && !other.undo &&
       reviewedPrice(other) && other.evidence?.eligible===true && provenGearPanels(other.evidence) &&
       now>=other.at+180000 && other.until-now>180000;
@@ -209,7 +229,7 @@ export function filterTrial(req,trial,s) {
   if (records.some(t=>t.status==='pending')) return {...req,action:'cancel'};
   const active=records.filter(t=>t.status==='active');
   // The 1.1.3 dialog exposes selected owners but no trustworthy slot IDs.
-  const omitIds=active.map(t=>t.change.unitId).filter(id=>s.bestUnits?.includes(id));
+  const omitIds=[...new Set(active.map(t=>t.change.unitId))].filter(id=>s.bestUnits?.includes(id));
   if (omitIds.length) {
     if (omitIds.length>2 || !s.bestUnits.some(id=>!omitIds.includes(id) && !req.omitInactive?.includes(id)) ||
         !Array.isArray(req.bestUnits) ||
@@ -361,6 +381,7 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   check(first);
   let evidence;
   const estimates=[];
+  const others=gearTrials(previous).filter(t=>t.status==='active' && (!undo || t!==previous));
   let samples=recovered || report?160:80;
   if (report) {
     if (undo || recovered || ['unitId','slot','from','to'].some(k=>report.change?.[k]!==change[k]))
@@ -371,8 +392,13 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
     if (!evidence) throw new Error('Stale or inconclusive equipment review');
     check(await api.read());
     if (strongSix(change,evidence)) samples=40;
-    estimates.push(...await priceGear(snapshot,change,()=>liveGearControl(api,first,snapshot,check),
-      workers,(first.resultLeft-1.8)*1000-(performance.now()-started),evidence));
+    const control=async()=>{
+      const current=await liveGearControl(api,first,snapshot,check);
+      if (others.length===3 && !carriesTeam(current,change.unitId)) throw new Error('Carry changed before wear');
+      return current;
+    };
+    estimates.push(...await priceGear(snapshot,change,control,workers,
+      (first.resultLeft-1.8)*1000-(performance.now()-started),evidence));
     check(await api.read());
     if (!confirmGearEvidence(report,snapshot,first.epoch,Date.now())) throw new Error('Expired equipment review');
   } else if (!undo && api.capture) {
@@ -392,13 +418,11 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
     estimates.push({seconds,before:before.damage,after:after.damage});
   }
   const now=Date.now();
-  const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,status:'pending',
+  const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,epoch:first.epoch,status:'pending',
     ...(evidence?{evidence}:{})};
-  const others=gearTrials(previous).filter(t=>t.status==='active' && (!undo || t!==previous));
-  if (others.length>2 || (!undo && (!canPairGear(previous,first,now,report?.change??change) ||
+  if (others.length>3 || (!undo && (!canPairGear(previous,first,now,report?.change??change) ||
       (others.length && !evidence?.eligible)))) throw new Error('Another equipment trial is protected');
-  if (others.length) record.partner=flatTrial(others[0]);
-  if (others.length===2) record.third=flatTrial(others[1]);
+  Object.assign(record,companions(others));
   const retained=priorRetention(previous,change,first,now);
   if (retained) record.retained=retained;
   // Q6 is deliberately excluded from the ordinary CLI and recovery
@@ -420,7 +444,7 @@ async function trial(args) {
   const reviewed=args.length===2 && args[0]==='reviewed';
   if (previous?.status!=='active' && !gearTrials(previous).some(t=>t.status==='pending')) {
     const active=gearTrials(previous).filter(t=>t.status==='active').map(flatTrial);
-    if (active.length) previous={...active[0],...(active[1]?{partner:active[1]}:{})};
+    if (active.length) previous={...active[0],...companions(active.slice(1))};
   }
   if (gearTrials(previous).some(t=>t.status==='pending') || undo!==(previous?.status==='active'))
     throw new Error('Check the local trial and current slot');
