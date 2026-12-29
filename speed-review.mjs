@@ -246,6 +246,15 @@ export class SpeedReview {
     data.epoch=s.epoch;
     data.referenceSamples=8;
     data.reference={damage:base.damage,dps:Object.fromEntries(base.units.map(u=>[u.id,u.dps]))};
+    const miss=this.marginMiss;
+    this.marginMiss=undefined;
+    const rejectedGain=!prior && !retry && miss && s.supply20Extra && now>=miss.at && now-miss.at<300000 &&
+      carry.id===miss.id && amount===miss.amount && amount===s.items.speed_up &&
+      speed===miss.speed && used===miss.used && this.starting &&
+      Number.isSafeInteger(s.epoch) && this.starting.epoch===s.epoch &&
+      ['formation','equipped'].every(k=>s[k] && this.starting[k]===s[k]) &&
+      s.collection.revision===this.starting.collection.revision &&
+      s.collection.starRevision===this.starting.collection.starRevision ? miss.gain : undefined;
     const child=this.child=this.spawn();
     if (prior) {
       this.expanded=prior.captured;
@@ -293,6 +302,10 @@ export class SpeedReview {
         if (amount>13 && Number.isFinite(speed) && amount<=Math.ceil(speed/50) &&
             Number.isSafeInteger(used) && used>=0 && gain>0 && gain<.01 && msg.blocks[1].gain===gain) {
           this.lowGain.refill={id:carry.id,amount,speed,used,captured:now,gain};
+          if (amount>=39 && Number.isFinite(gain) && gain>=.005 && gain<=.00515 &&
+              msg.blocks.every((b,i)=>b.failed==='fast-below-1pct' && b.audit==='firstTen-margin' &&
+                b.seed===now+i*160 && b.directGauge===true && b.firstTen>0 && b.full>0))
+            this.marginMiss={at:finished,id:carry.id,amount,speed,used,gain};
           this.declined=undefined;
         }
       }
@@ -310,7 +323,7 @@ export class SpeedReview {
       }
       if (code) fail('Exit '+code);
     });
-    child.send({data,name:carry.name,amount,seeds:[now,now+160]});
+    child.send({data,name:carry.name,amount,seeds:[now,now+160],...(rejectedGain?{rejectedGain}:{})});
     log({event:'speed-audit-start',amount,stock:s.items.speed_up,name:carry.name,rate,
       ...(prior?{replaces:prior.amount}:retry?{retryOf:full}:{})});
     return true;
@@ -325,6 +338,7 @@ export function batchBlocks({proof,reports}) {
       r.gains[k]>0 && r.gains[k]<.01);
     const failed=low?low+'-below-1pct':r.failedAt;
     return {failed,gain:r.gains[failed?.split('-')[0]],...(low?{audit:r.failedAt}:{}),
+      ...(r.repeatMargin?{repeatMargin:true}:{}),
       firstTen:r.holdout?.firstTen.gain,full:r.holdout?.full.gain,
       seed:r.holdout?.seedStart,directGauge:r.directGauge};
   });
@@ -332,8 +346,8 @@ export function batchBlocks({proof,reports}) {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  analysisChild(async ({data,name,amount,seeds})=>{
-    const {proof,reports}=await evaluateSpeedBatch(data,name,amount,seeds);
+  analysisChild(async ({data,name,amount,seeds,rejectedGain})=>{
+    const {proof,reports}=await evaluateSpeedBatch(data,name,amount,seeds,undefined,rejectedGain);
     return {proof,blocks:batchBlocks({proof,reports})};
   });
 }

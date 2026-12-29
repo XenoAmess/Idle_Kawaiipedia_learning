@@ -556,3 +556,64 @@ test('the tail of settlement may drain a row worker but cannot start a speed aud
   review.child=child;
   assert.equal(review.preparePause(tail,now),false);
 });
+
+test('a repeated narrow miss reprices the fast panel but cannot create a speed nomination',async()=>{
+  const now=Date.now(),m=structuredClone(data),gain=.0051;
+  m.time=new Date(now).toISOString();
+  m.epoch=8;
+  m.formation='1:water';
+  m.reference={damage:30000,dps:{a:1000}};
+  m.stats.a.speed=7500;
+  m.world.itemInventory.speed_up=39;
+  for(const [previous,short,skip] of [[gain,153,true],[gain,162,false],[.0052,156,false],
+    [undefined,153,false],[NaN,153,false],['0.0051',153,false]]) {
+    const seen=[];
+    const pool=async (_,run)=>run(async q=>{
+      seen.push(q);
+      if(!q.frames)return q.speedId?{damage:30000+short}:m.reference;
+      const hits=Array(q.samples).fill(q.speedId?30300:30000);
+      return {seedStart:q.seedStart,results:hits,firstTen:hits};
+    });
+    const {proof,reports}=await evaluateSpeedBatch(m,'A',39,[now,now+160],pool,previous);
+    assert.equal(seen.filter(q=>q.seconds===10 && q.samples===160).length,2);
+    assert.equal(seen.filter(q=>q.frames).length,skip?0:4);
+    assert.equal(!!proof,!skip);
+    if(skip)for(const report of reports){
+      assert.equal(report.rows[0].failedAt,'fast-below-1pct');
+      assert.ok(report.rows[0].repeatMargin);
+      assert.equal(report.rows[0].holdout,undefined);
+    }
+  }
+});
+
+test('only the next compatible reprice can use two failed independent opening margins',async()=>{
+  for(const fault of ['seed','mixed','gauge','stock','gear','age','board','control','used','speed','supply',null]){
+    const {review,child,api,start}=fixture();
+    const state={...structuredClone(s),items:{speed_up:39},supply20Extra:true};
+    const snapshot=structuredClone(data);
+    snapshot.stats.a.speed=7500;
+    snapshot.world.itemInventory.speed_up=39;
+    api.read=async()=>state;
+    api.capture=async()=>structuredClone(snapshot);
+    assert.ok(await start(structuredClone(state)));
+    const gain=.0051;
+    child.emit('message',{blocks:child.message.seeds.map((seed,i)=>({
+      failed:'fast-below-1pct',gain,firstTen:gain,full:gain,seed:fault==='seed'?9:seed,
+      directGauge:fault!=='gauge',audit:fault==='mixed' && i?'full-margin':'firstTen-margin'}))});
+    child.emit('exit',0);
+    if(fault==='gear')state.equipped='new';
+    if(fault==='age')review.marginMiss.at-=300001;
+    if(fault==='stock')snapshot.world.itemInventory.speed_up=state.items.speed_up=52;
+    if(fault==='board')state.collection.revision++;
+    if(fault==='control')state.epoch++;
+    if(fault==='used')snapshot.world.units.a.permanentItemUses.speed_up++;
+    if(fault==='speed')snapshot.stats.a.speed++;
+    if(fault==='supply')state.supply20Extra=false;
+    state.progress='new';
+    api.simulate=async()=>({damage:30000,epoch:state.epoch,units:[{id:'a',name:'A',dps:1000}]});
+    review.next=0;
+    assert.ok(await start(state));
+    assert.equal(child.message.rejectedGain,fault?undefined:gain,fault);
+    assert.equal(review.marginMiss,undefined);
+  }
+});

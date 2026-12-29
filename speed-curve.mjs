@@ -21,7 +21,7 @@ function smallStack(snapshot,id,amount) {
 }
 
 // Curve and audit reports alone never authorize a dose.
-export async function speedCurve(snapshot,names,limit,send,{screen=false,seedStart,nomination=false}={}) {
+export async function speedCurve(snapshot,names,limit,send,{screen=false,seedStart,nomination=false,rejectedGain}={}) {
   const {reference,world,referenceSamples=40}=snapshot;
   const strict=seedStart!==undefined;
   if (strict && (!Number.isSafeInteger(seedStart) || seedStart<256 || !Number.isSafeInteger(seedStart+160)))
@@ -71,7 +71,15 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
       // A batch must pass all three 160-sample horizons in matchesSpeedProof.
       // Shorter screens and diagnostic sweeps do not have this cutoff.
       else if (nomination && ['fast','full','extended'].includes(key) && !(row.gains[key]>=.01)) {
-        if (row.gains[key]>=.005 && smallStack(snapshot,row.speedId,row.amount)) row.subPercent=true;
+        // One refill-only reprice after both independent opening blocks
+        // missed the safety margin. Recompute the native 160 trials even
+        // here. Any different gain gets the ordinary full review.
+        if (key==='fast' && small && Number.isFinite(rejectedGain) && rejectedGain>=.005 &&
+            rejectedGain<=.00515 && row.gains[key]>=.005 && row.gains[key]<=.00515 &&
+            smallStack(snapshot,row.speedId,row.amount) && Math.abs(rejectedGain-row.gains[key])<=1e-9) {
+          row.repeatMargin=true;
+          row.failedAt='fast-below-1pct';
+        } else if (row.gains[key]>=.005 && smallStack(snapshot,row.speedId,row.amount)) row.subPercent=true;
         else row.failedAt=key+'-below-1pct';
       }
     });
@@ -130,7 +138,7 @@ export function saveNomination(proof) {
   fs.renameSync(tmp,file);
 }
 
-export async function evaluateSpeedBatch(snapshot,name,amount,seeds,pool=withReplayWorkers) {
+export async function evaluateSpeedBatch(snapshot,name,amount,seeds,pool=withReplayWorkers,rejectedGain) {
   if (seeds.length!==2 || Math.abs(seeds[0]-seeds[1])<160 || !Number.isSafeInteger(amount) ||
       amount<2 || amount>snapshot.world.itemInventory.speed_up)
     throw new Error('Expected two disjoint blocks and a dose within inventory');
@@ -146,7 +154,7 @@ export async function evaluateSpeedBatch(snapshot,name,amount,seeds,pool=withRep
       }
       return cache.get(key);
     };
-    return Promise.all(seeds.map(seedStart=>speedCurve(snapshot,[name],[amount],compare,{screen:true,seedStart,nomination:true})));
+    return Promise.all(seeds.map(seedStart=>speedCurve(snapshot,[name],[amount],compare,{screen:true,seedStart,nomination:true,rejectedGain})));
   });
   return {proof:nominateSpeed(snapshot,reports),reports};
 }
