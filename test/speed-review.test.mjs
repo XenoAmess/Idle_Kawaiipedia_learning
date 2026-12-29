@@ -473,3 +473,33 @@ test('postpone a fresh small refill until power pricing without reserving unrela
     assert.equal(run(data).wait,false);
   }
 });
+
+test('only a very weak fast screen can defer rechecks across doses on an unchanged dominant carry',async()=>{
+  const make=async(gain=.0025,speed=5200,other=gain,failed='fast-below-1pct')=>{
+    const {api,start,review,child,events}=fixture();
+    const before={...s,ranks:{a:900},rateCapped:'a',smallCarrySpeed:speed,items:{speed_up:13}};
+    api.read=async()=>before;
+    api.capture=async()=>({...structuredClone(data),stats:{a:{speed}}});
+    assert.ok(await start(before));
+    child.emit('message',{blocks:[{failed,gain},{failed,gain:other}]});
+    child.emit('exit',0);
+    return {r:review,state:{...before,progress:'other dose'},due:review.next,events};
+  };
+  const {r,state,due,events}=await make();
+  assert.equal(r.eligible(state,due),false);
+  assert.equal(r.eligible(state,due+179999),false);
+  assert.equal(r.eligible(state,due+180000),true);
+  assert.equal(r.current(state,due),undefined);
+  assert.equal(r.refill({...state,supply20:true},due,{}),undefined);
+  for (const diff of [{items:{speed_up:14}},{epoch:9},{formation:'other'},{equipped:'new'},
+    {smallCarrySpeed:5201},{smallCarrySpeed:undefined},{rateCapped:'b'},{ranks:{a:901}},
+    {collection:{...s.collection,revision:3}},{collection:{...s.collection,starRevision:4}}])
+    assert.equal(r.eligible({...state,...diff},due),true);
+  const n=events.length;
+  for (const at of [due,due+1]) r.observe(state,at,e=>events.push(e));
+  assert.deepEqual(events.slice(n),[{event:'speed-audit-small-hold',stock:13,remaining:180000}]);
+  for (const args of [[.002501],[0],[.002,5199],[.002,5200,.0021],[.002,5200,.002,'full-below-1pct']]) {
+    const t=await make(...args);
+    assert.equal(t.r.eligible(t.state,t.due),true);
+  }
+});

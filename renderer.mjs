@@ -518,6 +518,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const rateCapped=!reason && state.battleMode==='normal' && total>0 && getBaseStats
       ? owned.find(u=>damageOf(u.id)>=total*.9 &&
         (getBaseStats(u).critRate>=100 || rateRoom(u,true)===0))?.id : undefined;
+    // Only a negative speed screen uses this hint. Spending and refill
+    // proofs still compare the full build and run their own checks.
+    const smallCarrySpeed=rateCapped && damageOf(rateCapped)>=total*.999999 &&
+      state.itemInventory?.speed_up>=2 && state.itemInventory.speed_up<=13
+      ? getBaseStats(state.units[rateCapped]).speed : undefined;
     const surplus=supplyTable && state.itemInventory.crit_rate_up>6;
     const surplusCarry=surplus && rateCapped && damageOf(rateCapped)>=total*.99 &&
       damageOf(rateCapped)<=total ? rateCapped : undefined;
@@ -526,7 +531,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const splitRate=rateCapped && damageOf(rateCapped)>=total*.99 && state.itemInventory?.crit_rate_up>=12;
     const rateTotal=rateCapped?total-damageOf(rateCapped):total;
     return {
-      view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,doseTicket:lock.doseTicket,
+      view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,smallCarrySpeed,doseTicket:lock.doseTicket,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
       // The 1/60 s key grid represents each 50 ms game tick exactly (three grid units).
       endTick: Math.round((Math.round(state.damageClockSeconds * 60) + Math.round(state.battleTimer * 60))/6),

@@ -89,6 +89,11 @@ export class SpeedReview {
       // only the timer for the smaller native rejection. All comparisons
       // and both frame groups must start again from a new capture.
       const low=this.lowGain,stock=s.items?.speed_up;
+      if (low?.weak && !low.reported && now>=this.next && free(s) && s.battleLeft>=6 &&
+          s.fever.charge<1680 && this.starting?.progress!==s.progress && this.repeatedSmall(s,now)) {
+        log({event:'speed-audit-small-hold',stock,remaining:300000-(now-low.at)});
+        low.reported=true;
+      }
       if (low && this.next===low.at+120000 && now>=low.at+5000 && now<this.next &&
           s.epoch===low.epoch && free(s) && s.fever.charge<1680 && s.battleLeft>=6 &&
           Number.isSafeInteger(stock) && stock>=Math.max(20,low.amount+Math.min(13,Math.ceil(low.amount/2)))) {
@@ -149,8 +154,10 @@ export class SpeedReview {
     return low && a && low.amount<=13 && low.amount===s.items.speed_up &&
       now>=low.at && now-low.at<600000 && this.next===low.at+120000 &&
       Number.isSafeInteger(a.ranks?.[this.id]) && s.ranks?.[this.id]===a.ranks[this.id] &&
-      ['epoch','formation','equipped','progress'].every(k=>a[k]===s[k]) &&
-      a.collection?.revision===s.collection?.revision && a.collection?.starRevision===s.collection?.starRevision;
+      ['epoch','formation','equipped'].every(k=>a[k]===s[k]) &&
+      a.collection?.revision===s.collection?.revision && a.collection?.starRevision===s.collection?.starRevision &&
+      (a.progress===s.progress || (low.weak && now-low.at<300000 && s.rateCapped===this.id &&
+        s.smallCarrySpeed===low.speed));
   }
   eligible(s,now) {
     return !this.repeatedSmall(s,now) && !this.child && now>=this.next && s.items.speed_up>=2 && free(s) &&
@@ -259,6 +266,15 @@ export class SpeedReview {
           ['fast','full','extended'].some(k=>msg.blocks.every(b=>b?.failed===k+'-below-1pct'))) {
         this.lowGain={at:finished,amount,epoch:s.epoch};
         const gain=msg.blocks[0].gain;
+        // Other doses change progress. For a very weak small stack on
+        // the same dominant carry, give the next supply five minutes.
+        // This hint cannot create a refill quote or authorize spending.
+        if (amount<=13 && s.rateCapped===carry.id && s.smallCarrySpeed===speed &&
+            Number.isFinite(speed) && speed>=400*amount && gain>0 && gain<=.0025 &&
+            msg.blocks.every(b=>b.failed==='fast-below-1pct' && b.gain===gain)) {
+          this.lowGain.weak=true;
+          this.lowGain.speed=speed;
+        }
         if (amount>13 && Number.isFinite(speed) && amount<=Math.ceil(speed/50) &&
             Number.isSafeInteger(used) && used>=0 && gain>0 && gain<.01 && msg.blocks[1].gain===gain) {
           this.lowGain.refill={id:carry.id,amount,speed,used,captured:now,gain};
