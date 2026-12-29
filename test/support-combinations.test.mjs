@@ -161,3 +161,42 @@ test('a losing swap of matching supports can complete an otherwise missed joint 
   main.gains['60s@160']=.03;
   assert.equal(await run(),undefined);
 });
+
+test('replace a greedy neighbour and re-rank close four-pair layouts before two live audits',async()=>{
+  const units=Object.fromEntries(Array.from({length:10},(_,i)=>[String(i),
+    {id:String(i),position:i,element:'water',elementOptions:['water'],trait:{type:'speed_mult'}}]));
+  const m={world:{units},rows:[[0,{}],[1,{}]],reference:{damage:10000,dps:{a:1}}};
+  const swap=i=>({swaps:[[String(i),String(i+1)]],names:[String(i),String(i+1)],
+    positions:{[i]:i+1,[i+1]:i},elements:{},rows:2,
+    gains:{'10s@160':.021,'30s@160':.0327,'60s@160':.023}});
+  const [main,...pool]=[0,2,4,6,8].map(swap);
+  const short={0:10607,2:10304,4:10245,6:10109,8:9730,'04':10870,
+    '0246':10493,'0468':10860,'0268':11046,'0248':11043};
+  const long={0:10749,'04':11014,'0246':11104,'0468':11325,'0268':11129,'0248':11260};
+  const full={10:12311,30:11228,60:10320};
+  let prices=0;
+  const send=async({swaps,seconds,samples})=>{
+    if (!swaps) return m.reference;
+    const key=swaps.map(([id])=>id).join('');
+    if (samples===8) return {damage:short[key]??10000};
+    if (samples===40 && seconds===30) {
+      if (key==='0468') prices++;
+      return {damage:long[key]};
+    }
+    return {damage:key==='0468'?(samples===40?12847:full[seconds]):10000};
+  };
+  const run=(guard=[])=>jointSupport(m,[main],pool,send,guard);
+  const pick=await run();
+  assert.ok(pick.joint && pick.conditional);
+  assert.deepEqual(pick.swaps.map(([id])=>id),['0','4','6','8']);
+  assert.equal(prices,1);
+  assert.equal(await run(['8']),undefined);
+  for (const [panel,key,value] of [[short,'0468',10700],[long,'04',11325],[long,'0246',11325],
+      [long,'0246',NaN],[long,'0',10800],[full,60,10299],[full,30,11199],[full,10,11999],
+      [main.gains,'10s@160',.08],[main.gains,'60s@160',.029]]) {
+    const old=panel[key];
+    panel[key]=value;
+    assert.equal(await run(),undefined,key);
+    panel[key]=old;
+  }
+});

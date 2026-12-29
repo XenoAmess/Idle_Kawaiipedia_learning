@@ -82,25 +82,46 @@ export async function jointSupport(data,current,historical,send,protectedIds=[])
     // Two supports with the same trait can redistribute a buff to a
     // new neighbour. Price that fourth pair on the actual three-pair
     // layout even if it narrowly lost its isolated eight-sample test.
-    if (strong!==1 || top.length!==3) return;
+    if (strong!==1 || top.length<3) return;
+    // Four good isolated scores can hide a bad interaction. Keep the
+    // strongest single and try dropping each of its three neighbours.
+    const replace=top.length===4;
+    const anchors=replace?[1,2,3].map(i=>top.filter((_,j)=>j!==i)):[top];
     const extra=[];
     for (const {p,damage} of ranked) {
       if (!(damage>=base*.95 && damage<base*1.01)) continue;
       const [a,b]=p.swaps[0];
       const type=data.world.units[a]?.trait?.type;
       if (!type || type!==data.world.units[b]?.trait?.type || used.has(a) || used.has(b)) continue;
-      const full=combinedSupports(units,[...top,p]).find(q=>q.swaps.length===4);
-      if (full) extra.push(full);
+      for (const anchor of anchors) {
+        const full=combinedSupports(units,[...anchor,p]).find(q=>q.swaps.length===4);
+        if (full) extra.push(full);
+        if (extra.length===8) break;
+      }
       if (extra.length===8) break;
     }
-    const fourth=(await rank(extra)).sort((a,b)=>b.damage-a.damage)[0];
-    if (!fourth || !(fourth.damage>best.damage && fourth.damage>ranked[0].damage*1.03)) return;
-    const longer=p=>send({seconds:30,samples:40,swaps:p.swaps,elements:p.elements});
-    const [joint,alone]=await Promise.all([longer(fourth.p),longer(ranked[0].p)]);
-    if (!(alone.damage>0 && Number.isFinite(joint.damage) && joint.damage>alone.damage*1.05)) return;
-    best=fourth;
+    const shortlist=(await rank(extra)).sort((a,b)=>b.damage-a.damage)
+      .filter(r=>replace ? r.damage>=best.damage*.99 && r.damage>ranked[0].damage*1.02 :
+        r.damage>best.damage && r.damage>ranked[0].damage*1.03).slice(0,replace?3:1);
+    if (!shortlist.length) return;
+    // The eight-sample order can reverse on forty. A replacement also
+    // has to beat both the best subset and the original four together.
+    const longer=async p=>({p,damage:(await send({seconds:30,samples:40,swaps:p.swaps,elements:p.elements})).damage});
+    const original=replace && options.find(p=>p.swaps.length===4);
+    if (replace && !original) return;
+    const controls=replace?[ranked[0].p,best.p,...(original===best.p?[]:[original])]:[ranked[0].p];
+    const prices=await Promise.all([...controls,...shortlist.map(r=>r.p)].map(longer));
+    if (prices.some(r=>!Number.isFinite(r.damage) || r.damage<=0)) return;
+    const winner=prices.slice(controls.length).sort((a,b)=>b.damage-a.damage)[0];
+    if (!(winner.damage>prices[0].damage*1.05) ||
+        prices.slice(1,controls.length).some(r=>r.damage>=winner.damage)) return;
+    best=winner;
   }
-  const [candidate]=await screenRepairs(data,[best.p],send);
+  // screenRepairs copies the plan shallowly. Reuse only this call's
+  // exact winner, never its control or an independent audit.
+  const [candidate]=await screenRepairs(data,[best.p],opts=>
+    opts.swaps===best.p.swaps && opts.elements===best.p.elements && opts.seconds===30 &&
+    opts.samples===(extend?40:8) ? {damage:best.damage} : send(opts));
   if (!candidate) return;
   const wins=(h,min,margin)=>{
     const key=h+'s@160',gain=candidate.gains[key];
@@ -114,8 +135,12 @@ export async function jointSupport(data,current,historical,send,protectedIds=[])
     // Both playable horizons must beat every surviving single. Keep
     // the longer stress test positive and ahead as well. This only
     // nominates a layout for two fresh independent frame audits.
+    // If a fourth pair was replaced, its forty-sample price already
+    // beat both controls. A larger opening lead can trade half a point
+    // of relative stress margin, never the 3% absolute minimum.
+    const stress=top.length===4 && wins(10,.20,.15) ? .005 : .01;
     if (!(candidate.gains['10s@40']>=.15 && wins(10,.20,.10) &&
-        wins(30,.12,.08) && wins(60,.03,.01))) return;
+        wins(30,.12,.08) && wins(60,.03,stress))) return;
     return {...candidate,joint:true,conditional:true};
   }
   if (![10,30,60].every(h=>wins(h,.10,.05))) {
