@@ -147,8 +147,9 @@ export async function screenPower(api,s,item,stopped,report={}) {
   if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4 ||
       s.phase!=='battle' || !sameOpening(s,s)) return reject('opening');
   const tick=performance.now();
-  const other=item==='attack_up'?'crit_mult_up':'attack_up';
-  const budget=s.battleLeft>=7 && s.items[item]>=24 && s.items[other]>=24 ? 2400 : 1550;
+  // The last large stack still needs the same five recipient previews.
+  // Keep the short limit for a second pass late in the battle.
+  const budget=s.battleLeft>=7 && s.items[item]>=24 ? 2400 : 1550;
   const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (base?.epoch!==s.epoch) return reject('control');
   const plans=choices(base.units,{[item]:3},item);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Dosing,pairedIdentities} from '../dosing.mjs';
-import {compareElixirs} from '../elixirs.mjs';
+import {compareElixirs,screenPower} from '../elixirs.mjs';
 
 const s={view:'home',mode:'normal',phase:'battle',battleLeft:9,invites:[],fever:{},epoch:2,
   endTick:100,levels:18,items:{attack_up:47},contributions:{a:99,b:1},formation:'f',progress:'p',equipped:'e',roster:5};
@@ -142,4 +142,24 @@ test('a failed second screen keeps the first valid shortlist intact',async()=>{
   assert.equal(event.ready,true);
   assert.equal(event.pair.reason,'interrupted');
   assert.equal(d.prepared.pair,undefined);
+});
+
+test('finish a slow single-stack preview early in battle, keep the shorter budget for late inputs',async t=>{
+  let elapsed=0;
+  t.mock.method(performance,'now',()=>elapsed);
+  for (const [battleLeft,stock,delay,ready] of [[7,52,335,true],[6.9,52,335,false],
+      [8,23,335,false],[9,52,490,false],[8,52,300,true]]) {
+    const {api,calls}=fixture(),simulate=api.simulate;
+    const state={...s,battleLeft,items:{crit_mult_up:stock,attack_up:0}};
+    api.state=state;
+    api.simulate=async(...args)=>{elapsed+=delay;return simulate(...args);};
+    const report={};
+    const offer=await screenPower(api,state,'crit_mult_up',()=>false,report);
+    assert.equal(!!offer,ready);
+    if (ready) {
+      assert.equal(calls.length,6);
+      assert.deepEqual(offer.ids,['a','e','b']);
+      assert.equal(offer.elapsed,delay*6);
+    } else assert.equal(report.reason,'time budget');
+  }
 });
