@@ -291,3 +291,26 @@ test('only an already nominated high-gain item can start read-only confirmation 
   await run();
   assert.equal(watch.ready.eligible,true);
 });
+
+test('price upstream support even if the intermediate unit has no spare gear',async()=>{
+  const {gearFocus}=await import('../gear-scout.mjs');
+  const s=sample();
+  s.world.units.x.position=32;
+  for (const [id,position] of [['far',40],['indirect',39],['direct',38],['other',37]]) {
+    s.world.units[id]={id,position};
+    if (id!=='direct') s.pool[id]=[{slot:'jewel'}];
+    s.reference.dps[id]=0;
+  }
+  const routes=new Map([[38,32],[39,38],[40,39],[37,40]]);
+  const check=()=>{
+    const focus=gearFocus(s,(_,from,to)=>routes.get(from)===to);
+    assert.deepEqual(Object.keys(focus.pool).sort(),['indirect','x']);
+    assert.equal(focus.pool.indirect,s.pool.indirect);
+    assert.equal(focus.world,s.world);
+  };
+  check();
+  s.world.units=Object.fromEntries(Object.entries(s.world.units).reverse());
+  check();
+  routes.delete(38);
+  assert.deepEqual(Object.keys(gearFocus(s,(_,from,to)=>routes.get(from)===to).pool),['x']);
+});

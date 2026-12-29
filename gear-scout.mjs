@@ -125,7 +125,13 @@ export function gearFocus(snapshot,reach) {
   const {units}=snapshot.world;
   const values=Object.values(units);
   const lead=values.sort((a,b)=>snapshot.reference.dps[b.id]-snapshot.reference.dps[a.id])[0];
-  const keys=new Set(values.filter(u=>u===lead || reach(u,u.position,lead.position)).map(u=>u.id));
+  // A support can itself be buffed. Freeze the first layer before
+  // expanding so the pool cannot grow transitively with roster order.
+  const direct=values.filter(u=>u!==lead && reach(u,u.position,lead.position));
+  const keys=new Set([lead.id,...direct.map(u=>u.id)]);
+  for (const u of values) {
+    if (!keys.has(u.id) && direct.some(target=>reach(u,u.position,target.position))) keys.add(u.id);
+  }
   const pool=Object.fromEntries(Object.entries(snapshot.pool).filter(([id])=>keys.has(id)));
   return {...snapshot,pool};
 }
