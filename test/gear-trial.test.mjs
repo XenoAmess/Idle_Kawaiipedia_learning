@@ -384,3 +384,44 @@ test('a strong short renewal requests one separate 160-sample check only for an 
   assert.equal(permitsRowReview(trial,s,pick,now+2),false);
   assert.equal(rowCheckNeeded(trial,s,pick,now+2),undefined);
 });
+
+test('first term requires a controlled reversal on the exact proposed layout without extending the trial',async()=>{
+  const horizon={samples:160,wins:130,standardError:.001,gain:.011,halves:[.011,.012]};
+  const trial={...record,at:1000,until:1801000,samples:160,endTick:1,
+    estimates:[10,30].map(seconds=>({seconds,before:100,after:105})),
+    evidence:{eligible:true,native:[.03,.03,.03],blocks:[300,460].map(seedStart=>({
+      seedStart,short:horizon,full:horizon}))}};
+  const s={...state(),phase:'battle',battleLeft:9,endTick:2,formation:'rows',
+    worn:{x:{weapon:'b'}},equipped:'a|b',favoriteTimes:{}};
+  const before=[{id:'y',position:1,element:'water'},{id:'z',position:2,element:'fire'}];
+  const after=before.map(u=>({...u,position:3-u.position}));
+  const audit=ms=>({eligible:true,equipped:s.equipped,time:new Date(ms).toISOString(),guard:{epoch:4,formation:'rows'},
+    from:0,to:0,before,after});
+  const pick={...audit(3000),confirmation:audit(2000)},now=4000;
+  const units=[{id:'x',position:0,element:'fire'},...before];
+  const snapshot={rows:[],world:{units:Object.fromEntries(units.map(u=>[u.id,{...u,elementOptions:[u.element]}])),
+    equipment:{byUnit:{x:{equipped:{weapon:'b'}}}}},pool:{x:[{slot:'weapon',instanceId:'a'}]}};
+  const workers=(next,run)=>{
+    assert.equal(next.world.units.y.position,2);
+    return run(async req=>({damage:req.gear?1000:1050,dps:{x:35,y:0,z:0}}));
+  };
+  const api={canWear:true,read:()=>s,capture:()=>structuredClone(snapshot),
+    previewRows:(layout,n,seconds,fav)=>{
+      assert.deepEqual([layout,n,seconds,fav],[after,40,30,{}]);
+      return {epoch:4,damage:1050,units:units.map(({id})=>({id,dps:id==='x'?35:0}))};
+    }};
+  const run=overrides=>reviewRetention(trial,{...api,...overrides},s,now,()=>false,()=>now+1,0,workers,()=>{},pick);
+  assert.equal(permitsRowReview(trial,s,pick,now),false);
+  assert.equal(rowCheckNeeded(trial,s,pick,now),trial);
+  for (const d of [{samples:80},{estimates:[]},{until:1801001},{estimates:trial.estimates.map(v=>({...v,after:100.2}))}])
+    assert.equal(rowCheckNeeded({...trial,...d},s,pick,now),undefined);
+  assert.equal(await run({previewRows:null}),undefined);
+  assert.equal(await run({previewRows:(...args)=>({...api.previewRows(...args),damage:900})}),undefined);
+  const extra=await run();
+  assert.deepEqual(Object.keys(extra),['rowReview']);
+  Object.assign(trial,extra);
+  assert.equal(permitsRowReview(trial,s,pick,now+2),true);
+  assert.equal(permitsRowReview(trial,s,{...pick,after:before},now+2),false);
+  assert.equal(trial.until,1801000);
+  assert.equal(trial.review,undefined);
+});

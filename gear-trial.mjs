@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { attach,local,profile } from './game.mjs';
 import { bind } from './renderer.mjs';
 import { withPilotLock } from './worker-lock.mjs';
+import { rowVariant } from './row-audit.mjs';
 import { nearRecruit } from './rounds.mjs';
 import { compareGear, confirmGearEvidence, priceGear, provenGearPanels } from './gear-evidence.mjs';
 
@@ -153,22 +154,30 @@ function rowCheck(trial,s,pick,now) {
   const c=trial.change,r=trial.review;
   if (!c?.to || s.worn?.[c.unitId]?.[c.slot]!==c.to || trial.undo || trial.recovered ||
       trial.samples!==160 || !trial.evidence?.eligible || !provenGearPanels(trial.evidence) ||
-      r?.renew!==true ||
-      !Number.isSafeInteger(r.epoch) || r.epoch!==s.epoch || !(trial.at<r.at && r.at<=now) ||
-      trial.until!==r.at+1800000 || !(trial.until-now>180000) ||
-      !strongReview(r)) return false;
+      !(trial.until-now>180000)) return false;
+  // Before the first renewal we need a verified original 160-panel
+  // trial AND a fresh reversal comparison on the proposed layout.
+  if (!r) {
+    if (trial.until!==trial.at+1800000 || trial.estimates?.length!==2 ||
+        ![10,30].every((seconds,i)=>{
+          const v=trial.estimates[i];
+          return v?.seconds===seconds && v.before>0 && Number.isFinite(v.after) && v.after>=v.before*1.01;
+        })) return false;
+  } else if (r.renew!==true || !Number.isSafeInteger(r.epoch) || r.epoch!==s.epoch ||
+      !(trial.at<r.at && r.at<=now) || trial.until!==r.at+1800000 || !strongReview(r)) return false;
   const matching=!!s.equipped && [pick,pick?.confirmation].every(a=>
     a?.equipped===s.equipped && a.guard?.epoch===s.epoch &&
     Date.parse(a.time)>=trial.at && Date.parse(a.time)<=now &&
     a.from===a.to && a.before?.length===2 && a.after?.length===2 &&
     [...a.before,...a.after].every(u=>u.id!==c.unitId));
   if (!matching) return false;
-  if (r.samples===160 && r.confirmed===true) return true;
-  if (r.samples!==80 || r.confirmed!==false || !pick.eligible || !pick.confirmation?.eligible) return false;
-  const v=trial.rowReview;
-  if (v?.renewedAt!==r.at || v.pick!==pick.time) return 'compare';
+  if (r?.samples===160 && r.confirmed===true) return true;
+  if ((r && (r.samples!==80 || r.confirmed!==false)) || !pick.eligible || !pick.confirmation?.eligible) return false;
+  const v=trial.rowReview,anchor=r?.at??trial.at;
+  if (v?.renewedAt!==anchor || v.pick!==pick.time) return 'compare';
+  if ((!r || v.layout) && v.layout!==JSON.stringify(pick.after)) return false;
   return v.epoch===s.epoch && v.samples===160 && v.at>=Date.parse(pick.time) &&
-    v.at>r.at && v.at<=now && strongReview(v);
+    v.at>anchor && v.at<=now && strongReview(v);
 }
 
 export function monitorTrial(trial,s,now) {
@@ -209,8 +218,9 @@ function safe(s,epoch) {
     s.epoch===epoch && !s.fever.ready && !s.fever.running && s.fever.charge<1750 && !s.invites.length;
 }
 
-async function liveGearControl(api,first,snapshot,check,favoriteTimes) {
-  const live=await api.simulate([],40,undefined,undefined,30,undefined,favoriteTimes);
+async function liveGearControl(api,first,snapshot,check,favoriteTimes,layout) {
+  const live=layout ? await api.previewRows(layout,40,30,favoriteTimes) :
+    await api.simulate([],40,undefined,undefined,30,undefined,favoriteTimes);
   check(await api.read());
   if (live?.epoch!==first.epoch || !Array.isArray(live.units) ||
       live.units.length!==Object.keys(snapshot.world.units).length ||
@@ -237,12 +247,14 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   const valid=s=>safe(s,first.epoch) && s.phase==='battle' && !nearRecruit(s) &&
     s.worn[change.unitId]?.[change.slot]===change.from &&
     ['levels','formation','progress','equipped','gear','endTick'].every(k=>s[k]===first[k]);
-  if (!valid(first) || !(first.battleLeft>=8) || ((confirm || forRow) && first.endTick===trial.review.endTick)) return;
+  if (!valid(first) || !(first.battleLeft>=8) || ((confirm || forRow) && first.endTick===(trial.review?.endTick??trial.endTick))) return;
   const estimates=[];
   const samples=confirm || reprice || forRow ? 160 : 80;
   const margin=reprice || forRow ? 1.01 : confirm ? retentionMargin(trial) : 1.02;
-  if (margin===1.01 && trial.review.epoch!==first.epoch) return;
+  if (margin===1.01 && (!forRow || trial.review) && trial.review?.epoch!==first.epoch) return;
   const parallel=samples===160 && api.capture && (workers || os.availableParallelism()>=16);
+  const layout=forRow && parallel && api.previewRows ? pick.after : undefined;
+  if (forRow && !trial.review && !layout) return;
   if (parallel) {
     const started=performance.now();
     const check=s=>{
@@ -259,9 +271,11 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
         if (!Number.isFinite(value) || value<0 || !(value<=(u.favoriteSeconds??0))) return;
         u.favoriteSeconds=value;
       }
+      const values=k=>Object.fromEntries(layout.map(u=>[u.id,u[k]]));
+      const source=layout ? rowVariant(snapshot,{positions:values('position'),elements:values('element'),rows:pick.to}).next : snapshot;
       const budget=Math.min(8000,(first.battleLeft-1)*1000)-(performance.now()-started);
-      const prices=await compareGear(snapshot,change,
-        ()=>liveGearControl(api,first,snapshot,check,first.favoriteTimes),workers,budget);
+      const prices=await compareGear(source,change,
+        ()=>liveGearControl(api,first,source,check,first.favoriteTimes,layout),workers,budget);
       check(await api.read());
       for (const {seconds,before:current,after:prior} of prices)
         estimates.push({seconds,current,prior,pass:current>=margin*prior});
@@ -284,8 +298,10 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   if (stopped() || !(at>=now)) return;
   const timing=parallel?{parallel:true,elapsed:at-now}:{};
   if (forRow) {
-    if (at-trial.review.at>0 && trial.until-at>180000 && at-Date.parse(pick.time)<=600000)
-      return {rowReview:{at,pick:pick.time,renewedAt:trial.review.at,estimates,samples,
+    const renewedAt=trial.review?.at??trial.at;
+    if (at>renewedAt && trial.until-at>180000 && at-Date.parse(pick.time)<=600000)
+      return {rowReview:{at,pick:pick.time,renewedAt,estimates,samples,
+        ...(layout?{layout:JSON.stringify(layout)}:{}),
         endTick:first.endTick,epoch:first.epoch,...timing}};
     return;
   }
