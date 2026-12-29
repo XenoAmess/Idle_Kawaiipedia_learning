@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,formationControls,strongSwap,canPriceSwap,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
+import {FormationWatch,formationControls,strongSwap,canPriceSwap,reviewPlans,splitRepairs,formationOrder,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -1230,4 +1230,56 @@ test('only a marked four-pair candidate can reserve on the conditional horizon t
   record.conditional=true;
   record.native[2].gain=.119;
   assert.equal(watch.jointConfirmation(s,186000),false);
+});
+
+test('a large last row cannot bury the support panel or drop deferred repairs',()=>{
+  const set={support:['s'],choices:['c'],others:Array.from({length:45216},(_,i)=>i),
+    paired:[],singles:[],doubles:[],equipped:['e'],established:['p'],donors:['d'],
+    mixed:[],older:['o'],earlier:['r']};
+  const first=formationOrder(set);
+  const before=first.groups.slice(0,-first.deferred.length);
+  assert.deepEqual(before.flat(),['s','c','e','p']);
+  assert.deepEqual(first.deferred.flat(),['d','o',...set.others,'r']);
+  assert.deepEqual(formationOrder(set,undefined,true).groups,first.deferred);
+  const prefix={total:45218};
+  const legacy=formationOrder(set,prefix,true);
+  assert.ok(legacy.legacy);
+  assert.deepEqual(legacy.groups.at(-2),['s','c',...set.others]);
+  assert.deepEqual(formationOrder(set,{total:45216},true).groups,first.deferred);
+  const small=formationOrder({...set,others:[1,2]});
+  assert.deepEqual(small.groups[3],['s','c',1,2]);
+  assert.deepEqual(small.deferred,[set.earlier]);
+});
+
+test('park a mixed prefix across a support nomination and restart only its fresh audit',async()=>{
+  const f=trial();
+  f.watch.resume(321,f.s,40000,()=>{},()=>{});
+  await f.poll();
+  const frozen=f.sent[0],checkpoint={damages:Array(1024).fill(30),total:45228};
+  f.child.emit('message',{time:frozen.time,progress:checkpoint});
+  const files=Object.fromEntries(f.saved);
+  const g=trial();
+  g.watch.resume(321,g.s,70000,()=>{},k=>files[k]);
+  await g.poll(72000);
+  const nominee={swaps:[],elements:{a:'wind'},positions:{},gains:{'10s@160':.02,'30s@160':.02,'60s@160':.02}};
+  g.child.emit('message',{time:frozen.time,roster:1,deferredEarlier:true,results:[nominee]});
+  g.child.emit('exit',0);
+  g.sim.damage=60;
+  await g.poll(73000);
+  assert.equal(g.sent[1].snapshot.reference.damage,60);
+  assert.equal(g.watch.sweep.checkpoint,checkpoint);
+  Object.assign(files,Object.fromEntries(g.saved));
+  const h=trial();
+  h.watch.resume(321,h.s,74000,()=>{},k=>files[k]);
+  h.sim.damage=80;
+  await h.poll(75000);
+  assert.equal(h.sent[0].snapshot.reference.damage,80);
+  assert.equal(h.sent[0].source,frozen.time);
+  assert.equal(h.watch.sweep.checkpoint,checkpoint);
+  h.child.emit('message',{source:frozen.time,time:h.sent[0].snapshot.time,results:[
+    {time:h.sent[0].snapshot.time,guard:{epoch:1,formation:h.s.formation},eligible:false}]});
+  h.child.emit('exit',0);
+  await h.poll(210000);
+  assert.deepEqual(h.sent[1],{frozen,checkpoint,earlierOnly:true});
+  assert.equal(h.watch.candidate,undefined);
 });

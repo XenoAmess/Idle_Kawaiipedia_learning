@@ -184,13 +184,30 @@ export function formationControls(measure) {
   };
 }
 
+// A full last row can generate tens of thousands of repairs. Screen
+// recent supports independently so they can join the equipped and
+// historical support search before the two-sample repair sweep.
+// A previous mixed prefix retains its exact signature, order and ties.
+export function formationOrder({support,choices,others,paired,singles,doubles,equipped,established,
+  donors,mixed,older,earlier},checkpoint,earlierOnly=false) {
+  const quick=[...support,...choices];
+  const split=others.length>=1024 && quick.length<=500;
+  const legacy=split && quick.length>0 && checkpoint?.total===others.length+quick.length;
+  const bulk=legacy?[...quick,...others]:others;
+  const secondary=[donors,mixed,older];
+  const deferred=split?[...secondary,bulk,earlier]:[earlier];
+  const first=[paired,singles,doubles,split?quick:[...quick,...others],equipped,established];
+  if (!split) first.push(...secondary);
+  return {groups:earlierOnly?deferred:[...first,...deferred],deferred,legacy};
+}
+
 export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=false) {
   const engine=await loadEstimator({combat:true});
   const partners=priorPartners(data);
   const {support,equipped,established,choices,fill,donors,mixed,earlier,paired,older}=reviewPlans(data,partners,engine);
   const {singles,doubles=[],others}=splitRepairs(fill);
-  const plans=[...support,...choices,...others];
-  const groups=earlierOnly ? [earlier] : [paired,singles,doubles,plans,equipped,established,donors,mixed,older,earlier];
+  const {groups,deferred,legacy}=formationOrder({support,choices,others,paired,singles,doubles,
+    equipped,established,donors,mixed,older,earlier},checkpoint,earlierOnly);
   let deferredEarlier=false,jointChecked=0,jointPairs=0;
   const workers=formationWorkers(groups);
   const largest=groups.reduce((a,b)=>a.length>=b.length?a:b);
@@ -203,7 +220,7 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
       if (!group.length) continue;
       // A large, consistent gain may also preempt a resumed coarse
       // sweep. Only the nomination goes to fresh independent audits.
-      if (group===earlier && group===largest && sweep && !earlierOnly &&
+      if (group===deferred.find(g=>g.length) && deferred.includes(largest) && sweep && !earlierOnly &&
           (jointPairs || earlySupport(passed,data.rows.length,checkpoint?.damages?.length ? .10 : .01))) {
         deferredEarlier=true;
         break;
@@ -226,7 +243,15 @@ export async function analyzeFormation(data,notify,gate,checkpoint,earlierOnly=f
       if (group===doubles) notify?.({partial:true,time:data.time,roster:Object.keys(data.world.units).length,
         doubles:doubles.length,fill:fill.length,results});
     }
-    return passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
+    const ranked=passed.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
+    if (!legacy || earlierOnly) return ranked;
+    const seen=new Set();
+    return ranked.filter(p=>{
+      const key=arrangement(p);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   },{count:workers,gate});
   return {time:data.time,workers,reused:sweep?.reused,deferredEarlier,earlierOnly,jointChecked,jointPairs,roster:Object.keys(data.world.units).length,active:data.rows.length,
     support:support.length,equipped:equipped.length,established:established.length,choices:choices.length,fill:fill.length,singles:singles.length,doubles:doubles.length,
@@ -286,14 +311,15 @@ export class FormationWatch {
     try {
       const report=read('row-review');
       const progress=read('row-progress');
+      const parked=progress?.time===report?.time && report?.deferredEarlier===true;
       if (progress?.pid===pid && progress.layout===identity(s) && progress.epoch===s.epoch &&
-          progress.roster===s.roster && (!report || Date.parse(progress.time)>Date.parse(report.time)) &&
+          progress.roster===s.roster && (!report || parked || Date.parse(progress.time)>Date.parse(report.time)) &&
           now>=Date.parse(progress.time) && now-Date.parse(progress.time)<=900000 &&
           progress.snapshot?.time===progress.time && progress.snapshot.epoch===s.epoch &&
           progress.snapshot.formation===s.formation && progress.snapshot.reference &&
           Array.isArray(progress.checkpoint?.damages) && progress.checkpoint.damages.length>=1024) {
         this.sweep=progress;
-        this.earlierOnly=progress.earlierOnly===true;
+        this.earlierOnly=parked || progress.earlierOnly===true;
         this.layout=progress.layout;
         this.epoch=s.epoch;
         // A parked fallback sweep can continue after a more recent
@@ -327,7 +353,7 @@ export class FormationWatch {
         Array.isArray(audit.results) && audit.results.filter(r=>strongSwap(r) && r.before.length>=4 &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation);
       const retryGear=finalists?.length>0;
-      if (this.sweep && !retryGear) return;
+      if (this.sweep && !retryGear && !parked) return;
       const retry=audited && (audit.confirmationDue===true || checked || retryGear) &&
         Date.parse(audit.time)>=Date.parse(report.time) && Date.parse(audit.time)<=now &&
         Array.isArray(audit.results) && audit.results.some(r=>r?.eligible===true && hasFrameSignal(r.frames) &&
@@ -684,6 +710,10 @@ export class FormationWatch {
             return fail('Invalid partial row review');
           this.partial={snapshot:data,report};
         } else {
+          // Keep a verified coarse prefix parked while a resumed search
+          // sends a joint nomination through independent live checks.
+          if (resume && report.deferredEarlier && !earlierOnly)
+            this.sweep={...sweep,earlierOnly:true};
           this.pending={snapshot:data,report};
           this.finished=true;
           this.wake?.();
