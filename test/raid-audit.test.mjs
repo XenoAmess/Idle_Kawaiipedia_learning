@@ -5,9 +5,10 @@ import {auditTen,tenControl} from '../raid-audit.mjs';
 function fixture() {
   const ids=[...'abcdefghij'];
   const units=Object.fromEntries(ids.map((id,position)=>[id,{id,name:id,position,
-    constellation:1,favoriteSeconds:0,permanentItemUses:{speed_up:0,crit_rate_up:0,crit_mult_up:0}}]));
+    constellation:1,favoriteSeconds:0,baseAttack:100,baseCritMult:3,baseCritRate:20,baseSpeed:50,
+    permanentItemUses:{attack_up:0,speed_up:0,crit_rate_up:0,crit_mult_up:0}}]));
   const byUnit=Object.fromEntries(ids.slice(0,7).map(id=>[id,{best:10,equipped:14}]));
-  const stats=Object.fromEntries(ids.map(id=>[id,{speed:50,critRate:20,critMult:3}]));
+  const stats=Object.fromEntries(ids.map(id=>[id,{attack:100,speed:50,critRate:20,critMult:3}]));
   const world={units,satellite:{raid:{best:4},byUnit}};
   const snapshot={world,stats,rows:[],rateCapped:'a',reference:{damage:300000,dps:{a:10000}}};
   const angels=Array.from({length:15},(_,i)=>({order:i+1,total:(i+1)*10,members:10,rematch:i>=10}));
@@ -27,7 +28,7 @@ function fixture() {
     },
     estimateDpsByUnit:(w,h,opts,{getBaseStats})=>{
       const s=getBaseStats(w.units.a);
-      return new Map([['a',10000+(w.satellite.raid.best-4)*300+(s.speed-50)+50*(s.critMult-3)]]);
+      return new Map([['a',10000+(w.satellite.raid.best-4)*300+(s.speed-50)+50*(s.critMult-3)+(s.attack-100)/100]]);
     }
   };
   const offers=[{name:'h',rate:200},{name:'i',mult:50},{name:'j',speed:13}];
@@ -74,4 +75,27 @@ test('reject impossible budgets, duplicate or existing members, stale controls a
   await assert.rejects(tenControl(engine,{...snapshot,rateCapped:'c'}));
   snapshot.reference.dps.a--;
   await assert.rejects(tenControl(engine,snapshot));
+});
+
+test('price level-scaled attack for both sides and reject stale base values',async()=>{
+  const {engine,snapshot,offers}=fixture();
+  snapshot.world.units.h.constellation=500;
+  snapshot.stats.h.attack=5100;
+  const original=engine.soloReach;
+  engine.soloReach=(w,u,s)=>u.id==='h' && s.attack>=5100*252 ? 120 : original(w,u,s);
+  engine.soloFight=(w,u,s)=>engine.soloReach(w,u,s);
+  const control=await tenControl(engine,snapshot);
+  offers[0].attack=251;
+  const projected=await auditTen(engine,control,offers);
+  assert.equal(projected.cost.attack,251);
+  assert.equal(projected.packs,6);
+  assert.equal(projected.alternative,301140+251*30);
+  assert.equal(projected.passes,false);
+  assert.deepEqual(projected.allies[0].steps.map(t=>t.tier),[10]);
+  assert.equal(control.snapshot.stats.h.attack,5100);
+  offers[0].attack=-1;
+  await assert.rejects(auditTen(engine,control,offers),/Invalid training/);
+  offers[0].attack=1;
+  control.snapshot.stats.h.attack++;
+  await assert.rejects(auditTen(engine,control,offers),/Unmatched permanent stat attack/);
 });

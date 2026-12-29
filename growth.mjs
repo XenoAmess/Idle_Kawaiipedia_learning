@@ -6,7 +6,7 @@ import {archive} from './archive.mjs';
 import {local} from './game.mjs';
 import {loadEstimator,replay} from './replay.mjs';
 
-function stats(u) {
+export function permanentStats(u) {
   const x=u.permanentItemUses;
   return {attack:(u.baseAttack+x.attack_up*100)*(1+100*((u.constellation-1)/998)),
     speed:u.baseSpeed+x.speed_up,critMult:u.baseCritMult+x.crit_mult_up/100,
@@ -17,7 +17,7 @@ function stats(u) {
 export function scenario(snapshot,id,change) {
   const {world}=snapshot,original=world.units[id];
   const u={...original,permanentItemUses:{...original.permanentItemUses}};
-  for (const [k,n] of Object.entries(stats(u)))
+  for (const [k,n] of Object.entries(permanentStats(u)))
     if (!Number.isFinite(n) || !Number.isFinite(snapshot.stats[id][k]) || Math.abs(n-snapshot.stats[id][k])>1e-10*n)
       throw new Error('Unrecognized base stat '+k);
   const z=change.zenith;
@@ -38,7 +38,7 @@ export function scenario(snapshot,id,change) {
   if (change.level) u.constellation=change.level;
   if (change.hours) u.favoriteSeconds+=3600*change.hours;
   return {...snapshot,world:{...world,stars,units:{...world.units,[id]:u}},
-    stats:{...snapshot.stats,[id]:stats(u)}};
+    stats:{...snapshot.stats,[id]:permanentStats(u)}};
 }
 
 export async function researchGrowth(snapshot,rare=1) {

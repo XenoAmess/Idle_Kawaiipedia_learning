@@ -6,19 +6,20 @@ import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
 import {loadEstimator,replay,sameForecast} from './replay.mjs';
 import {compareTraining,qualificationScores} from './raid-training.mjs';
+import {permanentStats} from './growth.mjs';
 
-function add(s,id,{rate=0,mult=0,speed=0}) {
-  const stats=s.stats[id],uses=s.world.units[id]?.permanentItemUses;
-  if (!uses || !stats || ![rate,mult,speed].every(n=>Number.isSafeInteger(n) && n>=0) ||
-      ![stats.speed,stats.critRate,stats.critMult].every(Number.isFinite) || stats.critRate+rate/50>100+1e-9) throw Error('Invalid training amounts');
-  for (const [field,n] of [['crit_rate_up',rate],['crit_mult_up',mult],['speed_up',speed]]) {
+function add(s,id,{rate=0,mult=0,speed=0,attack=0}) {
+  const stats=s.stats[id],unit=s.world.units[id],uses=unit?.permanentItemUses;
+  if (!uses || !stats || ![rate,mult,speed,attack].every(n=>Number.isSafeInteger(n) && n>=0) ||
+      stats.critRate+rate/50>100+1e-9) throw Error('Invalid training amounts');
+  for (const [k,n] of Object.entries(permanentStats(unit)))
+    if (!Number.isFinite(n) || n!==stats[k]) throw Error('Unmatched permanent stat '+k);
+  for (const [field,n] of [['crit_rate_up',rate],['crit_mult_up',mult],['speed_up',speed],['attack_up',attack]]) {
     if (!Number.isSafeInteger(uses[field]) || uses[field]<0 || !Number.isSafeInteger(uses[field]+n))
       throw Error('Missing permanent use counts');
     uses[field]+=n;
   }
-  stats.critRate=Math.min(100,stats.critRate+rate/50);
-  stats.critMult+=mult/100;
-  stats.speed+=speed;
+  Object.assign(stats,permanentStats(unit));
 }
 
 function promote(engine,s,lead,won,need) {
@@ -76,7 +77,7 @@ export async function auditTen(engine,control,offers) {
   const built=structuredClone(snapshot),carry=structuredClone(snapshot),w=built.world;
   const members=new Set(engine.raidMemberIds(w.satellite));
   const {angels}=engine.satelliteDefinition();
-  const cost={rate:0,mult:0,speed:0},allies=[];
+  const cost={rate:0,mult:0,speed:0,attack:0},allies=[];
   let loss=0;
   if (offers.length!==3) throw Error('Provide three missing members');
   for (const offer of offers) {
@@ -103,13 +104,13 @@ export async function auditTen(engine,control,offers) {
     allies.push({name,steps});
   }
   promote(engine,built,lead,4,10);
-  add(carry,lead,{mult:cost.mult,speed:cost.speed});
+  add(carry,lead,{mult:cost.mult,speed:cost.speed,attack:cost.attack});
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const alternative=(await measure(carry)).damage,upgraded=(await measure(built)).damage;
   const expected=(base+Math.max(0,1-loss)*(upgraded-base))/alternative-1;
   const passes=allies.every(q=>q.steps.every(t=>t.lower>=963/1024)) &&
     alternative>=base && upgraded>base && expected>=.01;
-  const packs=Math.max(Math.ceil(cost.rate/50),Math.ceil(cost.mult/50),Math.ceil(cost.speed/13));
+  const packs=Math.max(Math.ceil(cost.rate/50),Math.ceil(cost.mult/50),Math.ceil(cost.speed/13),Math.ceil(cost.attack/50));
   return {projectedSeven,cost,packs,allies,base,alternative,upgraded,expected,passes};
 }
 
@@ -121,9 +122,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const engine=await loadEstimator({solo:true});
   const control=await tenControl(engine,snapshot,{spent});
   const offers=process.argv.slice(2).map(value=>{
-    const [name,rate,mult,speed,...rest]=value.split(',');
-    if (!name || !rate || !mult || !speed || rest.length) throw Error('Expected name,rate,mult,speed');
-    return {name,rate:Number(rate),mult:Number(mult),speed:Number(speed)};
+    const [name,rate,mult,speed,attack='0',...rest]=value.split(',');
+    if (!name || !rate || !mult || !speed || !attack || rest.length) throw Error('Expected name,rate,mult,speed[,attack]');
+    return {name,rate:Number(rate),mult:Number(mult),speed:Number(speed),attack:Number(attack)};
   });
   console.log(JSON.stringify(await auditTen(engine,control,offers),null,2));
 }
