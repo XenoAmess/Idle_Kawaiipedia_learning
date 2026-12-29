@@ -1040,3 +1040,26 @@ test('revisit only a paid 13-member route in a quiet forecast and discard a stal
   scout.observe({...s,focused:true},now);
   assert.equal(scout.targets,undefined);
 });
+
+test('a reload can still cut the last rate-only request after the paid route drops below four refills',async()=>{
+  const {engine,snapshot}=thirteenFixture(),w=snapshot.world;
+  const h=w.units.h;
+  h.permanentItemUses.crit_rate_up=555;
+  Object.assign(snapshot.stats.h,permanentStats(h));
+  const reach=engine.soloReach;
+  engine.soloReach=(world,u,s)=>u.id==='h' ?
+    (u.permanentItemUses.crit_rate_up>=650?120:0) : reach(world,u,s);
+  engine.soloFight=(world,u,s)=>engine.soloReach(world,u,s);
+  const c=await tenControl(engine,snapshot);
+  const coarse=await searchTen(engine,c);
+  assert.equal(coarse.timing.refills,3);
+  assert.equal(coarse.best.cost.rate,145);
+  const spent={crit_rate_up:{h:555}};
+  const refined=await searchTen(engine,c,{spent});
+  assert.equal(refined.coarseTiming.refills,3);
+  assert.equal(refined.timing.refills,2);
+  assert.deepEqual(refined.best.cost,{rate:95,attack:0,mult:0,speed:0});
+  assert.equal(refined.results[0].cost.rate,145);
+  assert.equal(h.permanentItemUses.crit_rate_up,555);
+  assert.ok(refined.tested<=6);
+});

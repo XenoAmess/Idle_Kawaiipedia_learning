@@ -63,9 +63,11 @@ export function screenAlly(engine,control,u,center) {
     // Probe one coarse interval on the same power axis and two on
     // chance. Align to cumulative uses even after a partial receipt.
     const a=center.attack;
-    if (center.name!==u.name || !(a || center.mult)) return [];
+    if (center.name!==u.name || !(a || center.mult || center.rate)) return [];
     rates=grid(max,25,uses.crit_rate_up).filter(n=>Math.abs(n-center.rate)<=200);
-    budgets=grid(a?200:150,5,a?uses.attack_up:uses.crit_mult_up)
+    // An ally with all power already paid can still save a partial
+    // rate stack. Keep both power axes closed in that case.
+    budgets=!(a || center.mult) ? [[0,0]] : grid(a?200:150,5,a?uses.attack_up:uses.crit_mult_up)
       .filter(n=>Math.abs(n-(a||center.mult))<25).map(n=>a?[n,0]:[0,n]);
   } else {
     rates=grid(max,100,uses.crit_rate_up);
@@ -227,7 +229,9 @@ export async function searchTen(engine,control,{limit=6,spent}={}) {
   const rank=rows=>rankTen(control,rows,gain,limit,spent);
   const anchor=control.won===5 && limit>1 && rank(groups)[0];
   let refined=0;
-  if (anchor && tenTiming(control,anchor).refills>=4) {
+  // A restart near the end of a paid route can otherwise round every
+  // remaining dose up to the coarse grid, adding a whole extra refill.
+  if (anchor && (budget.required.size || tenTiming(control,anchor).refills>=4)) {
     for (const offer of anchor) {
       const owners=pool.filter(u=>u.name===offer.name && u.constellation>0);
       if (owners.length!==1) continue;
