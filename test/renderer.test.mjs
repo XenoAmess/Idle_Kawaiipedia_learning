@@ -1319,6 +1319,9 @@ test('qualify a low-damage ally and recheck membership, manual loadout and comba
   first.equipped=10;
   price=99;
   assert.equal(api.click(request),false);
+  price=219;
+  request.prediction.qualification={accepted:true,checks:[{id:'b',native:220}]};
+  assert.equal(api.click(request),false);
   price=220;
   assert.equal(api.click(request),true);
   p.done(s,request,true,5020);

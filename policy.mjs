@@ -1,6 +1,6 @@
 import { median,nearRecruit } from './rounds.mjs';
 import { repeatTargets,worthPack } from './rewards.mjs';
-import { worthSolo } from './solo-chance.mjs';
+import { retryQualified,worthSolo } from './solo-chance.mjs';
 import { battleSeal,firstClear } from './seals.mjs';
 import { matchSealPrediction } from './seal-audit.mjs';
 
@@ -410,7 +410,8 @@ export class Policy {
         smallStock && raid.epoch===s.epoch &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
         now-this.lastSolo>=(rematch?15000:240000) &&
-        now-(this.soloAt[rematch?'raid/'+raid.tier:train?'train/'+raid.id:raid.id]??-Infinity)>=3600000) {
+        (now-(this.soloAt[rematch?'raid/'+raid.tier:train?'train/'+raid.id:raid.id]??-Infinity)>=3600000 ||
+         retryQualified(raid,this.soloAt[raid.id],now))) {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRematch?{...raid,deferredPackGain:pack.gain}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};

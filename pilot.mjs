@@ -20,7 +20,7 @@ import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
+import { qualificationMiss,soloMisses,soloOdds,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -410,8 +410,8 @@ async function run(expected,onReady,progress) {
           } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
             const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
-            const misses=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000)
-              ? soloMisses(recentEvents(),policy.soloAt,now) : {};
+            const recent=canReview && Object.values(policy.soloAt).some(t=>now-t<3600000) ? recentEvents() : [];
+            const misses=soloMisses(recent,policy.soloAt,now);
             const sim = await api.forecast(misses,canReview);
             policy.forecast = sim?.damage ?? null;
             policy.candidates = sim?.candidates ?? [];
@@ -427,8 +427,9 @@ async function run(expected,onReady,progress) {
               now-(policy.soloAt[u.id] ?? -Infinity)>=3600000);
             // An ally's personal gain may be negligible. Publish the route
             // only after all missing members pass the independent full clear.
-            const reviewAt=qualifying && Math.max(policy.lastSolo+240000,
-              (policy.soloAt[path.id]??-Infinity)+3600000);
+            const retryAt=qualifying && qualificationMiss(recent,path,policy.soloAt[path.id],now,s.epoch);
+            const reviewAt=qualifying && (retryAt || Math.max(policy.lastSolo+240000,
+              (policy.soloAt[path.id]??-Infinity)+3600000));
             const reviewPath=qualifying && canReview && now>=reviewAt ? path : undefined;
             if (qualifying && !reviewPath)
               forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
@@ -461,7 +462,7 @@ async function run(expected,onReady,progress) {
                   }
                   if (reviewPath) {
                     logEvent({event:'qualification-odds',name:path.name,accepted:false,...qualification});
-                    if (qualification?.accepted) policy.raid={...raid,qualification};
+                    if (qualification?.accepted) policy.raid={...raid,qualification,...(retryAt?{retryAt}:{})};
                     else if (!qualification) forecastAt=Math.min(forecastAt,now+60000);
                   }
                   for (const p of evaluated) {

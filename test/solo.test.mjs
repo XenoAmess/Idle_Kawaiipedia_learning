@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { Evidence } from '../evidence.mjs';
-import { qualifyOdds,soloMisses,soloSnapshotRetry,worthSolo } from '../solo-chance.mjs';
+import { qualificationMiss,qualifyOdds,retryQualified,soloMisses,soloSnapshotRetry,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -116,4 +116,32 @@ test('a lost late snapshot moves to the next opening rather than another settlem
   assert.equal(soloSnapshotRetry({phase:'result',resultLeft:0}),5000);
   for (const battleLeft of [undefined,NaN,-1,10,Infinity])
     assert.equal(soloSnapshotRetry({phase:'battle',battleLeft}),13000);
+});
+
+test('one early qualification retry needs a matched tier-nine improvement and a fresh perfect clear',()=>{
+  const route={kind:'qualify',won:2,need:5,gain:.03125,leader:'c'};
+  const path={route,id:'A',best:9,tier:10,predicted:160};
+  const first={...path,best:0,epoch:2,qualification:{accepted:true}};
+  const launch={event:'solo',success:true,prediction:first,target:'A',time:new Date(1002).toISOString()};
+  const result={event:'outcome',action:'solo',result:'observed',target:'A',id:'A',
+    before:0,best:9,equipped:9,targetTier:10,qualified:false,improved:true,time:new Date(25000).toISOString()};
+  const find=(events,now=301000)=>qualificationMiss(events,path,1000,now,2);
+  assert.equal(find([launch,result]),1000);
+  for(const now of [240999,3601000])assert.equal(find([launch,result],now),undefined);
+  for(const edit of [(p,r)=>r.qualified=true,p=>p.epoch++,p=>p.retryAt=1,p=>p.best=9,
+    p=>p.route.won++,(p,r)=>r.result='unconfirmed',(p,r)=>r.equipped=8,(p,r)=>r.before=1]){
+    const events=structuredClone([launch,result]);
+    edit(events[0].prediction,events[1]);
+    assert.equal(find(events),undefined);
+  }
+  const qualification={accepted:true,samples:512,checks:[{id:'A',native:160,clears:[256,256]}]};
+  const raid={...path,qualification,epoch:2,at:299000,retryAt:1000};
+  const state={...s,epoch:2,resultLeft:9,items:{attack_up:0,crit_mult_up:0}};
+  const p=Object.assign(policy(),{raid,candidates:[],soloAt:{A:1000},lastSolo:1000});
+  assert.equal(p.decide(state,301000).action,'solo');
+  assert.equal(p.decide({...state,focused:true},301000),undefined);
+  assert.equal(p.decide({...state,items:{attack_up:5,crit_mult_up:0}},301000),undefined);
+  assert.equal(retryQualified(raid,999,301000),false);
+  qualification.checks[0].clears[1]--;
+  assert.equal(p.decide(state,301000),undefined);
 });

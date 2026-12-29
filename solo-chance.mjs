@@ -13,6 +13,34 @@ export function soloSnapshotRetry(s) {
   return 13000;
 }
 
+// Reprice a first qualification that unlocked tier nine but missed ten.
+// Its new damage multiplier and a fresh all-clear are both mandatory.
+// A second miss starts a new cooldown and cannot reuse this receipt.
+export function qualificationMiss(events,path,at,now,epoch) {
+  const id=path?.id;
+  if (path?.route?.kind!=='qualify' || path.best!==9 || path.tier!==10 ||
+      !Number.isSafeInteger(at) || !(now-at>=240000 && now-at<3600000)) return;
+  const launch=events.findLast(e=>e.event==='solo' && e.success && e.target===id);
+  const p=launch?.prediction,delta=Date.parse(launch?.time)-at;
+  if (!(delta>=0 && delta<2000) || p?.id!==id || p.epoch!==epoch || p.retryAt!==undefined ||
+      p.route?.kind!=='qualify' || p.route.won!==path.route.won || p.route.need!==path.route.need ||
+      !(p.best>=0 && p.best<9 && p.tier===10) || p.qualification?.accepted!==true) return;
+  const result=events.findLast(e=>e.event==='outcome' && e.action==='solo' && e.target===id);
+  const elapsed=Date.parse(result?.time)-at;
+  if (result?.result==='observed' && result.id===id && result.qualified===false &&
+      result.before===p.best && result.best===9 && result.equipped===9 && result.targetTier===10 &&
+      result.improved===true && elapsed>=5000 && elapsed<90000) return at;
+}
+
+export function retryQualified(raid,at,now) {
+  const q=raid?.qualification;
+  return Number.isSafeInteger(at) && raid?.retryAt===at && now-at>=240000 && now-at<3600000 &&
+    raid.route?.kind==='qualify' && raid.best===9 && raid.tier===10 && raid.route.gain>=.01 &&
+    q?.accepted===true && q.samples===512 && q.checks?.[0]?.id===raid.id &&
+    q.checks[0].native===raid.predicted && q.checks[0].clears?.length===2 &&
+    q.checks[0].clears.every(n=>n===256);
+}
+
 // Only a matched, observed miss from the current cooldown may earn a
 // second attempt. A retry (even one that failed) cannot authorize another.
 export function soloMisses(events,soloAt,now) {

@@ -695,6 +695,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           return {id,tier:satelliteProgress(damage).defeated,predicted:Math.round(damage),
             best:state.satellite.byUnit[id]?.best||0};
         });
+        // A fresh nine-roll number can still clear the cap while losing the
+        // decisive final hit. All reviewed contenders must retain their price.
+        if (p.qualification && (p.qualification.accepted!==true ||
+            p.qualification.checks?.length!==options.length || options.some((q,i)=>
+              q.id!==p.qualification.checks[i]?.id || q.predicted!==p.qualification.checks[i].native))) return false;
         const fresh=planRaid(state,satelliteAngel,{id:route.leader,share:route.share},options,price);
         if (!fresh || fresh.id!==value || fresh.best!==p.best || fresh.tier!==p.tier ||
             fresh.route.kind!==route.kind || fresh.route.hp!==route.hp || fresh.route.won!==route.won ||
