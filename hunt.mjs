@@ -102,7 +102,7 @@ export class HuntController {
     this.record({ids,search,capacity,roster,next:this.next,manualUntil:this.next});
     return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
-  async poll(api,s,now,log,stopped) {
+  async poll(api,s,now,log,stopped,formationBusy=false) {
     if (!this.saved || this.saved.pending || this.child || !free(s) || stopped() ||
         !Number.isSafeInteger(s.collection.huntLimit) || this.saved.capacity!==s.collection.huntLimit) return;
     const state=this.saved;
@@ -130,6 +130,10 @@ export class HuntController {
       log(await this.apply(api,s,now,this.ready.plan));
       return true;
     }
+    // A formation replay can occupy many battles. Only routine repricing
+    // of a functioning full lineup can wait for it. Never delay a vacancy,
+    // a spent rotation, a ready save, or the next search after a drop.
+    if (formationBusy && state.ids.length===state.capacity && state.search && state.remaining!==0) return;
     if (s.phase!=='battle' || !(s.battleLeft>=5)) return;
     this.next=now+60000;
     const p=await api.encounters('economy');
@@ -143,7 +147,7 @@ export class HuntController {
     m.reference={damage:r.damage,dps:Object.fromEntries(r.units.map(u=>[u.id,u.dps]))};
     const child=this.child=fork(import.meta.filename,[],{windowsHide:true,
       execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
-    log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length});
+    log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length,...(formationBusy?{duringFormation:true}:{})});
     child.once('message',report=>{
       if (this.child!==child) return;
       const at=Date.now();

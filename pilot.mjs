@@ -467,8 +467,8 @@ async function run(expected,onReady,progress) {
             catch (error) { logEvent({event:'zenith-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && !dosing.saved.pending && !advance && !zenith.child &&
-              !formations.child && !speedReview.child && performance.now()-started<300) {
-            try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop)); }
+              !speedReview.child && performance.now()-started<300) {
+            try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop),!!formations.child); }
             catch (error) { logEvent({event:'hunt-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&

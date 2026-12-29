@@ -210,7 +210,7 @@ test('rotate only the shared search, count safe results once, survive restart an
   await h.poll(api,{...s,focused:true},40000,()=>{},()=>false);
   assert.equal(calls,0);
   const events=[];
-  await h.poll(api,s,50000,e=>events.push(e),()=>false);
+  await h.poll(api,s,50000,e=>events.push(e),()=>false,true);
   assert.equal(events[0].verified,true);
   assert.equal(events[0].rotate,true);
   assert.equal(calls,1);
@@ -277,4 +277,33 @@ test('a stale gear review cannot switch a search and relinquishes its cooldown a
   s.focused=false;
   await poll(61001);
   assert.equal(captures,1);
+});
+
+test('formation replay yields collection openings only for vacant slots, a missing search or a spent turn',async()=>{
+  for (const reason of ['normal','vacancy','drop','rotation','manual','player','pending','stop']) {
+    const {s,c}=fixture();
+    c.huntLimit=reason==='vacancy'?3:2;
+    const h=new HuntController(null,()=>{});
+    h.observe(c,1,3);
+    if (reason==='rotation') h.saved.remaining=0;
+    if (['drop','manual','player','pending','stop'].includes(reason)) {
+      c.search=null;
+      c.copies.b.star=Number(reason!=='manual');
+      h.observe(c,2,3);
+    }
+    if (reason==='pending') h.saved.pending={};
+    s.phase='battle';
+    s.battleLeft=8;
+    s.focused=reason==='player';
+    let captures=0;
+    const api={encounters:async()=>{captures++;return null;}};
+    const poll=(at,busy)=>h.poll(api,s,at,()=>{},()=>reason==='stop',busy);
+    await poll(100,true);
+    await poll(101,true);
+    assert.equal(captures,Number(['vacancy','drop','rotation'].includes(reason)),reason);
+    if (reason==='normal') {
+      await poll(102,false);
+      assert.equal(captures,1);
+    }
+  }
 });

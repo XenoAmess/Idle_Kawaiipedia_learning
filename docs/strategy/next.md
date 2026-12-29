@@ -1,6 +1,6 @@
 # 实验交接
 
-上海时间 2026-12-29 09:43:13 已热重载，含 e8adcb2 的游玩逻辑，后续仅更新按需报告与文档。逐人核算暴击率 2×192 瓶和暴伤 50 瓶已实证，攻击药的简化报价通过副本压力测试。下次维护先用 node health.mjs 与 node elixir-audit.mjs 60 检查 perUnitBatches、compactBatches、expired、skippedSinceLast。长时稳定性、本地核销继续自动累计，不安排模型巡检。
+2026-12-29 上海时间，已修复阵容回放阻塞收集调度。下一项检查收集报价期间例行换装造成的失效。热重载后查 node hunt-report.mjs、hunt-review-start 的 duringFormation 与 hunt-selected 的 verified，不能按旧测算直接操作。
 
 ## 实时核对
 
