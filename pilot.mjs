@@ -162,8 +162,9 @@ async function run(expected,onReady,progress) {
           dosing.speedElapsed=speedReview.child && speedReview.elapsed
             ? Math.max(speedReview.elapsed,now-speedReview.started) : speedReview.elapsed;
           const batch=speedReview.current(s,now,dosing.saved.usedAt?.speed_up);
+          const gearReview=gearWatch.protect(s,now,logEvent);
           dosing.speedProof=batch;
-          if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch),rounds.lastEnd,policy,now) &&
+          if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch || gearReview),rounds.lastEnd,policy,now) &&
               acceptMaintenance(local,now,s.phase==='result')) {
             logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});
             return;
@@ -247,25 +248,25 @@ async function run(expected,onReady,progress) {
           const holdBoard=speedReview.holdBoard(s,now,batch);
           const speedSlot=speedWindowPlan(s,dosing.saved,supply,now,speedReview.elapsed,batch,waitingPin);
           const queue=()=>elixirReport(s,dosing,speedReview,batch,Date.now(),advance,policy,
-            {placing,wait:speedSlot.wait});
+            {placing,wait:speedSlot.wait,gearReview});
           const published=publishStatus(file('status.json'), { time: new Date().toISOString(),
             ...publicState, connectedAt, forecast: policy.forecast, estimate: policy.estimate(),advance,supply,
             elixirStatus:queue().reasons });
           if (!published && !statusBlocked) logEvent({event:'status-deferred'});
           statusBlocked=!published;
-          const reserve = api.canDose && (holdBoard || dosing.reserve(s,now));
-          recheck=policy.challengePoll(s,now,dosing.saved,reserve && api.canStart,sample,recheck);
+          const reserve = gearReview || (api.canDose && (holdBoard || dosing.reserve(s,now)));
+          recheck=policy.challengePoll(s,now,dosing.saved,reserve && !gearReview && api.canStart,sample,recheck);
           if (recheck) {
             journal.record(s,policy,null,false,now,outcomes,queue());
             await sleep(recheck.delay);
             continue;
           }
-          const maySupply=reserve && api.canStart && !batch && !speedReview.child;
+          const maySupply=reserve && !gearReview && api.canStart && !batch && !speedReview.child;
           const supplyDue=maySupply && policy.supplyWindow(s,now,dosing.saved);
           const waitSupply=maySupply && !supplyDue && dosing.pick(s,now) &&
             policy.supplySoon(s,now,dosing.saved);
-          const refill=supplyDue?'supply':!!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
-          const holdBuild=protectStudy(dosing.saved.study,s);
+          const refill=supplyDue?'supply':!!(reserve && !gearReview && api.canStart && policy.refillWindow(s,now,dosing.saved));
+          const holdBuild=gearReview || protectStudy(dosing.saved.study,s);
           const holdGear=hunts.holdGear(s,now);
           let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
@@ -404,7 +405,7 @@ async function run(expected,onReady,progress) {
               logEvent({event:'supply-wait',endTick:s.endTick,remaining:policy.lastSeal+180000-now,
                 items:s.items});
             }
-          } else if (!policy.job && now>=policy.next && (!advance?.collect ||
+          } else if (!gearReview && !policy.job && now>=policy.next && (!advance?.collect ||
               dosing.allowDuringCollection(s,now,advance,policy.forecast,policy.damage) ||
               (advance.missing>=4 && !dosing.saved.study && pins.nextPiece(api,s,now)))) {
             const doseStarted=performance.now();
@@ -467,7 +468,7 @@ async function run(expected,onReady,progress) {
             try { reviewed=!!await zenith.poll(api,s,now,logEvent,()=>fs.existsSync(stop)); }
             catch (error) { logEvent({event:'zenith-error',message:error.message.slice(0,120)}); }
           }
-          if (idle && !reviewed && !dosing.saved.pending && !advance && !zenith.child &&
+          if (idle && !reviewed && !gearReview && !dosing.saved.pending && !advance && !zenith.child &&
               !speedReview.child && performance.now()-started<300) {
             try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop),!!formations.child); }
             catch (error) { logEvent({event:'hunt-error',message:error.message.slice(0,120)}); }
@@ -475,16 +476,18 @@ async function run(expected,onReady,progress) {
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
               !speedReview.child && !zenith.child && trial?.status!=='active' && performance.now()-started<300)
             reviewed=!!await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop));
-          if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
-              !scout.child && !speedReview.child && !formations.child && !zenith.child && !batch &&
-              !holdGear && !speedSlot.reserved && performance.now()-started<300) {
+          // The expensive shortlist never reserves a turn. A confirmed
+          // candidate must be able to use its own reserved settlement.
+          if (idle && !reviewed && (!reserve || gearReview) && !dosing.saved.pending && !dosing.saved.study && !advance &&
+              !scout.child && !speedReview.child && (!formations.child || gearWatch.nominee || gearReview) &&
+              !zenith.child && !batch && !holdGear && (!speedSlot.reserved || gearReview) && performance.now()-started<300) {
             try {
               reviewed=!!await gearWatch.poll(api,s,now,trial,r=>{saveTrial(r);trial=r;},
                 logEvent,()=>fs.existsSync(stop));
             } catch (error) { logEvent({event:'gear-scan-error',message:error.message.slice(0,120)}); }
           }
           if (idle && !reviewed && performance.now()-started<300) {
-            const screen=await dosing.prepare(api,s,now,()=>fs.existsSync(stop),!!batch,policy);
+            const screen=!gearReview && await dosing.prepare(api,s,now,()=>fs.existsSync(stop),!!batch,policy);
             if (screen) {
               logEvent(screen);
               reviewed=true;
@@ -501,11 +504,11 @@ async function run(expected,onReady,progress) {
             }
           }
           const speedRate=supply?.items.speed_up.rate;
-          const batchDue=idle && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
+          const batchDue=idle && !gearWatch.review && (!batch || speedReview.canExpand(s,batch,speedRate)) &&
             !speedSlot.wait && api.canDose && !dosing.saved.pending && !placing && speedReview.reserve(s,now);
           if (batchDue && scout.child) await scout.yieldForBatch(s,logEvent);
           const wantsSpeed=batchDue && !scout.child;
-          const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child),logEvent);
+          const available=formations.reserveSpeed(!!(wantsSpeed || speedReview.child || gearWatch.review),logEvent);
           if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
             const launched=await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
             if (launched && priority) {
@@ -516,8 +519,8 @@ async function run(expected,onReady,progress) {
           }
           // A slow forecast or missed capture is not a free slot for a
           // longer job. Re-read the clocks before starting any other scan.
-          reviewed=reviewed || wantsSpeed || performance.now()-started>=350;
-          await formations.poll(api,s,now,logEvent,idle && !reviewed && !scout.child && !speedReview.child && !speedSlot.reserved);
+          reviewed=reviewed || wantsSpeed || !!gearWatch.review || performance.now()-started>=350;
+          await formations.poll(api,s,now,logEvent,idle && !reviewed && !gearWatch.child && !scout.child && !speedReview.child && !speedSlot.reserved);
           if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
             await scout.start(api,s,now,logEvent);
           journal.record(s, policy, req, success, now, outcomes,queue());

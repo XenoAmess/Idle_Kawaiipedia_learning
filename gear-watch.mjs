@@ -5,7 +5,8 @@ import {analysisChild} from './analysis-child.mjs';
 import {nearRecruit} from './rounds.mjs';
 import {tryGear} from './gear-trial.mjs';
 import {reviewGear} from './gear-evidence.mjs';
-import {gearFocus,compareGear} from './gear-scout.mjs';
+import {isDeepStrictEqual} from 'node:util';
+import {gearFocus,compareGear,gearOptions} from './gear-scout.mjs';
 import {equippedReach} from './support.mjs';
 import {loadEstimator} from './replay.mjs';
 
@@ -18,32 +19,64 @@ export function nominateGear(results) {
     ['10s80','30s80','10s160','30s160','60s160'].every(k=>
       Number.isFinite(p.gains?.[k]) && p.gains[k]>=.01))?.change;
 }
+const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
+  execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
+
 export class GearWatch {
   next=0;
+  constructor(spawn=launch,workers) { this.spawn=spawn; this.workers=workers; }
   close() {
     this.child?.kill();
-    this.child=this.ready=undefined;
+    this.child=this.ready=this.nominee=this.review=undefined;
+  }
+  // Only the independent confirmation, never the long shortlist sweep,
+  // may reserve the build. Release immediately on a stale capture.
+  protect(s,now,log) {
+    const q=this.review;
+    if (!q) return false;
+    const expired=now<q.at || now-q.at>=180000;
+    if (!expired && !s.focused && !s.paused && !s.fever.running && !s.fever.ready &&
+        q.epoch===s.epoch && q.formation===s.formation && q.equipped===s.equipped &&
+        q.board===s.collection?.revision && q.stars===s.collection?.starRevision) return true;
+    this.close();
+    log({event:'gear-discarded',reason:expired?'confirmation timeout':'build or control changed'});
+    return false;
   }
   async poll(api,s,now,trial,persist,log,stopped) {
     if (!api.canWear || !free(s) || stopped() || ['active','pending'].includes(trial?.status)) return;
     if (this.ready && (this.ready.epoch!==s.epoch || now-Date.parse(this.ready.time)>=900000))
-      this.ready=undefined;
+      this.ready=this.review=undefined;
     if (this.ready) {
       if (s.phase!=='result' || s.resultLeft<9 || s.fever.charge>=1650) return;
       const report=this.ready;
-      this.ready=undefined;
-      const applied=await tryGear(api,s,report.change,false,persist,stopped,false,report);
+      this.ready=this.review=undefined;
+      const applied=await tryGear(api,s,report.change,false,persist,stopped,false,report,this.workers);
       log({event:'gear-applied',name:report.change.name,slot:report.change.slot,
         status:applied.status,estimates:applied.estimates});
       return true;
     }
-    if (this.child || now<this.next || s.phase!=='battle' || s.battleLeft<7 ||
-        s.nextSeal<31 || s.fever.charge>=1550) return;
+    if (this.child) return;
+    const offer=this.nominee;
+    if (offer && (s.epoch!==offer.epoch || s.formation!==offer.formation ||
+        now<offer.at || now-offer.at>=900000)) {
+      this.nominee=undefined;
+      log({event:'gear-discarded',reason:'stale shortlist'});
+      return;
+    }
+    if ((!offer && now<this.next) || s.phase!=='battle' || s.battleLeft<7 ||
+        s.nextSeal<31 || s.fever.charge>=1550 || (offer && nearRecruit(s,180))) return;
     const input=JSON.stringify([s.epoch,s.formation,s.equipped,s.gear,s.zenith?.raised]);
-    if (input===this.last) return;
-    this.next=now+120000;
+    if (!offer && input===this.last) return;
+    if (!offer) this.next=now+120000;
     const snapshot=await api.capture(true);
     if (!snapshot?.pool) return;
+    // Only the item identity crosses the two stages. New inventory, level
+    // and elixir totals are priced again, including every frame pair.
+    if (offer && !gearOptions(snapshot).some(c=>isDeepStrictEqual(c,offer.pick))) {
+      this.nominee=undefined;
+      log({event:'gear-discarded',reason:'candidate no longer available'});
+      return;
+    }
     const sim=await api.simulate([],40);
     const end=await api.read();
     if (!sim || sim.epoch!==s.epoch || !free(end) || stopped() ||
@@ -52,32 +85,54 @@ export class GearWatch {
     snapshot.reference={damage:sim.damage,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))};
     snapshot.epoch=s.epoch;
     snapshot.time=new Date(now).toISOString();
-    const child=this.child=fork(import.meta.filename,[],{windowsHide:true,
-      execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
+    const child=this.child=this.spawn();
+    if (offer) {
+      this.nominee=undefined;
+      this.review={at:now,epoch:s.epoch,formation:s.formation,equipped:s.equipped,
+        board:s.collection?.revision,stars:s.collection?.starRevision};
+      log({event:'gear-confirm-start',name:offer.pick.name,slot:offer.pick.slot});
+    }
     child.once('message',msg=>{
       if (child!==this.child) return;
-      if (msg.error) return log({event:'gear-scan-error',message:msg.error.slice(0,120)});
-      this.last=input;
-      this.next=now+3600000;
-      if (msg.report?.eligible && msg.report.time===snapshot.time && msg.report.epoch===s.epoch)
-        this.ready=msg.report;
-      log({event:'gear-scan',checked:msg.checked,best:msg.best,eligible:!!this.ready});
+      if (msg.error) {
+        this.review=undefined;
+        return log({event:'gear-scan-error',message:msg.error.slice(0,120)});
+      }
+      if (!offer) {
+        this.last=input;
+        this.next=now+3600000;
+        if (msg.pick) {
+          this.nominee={at:now,epoch:s.epoch,formation:s.formation,pick:msg.pick,checked:msg.checked,best:msg.best};
+          log({event:'gear-shortlist',name:msg.pick.name,slot:msg.pick.slot,checked:msg.checked,elapsed:Date.now()-now});
+        } else log({event:'gear-scan',checked:msg.checked,best:msg.best,eligible:false});
+        return;
+      }
+      if (msg.report?.eligible && msg.report.time===snapshot.time && msg.report.epoch===s.epoch &&
+          isDeepStrictEqual(msg.report.change,offer.pick)) this.ready=msg.report;
+      else this.review=undefined;
+      log({event:'gear-scan',checked:offer.checked,best:offer.best,eligible:!!this.ready,elapsed:Date.now()-now,
+        name:offer.pick.name,slot:offer.pick.slot,native:msg.report?.native,
+        frames:msg.report?.blocks?.map(b=>[b.short.gain,b.full.gain]),
+        ...(!this.ready?{reason:msg.report?.eligible?'mismatched report':'insufficient evidence'}:{})});
     });
     child.once('error',()=>log({event:'gear-scan-error'}));
-    child.once('exit',()=>{if (child===this.child) this.child=undefined;});
-    child.send(snapshot);
+    child.once('exit',()=>{
+      if (child!==this.child) return;
+      this.child=undefined;
+      if (!this.ready) this.review=undefined;
+    });
+    child.send({snapshot,pick:offer?.pick});
     return true;
   }
 }
 
 if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  analysisChild(async data=>{
+  analysisChild(async ({snapshot:data,pick})=>{
     const engine=await loadEstimator({combat:true});
     const snapshot=gearFocus(data,equippedReach(data,engine));
+    if (pick) return {report:await reviewGear(snapshot,pick.name,pick.slot,pick.to,Date.now())};
     const {screened,results}=await compareGear(snapshot);
-    const pick=nominateGear(results);
-    const report=pick && await reviewGear(snapshot,pick.name,pick.slot,pick.to,Date.now());
-    return {checked:screened,best:results[0]?.gains,report};
+    return {checked:screened,best:results[0]?.gains,pick:nominateGear(results)};
   });
 }

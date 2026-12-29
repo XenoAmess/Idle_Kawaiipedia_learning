@@ -1,6 +1,6 @@
 # 实验交接
 
-上海时间 2026-12-29 10:20:18 已确认 Kira 圣物保底与 3/3。速度药等待调整通过离线调度验证。交接后看 speed-audit-ready 的 queued、remaining 与真实 elixir 回执。阵容候选实测 192 组一致，待本地累计整轮数据。
+2026-12-29 上海时间。10:21:23 已切换含大批速度药撤销缺候选等待的版本。装备复核改为独立取样。部署后用 gear-shortlist、gear-confirm-start、gear-scan 的 native 与 frames、gear-applied 或 gear-discarded 检查真实结果，不按离线样本强制试穿。已核验 Kira 圣物排队。
 
 ## 实时核对
 

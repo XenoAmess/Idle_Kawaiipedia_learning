@@ -56,6 +56,7 @@ export function elixirReport(s,dosing,review,proposal,now,advance,policy,gate={}
   else if (s.mode!=='normal' || s.fever.running || s.fever.ready || s.skillActive)
     reasons.push('等待普通战斗恢复');
   else if (s.invites.length) reasons.push('先处理邀请');
+  else if (gate.gearReview) reasons.push('装备逐帧复核中，最多保留当前配置 180 秒');
   else if (study) reasons.push('用药后已观察 '+study.after.length+' / 3 场');
   else if (dosing.rounds.length<3) reasons.push('已收集 '+dosing.rounds.length+' / 3 场普通结算');
   if (!held && !s.paused && s.mode==='normal' && !s.fever.running && !s.fever.ready &&

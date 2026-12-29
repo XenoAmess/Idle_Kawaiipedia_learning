@@ -159,3 +159,71 @@ test('direct support is kept in the gear shortlist even with negligible personal
   await watcher.poll({canWear:true},live,Date.now(),null,null,null,()=>false);
   assert.equal(watcher.ready,undefined);
 });
+
+test('carry only an available gear identity across doses and reprice on a new protected snapshot',async()=>{
+  const {GearWatch}=await import('../gear-watch.mjs');
+  const {EventEmitter}=await import('node:events');
+  for (const kind of ['apply','stale','takeover','timeout','locked','other','failed','refused']) {
+    const source=sample(),at=Date.now()-2000,seen=[],events=[],changes=[];
+    const state={epoch:4,view:'home',mode:'normal',phase:'battle',battleLeft:9,invites:[],formation:'f',
+      equipped:'original',fever:{charge:200},nextSeal:35,worn:{x:{weapon:'a'}}};
+    const api={canWear:true,read:async()=>state,capture:async()=>structuredClone(source),
+      simulate:async()=>({epoch:4,damage:1000,units:[{id:'x',dps:1}]}),
+      wear:async change=>{assert.equal(kind,'apply');state.worn.x.weapon=change.to;return true;}};
+    const spawn=()=>{
+      const thread=new EventEmitter();
+      thread.send=data=>seen.push(data);
+      thread.kill=()=>thread.emit('exit');
+      return thread;
+    };
+    const watch=new GearWatch(spawn,workers);
+    const log=e=>events.push(e.event);
+    const poll=now=>watch.poll(api,structuredClone(state),now,null,t=>changes.push(t.status),log,()=>false);
+    await poll(at);
+    assert.equal(watch.protect(state,at,log),false);
+    const old=await review(seen[0].snapshot);
+    watch.child.emit('message',{pick:old.change,checked:1});
+    watch.child.emit('exit');
+    source.world.units.x.permanentItemUses.attack_up=50;
+    if (kind==='locked') source.pool.x[0].locked=true;
+    await poll(at+1000);
+    if (kind==='locked') {
+      assert.equal(seen.length,1);
+      assert.equal(events.at(-1),'gear-discarded');
+      continue;
+    }
+    assert.equal(watch.protect(state,at+1100,log),true);
+    assert.equal(seen[1].snapshot.world.units.x.permanentItemUses.attack_up,50);
+    assert.deepEqual(seen[1].pick,old.change);
+    const fresh=await review(seen[1].snapshot);
+    if (kind==='takeover'||kind==='timeout') {
+      state.focused=kind==='takeover';
+      assert.equal(watch.protect(state,at+(state.focused?1200:181000),log),false);
+      assert.equal(watch.child,undefined);
+      assert.equal(events.at(-1),'gear-discarded');
+      continue;
+    }
+    if (kind==='other') fresh.change.to='wrong';
+    if (kind==='refused') fresh.eligible=false;
+    watch.child.emit('message',kind==='failed'?{error:'interrupted'}:{report:fresh});
+    watch.child.emit('exit');
+    if (['other','failed','refused'].includes(kind)) {
+      assert.equal(watch.protect(state,at+1300,log),false);
+      assert.equal(watch.ready,undefined);
+      continue;
+    }
+    Object.assign(state,{phase:'result',resultLeft:9.6});
+    assert.equal(watch.protect(state,at+1400,log),true);
+    if (kind==='stale') {
+      source.world.units.x.permanentItemUses.attack_up++;
+      await assert.rejects(poll(at+1500),/Stale/);
+      assert.deepEqual(changes,[]);
+    } else {
+      await poll(at+1500);
+      assert.deepEqual(changes,['pending','active']);
+      assert.equal(state.worn.x.weapon,'b');
+      assert.equal(events.at(-1),'gear-applied');
+    }
+    assert.equal(watch.protect(state,at+1600,log),false);
+  }
+});
