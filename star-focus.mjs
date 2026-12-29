@@ -145,14 +145,14 @@ export class StarFocus {
     if (tracked===state) return;
     if (state.belowCap && !tracked.belowCap) {
       this.next=this.nextBattle=0;
-      this.persist(this.saved={...tracked,capDue:true});
+      this.persist(this.saved={...tracked,capDue:true,capAt:Date.now()});
       return {event:'star-reprice',reason:'personal star cap reached',selected:c.star};
     }
     this.persist(this.saved=tracked);
   }
   // Use an already idle cooldown or the start of a low-priority
   // critical quote. Protect large stacks and imminent restocks.
-  opening(s,now,rounds,item,waitMs) {
+  opening(s,now,rounds,item,waitMs,protectPower=false) {
     const state=this.saved;
     if (!state?.expected || state.manual || state.pending || state.expected!==s.collection?.starId ||
         now<this.next || !ready(s) || !(rounds?.length>=3) || !item) return;
@@ -166,9 +166,17 @@ export class StarFocus {
     const small=(key,limit)=>Number.isSafeInteger(s.items?.[key]) && s.items[key]>=0 && s.items[key]<=limit;
     const count=selectedCount(s.collection);
     if (state.capDue && Number.isSafeInteger(count) && count>=personalStarCap &&
-        s.resultLeft>=9.4 && s.fever.charge<1650 && small('attack_up',13) &&
-        small('crit_mult_up',13) && small('crit_rate_up',95) && small('speed_up',51) &&
-        observedStars(rounds)) return 'star-cap';
+        small('crit_rate_up',95) && small('speed_up',51) && observedStars(rounds)) {
+      if (s.resultLeft>=9.4 && s.fever.charge<1650 && small('attack_up',13) &&
+          small('crit_mult_up',13)) return 'star-cap';
+      // The last pack can consume every low-stock opening. After a full
+      // review interval allow one remaining stack, never a pair or raid
+      // stock. Older saved cap notices only record the last review.
+      const since=state.capAt??state.reviewed;
+      if (!protectPower && Number.isSafeInteger(since) && since>0 && now-since>=900000 &&
+          s.resultLeft>=9 && s.fever.charge<1400 && small('attack_up',56) && small('crit_mult_up',56) &&
+          (s.items.attack_up===0)!==(s.items.crit_mult_up===0)) return 'star-cap-after-pack';
+    }
     const carry=s.rateCapped;
     if (item==='crit_rate_up' && s.resultLeft>=9 && s.items?.crit_rate_up>=12 &&
         s.items.crit_rate_up<192 && s.items.attack_up===0 && s.items.crit_mult_up===0 &&

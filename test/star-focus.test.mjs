@@ -417,3 +417,21 @@ test('a cap review may displace small leftovers only on a fresh verified settlem
   worker.saved.capDue=false;
   assert.equal(slot(),undefined);
 });
+
+test('a delayed cap review can use a single leftover pack while protecting training and supply',()=>{
+  const f=spareBattle(),items={attack_up:52,crit_mult_up:0,crit_rate_up:75,speed_up:13};
+  Object.assign(f.s,{phase:'result',resultLeft:9.2,items,fever:{charge:1010}});
+  f.s.collection.starCount=200;
+  const saved={expected:'a',capDue:true,belowCap:false,reviewed:1,capAt:1000};
+  const check=(diff={},now=901000,wait,protect=false,notice=saved)=>
+    new StarFocus(notice,()=>{}).opening({...f.s,...diff},now,f.rounds,'attack_up',wait,protect);
+  assert.equal(check(),'star-cap-after-pack');
+  assert.equal(check({items:{...items,attack_up:0,crit_mult_up:52}}),'star-cap-after-pack');
+  assert.equal(check({},900999),undefined);
+  assert.equal(check({},901000,2000),undefined);
+  assert.equal(check({},901000,undefined,true),undefined);
+  assert.equal(check({},901000,undefined,false,{...saved,capAt:undefined}),'star-cap-after-pack');
+  for (const diff of [{paused:true},{focused:true},{resultLeft:8.8},{fever:{charge:1400}},
+    ...[{attack_up:57},{crit_mult_up:1},{speed_up:52},{crit_rate_up:96}]
+      .map(x=>({items:{...items,...x}}))]) assert.equal(check(diff),undefined);
+});

@@ -404,7 +404,8 @@ async function run(expected,onReady,progress) {
               !dosing.saved.study && !dosing.saved.pending && !s.platePlan && !placing &&
               !refill && api.elixirControl && performance.now()-started<300 && !fs.existsSync(stop)) {
             const window=stars.opening(s,now,dosing.rounds,dosing.pick(s,now),
-              waitSupply ? policy.lastSeal+180000-now : undefined);
+              waitSupply ? policy.lastSeal+180000-now : undefined,
+              !!(policy.training || tenScout.child || dosing.powerWaitUntil || dosing.rateWaitUntil>now));
             if (window) {
               try {
                 const choice=await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);
