@@ -425,13 +425,13 @@ export class Dosing {
     if (!backlog(s,this.saved,now)) return 120000;
     return this.saved.quickDoses>=this.burstLimit(s,now) ? 90000 : 50000;
   }
-  due(s, now, lookahead = 0, skipSpeed = false, skipRate = false) {
+  due(s, now, lookahead = 0, skipSpeed = false, skipRate = false, trainingRate=false) {
     const elapsed=now-(this.saved.last ?? -Infinity);
     if (this.saved.pending || now < this.next || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>(!skipSpeed || item!=='speed_up') && (!skipRate || item!=='crit_rate_up') &&
-      s.items[item] > 0 && !(now < this.hold[item]) &&
+      s.items[item] > 0 && (!(now < this.hold[item]) || (trainingRate && item==='crit_rate_up')) &&
       !(item==='crit_rate_up' && now<this.rateWaitUntil);
     const interval=this.interval(s,now);
     if (interval<120000) {
@@ -588,12 +588,27 @@ export class Dosing {
       return {event:'elixir-screen',item,endTick:s.endTick,ready:false,reason:err.message.slice(0,120)};
     }
   }
+  // A fresh raid quote has its own live receipt and budget. It can
+  // use an otherwise idle settlement without clearing a secondary hold
+  // or allowing the rejected ordinary three-bottle fallback to run.
+  secondaryTraining(s,now,training) {
+    const wait=this.secondary;
+    if (!wait || this.hold.crit_rate_up!==wait.until || !(now<wait.until) ||
+        wait.epoch!==s.epoch || wait.carry!==s.rateCapped || !(training?.at>wait.at) ||
+        this.saved.study || this.saved.pending || this.rounds.length<3 || !(s.resultLeft>=6) ||
+        this.due(s,now,0,false,false,true)!=='crit_rate_up') return;
+    const plan=trainingPlan(training,s,'crit_rate_up',now,this.saved.raidSpend);
+    if (plan?.training && plan.amount>=12) return plan;
+  }
   async attempt(api, s, now, stopped = () => false, speedHints = [], training) {
     let item = this.pick(s,now);
-    if (!item || !api.canDose || stopped()) return;
+    if ((!item && !this.secondary) || !api.canDose || stopped()) return;
+    const resumed=!item && this.secondaryTraining(s,now,training);
+    if (resumed) item='crit_rate_up';
+    if (!item) return;
     const timing={};
-    const assist=!this.saved.pending && !this.saved.study && this.rounds.length>=3 &&
-      trainingPlan(training,s,item,now,this.saved.raidSpend,timing);
+    const assist=resumed || (!this.saved.pending && !this.saved.study && this.rounds.length>=3 &&
+      trainingPlan(training,s,item,now,this.saved.raidSpend,timing));
     // A looming invitation or FEVER can block an otherwise current quote.
     // Do not let the ordinary fallback spend its stock on a different ally.
     if (timing.reserveRate) {
@@ -602,8 +617,14 @@ export class Dosing {
     }
     if (assist) {
       this.next=now+12000;
-      return this.commitDose(api,s,now,assist,{stock:s.items[item],baseline:training.plan.base},
+      const event=await this.commitDose(api,s,now,assist,{stock:s.items[item],baseline:training.plan.base},
         {training,accelerated:backlog(s,this.saved,now),stopped});
+      if (resumed && event?.verified) {
+        event.secondaryHoldRemaining=this.secondary.until-now;
+        delete this.hold.crit_rate_up;
+        delete this.secondary;
+      }
+      return event;
     }
     speedHints=speedHints.filter(h=>!h.blocks || (matchesSpeedProof(h,s,now) &&
       !s.waiting?.some(([,sec])=>sec<=30) && !(this.saved.usedAt?.speed_up>=h.captured)));
@@ -660,6 +681,7 @@ export class Dosing {
     if (item==='crit_rate_up' && s.rateCapped && s.items[item]>=48 && plan?.amount<=3 &&
         plan.share<.001 && plan.expectedGain<comparison.baseline*1e-6) {
       this.hold[item]=now+180000;
+      this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped};
       return {event:'elixir-deferred',item,reason:'waiting for measured secondary batch'};
     }
     const rejection={reason:'insufficient evidence'};

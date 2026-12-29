@@ -244,6 +244,39 @@ test('only a capped carry with a four-block, repriced route can allocate surplus
   assert.equal(approved.amount,96);
   assert.equal(approved.party,10);
   assert.deepEqual(trainingPlan(proof,s,'crit_rate_up',5100),approved);
+  // A new training proof can use an idle result while the ordinary
+  // fallback is still held. Its ticket still uses the original receipt.
+  const rate={...s,invites:[],endTick:100,items:{...s.items,attack_up:0,crit_mult_up:0,speed_up:0}};
+  const held=new Dosing();
+  held.secondary={at:4900,until:184900,epoch:4,carry:'a'};
+  held.hold.crit_rate_up=184900;
+  held.rounds=[{},{},{}];
+  assert.equal(held.pick(rate,5100),undefined);
+  assert.deepEqual(held.secondaryTraining(rate,5100,proof),approved);
+  for(const patch of [{focused:true},{phase:'battle'},{paused:true},{resultLeft:5.9},{epoch:5},
+      {rateCapped:'b'},{progress:'new'},{fever:{charge:1650}},{waiting:[['soon',32]]}])
+    assert.equal(held.secondaryTraining({...rate,...patch},5100,proof),undefined);
+  assert.equal(held.secondaryTraining(rate,5100,{...proof,at:4900}),undefined);
+  assert.equal(held.secondaryTraining(rate,5100),undefined);
+  for(const alter of [d=>d.saved.pending={},d=>d.saved.study={},d=>d.hold.crit_rate_up++,
+    d=>d.saved.last=5099,d=>d.rounds.pop(),d=>d.rateWaitUntil=8000,d=>d.next=5200]){
+    const copy=new Dosing();
+    Object.assign(copy,structuredClone({secondary:held.secondary,hold:held.hold,rounds:held.rounds}));
+    alter(copy);
+    assert.equal(copy.secondaryTraining(rate,5100,proof),undefined);
+  }
+  let count=0;
+  const trained=await held.attempt({canDose:true,simulate:assert.fail,dose:async ticket=>{
+    count++;
+    assert.equal(ticket.proof,proof);
+    assert.equal(held.saved.pending.party,10);
+    assert.deepEqual(tenTrainingDose(proof,s,ticket.item,5100,ticket.tenSpent,null,live),approved);
+    return {verified:true,field:'critRate',before:{used:0,stock:98,stat:20},after:{used:96,stock:2,stat:21.92}};
+  }},rate,5100,()=>false,[],proof);
+  assert.equal(trained.secondaryHoldRemaining,179800);
+  assert.equal(count,1);
+  assert.equal(held.hold.crit_rate_up,undefined);
+  assert.equal(held.saved.raidSpend.ten.crit_rate_up.h,96);
   assert.equal(request({items:{crit_rate_up:7}}).amount,7);
   for(const key of ['attack_up','speed_up','crit_mult_up']) assert.equal(trainingPlan(proof,s,key,5100),undefined);
   for(const patch of [{rateCapped:'b'},{epoch:5},{paused:true},{focused:true},{progress:'new'},
