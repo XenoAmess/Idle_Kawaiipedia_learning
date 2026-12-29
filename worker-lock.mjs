@@ -40,13 +40,18 @@ export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd,policy
   return idle && !policy?.advanceWindow({...s,phase:'result',canChallenge:true},now)?.collect;
 }
 
+// A supply burst can occupy multiple safe windows. Only an explicit
+// reload with a caller waiting for the longer interval can use it.
+const maintenanceLifetime=reload=>reload?360000:180000;
+
 export function acceptMaintenance(directory,now=Date.now(),tail=false) {
   const file=path.join(directory,'maintenance');
   if (!fs.existsSync(file) || fs.existsSync(path.join(directory,'stop'))) return false;
   const token=owner(file);
-  const [pid,caller,at,reload]=token?.split(' ').map(Number) || [];
+  const [pid,caller,at,reload,requested]=token?.split(' ').map(Number) || [];
   if (tail && reload!==1) return false;
-  if (pid!==process.pid || !(now>=at && now-at<180000) || !Number.isSafeInteger(caller) || caller<1) return false;
+  const lifetime=maintenanceLifetime(reload===1 && requested===maintenanceLifetime(true));
+  if (pid!==process.pid || !(now>=at && now-at<lifetime) || !Number.isSafeInteger(caller) || caller<1) return false;
   try { process.kill(caller,0); } catch { return false; }
   fs.writeFileSync(file+'.accepted',token);
   return true;
@@ -57,10 +62,11 @@ export async function requestMaintenance(directory,reload=false) {
   const pid=owner(lock);
   if (!pid || !running(directory)) throw new Error('No active pilot to reload');
   const at=Date.now();
-  const token=[pid,process.pid,at,reload?1:0].join(' ');
+  const lifetime=maintenanceLifetime(reload);
+  const token=[pid,process.pid,at,reload?1:0,lifetime].join(' ');
   fs.writeFileSync(file,token);
   try {
-    while (owner(lock)===pid && Date.now()-at<185000) {
+    while (owner(lock)===pid && Date.now()-at<lifetime+5000) {
       if (owner(file)!==token) throw new Error('Maintenance request superseded');
       await sleep(250);
     }

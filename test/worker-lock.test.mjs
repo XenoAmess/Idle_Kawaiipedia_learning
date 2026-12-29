@@ -154,3 +154,24 @@ test('a handoff after a dose cannot discard the current first-clear window',()=>
   p.damage=[];
   assert.equal(ready(),true);
 });
+
+test('only a matching reload can wait through a second supply cycle',async t=>{
+  const dir=fixture(t),file=path.join(dir,'maintenance');
+  let waiting,now=1000000;
+  t.mock.method(Date,'now',()=>now);
+  await withPilotLock(dir,dir,async()=>{
+    for (const suffix of ['1','0 360000','1 999999']) {
+      fs.writeFileSync(file,[process.pid,process.pid,now,suffix].join(' '));
+      assert.equal(acceptMaintenance(dir,now+180000),false);
+    }
+    waiting=requestMaintenance(dir,true);
+    assert.equal(acceptMaintenance(dir,now+360000),false);
+    now+=232000;
+    // Let the caller recheck the lock after its previous timeout.
+    await new Promise(resolve=>setTimeout(resolve,320));
+    assert.equal(acceptMaintenance(dir,now,true),true);
+    assert.ok(running(dir));
+  });
+  await waiting;
+  assert.equal(fs.existsSync(file),false);
+});
