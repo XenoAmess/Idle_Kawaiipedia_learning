@@ -182,3 +182,29 @@ test('a late-roster supplemental search checks the live opening floor before any
   assert.deepEqual(results.map(p=>p.id),['strong']);
   assert.equal(results[0].gains['60s@160']>0,true);
 });
+
+test('a two-person support opening uses exactly its settlement panel and a matching control',async()=>{
+  const reference={damage:100000,dps:{}};
+  const plans=['pair','border','extra','added','many'].map(id=>({
+    id,rows:id==='added'?2:1,swaps:[[id,'b']],positions:{[id]:4,b:5},elements:{[id]:'fire'}}));
+  plans[2].elements.c='wind';
+  plans[4].swaps.push(['c','d']);
+  const opening=[];
+  const results=await screenRepairs({reference,rows:[[0,{}]]},plans,async ({seconds,samples,swaps})=>{
+    const id=swaps?.[0][0];
+    if (seconds===10 && samples!==160) {
+      opening.push([id,samples]);
+      if (samples===80) return {damage:!id?120000:id==='border'?120119:122400};
+      return {damage:!id?100000:id==='pair'?98730:101000};
+    }
+    return {damage:id?101000:100000,dps:{}};
+  });
+  assert.deepEqual(opening.filter(([id])=>!id).map(([,n])=>n).sort(),[40,80]);
+  for (const id of ['pair','border','extra','added','many'])
+    assert.deepEqual(opening.filter(([k])=>k===id),[[id,['pair','border'].includes(id)?80:40]]);
+  assert.deepEqual(results.map(p=>p.id).sort(),['added','extra','many','pair']);
+  const {gains}=results.find(p=>p.id==='pair');
+  assert.ok(Math.abs(gains['10s@80']-.02)<1e-10);
+  assert.equal(gains['10s@40'],undefined);
+  assert.ok(gains['10s@160']>0 && gains['60s@160']>0);
+});

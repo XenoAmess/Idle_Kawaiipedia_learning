@@ -164,23 +164,30 @@ export async function screenRepairs(snapshot,plans,send,sweep,checkOpening=false
   // Short simulations can rank a stable layout just below several noisy
   // ones. For a small review carry all eight finalists into the long runs.
   const keep=plans.length<=32 ? 8 : 4;
-  // For supplemental older rows check the live 10s/40-sample floor
-  // before paying for longer trials. Never relax the other panels.
+  // Use the opening panel that will actually be checked at settlement.
+  // A stationary color change outside the pair still uses the ordinary panel.
+  const pair=p=>Array.isArray(snapshot.rows) && p.rows===snapshot.rows.length &&
+    p.swaps?.length===1 && p.swaps[0].length===2 &&
+    [...Object.keys(p.positions??{}),...Object.keys(p.elements??{})].every(id=>p.swaps[0].includes(id));
   const early=checkOpening ? [[10,40,32],[30,40,keep]] : [[30,40,8],[10,40,keep]];
   const stages=[[30,8,32],...early,[30,160,keep],[10,160,keep],[60,160,keep]];
   if (plans.length>500) stages.unshift([30,2,256]);
   for (const [seconds,samples,limit] of stages) {
     if (!candidates.length) break;
-    const key=seconds+'s@'+samples;
-    const base=seconds===30 && samples===40 ? baseline : await measure({},seconds,samples);
+    const opening=seconds===10 && samples===40;
+    const count=p=>opening && pair(p) ? 80 : samples;
+    const key=p=>seconds+'s@'+count(p);
+    const bases=new Map(await Promise.all([...new Set(candidates.map(count))].map(async n=>
+      [n,seconds===30 && n===40 ? baseline : await measure({},seconds,n)])));
     if (samples===2 && sweep && candidates.length>=1024)
-      sweep.reused=await coarseSweep(snapshot,candidates,base,measure,sweep);
+      sweep.reused=await coarseSweep(snapshot,candidates,bases.get(samples),measure,sweep);
     else await Promise.all(candidates.map(async p=>{
-      p.gains[key]=(await measure(p,seconds,samples)).damage/base.damage-1;
+      const n=count(p);
+      p.gains[key(p)]=(await measure(p,seconds,n)).damage/bases.get(n).damage-1;
     }));
-    const opening=checkOpening && seconds===10 && samples===40;
-    const ranked=candidates.filter(p=>opening ? p.gains[key]>=.001 : p.gains[key]>0)
-      .sort((a,b)=>b.gains[key]-a.gains[key]);
+    const gain=p=>p.gains[key(p)];
+    const ranked=candidates.filter(p=>opening && (checkOpening || pair(p)) ? gain(p)>=.001 : gain(p)>0)
+      .sort((a,b)=>gain(b)-gain(a));
     candidates=shortlist(ranked,limit);
   }
   return candidates.sort((a,b)=>b.gains['30s@160']-a.gains['30s@160']);
