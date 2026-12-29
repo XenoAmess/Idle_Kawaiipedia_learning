@@ -23,7 +23,7 @@ import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { TenScout } from './raid-scout.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,retryFavoriteForecast,soloMisses,soloOdds,soloOpeningDelay,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,retryFavoriteForecast,soloMisses,soloOdds,missedTraining,soloOpeningDelay,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -589,15 +589,25 @@ async function run(expected,onReady,progress) {
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
                 const won=snapshot.world.satellite?.raid?.best;
-                const partySize=sim.training && lateSize(won);
-                const targets=partySize ? tenScout.request(snapshot,samples,s,now,logEvent,
+                let partySize=sim.training && lateSize(won);
+                let targets=partySize ? tenScout.request(snapshot,samples,s,now,logEvent,
                   dosing.saved.raidSpend?.[raidLedger(partySize)]) : undefined;
                 if (partySize && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
                 if (!partySize || targets || watch?.length) soloOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
                   targets,spent:dosing.saved.raidSpend?.seven})
-                  .then(({evaluated,qualification,training,gear,tenQuote})=>{
+                  .then(async ({evaluated,qualification,training,gear,tenQuote})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
+                  const ledger=dosing.saved.raidSpend?.[raidLedger(lateSize(won))];
+                  if (!partySize && missedTraining(snapshot,reviewPath,qualification,ledger)) {
+                    partySize=lateSize(won);
+                    targets=tenScout.request(snapshot,samples,s,now,logEvent,ledger);
+                    forecastAt=Math.min(forecastAt,now+60000);
+                    if (targets && !targets.weapons) {
+                      ({training,tenQuote}=await soloOdds({snapshot,samples,watch:[],targets,training:true}));
+                      if (policy.candidates!==target || policy.forecast!==damage) return;
+                    }
+                  }
                   if (gear) {
                     const {epoch,formation,equipped,progress}=s;
                     const checks=gear.rematch?.checks??gear.qualification.checks;

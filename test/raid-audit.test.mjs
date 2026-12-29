@@ -5,7 +5,7 @@ import {permanentStats} from '../growth.mjs';
 import {tenTrainingPlan,tenTrainingDose} from '../ten-dose.mjs';
 import {Dosing} from '../dosing.mjs';
 import {trainingPlan,noteTraining} from '../training-dose.mjs';
-import {reviewSolo} from '../solo-chance.mjs';
+import {reviewSolo,missedTraining} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
 import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
@@ -1386,4 +1386,38 @@ test('a failed initial block skips the second seed panel and both team replays o
   assert.equal((await auditTen(engine,control,offers)).passes,false);
   assert.equal(rolls,6144);
   assert.equal(prices,2);
+});
+
+test('an unfinished paid ally can resume training only after a complete negative qualification panel',async()=>{
+  const {engine,snapshot}=sixteenFixture(),w=snapshot.world;
+  const members=engine.raidMemberIds(w.satellite),contenders=['j','h','i'];
+  const path={id:'j',tier:10,route:{kind:'qualify',won:6,need:16,leader:'a',members,contenders}};
+  const spent={attack_up:{h:100}};
+  const q={accepted:false,samples:512,seedStart:4096,checks:contenders.map(id=>({
+    id,clears:id==='h'?[196,186]:[256,256]}))};
+  const check=(probe=q,route=path,ledger=spent)=>missedTraining(snapshot,route,probe,ledger);
+  assert.equal(check(),false);
+  w.units.h.permanentItemUses.attack_up=100;
+  Object.assign(snapshot.stats.h,permanentStats(w.units.h));
+  assert.ok(check());
+  assert.equal(check(null),false);
+  assert.equal(check(q,path,{}),false);
+  for(const change of [x=>x.accepted=true,x=>x.samples=256,x=>x.checks.pop(),x=>x.checks.reverse(),
+    x=>x.checks[1].clears[1]=192,x=>x.checks[1].clears[1]=NaN,x=>x.checks[2].clears.pop()]){
+    const probe=structuredClone(q);
+    change(probe);
+    assert.equal(check(probe),false);
+  }
+  for (const diff of [{leader:'j'},{kind:'rematch'},{won:5},{need:13}])
+    assert.equal(check(q,{...path,route:{...path.route,...diff}}),false);
+  const control=await tenControl(engine,snapshot);
+  const offers=contenders.map(name=>({name,attack:0,rate:name==='h'?200:0,mult:0,speed:0}));
+  const targets=tenTargets(control,{passes:true,offers});
+  const review=()=>reviewSolo(engine,{snapshot,samples:40,watch:[],targets,training:true});
+  const priced=await review();
+  assert.equal(priced.training.need,16);
+  assert.equal(priced.training.cost.rate,200);
+  assert.equal(priced.training.cost.attack,0);
+  engine.soloFight=()=>0;
+  assert.equal((await review()).training,undefined);
 });

@@ -186,6 +186,28 @@ export function qualifyOdds(engine,snapshot,path) {
   return {goal,samples,seedStart,checks,accepted:checks.every(c=>c.clears.every(n=>n>=192))};
 }
 
+// A nine-roll native estimate can cross tier ten before the second
+// 256-fight block does. Only a completed rejection for a paid, unfinished
+// contender may wake the late scout. It still owes a fresh full audit.
+export function missedTraining(snapshot,path,qualification,spent) {
+  const r=path?.route,w=snapshot?.world,checks=qualification?.checks;
+  if (r?.kind!=='qualify' || path.tier!==10 || !lateSize(r.won) || lateSize(r.won)!==r.need ||
+      w?.satellite?.raid?.best!==r.won || !snapshot.rateCapped || r.leader!==snapshot.rateCapped ||
+      qualification?.accepted!==false || qualification.samples!==512 || qualification.seedStart!==4096 ||
+      !Array.isArray(checks) || !checks.length || checks.length>3 ||
+      !Array.isArray(r.members) || !Array.isArray(r.contenders) || checks.length!==r.contenders.length ||
+      checks.length+r.members?.length!==r.need || r.contenders[0]!==path.id ||
+      new Set([...r.members,...r.contenders]).size!==r.need ||
+      !checks.every((c,i)=>c?.id===r.contenders[i] && Array.isArray(c.clears) &&
+        c.clears.length===2 && c.clears.every(n=>Number.isInteger(n) && n>=0 && n<=256))) return false;
+  return checks.some(c=>c.clears.some(n=>n<192) &&
+    (w.satellite.byUnit[c.id]?.best??0)<10 &&
+    ['attack_up','crit_mult_up','crit_rate_up'].some(k=>{
+      const n=spent?.[k]?.[c.id];
+      return Number.isSafeInteger(n) && n>0 && w.units[c.id]?.permanentItemUses?.[k]>=n;
+    }));
+}
+
 async function evaluateSolo(engine,snapshot,watch,samples,path) {
   if (!snapshot.reference || !sameForecast(snapshot.reference,
     await replay(engine.estimateDpsByUnit,snapshot,{seconds:30,samples}))) throw new Error('Solo forecast mismatch');
