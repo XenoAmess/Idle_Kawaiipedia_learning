@@ -106,21 +106,21 @@ export async function compareGear(snapshot,change,control,workers=withReplayWork
   return workers(snapshot,async send=>{
     const remaining=deadline-performance.now();
     if (!(remaining>0)) throw new Error('Equipment review timed out');
-    // Queue the long comparisons first. The 40-sample control can run as
-    // soon as one of the two shorter tasks releases a worker.
+    // Extract the first 40 samples of the unmodified long comparison.
+    // The independent live control still has to match every unit.
     const samples=compact?40:160;
-    const referencePanel=compact?send({seconds:30,samples,gearPanel:true}):null;
+    const referencePanel=Promise.resolve(send({seconds:30,samples,gearPanel:true,...(!compact?{gearControl:true}:{})}));
     const prices=Promise.all([
       control(),
       ...[30,10].map(async seconds=>{
         const [before,after]=await Promise.all([null,change].map(async gear=>{
-          const result=compact && !gear && seconds===30?referencePanel:send({gear,seconds,samples,gearPanel:true});
+          const result=!gear && seconds===30?referencePanel:send({gear,seconds,samples,gearPanel:true});
           return (await result).damage;
         }));
         if (![before,after].every(damage)) throw new Error('Invalid equipment comparison');
         return {seconds,before,after};
       }),
-      referencePanel??send({seconds:30,samples:40,gearPanel:true})
+      compact?referencePanel:referencePanel.then(panel=>panel.control)
     ]);
     let timer;
     try {
@@ -128,7 +128,10 @@ export async function compareGear(snapshot,change,control,workers=withReplayWork
         timer=setTimeout(()=>reject(new Error('Equipment review timed out')),remaining);
       });
       const [live,long,short,reference]=await Promise.race([prices,timeout]);
-      if (!live || !sameForecast(live,reference)) throw new Error('Live gear control mismatch');
+      const ids=Object.keys(live?.dps??{});
+      if (!ids.length || !reference?.dps || ids.length!==Object.keys(reference.dps).length ||
+          !ids.every(id=>Object.hasOwn(reference.dps,id) && Number.isFinite(reference.dps[id])) ||
+          !sameForecast(live,reference)) throw new Error('Live gear control mismatch');
       return [short,long];
     } finally { clearTimeout(timer); }
   });

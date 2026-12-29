@@ -103,6 +103,18 @@ if (!isMainThread && workerData?.snapshot) {
       parentPort.postMessage({seedStart,results});
       return;
     }
+    if (options.gearControl) {
+      if (!options.gearPanel || options.seconds!==30 || options.samples!==160 ||
+          options.gear || options.speedId || options.swaps || options.elements)
+        throw Error('Invalid gear control');
+      // Both prices are on the unmodified snapshot. A fresh series
+      // preserves the complete native warm state across seeds 39/40.
+      const series=speedPrefixes(engine.formationEstimator,data);
+      const control=await series({seconds:30,samples:40});
+      const {damage}=await series({seconds:30,samples:160});
+      parentPort.postMessage({damage,control});
+      return;
+    }
     if (options.speedPrefix) {
       const result=await prefix(options);
       parentPort.postMessage(options.speedId?{damage:result.damage}:result);

@@ -269,10 +269,11 @@ test('after trial expiry nominate only a recent measured reverse in the same con
       }};
     const run=async (snapshot,fn)=>{
       assert.equal(snapshot.world.units.x.favoriteSeconds,60);
-      const result=await fn(async ({seconds,samples,gear,gearPanel})=>{
+      const result=await fn(async ({seconds,samples,gear,gearPanel,gearControl})=>{
         assert.equal(gearPanel,true);
         jobs.push(samples);
-        if(samples===40) return {damage:1013,dps:{x:mode==='mismatch'?2:1}};
+        if(gearControl) return {damage:mode==='weak'?1001:1013,
+          control:{damage:1013,dps:{x:mode==='mismatch'?2:1}}};
         if(gear) assert.deepEqual(gear,back);
         return {damage:gear?1000:mode==='weak'?1001:1013};
       });
@@ -283,7 +284,7 @@ test('after trial expiry nominate only a recent measured reverse in the same con
     };
     const response=await reviewRetention(trial,readOnly,first,5200000,()=>false,()=>5205500,
       5000000,run,e=>logs.push(e));
-    if(mode!=='missing') assert.deepEqual(jobs,[160,160,160,160,40]);
+    if(mode!=='missing') assert.deepEqual(jobs,[160,160,160,160]);
     if(['focus','late','gear','mismatch'].includes(mode)) assert.equal(logs[0]?.event,'gear-review-deferred');
     return response;
   };
@@ -403,7 +404,8 @@ test('first term requires a controlled reversal on the exact proposed layout wit
     equipment:{byUnit:{x:{equipped:{weapon:'b'}}}}},pool:{x:[{slot:'weapon',instanceId:'a'}]}};
   const workers=(next,run)=>{
     assert.equal(next.world.units.y.position,2);
-    return run(async req=>({damage:req.gear?1000:1050,dps:{x:35,y:0,z:0}}));
+    return run(async req=>({damage:req.gear?1000:1050,
+      control:req.gearControl?{damage:1050,dps:{x:35,y:0,z:0}}:undefined}));
   };
   const api={canWear:true,read:()=>s,capture:()=>structuredClone(snapshot),
     previewRows:(layout,n,seconds,fav)=>{
@@ -492,7 +494,8 @@ test('after takeover a joint swap needs both fresh current and proposed gear com
   const layouts=[],live=[];
   const workers=(next,run)=>{
     layouts.push(next.world.units['0'].position);
-    return run(async req=>({damage:req.gear?1000:1050,dps:{x:35,0:0,1:0,2:0,3:0}}));
+    return run(async req=>({damage:req.gear?1000:1050,
+      control:req.gearControl?{damage:1050,dps:{x:35,0:0,1:0,2:0,3:0}}:undefined}));
   };
   const measure=k=>{
     live.push(k);

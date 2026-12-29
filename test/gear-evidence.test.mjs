@@ -14,7 +14,8 @@ function sample() {
     pool:{x:[gear('b')]}
   };
 }
-const workers=(s,run)=>run(async({frames,gear,seedStart})=>frames?
+const workers=(s,run)=>run(async({frames,gear,seedStart,gearControl})=>gearControl?
+  {damage:s.reference.damage,control:s.reference}:frames?
   {seedStart,samples:160,seconds:30,carry:false,firstTen:Array(160).fill(gear?102:100),
     results:Array(160).fill(gear?306:300)}:gear?{damage:1020}:s.reference);
 const review=s=>reviewGear(s,'X','weapon','b',500,workers);
@@ -100,8 +101,8 @@ test('reviewed trial still requires a fresh forecast, free control, exact slot a
     const run=tryGear(api,structuredClone(state),change,false,r=>writes.push(r.status),()=>false,
       false,mode==='ordinary'?undefined:d,async(snapshot,run)=>{
         assert.equal(snapshot,s);
-        const result=await run(async({gear,seconds,samples})=>{
-          if (samples===40) return s.reference;
+        const result=await run(async({gear,seconds,samples,gearControl})=>{
+          if (gearControl) return {damage:100,control:s.reference};
           assert.equal(samples,160);
           return {damage:gear && !(mode==='weak' && seconds===30)?102:100};
         });
@@ -125,7 +126,7 @@ test('a slow worker cannot hold the pilot lock past its settlement budget',async
     }); } finally { closed=true; }
   };
   await assert.rejects(priceGear(s,d.change,()=>s.reference,stalled,50),/timed out/);
-  assert.deepEqual(jobs,[[30,160],[30,160],[10,160],[10,160],[30,40]]);
+  assert.deepEqual(jobs,[[30,160],[30,160],[10,160],[10,160]]);
   assert.equal(closed,true);
   await assert.rejects(priceGear(s,d.change,()=>assert.fail(),workers,0),/timed out/);
 });
@@ -608,7 +609,7 @@ test('a renewed dual-slot carry can replace one Q6 with a fresh proof without ad
     jobs.push(r);
     return r.frames ? {seedStart:r.seedStart,samples:160,seconds:30,carry:false,
       firstTen:Array(160).fill(r.gear?106:100),results:Array(160).fill(r.gear?318:300)}:
-      r.gear?{damage}:s.reference;
+      r.gear?{damage}:r.gearControl?{damage:s.reference.damage,control:s.reference}:s.reference;
   });
   const proof=await reviewGear(m,'X','jewel','j2',500,runs()),c=proof.change;
   const renewed=(unitId,slot,from,to)=>({status:'active',change:{unitId,slot,from,to,quality:6},
@@ -672,4 +673,24 @@ test('a renewed dual-slot carry can replace one Q6 with a fresh proof without ad
   assert.equal(restored.review.at,prior.partner.review.at);
   assert.deepEqual(gearTrials(restored).map(q=>q.change.to),['j','a','yy','zz']);
   assert.equal(restored.status,'active');
+});
+
+test('a long comparison returns the separate prefix control and rejects missing zero-damage rows',async()=>{
+  const s=sample(),live={damage:1000,dps:{x:1,y:0}};
+  for(const control of [undefined,{...live,dps:{x:1}},{...live,dps:{x:1,z:0}},
+      {...live,dps:{x:1,y:1}},{...live,damage:1100},live]) {
+    const requests=[];
+    const workers=(snapshot,run)=>run(async req=>{
+      requests.push(req);
+      return {damage:req.gear?1200:1100,...(req.gearControl?{control}:{})};
+    });
+    const quote=priceGear(s,{unitId:'x'},()=>live,workers);
+    if(control===live) assert.deepEqual((await quote).map(p=>p.before),[1100,1100]);
+    else await assert.rejects(quote,/Live gear control mismatch/);
+    assert.equal(requests.length,4);
+    assert.equal(requests.filter(r=>r.gearControl).length,1);
+    assert.ok(requests.every(r=>r.samples===160 && r.gearPanel));
+    assert.equal(requests[0].gear,undefined);
+    assert.equal(requests[0].seconds,30);
+  }
 });
