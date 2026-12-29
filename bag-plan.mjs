@@ -1,12 +1,12 @@
 // Each proposed removal has a strictly stronger, retained witness.
 // The collection screen's own protection omits references in saved sets.
-export function bagPlan(e,id,owner) {
+export function bagPlan(e,id,owner,reportOnly=false) {
   if (!id || !Array.isArray(owner?.items) || !Array.isArray(owner.inbox) ||
       !Array.isArray(owner.sets) || !owner.equipped || owner.pending) return;
   const state={byUnit:{[id]:owner}};
   const all=e.getEquipmentItems(state,id);
   const cap=e.equipmentFreeSpace(state,id);
-  if (!Number.isSafeInteger(cap) || cap<0 || cap>4 ||
+  if (!Number.isSafeInteger(cap) || cap<0 || (cap>4 && reportOnly!==true) ||
       all.some(i=>!i?.instanceId || i.ownerUnitId!==id || i.autoSalvage || i.reforge?.pending) ||
       new Set(all.map(i=>i.instanceId)).size!==all.length) return;
   const saved=new Set(owner.sets.flatMap(set=>[set?.weapon,set?.jewel]));
@@ -25,6 +25,14 @@ export function bagPlan(e,id,owner) {
   // Signed overflow matters when a signature entered a full inbox.
   const total=e.equipmentFreeSpace({byUnit:{}},id);
   if (!Number.isSafeInteger(total) || total<32 || cap!==Math.max(0,total-all.length)) return;
+  // A target report never returns item IDs or a committable plan, even
+  // under pressure. New drops can change both the count and dominance.
+  if (reportOnly===true) {
+    const high=all.filter(i=>i.quality>=5).length;
+    return {used:all.length,free:cap,high,protectedOrOther:all.length-high-pool.length,
+      ordinary:pool.length,covered:pairs.size,uncovered:pool.length-pairs.size,
+      spaceUpperBound:Math.max(0,total-all.length+pairs.size)};
+  }
   const need=32+all.length-total;
   if (need<=0) return;
   const ids=pool.filter(i=>pairs.has(i.instanceId))

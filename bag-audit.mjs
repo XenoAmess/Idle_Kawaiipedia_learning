@@ -25,11 +25,13 @@ export function auditBag(e,id,owner) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const targets=process.argv.includes('--targets');
   const {cdp}=await attach();
   let bags;
-  try { bags=await (await bind(cdp)).fullBags(); }
+  try { bags=await (await bind(cdp)).fullBags(targets); }
   finally { cdp.close(); }
   if (!bags) throw Error('Need unattended normal play');
   const {equipment}=await loadEstimator({collection:true});
-  console.table(bags.map(({id,name,owner})=>({name,...auditBag(equipment,id,owner)})));
+  console.table(bags.map(({id,name,owner})=>({name,...(targets?
+    bagPlan(equipment,id,owner,true)??{unavailable:true}:auditBag(equipment,id,owner))})));
 }

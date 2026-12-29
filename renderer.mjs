@@ -2033,24 +2033,25 @@ export async function bind(cdp) {
       if (r.exceptionDetails) throw Error('Bag check failed '+r.exceptionDetails.exception?.description?.split('\n')[0]);
       return r.result.value;
     },
-    fullBags: async()=>{
+    fullBags: async(trackedOnly=false)=>{
       const inputs=['gameState','equipmentFreeSpace'].map(name=>{
         const objectId=vars.find(p=>p.name===name)?.value?.objectId;
         if (!objectId) throw Error('Missing equipment inventory');
         return {objectId};
       });
-      const probe=function(state,space) {
+      const probe=function(state,space,tracked) {
         const s=this.snapshot();
         if (s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.fever.running) return null;
         const bags=[];
         for (const {id,name,constellation} of Object.values(state.units)) {
           const owner=state.equipment.byUnit[id];
-          if (constellation>0 && owner && space(state.equipment,id)<=4) bags.push({id,name,owner});
+          if (constellation>0 && owner && (tracked ? Object.hasOwn(s.collection.bags??{},id) :
+              space(state.equipment,id)<=4)) bags.push({id,name,owner});
         }
         return bags;
       };
       const r=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
-        functionDeclaration:probe.toString(),arguments:inputs,returnByValue:true,userGesture:false});
+        functionDeclaration:probe.toString(),arguments:[...inputs,{value:trackedOnly===true}],returnByValue:true,userGesture:false});
       if (r.exceptionDetails) throw Error('Cannot read equipment inventory');
       return r.result.value;
     },

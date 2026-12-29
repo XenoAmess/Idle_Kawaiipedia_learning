@@ -251,3 +251,39 @@ test('priority skips only the idle scan interval and rechecks both the bag and t
     }
   }
 });
+
+test('target inventory counts never produce a removal plan, including under pressure',()=>{
+  for(const n of [198,220,224,225]){
+    const {owner,e}=example(n);
+    owner.items[0].quality=5;
+    owner.items[1].locked=true;
+    owner.items[2].specialEffect='protected';
+    owner.items[3].score=500;
+    owner.sets=[{weapon:'4'}];
+    const source=structuredClone(owner);
+    const summary=bagPlan(e,'a',owner,true);
+    assert.deepEqual(summary,{used:n,free:Math.max(224-n,0),high:1,protectedOrOther:4,
+      ordinary:n-5,covered:n-6,uncovered:1,spaceUpperBound:218});
+    assert.equal(summary.ids,undefined);
+    assert.equal(summary.witnesses,undefined);
+    if(n===198){
+      assert.equal(bagPlan(e,'a',owner),undefined);
+      assert.equal(bagPlan(e,'a',owner,'true'),undefined);
+    }else assert.equal(bagPlan(e,'a',owner).eligible,summary.covered);
+    assert.deepEqual(owner,source);
+    assert.equal(bagPlan(e,'a',{...owner,pending:true},true),undefined);
+  }
+});
+
+test('a partial batch leaves free space below 32 when every other loose piece is unique',()=>{
+  const {e,owner}=example(220);
+  for(const item of e.getEquipmentItems({byUnit:{a:owner}},'a')){
+    if(item.score>=23)item.baseType='unique'+item.instanceId;
+  }
+  const report=bagPlan(e,'a',owner,true);
+  assert.equal(report.covered,22);
+  assert.equal(report.spaceUpperBound,26);
+  const result=auditBag(e,'a',owner);
+  assert.equal(result.simulated,22);
+  assert.equal(result.freeAfter,26);
+});
