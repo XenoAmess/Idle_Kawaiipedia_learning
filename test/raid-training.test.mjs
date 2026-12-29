@@ -260,3 +260,42 @@ test('decline unsupported seventh-member plans, incomplete preparations and cost
     assert.equal(await compareTraining(f.engine,f.s),undefined);
   }
 });
+
+test('a failed second contender can finish a seven-member plan after both native estimates pass',async()=>{
+  const {s,w,engine}=seven();
+  for (const id of ['f','g']) {
+    w.satellite.byUnit[id]={best:9,equipped:9};
+    w.units[id].permanentItemUses.crit_mult_up=100;
+    s.stats[id].critMult=4;
+    s.reference.dps[id]=1;
+  }
+  w.units.g.permanentItemUses.crit_rate_up=2400;
+  s.stats.g.critRate=78;
+  s.reference.dps.a*=1000;
+  s.reference.damage=s.reference.damage*1000+60;
+  const measure=engine.estimateDpsByUnit,reach=engine.soloReach;
+  engine.estimateDpsByUnit=(...args)=>{
+    const result=measure(...args);
+    return result.set('a',result.get('a')*1000).set('f',1).set('g',1);
+  };
+  engine.soloReach=(w,u,stats)=>u.id==='f'?103:reach(w,u,stats);
+  const path={id:'g',tier:10,best:9,predicted:110,
+    route:{kind:'qualify',need:7,won:3,members:['a','b','c','d','e'],contenders:['g','f']}};
+  const check=()=>reviewSolo(engine,{snapshot:s,path,watch:[],samples:24});
+  const failed=await check();
+  assert.equal(failed.qualification.accepted,false);
+  assert.deepEqual(failed.qualification.checks.map(c=>c.clears),[[256,256],[0,0]]);
+  assert.equal(failed.training?.mult,100);
+  assert.equal(failed.training.rate,0);
+  assert.equal(failed.training.picks.find(q=>q.id==='f').mult,100);
+  delete s.rateCapped;
+  assert.equal((await check()).training,undefined);
+  s.rateCapped='a';
+  path.predicted++;
+  assert.equal((await check()).training,undefined);
+  path.predicted--;
+  engine.soloFight=engine.soloReach;
+  const passed=await check();
+  assert.ok(passed.qualification.accepted);
+  assert.equal(passed.training,undefined);
+});

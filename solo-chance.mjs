@@ -198,7 +198,8 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training}) 
   // groups do. Only a completed negative trial permits fallback. A stale
   // forecast or an incomplete member check must not authorize spending.
   const fallback=checked.qualification?.accepted===false &&
-    path?.route.won===2 && path.route.need===5;
+    ((path?.route.won===2 && path.route.need===5) ||
+     (path?.route.won===3 && path.route.need===7));
   if (fallback) checked.gear=await qualificationGear(engine,snapshot,path,samples);
   if (!checked.gear && ((training && !path) || fallback))
     checked.training=await compareTraining(engine,snapshot,samples);

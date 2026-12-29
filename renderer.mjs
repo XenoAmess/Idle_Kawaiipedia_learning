@@ -1363,7 +1363,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const training=assess && trainingDue;
     const snapshot=assess && (watch.length || path?.route.kind==='qualify' || training) ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
-    if (stable && training && won===3 && lead && rateRoom(state.units[lead.id],true)===0)
+    // A native qualification may still fail the independent frame trials.
+    if (stable && (training || path?.route.kind==='qualify') && won===3 && lead &&
+        rateRoom(state.units[lead.id],true)===0)
       snapshot.rateCapped=lead.id;
     if (stable && path?.route.kind==='qualify' && path.best===9) {
       const id=path.id,owner=state.equipment?.byUnit?.[id];
