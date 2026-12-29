@@ -137,3 +137,15 @@ test('a lost launch reply cannot bypass a first-clear retry cooldown',()=>{
     assert.equal(q.lastSeal,seal);
   }
 });
+
+test('a collection quote delays starting gear only, never the active dialog, FEVER, invites or a clear',()=>{
+  const p=new Policy(),s=normal({resultLeft:9,fever:{charge:100}});
+  const decide=change=>p.decide({...s,...change},1,false,false,false,true);
+  assert.equal(decide(),undefined);
+  assert.equal(decide({invites:[4]}).action,'invite');
+  assert.equal(decide({fever:{ready:true}}).action,'fever');
+  p.damage=Array(5).fill(250e6);
+  assert.equal(decide({canChallenge:true,seals:[],nextSeal:7,nextHp:600e6}).advance,true);
+  assert.equal(step(p,s).action,'gear');
+  assert.equal(p.decide({...s,view:'gear'},1000,false,false,false,true).action,'recommend');
+});

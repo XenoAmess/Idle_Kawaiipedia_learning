@@ -63,7 +63,17 @@ export class HuntController {
   }
   close() {
     this.child?.kill();
-    this.child=this.ready=undefined;
+    this.child=this.ready=this.pricing=undefined;
+  }
+  spawn() {
+    return fork(import.meta.filename,[],{windowsHide:true,
+      execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
+  }
+  // Protect only a live, unchanged quote, including the handoff to the
+  // next result. A slow or abandoned worker cannot lock out upgrades.
+  holdGear(s,now) {
+    const quote=this.ready ?? this.pricing;
+    return !!quote && now>=quote.at && now-quote.at<120000 && free(s) && quote.key===key(s);
   }
   observe(c,now=Date.now(),roster,s) {
     if (!c?.huntIds || !c.copies || !Number.isSafeInteger(c.huntLimit) || c.huntLimit<1) return;
@@ -145,11 +155,12 @@ export class HuntController {
     if (!r || r.epoch!==s.epoch || !free(end) || end.progress!==s.progress ||
         key(end)!==key(s) || end.levels!==s.levels || end.endTick!==s.endTick || stopped()) return;
     m.reference={damage:r.damage,dps:Object.fromEntries(r.units.map(u=>[u.id,u.dps]))};
-    const child=this.child=fork(import.meta.filename,[],{windowsHide:true,
-      execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
+    const child=this.child=this.spawn();
+    const quote=this.pricing={key:key(s),at:now};
     log({event:'hunt-review-start',slots:p.hunted.length,capacity:p.capacity,listed:p.listed.length,...(formationBusy?{duringFormation:true}:{})});
     child.once('message',report=>{
       if (this.child!==child) return;
+      this.pricing=undefined;
       const at=Date.now();
       if (report.error) {
         this.next=at+300000;
@@ -162,7 +173,7 @@ export class HuntController {
       log({event:'hunt-review',...reviews[1],tiers,plan:change?plan:undefined,elapsed:at-now,
         margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)});
       if (plan) {
-        this.ready={key:key(s),at:now,plan};
+        this.ready={...quote,plan};
         this.next=0;
       } else {
         this.next=at+1800000;
@@ -170,7 +181,7 @@ export class HuntController {
       }
     });
     child.once('error',()=>log({event:'hunt-error',message:'worker startup'}));
-    child.once('exit',()=>{if (this.child===child) this.child=undefined;});
+    child.once('exit',()=>{if (this.child===child) this.child=this.pricing=undefined;});
     child.send({p,m});
     return true;
   }

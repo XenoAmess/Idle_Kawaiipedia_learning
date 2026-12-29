@@ -305,7 +305,7 @@ export class Policy {
     return {event:'menu-resumed',view:s.view,age:now-tag.at};
   }
 
-  decide(s, now, reserveDose = false, holdBuild = false, refill = false) {
+  decide(s, now, reserveDose = false, holdBuild = false, refill = false, holdGear = false) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
@@ -367,7 +367,7 @@ export class Policy {
     if (s.fever.ready && !s.fever.running) return act('fever', null, 4000);
     // Preserve a clean round and leave time for the multi-step dialog during normal results.
     if (s.phase !== 'result' || s.skillActive) return;
-    const gearDue = !holdBuild && !refill && now-this.lastGear > 300000 && this.gearId !== s.gear;
+    const gearDue = !holdBuild && !holdGear && !refill && now-this.lastGear > 300000 && this.gearId !== s.gear;
     if (s.resultLeft < 5 && (s.invites.length || gearDue)) return;
     if (s.invites.length) return act('invite', Math.max(...s.invites));
     // A farming run must not reset the first-clear retry clock or discard a qualifying window.

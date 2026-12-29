@@ -266,7 +266,8 @@ async function run(expected,onReady,progress) {
             policy.supplySoon(s,now,dosing.saved);
           const refill=supplyDue?'supply':!!(reserve && api.canStart && policy.refillWindow(s,now,dosing.saved));
           const holdBuild=protectStudy(dosing.saved.study,s);
-          let req = policy.decide(s, now, reserve,holdBuild,refill);
+          const holdGear=hunts.holdGear(s,now);
+          let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
@@ -476,7 +477,7 @@ async function run(expected,onReady,progress) {
             reviewed=!!await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop));
           if (idle && !reviewed && !reserve && !dosing.saved.pending && !dosing.saved.study && !advance &&
               !scout.child && !speedReview.child && !formations.child && !zenith.child && !batch &&
-              !speedSlot.reserved && performance.now()-started<300) {
+              !holdGear && !speedSlot.reserved && performance.now()-started<300) {
             try {
               reviewed=!!await gearWatch.poll(api,s,now,trial,r=>{saveTrial(r);trial=r;},
                 logEvent,()=>fs.existsSync(stop));

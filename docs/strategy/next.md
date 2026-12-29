@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间，已修复阵容回放阻塞收集调度。下一项检查收集报价期间例行换装造成的失效。热重载后查 node hunt-report.mjs、hunt-review-start 的 duringFormation 与 hunt-selected 的 verified，不能按旧测算直接操作。
+2026-12-29 上海时间。已隔离阵容长任务与收集续选，并限制自动换装打断报价。热重载后用 node hunt-report.mjs 核对当前满位与真实保底，核对 hunt-review-start、hunt-deferred、hunt-selected。随后分析阵容回放耗时与消耗品调度。
 
 ## 实时核对
 

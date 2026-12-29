@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {EventEmitter} from 'node:events';
 import assert from 'node:assert/strict';
 import {encounterProfile,manageHunt} from '../renderer.mjs';
 import {huntPlan,HuntController,searchPlan} from '../hunt.mjs';
@@ -305,5 +306,39 @@ test('formation replay yields collection openings only for vacant slots, a missi
       await poll(102,false);
       assert.equal(captures,1);
     }
+  }
+});
+
+test('only an unchanged in-flight or ready collection quote postpones gear, for at most two minutes',async()=>{
+  for (const result of ['plan','no-change','failed','exit','closed']) {
+    const {s,c,sim}=fixture();
+    const h=new HuntController(null,()=>{});
+    c.huntLimit=2;
+    h.observe(c,1,3);
+    const child=new EventEmitter();
+    child.send=()=>{};
+    child.kill=()=>{};
+    h.spawn=()=>child;
+    Object.assign(s,{phase:'battle',battleLeft:8,equipped:'old'});
+    const api={read:async()=>s,capture:async()=>({}),simulate:async()=>sim,
+      encounters:async()=>({capacity:2,hunted:c.huntIds,search:c.search,listed:[]})};
+    assert.equal(h.holdGear(s,100),false);
+    await h.poll(api,s,100,()=>{},()=>false);
+    const end={...s,phase:'result',endTick:100};
+    assert.equal(h.holdGear(end,120099),true);
+    assert.equal(h.holdGear(end,120100),false);
+    for(const diff of [{epoch:2},{focused:true},{paused:true},{equipped:'new'},{formation:'other'},
+      {collection:{...c,huntLimit:3}},{collection:{...c,starRevision:5}}])
+      assert.equal(h.holdGear({...end,...diff},101),false);
+    const current={ids:c.huntIds,score:1,queue:[]};
+    const best=result==='plan'?{ids:['a','c'],score:2,search:{id:'c',kind:'star'}}:current;
+    const reviews=Array(3).fill({current,best,required:2,capacity:2});
+    if (result==='closed') h.close();
+    if (result!=='exit') child.emit('message',result==='failed'?{error:'expired'}:{reviews});
+    child.emit('exit');
+    assert.equal(h.holdGear(end,50000),result==='plan');
+    assert.equal(h.holdGear(end,120100),false);
+    h.close();
+    assert.equal(h.holdGear(end,50000),false);
   }
 });
