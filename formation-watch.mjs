@@ -209,6 +209,14 @@ export function strongSwap(r) {
     Array.isArray(r.native) && r.native.length===4 && r.native.every(h=>Number.isFinite(h?.gain) && h.gain>=.01));
 }
 
+// The equipment control reads both loadouts on copies. It can fit
+// inside a matching observation battle without changing the next result.
+export function canPriceSwap(s,pick,study) {
+  return !study || (strongSwap(pick) && strongSwap(pick.confirmation) && free(s) &&
+    s.battleLeft>=8 && s.endTick>study.lastTick &&
+    ['epoch','formation','equipped','progress'].every(k=>s[k]!==undefined && s[k]===study[k]));
+}
+
 // Observe stable, unattended rounds only. A shortlist has no write path
 // to the game. A fresh independent row audit and settlement are required.
 export class FormationWatch {

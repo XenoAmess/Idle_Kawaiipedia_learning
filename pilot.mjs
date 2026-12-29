@@ -30,7 +30,7 @@ import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
 import { GearWatch } from './gear-watch.mjs';
 import { Zenith } from './zenith.mjs';
-import { FormationWatch, strongSwap } from './formation-watch.mjs';
+import { FormationWatch, strongSwap, canPriceSwap } from './formation-watch.mjs';
 import { sealSnapshot,saveSealSnapshot } from './carry.mjs';
 import { SealProjection } from './seal-projection.mjs';
 
@@ -569,7 +569,12 @@ async function run(expected,onReady,progress) {
                 logEvent,()=>fs.existsSync(stop),dosing.saved.study);
             } catch (error) { logEvent({event:'gear-scan-error',message:error.message.slice(0,120)}); }
           }
-          if (idle && !reviewed && performance.now()-started<300) {
+          const pendingRow=idle && !reviewed && trial && !gearReview && !speedReview.child &&
+            !dosing.saved.pending && !advance && canPriceSwap(s,formations.candidate,dosing.saved.study) &&
+            rowCheckNeeded(trial,s,formations.candidate,now);
+          const priceFirst=pendingRow && s.phase==='battle' && s.battleLeft>=8 &&
+            strongSwap(swap) && strongSwap(swap.confirmation);
+          if (idle && !reviewed && !priceFirst && performance.now()-started<300) {
             const screen=!gearReview && await dosing.prepare(api,s,now,()=>fs.existsSync(stop),!!batch,policy);
             if (screen) {
               logEvent(screen);
@@ -577,8 +582,6 @@ async function run(expected,onReady,progress) {
             }
           }
           if (idle && !reviewed && performance.now()-started<500 && trial) {
-            const pendingRow=!gearReview && !speedReview.child && !dosing.saved.pending &&
-              !dosing.saved.study && !advance && rowCheckNeeded(trial,s,formations.candidate,now);
             for (const t of gearTrials(trial).sort((a,b)=>a.until-b.until)) {
               if (performance.now()-started>=500) break;
               const result=await reviewRetention(t,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld.get(t.at),undefined,logEvent,

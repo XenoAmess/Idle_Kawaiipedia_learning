@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {FormationWatch,strongSwap,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
+import {FormationWatch,strongSwap,canPriceSwap,reviewPlans,splitRepairs,formationWorkers,olderRepairs,earlySupport} from '../formation-watch.mjs';
 
 function trial() {
   const s={epoch:1,positions:{a:0},formation:'0:water',phase:'battle',mode:'normal',view:'home',
@@ -790,6 +790,14 @@ test('a strong swap interrupted after equipment checks only restarts independent
     return watch.queue;
   };
   assert.ok(strongSwap(r));
+  const {s}=trial(),pick={...r,confirmation:r};
+  Object.assign(s,{progress:'p',equipped:'e',battleLeft:9});
+  const study={progress:'p',equipped:'e',epoch:s.epoch,formation:s.formation,lastTick:s.endTick-100};
+  assert.equal(canPriceSwap(s,pick,study),true);
+  assert.equal(canPriceSwap(s,r,study),false);
+  for(const diff of [{focused:true},{paused:true},{phase:'result'},{battleLeft:7.9},{endTick:study.lastTick},
+    {epoch:99},{formation:'new'},{progress:'new'},{equipped:'new'}])
+    assert.equal(canPriceSwap({...s,...diff},pick,study),false);
   assert.deepEqual(boot([check]),{time:files['row-review'].time,results:files['row-review'].results});
   for(const history of [[],[{...check,pick:'other'}],[check,{event:'row-applied'}],
     [check,{event:'row-deferred'}]]) assert.equal(boot(history),undefined);
