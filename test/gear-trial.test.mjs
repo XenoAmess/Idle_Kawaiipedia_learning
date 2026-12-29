@@ -448,6 +448,27 @@ test('first term requires a controlled reversal on the exact proposed layout wit
   assert.equal(fresh.rowReview.endTick,4);
   assert.ok(fresh.rowReview.replayMs>=0);
   assert.equal(controls,2);
+  // A settlement can speculate about the next minute but cannot price
+  // a live swap. No second detached job if the next battle matches.
+  const projected=new RowGearPrices(),seen=[];
+  const repeat=first=>reviewRetention(trial,{...api,read:()=>first,capture:(gear,opening)=>{
+    assert.equal(gear,true);
+    assert.equal(opening,first.phase==='result');
+    const data=structuredClone(snapshot);
+    data.world.units.x.favoriteSeconds=first.favoriteTimes.x??0;
+    data.openingTimes={x:opening?60:120};
+    return data;
+  },previewRows:(layout,n,seconds,fav)=>{
+    seen.push(fav);
+    return api.previewRows(layout,n,seconds,{});
+  }},first,now,()=>false,()=>now+1,0,workers,e=>seen.push(e.event),pick,undefined,projected);
+  assert.equal(await repeat({...next,phase:'result',resultLeft:9}),undefined);
+  await projected.pending;
+  assert.deepEqual(seen,['gear-row-prepare']);
+  const minute=await repeat({...s,endTick:4,favoriteTimes:{x:60}});
+  assert.ok(minute.rowReview);
+  assert.equal(minute.rowReview.sameBattle,undefined);
+  assert.deepEqual(seen,['gear-row-prepare',{x:60}]);
   const extra=await run();
   assert.deepEqual(extra.rowReview.estimates,fresh.rowReview.estimates);
   assert.deepEqual(Object.keys(extra),['rowReview']);

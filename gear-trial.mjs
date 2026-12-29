@@ -370,7 +370,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       if (stopped() || !valid(s) || !(left(s)>=1)) throw new Error('Gear review interrupted');
     };
     try {
-      const snapshot=await api.capture(true);
+      const snapshot=await api.capture(true,settlement);
       check(await api.read());
       const {unitId,slot,from,to}=change;
       if (snapshot?.world?.equipment?.byUnit[unitId]?.equipped[slot]!==from ||
@@ -378,7 +378,9 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       for (const u of Object.values(snapshot.world.units)) {
         const value=first.favoriteTimes[u.id]??0;
         if (!Number.isFinite(value) || value<0 || !(value<=(u.favoriteSeconds??0))) return;
-        u.favoriteSeconds=value;
+        // Settlement polls run on a copy, never returning usable prices.
+        // On battle polls always restore the actual live opening times.
+        u.favoriteSeconds=settlement ? snapshot.openingTimes?.[u.id]??value : value;
       }
       const values=k=>Object.fromEntries(layout.map(u=>[u.id,u[k]]));
       const source=layout ? rowVariant(snapshot,{positions:values('position'),elements:values('element'),rows:pick.to}).next : snapshot;

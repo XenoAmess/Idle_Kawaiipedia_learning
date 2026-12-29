@@ -1612,3 +1612,23 @@ test('unmounted drops preserve normal rounds but still advance inventory guards'
   state.achievements={earned:{new:true}};
   assert.notEqual(api.snapshot().progress,start.progress);
 });
+
+test('opening estimates combine favorite and plate rates on a gear copy only',t=>{
+  const {state}=setup(t);
+  const units=Object.fromEntries(['a','b','c','d'].map((id,position)=>[id,
+    {id,position,constellation:1,favoriteSeconds:180,favoriteSecondsRemainder:[33,51,49,59][position]}]));
+  Object.assign(state,{units,favoriteUnitId:'a',room:{},achievements:{},fever:{},equipment:{byUnit:{}},
+    battlePhase:'result',resultTimer:9});
+  const growth=()=>[{id:'a',rate:2},{id:'b',rate:1},{id:'c',rate:1},{id:'lost',rate:1}];
+  const api=observe(state,()=>[],null,()=>false,null,null,null,()=>({}),()=>new Map(),
+    ...Array(21).fill(null),growth);
+  const original=structuredClone(state);
+  assert.equal(api.combatSnapshot(true).openingTimes,undefined);
+  assert.equal(api.combatSnapshot(false,true).openingTimes,undefined);
+  const copy=api.combatSnapshot(true,true);
+  assert.deepEqual(copy.openingTimes,{a:240,b:240});
+  assert.equal(copy.world.units.a.favoriteSeconds,180);
+  assert.deepEqual(state,original);
+  state.battlePhase='battle';
+  assert.equal(api.combatSnapshot(true,true).openingTimes,undefined);
+});

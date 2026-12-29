@@ -343,10 +343,30 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       starId:state.stars?.selectedUnitId || null,starRevision:state.stars?.revision,
       skillOpen:!!state.challengeProgress.stages[45]?.cleared};
   }
-  function combatSnapshot(includeGear=false) {
+  function combatSnapshot(includeGear=false,projectOpening=false) {
     if (blocked() || screen()!=='home' || state.battleMode !== 'normal' || state.fever.battles || state.battleFever ||
         state.skillRun || !getBaseStats || !getRowBonuses) return null;
-    return copyCombat(state,includeGear);
+    const data=copyCombat(state,includeGear);
+    // Detached gear preparation only. An actual battle must still
+    // reproduce the entire input, including every favorite minute.
+    const left=state.resultTimer;
+    if (projectOpening && includeGear && plateGrowth && state.battlePhase==='result' &&
+        Number.isFinite(left) && left>0 && left<=10) {
+      const rates=new Map();
+      if (state.favoriteUnitId) rates.set(state.favoriteUnitId,1);
+      for (const {id,rate} of plateGrowth(state))
+        if (Number.isFinite(rate) && rate>0) rates.set(id,(rates.get(id)??0)+rate);
+      const openingTimes={};
+      for (const [id,rate] of rates) {
+        const unit=state.units[id],remainder=unit?.favoriteSecondsRemainder;
+        if (!data.world.units[id] || !(remainder>=0 && remainder<60) || !Number.isFinite(remainder)) continue;
+        const minutes=Math.floor((remainder+left*rate)/60);
+        if (minutes>0 && Number.isSafeInteger(unit.favoriteSeconds))
+          openingTimes[id]=unit.favoriteSeconds+minutes*60;
+      }
+      data.openingTimes=openingTimes;
+    }
+    return data;
   }
   function copyCombat(source,includeGear=false) {
     const owned = Object.values(source.units).filter(u=>u.constellation>0);
@@ -2229,9 +2249,9 @@ export async function bind(cdp) {
       }
       return profile;
     },
-    capture: (includeGear=false) => call(function (input) {
-      return this.combatSnapshot(input.gear);
-    },{gear:includeGear}),
+    capture: (includeGear=false,projectOpening=false) => call(function (input) {
+      return this.combatSnapshot(input.gear,input.projectOpening);
+    },{gear:includeGear,projectOpening}),
     carry: async () => {
       const data=await call(function () { return this.carrySnapshot(); });
       if (!data) return null;
