@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间。10:21:23 已切换含大批速度药撤销缺候选等待的版本。装备复核改为独立取样。部署后用 gear-shortlist、gear-confirm-start、gear-scan 的 native 与 frames、gear-applied 或 gear-discarded 检查真实结果，不按离线样本强制试穿。已核验 Kira 圣物排队。
+2026-12-29 上海时间。10:31:25 装备独立复核已接入。待观察 gear-shortlist、gear-confirm-start 之后的原生和逐帧结果。下一版看首笔 batchReview.required 为 3.6 且实际余时低于 4.2 秒的已核销批次，同时检查过期数。Kira 圣物 10:30 已到 74。
 
 ## 实时核对
 

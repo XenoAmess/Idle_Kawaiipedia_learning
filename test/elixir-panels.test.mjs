@@ -248,6 +248,25 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.deepEqual(carry,[3,25,50]);
       assert.equal(plan.curve.middle,25);
     }
+    // The old first-dose cutoff used the very same two panels on 6/12.
+    const read=api.read;
+    const limited=async(left,finish=1.6)=>{
+      let n=0;
+      api.read=async()=>({...s,resultLeft:[9.95,left,finish][n++]});
+      return run(prepared);
+    };
+    for (const left of [3.6,3.65,3.7,3.75]) {
+      const plan=await limited(left);
+      assert.equal(plan.batchReview.required,3.6);
+      assert.equal(plan.amount,50);
+      assert.deepEqual(carry,[3,25,50]);
+    }
+    const small=await limited(3.55);
+    assert.equal(small.batchReview.started,false);
+    assert.equal(small.amount,12);
+    assert.deepEqual(carry,[3,6,12]);
+    await assert.rejects(limited(3.7,1.1),/settlement expired/);
+    api.read=read;
     bonuses={...bonuses,d:0,e:0};
     const plan=await run(prepared);
     assert.equal(plan.batchReview.rivalGain,0);

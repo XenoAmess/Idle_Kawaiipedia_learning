@@ -447,8 +447,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const compact=powerRivals && amount===stock && amount>=24 && amount<=96 &&
       leader.share>=.99 && leader.gain>0 && Math.abs(leader.screen-leader.gain)<=.15*leader.gain &&
       rounds.every(r=>r.byUnit[leader.id]>=.99*r.damage);
-    const required=timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) : 4.2;
-    if (secondPower) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
+    // A first dose with at least 48 bottles would otherwise price 6 and
+    // 12 here. The compact curve prices half and all with the same two
+    // panels. Keep the final 1.2s transaction guard in either case.
+    const sameCost=!secondPower && compact && amount>=48 && leader.screen>0 &&
+      finalists.every(p=>p===leader || p.gain<leader.gain);
+    const required=timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
+      sameCost ? 3.6 : 4.2;
+    if (secondPower || sameCost) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=required) {
       leader.batchReview.started=true;
       const screen=[],gain=[];
