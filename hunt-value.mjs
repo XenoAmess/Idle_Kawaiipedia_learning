@@ -313,6 +313,9 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,preferred})
   const eligible=all.filter(u=>u.eligible);
   const required=Math.min(capacity,eligible.length);
   if (!required || ids.length>required) throw Error('Missing eligible hunt targets');
+  // Fill slots first, then maximize distinct owners with a native
+  // non-equipment choice, even when the estimated bonus is zero.
+  const requiredSearches=Math.min(required,eligible.filter(u=>u.pick).length);
   const groups=[...Map.groupBy(eligible,u=>
     u.id===star || u.id===cd ? 'id/'+u.id : 'rare/'+u.rare+'/'+!!u.pick+'/'+!!u.targetOnly).values()];
   const checked=list=>{
@@ -342,11 +345,13 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,preferred})
   let patterns=0,combinations=0;
   const bySize={};
   function evaluate(parts,size) {
+    const searches=parts.reduce((sum,{group,n})=>sum+(group[0].pick?n:0),0);
+    if (searches!==Math.min(size,requiredSearches)) return;
     const selected=parts.flatMap(({group,n})=>group.slice(0,n).map(u=>u.id));
     const a=checked(selected);
     patterns++;
     let ways=1;
-    const blocks=extraTurns+parts.reduce((sum,{group,n})=>sum+(group[0].pick?n:0),0);
+    const blocks=extraTurns+searches;
     for (const part of parts) {
       const {group,n}=part;
       for (let i=1;i<=n;i++) ways=ways*(group.length-i+1)/i;
@@ -397,9 +402,9 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,preferred})
       preferred.every(id=>eligible.some(u=>u.id===id)) && preferred.some((id,i)=>id!==top.ids[i])) {
     const other=price(preferred);
     const gap=Math.abs(top.score-other.score);
-    if (gap<=8*Number.EPSILON*Math.abs(top.score)) bySize[required]=other;
+    if (other.queue.length===requiredSearches && gap<=8*Number.EPSILON*Math.abs(top.score)) bySize[required]=other;
   }
-  return {current,best:bySize[required],bySize,patterns,combinations,capacity,required};
+  return {current,best:bySize[required],bySize,patterns,combinations,capacity,required,requiredSearches};
 }
 
 export function huntOdds(e,p,ids) {

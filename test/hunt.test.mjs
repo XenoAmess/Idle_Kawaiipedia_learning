@@ -105,7 +105,7 @@ test('lost save response quarantines the request, verified append is adopted onc
 });
 
 test('replace a target and its guarantee via native callbacks, only after identical rehearsal',async()=>{
-  for (const failure of ['none','manual','owned','rehearsal','save','short','jewel']) {
+  for (const failure of ['none','manual','owned','rehearsal','save','short','jewel','spent']) {
     const {state,s,req}=fixture();
     const calls=[];
     const targets=w=>[w.equipment.targetUnitId,...w.equipment.extraTargetUnitIds];
@@ -125,7 +125,8 @@ test('replace a target and its guarantee via native callbacks, only after identi
     const r=await manageHunt.call({snapshot:()=>s},state,
       (k,v)=>{calls.push('add');return add(state,k,v);},()=>calls.push('change'),
       async()=>{calls.push('save');return failure!=='save';},
-      {...req,action:'optimize',id:'a',q6Pursuit:['c'],next:failure==='short'?['a','c']:['a','c','d'],goal:{id:'c',kind:'star'}},
+      {...req,action:'optimize',id:'a',q6Pursuit:['c'],
+        choices:[{id:'c',kind:'star'},{id:'d',kind:failure==='spent'?'relic':'star'}],next:failure==='short'?['a','c']:['a','c','d'],goal:{id:'c',kind:'star'}},
       ()=>3,()=>failure==='owned'?[]:['star'],targets,(_w,u)=>u.constellation>0,
       k=>{calls.push('drop');return drop(state,k);},add,drop);
     if (failure==='none' || failure==='save') {
@@ -368,7 +369,7 @@ test('an exhausted full rotation may reactivate a collectible when every forecas
 test('refresh a legacy exhausted cooldown only once and never void manual grace or a pending save',()=>{
   const spent={ids:['a','b','c'],capacity:3,search:null,queue:[],next:1800000,manualUntil:0};
   assert.equal(new HuntController(spent,()=>{}).next,0);
-  for(const diff of [{checkedEmpty:true},{pending:{}},{manualUntil:1800000},{search:{id:'a',kind:'star'}}])
+  for(const diff of [{checkedEmpty:true,requiredSearches:0},{pending:{}},{manualUntil:1800000},{search:{id:'a',kind:'star'}}])
     assert.equal(new HuntController({...spent,...diff},()=>{}).next,1800000);
 });
 
@@ -471,7 +472,7 @@ test('a new candidate pool reprices full schedules once without discarding progr
   const {c}=fixture();
   c.huntLimit=2;
   const saved={ids:c.huntIds,capacity:2,search:{id:'b',kind:'star'},next:999,
-    roster:3,queue:[{id:'b',kind:'star',turns:1}],remaining:4};
+    roster:3,requiredSearches:1,queue:[{id:'b',kind:'star',turns:1}],remaining:4};
   for (const diff of [{},{pricedRoster:2}]) {
     const h=new HuntController({...saved,...diff},()=>{});
     assert.equal(h.observe(c,1,3).reason,'candidate pool changed');
@@ -705,4 +706,13 @@ test('a star cap or a changed focus retires the prior hunt price without spendin
     assert.equal(r.observe(c,8,2,s),undefined);
     assert.equal(r.next,1800007);
   }
+});
+
+test('migrate legacy partial schedules only when free to reprice',()=>{
+  const saved={ids:['a','b'],capacity:2,search:{id:'b',kind:'lamp'},next:15000,
+    queue:[{id:'b',kind:'lamp',turns:1}],remaining:1};
+  const next=diff=>new HuntController({...saved,...diff},()=>{}).next;
+  assert.equal(next({}),0);
+  for (const hold of [{manualUntil:15000},{pending:{}},{requiredSearches:1}])
+    assert.equal(next(hold),15000);
 });

@@ -58,11 +58,21 @@ function fullBoardSearch(boards,search,queue) {
 // churn, but a spent queue has no active guarantee to interrupt.
 export function huntPlan(reviews,ids,search,boards) {
   if (!Array.isArray(reviews) || reviews.length!==3) return;
-  const {best,required,capacity}=reviews[1];
+  const {best,required,capacity,requiredSearches}=reviews[1];
   if (!Number.isSafeInteger(required) || required<1 || required>capacity || ids.length>required ||
       !reviews.every(r=>same(r.current.ids,ids) && r.capacity===capacity && r.required===required &&
         r.best.ids.length===required && new Set(r.best.ids).size===required &&
         Number.isFinite(r.best.score) && Number.isFinite(r.current.score))) return;
+  // Treat missing non-gear assignments like vacancies, with the same
+  // central-panel selection. Never trade away coverage on a score tie.
+  const coverage=team=>Array.isArray(team.queue) && new Set(team.queue.map(x=>x.id)).size===team.queue.length &&
+    team.queue.every(x=>team.ids.includes(x.id) && x.kind);
+  if (requiredSearches!==undefined && (!Number.isSafeInteger(requiredSearches) ||
+      requiredSearches<0 || requiredSearches>required ||
+      !reviews.every(r=>r.requiredSearches===requiredSearches && coverage(r.best) &&
+        r.best.queue.length===requiredSearches && same(goalOf(r.best.queue[0]),r.best.search) &&
+        coverage(r.current) && r.current.queue.length===reviews[1].current.queue.length))) return;
+  const incomplete=reviews[1].current.queue?.length<requiredSearches;
   const retained=ids.filter(id=>best.ids.includes(id));
   const next=[...retained,...best.ids.filter(id=>!ids.includes(id))];
   const goal=best.search || (next.includes(search?.id)?search:null);
@@ -83,7 +93,7 @@ export function huntPlan(reviews,ids,search,boards) {
     });
   const threshold=(same(ids,next) && !search) || exhausted || blocked ? 1 : 1.03;
   if (same(ids,next) && same(goal,search)) return;
-  if (ids.length===required && !reviews.every(r=>same(r.best.ids,best.ids) &&
+  if (ids.length===required && !incomplete && !reviews.every(r=>same(r.best.ids,best.ids) &&
       same(r.best.search,best.search) && r.current.score>=0 && r.best.score>r.current.score*threshold)) return;
   return {next,goal};
 }
@@ -96,6 +106,7 @@ export function searchPlan(reviews,state,boards) {
   const next=change?.next || state.ids;
   if (next.length!==required) return;
   const queue=(change?best:current).queue;
+  if (reviews[1].requiredSearches!==undefined && queue?.length!==reviews[1].requiredSearches) return;
   if (!queue?.length) return change;
   const keep=sameQueue(queue,state.queue) && selected(queue,state.search)>=0;
   const goal=keep?state.search:goalOf(queue[0]);
@@ -117,10 +128,12 @@ export class HuntController {
   constructor(saved,persist) {
     this.saved=saved;
     this.persist=persist;
-    // One fresh valuation for an old empty rotation that was subject to
-    // the 3% cutoff. A manual hold and an unresolved write always win.
-    const reprice=saved?.queue?.length===0 && !saved.search && !saved.pending &&
-      !saved.manualUntil && !saved.checkedEmpty;
+    // Old partial rotations could favor natural drops over a missing
+    // non-gear choice. Reprice once, preserving manual and pending holds.
+    const reprice=!saved?.pending && !saved?.manualUntil && (
+      (saved?.queue?.length===0 && !saved.search && !saved.checkedEmpty) ||
+      (saved?.queue?.length<saved?.ids?.length && (saved.queue.length>0 || !saved.search) &&
+        saved.requiredSearches===undefined));
     this.next=!reprice && (saved?.queue || saved?.manualUntil) ? (saved.next || 0) : 0;
   }
   // On upgrade, reprice a divided older schedule that did not yet
@@ -298,7 +311,7 @@ export class HuntController {
         this.next=0;
       } else {
         this.next=at+1800000;
-        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,recheck:false,
+        this.record({...this.saved,next:this.next,queue:[],checkedEmpty:true,requiredSearches:reviews[1].requiredSearches,recheck:false,
           pricedRoster:s.roster,emptyPairs:emptyPairs(s),starQuote:starQuote(s.collection),q6Pursuit});
       }
     });
@@ -318,6 +331,7 @@ export class HuntController {
       emptyPairs:rotate?state.emptyPairs:emptyPairs(s),
       starQuote:rotate?state.starQuote:starQuote(c),
       q6Pursuit:rotate?state.q6Pursuit:(plan.q6Pursuit ?? []),
+      ...(queue?{requiredSearches:queue.length}:{}),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
     if (same(next,state.ids) && same(goal,state.search)) {
       if (active && sameQueue(queue,state.queue) && Number.isSafeInteger(state.remaining))
@@ -328,7 +342,7 @@ export class HuntController {
     }
     this.next=now+60000;
     this.record({...state,pending:{next,goal,now}});
-    const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,q6Pursuit:updated.q6Pursuit,
+    const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,choices:queue?.map(goalOf),q6Pursuit:updated.q6Pursuit,
       ids:state.ids,search:c.search,star:c.starId,capacity:c.huntLimit,epoch:s.epoch,endTick:s.endTick,
       boardRevision:c.revision,starRevision:c.starRevision});
     if (result===null) {

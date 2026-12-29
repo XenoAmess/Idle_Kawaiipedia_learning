@@ -1710,7 +1710,7 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
       !same(search,s.collection?.search) || (target && !ids.includes(target.unitId)) ||
       star!==state.stars.selectedUnitId || !(unit?.constellation>0) || !canHunt(state,unit)) return null;
   if (action==='optimize') {
-    const {next,goal,boardRevision,starRevision,q6Pursuit=[]}=req;
+    const {next,goal,choices,boardRevision,starRevision,q6Pursuit=[]}=req;
     const eligible=Object.values(state.units).filter(u=>u.constellation>0 && canHunt(state,u) &&
       state.unlockedRares.includes(u.rare)).length;
     if (s.collection.revision!==boardRevision || s.collection.starRevision!==starRevision ||
@@ -1726,6 +1726,11 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
         }) ||
         (goal && (!next.includes(goal.id) || !available(state,state.units[goal.id]).includes(goal.kind))) ||
         (target && !goal && next.includes(target.unitId))) return null;
+    // A natural first copy may arrive for a queued (inactive) owner
+    // during pricing. Do not save a rotation containing a spent choice.
+    if (choices && (!Array.isArray(choices) || new Set(choices.map(x=>x.id)).size!==choices.length ||
+        choices.some(x=>!next.includes(x.id) || !available(state,state.units[x.id]).includes(x.kind)) ||
+        !choices.some(x=>x.id===goal?.id && x.kind===goal?.kind))) return null;
     const changed=goal && (goal.id!==target?.unitId || goal.kind!==target?.kind);
     if (same(ids,next) && !changed) return null;
     const stable=()=>JSON.stringify([state.favoriteUnitId,state.stars.selectedUnitId,state.collectionSearch.progress]);

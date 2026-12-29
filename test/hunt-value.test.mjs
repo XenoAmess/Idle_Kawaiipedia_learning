@@ -30,7 +30,7 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
     const exhaustive=[0,0,0,0];
     for (let mask=1;mask<1024;mask++) {
       const list=rows.filter((u,i)=>(mask>>i)&1);
-      if (list.length>3 || list.some(u=>!u.eligible)) continue;
+      if (list.length>3 || list.some(u=>!u.eligible || !u.searches.length)) continue;
       const a=odds(list.map(u=>u.id));
       const returns=list.flatMap(u=>u.searches.map(x=>a[u.id-1]*x.bonus));
       const score=rows.reduce((sum,u,i)=>sum+a[i]*(list.includes(u)?u.on:u.off)+
@@ -38,7 +38,7 @@ test('grouping matches exhaustive enumeration with a room CD, star and guarantee
         (returns.reduce((s,x)=>s+x,0)+3*Math.max(0,...returns))/(3+returns.length);
       exhaustive[list.length]=Math.max(exhaustive[list.length],score);
     }
-    assert.equal(combinations,129);
+    assert.equal(combinations,92);
     for (const n of [1,2,3]) assert.ok(Math.abs(exhaustive[n]-bySize[n].score)<1e-12);
     assert.ok(Math.abs(best.score-exhaustive[3])<1e-12);
   }
@@ -282,9 +282,9 @@ test('FEVER uses the separate reel, native damage and drop boost, and never stac
 });
 
 test('reprice a central tie on each panel using local probabilities and local non-gear choices',()=>{
-  const rows=['a','b','c','d'].map(id=>({id,name:id,eligible:id!=='d',rare:1,
+  const rows=['a','b','c','d'].map(id=>({id,name:id,eligible:id!=='d',rare:id==='c'?2:1,
     on:id==='a'?2+Number.EPSILON*2:id==='c'?4:2,off:0,
-    searches:id==='c'?[]:[{id,kind:'sacrament',bonus:.2,wins:5}]}));
+    searches:[{id,kind:'sacrament',bonus:id==='c'?0:.2,wins:5}]}));
   const odds=ids=>rows.map(u=>ids.includes(u.id)?.05+.8/ids.length:.05);
   const price=preferred=>optimizeHunts(rows,2,odds,{ids:['a','c'],preferred});
   assert.deepEqual(price().best.ids,['a','c']);
@@ -298,4 +298,28 @@ test('reprice a central tie on each panel using local probabilities and local no
     assert.deepEqual(price(preferred).best.ids,['a','c']);
   rows[1].on-=1e-10;
   assert.deepEqual(price(['c','b']).best.ids,['a','c']);
+});
+
+test('fill every possible non-equipment slot before comparing yields and preferred ties',async()=>{
+  const {searchPlan}=await import('../hunt.mjs');
+  const rows=['a','b','c','d','e','f'].map((id,i)=>({
+    id,rare:1,eligible:i!==5,off:0,on:[200,300,1,8,5,999][i],
+    searches:i<2?[]:[{id,kind:'plate',wins:0,bonus:0}]
+  }));
+  const odds=ids=>rows.map(u=>ids.includes(u.id)?1/ids.length:0);
+  for (const capacity of [2,3,4,5,6]) {
+    const ids=rows.slice(0,Math.min(5,capacity)).map(x=>x.id);
+    const r=optimizeHunts(rows,capacity,odds,{ids});
+    const plan=searchPlan([r,r,r],{ids,search:r.current.search});
+    assert.equal(r.requiredSearches,Math.min(3,capacity));
+    assert.deepEqual(plan.next.toSorted(),['d','e','c','b','a'].slice(0,capacity).sort());
+    assert.equal(plan.queue.length,r.requiredSearches);
+    if (capacity<5) assert.ok(r.best.score<r.current.score);
+  }
+  for (const row of rows) row.on=1;
+  const ids=['a','b','c'];
+  const r=optimizeHunts(rows,3,odds,{ids,preferred:ids});
+  assert.equal(r.best.score,r.current.score);
+  assert.equal(r.best.queue.length,3);
+  assert.equal(searchPlan([r,r,{...r,requiredSearches:2}],{ids,search:r.current.search}),undefined);
 });
