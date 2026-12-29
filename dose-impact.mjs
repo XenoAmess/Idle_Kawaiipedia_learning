@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,7 +62,7 @@ export async function doseImpact(engine,snapshot,name,item,amount,frames=false) 
   report.frames=[];
   for (const seedStart of [0,160]) {
     const [a,b]=[before,snapshot].map(plan=>projectCombat(engine,{snapshot:plan},
-      {seconds:30,samples:48,hz:60,seedStart,split:true,carry:false,byUnit:true}));
+      {seconds:30,samples:48,hz:battleHz,seedStart,split:true,carry:false,byUnit:true}));
     report.frames.push({seedStart,firstTen:pairedDamage(a.firstTen,b.firstTen),
       full:pairedDamage(a.results,b.results),damage:contribution(snapshot,id,a.damageByUnit,b.damageByUnit)});
   }

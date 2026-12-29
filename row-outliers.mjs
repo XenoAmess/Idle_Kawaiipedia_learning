@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -59,7 +60,7 @@ export async function inspectOutlier(source,report,seconds=30,side='worst') {
   const run=(snapshot,suppress)=>{
     const history=[],totals=new Map();
     const trace=traceEngine(engine,history,totals,pair.seed,seconds,suppress);
-    const result=projectCombat(trace,{snapshot},{seconds:30,hz:60,samples:pair.seed-seedStart+1,
+    const result=projectCombat(trace,{snapshot},{seconds:30,hz:battleHz,samples:pair.seed-seedStart+1,
       seedStart,carry:false,byUnit:true,split:true});
     const mean=Math.round((seconds===10 ? result.firstTen : result.results).at(-1));
     return {mean,history,damageByUnit:Object.fromEntries(totals)};

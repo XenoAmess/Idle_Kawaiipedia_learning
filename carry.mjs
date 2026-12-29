@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -140,7 +141,7 @@ export function forecastFromTotals(dealt,samples,seconds) {
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
 export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false,
                                           split=false,seedStart=0}={}) {
-  if (![1,60].includes(hz) || (engine?.frameHz!=null && engine.frameHz!==hz))
+  if (![1,battleHz].includes(hz) || (engine?.frameHz!=null && engine.frameHz!==hz))
     throw new Error('Invalid replay tick rate');
   const minute=carry && split && seconds===60;
   if (split && seconds!==30 && !minute) throw new Error('Invalid combat split');
@@ -172,7 +173,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const firstTen=[],firstThirty=[];
   const dealt=byUnit?new Map():undefined;
   const warmup=carry?0:15;
-  const direct=hz===60 && engine.simulateFrame;
+  const direct=hz===battleHz && engine.simulateFrame;
   const step=direct || engine.simulateCombatSecond;
   const control=carry ? null : template.map(u=>({...u}));
   for (let sample=0;sample<samples;sample++) {
@@ -262,7 +263,7 @@ export async function compareCarry(engine,data,seconds,samples=24,frames=false,f
   const model={baseline:control.forecast.damage,withCarry:live.mean,withSurge:timed?.mean};
   if (!frames) return model;
   const metrics=early ?? frameMetrics(frameSummary ? await frameSummary() :
-    projectCombat(engine,data,{seconds,samples,measured:true,hz:60}),data.hp,samples);
+    projectCombat(engine,data,{seconds,samples,measured:true,hz:battleHz}),data.hp,samples);
   return {...model,base50:control.median,carry50:live.median,surge50:timed.median,...metrics};
 }
 

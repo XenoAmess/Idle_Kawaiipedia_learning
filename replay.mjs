@@ -1,3 +1,4 @@
+import {battleHz,checkBattleClock} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +22,7 @@ export function frameSource(source) {
   if (sites.length!==1 || owner?.[1]!=='simulateCombatSecond' ||
       source.match(/\.atkGauge\s*\+=/g)?.length!==1)
     throw new Error('Unsupported offline gauge step');
-  return source.replace(step,'$1($3)/60;');
+  return source.replace(step,'$1($3)/'+battleHz+';');
 }
 
 // Read the loaded rules, not a hardcoded list of weapons. Unknown kinds
@@ -60,6 +61,7 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     return modules.get(id);
   };
   try {
+    if (combat || solo) checkBattleClock(a.get('src/renderer/systems/runtime.js'));
     const root=load('src/renderer/systems/offline.js');
     await root.link((specifier,ref)=>{
       if (!specifier.startsWith('./') && !specifier.startsWith('../')) throw new Error('Relative imports only');
@@ -93,7 +95,7 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
     }
     if (frames) {
       const {estimateDpsByUnit,...engine}=root.namespace;
-      return {...engine,frameHz:60};
+      return {...engine,frameHz:battleHz};
     }
     return combat || solo || recruit ? root.namespace : root.namespace.estimateDpsByUnit;
   } finally { a.close(); }

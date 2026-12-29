@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,7 +34,7 @@ export async function rowPhase(engine,data,audit,seedStart,events,
     elements[u.id]=u.element;
   }
   const {next}=rowVariant(snapshot,{positions,elements,rows:audit.to});
-  const settings={samples:24,seconds:minute?60:30,carry:true,measured:true,hz:60,seedStart,split:true};
+  const settings={samples:24,seconds:minute?60:30,carry:true,measured:true,hz:battleHz,seedStart,split:true};
   for (const state of [snapshot,next]) await verify(engine,state);
   const [a,b]=[snapshot,next].map(state=>measure(engine,{...data,snapshot:state},settings));
   if ([a,b].some(t=>t?.firstTen?.length!==24 || t.results?.length!==24))

@@ -59,33 +59,33 @@ test('frame warmup resets attack progress per sample and only counts measured da
     pinUnitBonuses:noop,satelliteDamageMultiplier:noop,getEquipmentModifiers:noop,
     resetEquipmentSpecials:u=>u,seededRandom:noop,nextAbilitySurgeAt:noop,comparisonDice:noop,
     simulateCombatSecond([u],positions,update,random,clock,surge,dice,dealt) {
-      if (clock<17) assert.equal(u.atkGauge,0);
+      if (clock<=50) assert.equal(u.atkGauge,0);
       u.atkGauge+=u.currentSpeed/1000;
       if (u.atkGauge>=1) u.atkGauge--;
       if (clock<=15000) assert.equal(dealt,undefined);
       if (dealt) dealt.set(u.id,(dealt.get(u.id)||0)+2);
       return 2;
     }};
-  const params={seconds:10,samples:3,hz:60,carry:false};
+  const params={seconds:10,samples:3,hz:20,carry:false};
   const result=projectCombat(engine,{snapshot},{...params,byUnit:true});
-  assert.deepEqual(result.results,[1200,1200,1200]);
-  assert.deepEqual(result.damageByUnit,{a:1200});
-  assert.deepEqual(result.forecast,{damage:1200,dps:{a:120}});
+  assert.deepEqual(result.results,[400,400,400]);
+  assert.deepEqual(result.damageByUnit,{a:400});
+  assert.deepEqual(result.forecast,{damage:400,dps:{a:40}});
   assert.equal(projectCombat(engine,{snapshot},params).damageByUnit,undefined);
   const burst={...engine,simulateFrame([u]) {
     const start=u.atkGauge;
-    u.atkGauge+=u.currentSpeed/60000;
+    u.atkGauge+=u.currentSpeed/20000;
     u.atkGauge+=6.24;
-    assert.ok(Math.abs(u.atkGauge-start-6.265)<1e-10);
+    assert.ok(Math.abs(u.atkGauge-start-6.315)<1e-10);
     u.atkGauge-=Math.floor(u.atkGauge);
     return 1;
   }};
-  assert.deepEqual(projectCombat(burst,{snapshot},params).results,[600,600,600]);
+  assert.deepEqual(projectCombat(burst,{snapshot},params).results,[200,200,200]);
   const seeds=[],indices=[];
   const later=projectCombat({...engine,seededRandom:s=>seeds.push(s),comparisonDice:(_,i)=>indices.push(i)},
     {snapshot},{...params,split:true,seconds:30,seedStart:160});
-  assert.deepEqual(later.firstTen,[1200,1200,1200]);
-  assert.deepEqual(later.results,[3600,3600,3600]);
+  assert.deepEqual(later.firstTen,[400,400,400]);
+  assert.deepEqual(later.results,[1200,1200,1200]);
   assert.deepEqual(seeds,['formation:160','formation:161','formation:162']);
   assert.deepEqual(indices,[160,161,162]);
   assert.throws(()=>projectCombat(engine,{snapshot},{...params,split:true}),/split/);
@@ -208,10 +208,10 @@ test('a minute follows the same combat clock through the 10 and 30 second bounda
     pinUnitBonuses:idle,satelliteDamageMultiplier:idle,getEquipmentModifiers:idle,
     seededRandom:idle,nextAbilitySurgeAt:idle,comparisonDice:idle,
     simulateCombatSecond:(_u,_p,_s,_r,t)=>t<=14000?1:t<=34000?2:3};
-  const r=projectCombat(engine,data,{seconds:60,samples:2,split:true,hz:60});
-  assert.deepEqual(r.firstTen,[600,600]);
-  assert.deepEqual(r.firstThirty,[3000,3000]);
-  assert.deepEqual(r.results,[8400,8400]);
+  const r=projectCombat(engine,data,{seconds:60,samples:2,split:true,hz:20});
+  assert.deepEqual(r.firstTen,[200,200]);
+  assert.deepEqual(r.firstThirty,[1000,1000]);
+  assert.deepEqual(r.results,[2800,2800]);
   assert.throws(()=>projectCombat(engine,data,{seconds:60,samples:2,split:true,carry:false}),/split/);
 });
 
@@ -294,15 +294,15 @@ test('combat binds the base and row once per projection and still refreshes ever
       for (const u of group) update(u,t);
       return group[0].currentSpeed;
     }};
-  const run=()=>projectCombat(engine,{snapshot},{seconds:10,samples:2,hz:60,carry:false});
-  assert.deepEqual(run().results,[14700,14700]);
+  const run=()=>projectCombat(engine,{snapshot},{seconds:10,samples:2,hz:20,carry:false});
+  assert.deepEqual(run().results,[4900,4900]);
   assert.equal(reads,2);
   units.a.position=5;
   units.b.position=0;
   params.a={speed:15};
-  assert.deepEqual(run().results,[27300,27300]);
+  assert.deepEqual(run().results,[9100,9100]);
   assert.equal(reads,4);
-  assert.equal(calls,2*2*2*25*60);
+  assert.equal(calls,2*2*2*25*20);
   assert.deepEqual(Reflect.ownKeys(units.a),['id','position']);
 });
 

@@ -74,17 +74,17 @@ test('the private frame engine changes one known gauge advance and refuses unkno
   const actor={currentSpeed:750,atkGauge:.25};
   const step=Function('return '+scaled)();
   assert.equal(step(actor),750);
-  assert.equal(actor.atkGauge,.25+.75/60);
+  assert.equal(actor.atkGauge,.25+.75/20);
   for(const bad of [input+input,input.replace('actor.currentSpeed','other.currentSpeed'),
     input+';other.atkGauge+=10;',input.replace('{actor.','{} function other(actor){actor.'),
     input.replace('1000','1200'),input.replace('simulateCombatSecond','unknown')])
     assert.throws(()=>frameSource(bad),/Unsupported/);
-  assert.throws(()=>projectCombat({frameHz:60},{},{hz:1}),/tick rate/);
+  assert.throws(()=>projectCombat({frameHz:20},{},{hz:1}),/tick rate/);
 });
 
 test('only matching personal, opening and total damage admits the direct 160-seed replay',()=>{
-  const normal={},fast={frameHz:60},trial={stats:{}};
-  const opts={hz:60,split:true,samples:160,seedStart:400};
+  const normal={},fast={frameHz:20},trial={stats:{}};
+  const opts={hz:20,split:true,samples:160,seedStart:400};
   const check=(diff={},settings=opts,eng=fast)=>checkedFrameEngine(normal,eng,trial,settings,
     (engine,{snapshot},probe)=>{
       assert.equal(snapshot,trial);
@@ -100,8 +100,8 @@ test('only matching personal, opening and total damage admits the direct 160-see
 });
 
 test('late frame failure reruns the whole block with the standard gauge and never masks its failures',()=>{
-  const normal={},fast={frameHz:60},trial={},seen=[];
-  const opts={hz:60,split:true,samples:160,seedStart:800};
+  const normal={},fast={frameHz:20},trial={},seen=[];
+  const opts={hz:20,split:true,samples:160,seedStart:800};
   const result=projectFrames(normal,fast,trial,opts,(engine,{snapshot},p)=>{
     assert.equal(snapshot,trial);
     seen.push([engine===fast,p.samples,p.seedStart]);
@@ -207,8 +207,8 @@ test('only known non-tempo rules enter the signature cache and 96 paired frames 
   const inherited=Object.create({tempo(){}});
   assert.deepEqual([...steadyWeapons({plain:{extra(){}},timed:{tempo(){}},inherited,
     unknown:null,invalid:1,maybe:{tempo:null}})],['plain']);
-  const standard={simulateFrame(){}},fast={frameHz:60};
-  const settings={hz:60,split:true,samples:96,seedStart:260};
+  const standard={simulateFrame(){}},fast={frameHz:20};
+  const settings={hz:20,split:true,samples:96,seedStart:260};
   const pick=diff=>checkedFrameEngine(standard,fast,{},settings,(e,_,p)=>{
     assert.equal(p.samples,4);
     assert.equal(p.byUnit,true);
@@ -216,4 +216,19 @@ test('only known non-tempo rules enter the signature cache and 96 paired frames 
   });
   assert.equal(pick(0),fast);
   assert.equal(pick(1),standard);
+});
+
+test('check the loaded logic step before trusting a frame or a solo replay',async()=>{
+  const {checkBattleClock,battleHz}=await import('../battle-clock.mjs');
+  const {speedHoldout}=await import('../replay-worker.mjs');
+  const clock='const LOGIC_TICK_MS=1e3/20; const logicRunner=createFixedStepRunner({stepMs:LOGIC_TICK_MS,onStep:next})';
+  assert.equal(battleHz,20);
+  assert.equal(speedHoldout.hz,20);
+  checkBattleClock(clock);
+  checkBattleClock(clock.replace('1e3/20','1000 / 20'));
+  for (const other of ['',clock+clock,clock.replace('/20','/60'),clock.replace('/20','/20+1'),
+    clock.replace('stepMs:LOGIC_TICK_MS','stepMs:50')]) {
+    assert.throws(()=>checkBattleClock(other),/Unsupported game combat step/);
+  }
+  assert.throws(()=>projectCombat(null,null,{hz:60}),/tick rate/);
 });

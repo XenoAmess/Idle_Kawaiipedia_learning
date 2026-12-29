@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,7 +40,7 @@ export async function compareFormationFrames(engine,snapshot,names,holdout=false
   await verifyWarmControl(engine,next,snapshot,swaps);
   const seedStart=holdout?160:0;
   const evaluate=plan=>projectCombat(engine,{snapshot:plan},
-    {seconds:30,samples:holdout?48:32,carry:false,hz:60,byUnit:true,split:true,seedStart});
+    {seconds:30,samples:holdout?48:32,carry:false,hz:battleHz,byUnit:true,split:true,seedStart});
   const before=evaluate(snapshot),after=evaluate(next);
   const units=Object.values(snapshot.world.units).map(({id,name})=>{
     const a=Math.round(before.damageByUnit[id]||0),b=Math.round(after.damageByUnit[id]||0);

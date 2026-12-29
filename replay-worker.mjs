@@ -1,10 +1,11 @@
+import {battleHz} from './battle-clock.mjs';
 import os from 'node:os';
 import {EventEmitter} from 'node:events';
 import { Worker, parentPort, workerData, isMainThread } from 'node:worker_threads';
 import { changeGear,loadEstimator,replay } from './replay.mjs';
 import { cachedStats,projectCombat,verifyWarmControl } from './carry.mjs';
 
-export const speedHoldout={seconds:30,samples:48,hz:60,seedStart:160,split:true,carry:false};
+export const speedHoldout={seconds:30,samples:48,hz:battleHz,seedStart:160,split:true,carry:false};
 
 export function speedVariant(data,id,amount=1) {
   if (id===null) return data;
@@ -46,7 +47,7 @@ export function speedPrefixes(factory,data) {
 // against the standard gauge before using the fast path on a long block.
 export function checkedFrameEngine(standard,fast,trial,settings,project=projectCombat) {
   const long=settings.samples===160 || (standard.simulateFrame && settings.samples===96);
-  if (!fast || fast.frameHz!==60 || settings.hz!==60 || !settings.split || !long)
+  if (!fast || fast.frameHz!==battleHz || settings.hz!==battleHz || !settings.split || !long)
     return standard;
   const probe={...settings,samples:4,byUnit:true};
   const baseline=project(standard,{snapshot:trial},probe);
@@ -77,7 +78,7 @@ if (!isMainThread && workerData?.snapshot) {
       const {seedStart,samples,liveSeal}=options;
       const fast={...engine,refreshEquipmentStats:cachedStats(engine.refreshEquipmentStats)};
       const {results}=projectCombat(fast,{...liveSeal,snapshot:data},
-        {seconds:30,samples,seedStart,hz:60,measured:true,carry:true});
+        {seconds:30,samples,seedStart,hz:battleHz,measured:true,carry:true});
       parentPort.postMessage({seedStart,results});
       return;
     }
@@ -91,15 +92,15 @@ if (!isMainThread && workerData?.snapshot) {
     const trial=gear ? changeGear(snapshot,gear) : snapshot;
     if (options.frames) {
       // Check the optimized path against native totals and individual DPS
-      // before using it on the same fixed build at 60 Hz.
+      // before using it on the same fixed build at the game tick rate.
       const warm={...engine,refreshEquipmentStats:cachedStats(engine.refreshEquipmentStats)};
       await verifyWarmControl(warm,trial);
       const settings=options.seedStart==null ? speedHoldout :
         {...speedHoldout,seedStart:options.seedStart,samples:options.samples};
-      // Both paths use the same 60 Hz clock. Only the signature stat
+      // Both paths use the same simulation clock. Only the signature stat
       // cache changes. Compare four seeds before a long frame block.
       if (warm.simulateFrame && [96,160].includes(settings.samples) && engine.steadyWeapons?.size) {
-        const cached={...engine,frameHz:60,
+        const cached={...engine,frameHz:battleHz,
           refreshEquipmentStats:cachedStats(engine.refreshEquipmentStats,engine.steadyWeapons)};
         const result=projectFrames(warm,cached,trial,settings);
         parentPort.postMessage({...result,weaponCache:result.directGauge,directGauge:true});

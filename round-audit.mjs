@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -42,7 +43,7 @@ export async function compareRound(engine,{data,actual},seedStart) {
   const reference=await replay(engine.estimateDpsByUnit,data.snapshot,{samples,seconds});
   const control=projectCombat(engine,data,{seconds,samples,carry:false});
   if (control.mean!==reference.damage) throw new Error('10 second native mismatch');
-  const frames=projectCombat(engine,data,{seconds,samples,carry:true,measured:true,hz:60,seedStart});
+  const frames=projectCombat(engine,data,{seconds,samples,carry:true,measured:true,hz:battleHz,seedStart});
   return {endTick:data.endTick,actual,seedStart,samples,
     native:scoreRolls(actual,control.results),frames:scoreRolls(actual,frames.results)};
 }

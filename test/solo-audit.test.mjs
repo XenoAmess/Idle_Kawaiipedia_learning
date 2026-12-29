@@ -31,7 +31,7 @@ const engine={
   satelliteDefinition:()=>({base:3,duration:20,angels:[1,2,3].map(i=>({total:i*10,damage:i*.1}))}),
   soloReach:()=>18,seededRandom:key=>Number(key.split(':').at(-1)),
   soloFight:(world,u,stats,i,options)=>{
-    assert.deepEqual(options,{seconds:20,goal:30,step:1/60});
+    assert.deepEqual(options,{seconds:20,goal:30,step:1/20});
     return [30,10,20,21][i];
   },
   satelliteProgress:value=>({defeated:Math.floor(value/10)})

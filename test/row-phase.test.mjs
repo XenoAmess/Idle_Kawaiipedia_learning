@@ -21,7 +21,7 @@ test('keep current gauges and cooldowns while replaying an uncommitted formation
   const verify=(_,s)=>checks.push(s.world.units.a.position);
   const measure=(_,phase,settings)=>{
     assert.deepEqual(checks.slice(-2),[0,1]);
-    assert.deepEqual(settings,{samples:24,seconds:30,hz:60,carry:true,measured:true,seedStart:1234,split:true});
+    assert.deepEqual(settings,{samples:24,seconds:30,hz:20,carry:true,measured:true,seedStart:1234,split:true});
     assert.deepEqual(phase.dynamic,original.dynamic);
     assert.equal(phase.clock,7000);
     const damage=900+phase.snapshot.world.units.a.position;

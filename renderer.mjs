@@ -505,7 +505,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return {
       view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,doseTicket:lock.doseTicket,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
-      // Snap to the native 60 Hz step before converting to the existing decisecond key.
+      // The 1/60 s key grid represents each 50 ms game tick exactly (three grid units).
       endTick: Math.round((Math.round(state.damageClockSeconds * 60) + Math.round(state.battleTimer * 60))/6),
       battleLeft: state.battleTimer, skillActive: !!state.skillRun,
       resultLeft: state.resultTimer, satelliteCount: Object.keys(state.satellite?.byUnit || {}).length,

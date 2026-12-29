@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,7 +63,7 @@ export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=fal
   for (const plan of plans) await verifyWarmControl(engine,plan);
   const seedStart=holdout?160:0;
   const [a,b]=plans.map(plan=>projectCombat(engine,{snapshot:plan},
-    {seconds:30,samples:48,carry:false,hz:60,split:true,seedStart}));
+    {seconds:30,samples:48,carry:false,hz:battleHz,split:true,seedStart}));
   return {time:snapshot.time,change,seedStart,firstTen:pairedDamage(a.firstTen,b.firstTen),
     full:pairedDamage(a.results,b.results)};
 }

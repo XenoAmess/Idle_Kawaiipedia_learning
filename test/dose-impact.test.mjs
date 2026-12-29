@@ -52,7 +52,7 @@ test('hold the real combat phase fixed and match only a clean following ordinary
   const check=async(_,s)=>verified.push(s.stats.a.speed);
   const simulate=(_,input,options)=>{
     assert.deepEqual(verified.slice(-2),[201,202]);
-    assert.deepEqual(options,{samples:24,seconds:30,carry:true,measured:true,hz:60,seedStart:23000,split:true});
+    assert.deepEqual(options,{samples:24,seconds:30,carry:true,measured:true,hz:20,seedStart:23000,split:true});
     assert.equal(input.clock,1400);
     assert.equal(input.dynamic.a.atkGauge,.3);
     const value=input.snapshot.stats.a.speed;

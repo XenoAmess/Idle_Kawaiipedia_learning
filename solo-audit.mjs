@@ -1,4 +1,5 @@
 import {recentEvents} from './event-log.mjs';
+import {battleHz} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,7 +32,7 @@ export function soloCost(events) {
   return {normal,observed:gaps.length,gap,cost:normal>0 && gap>normal ? gap-normal : null};
 }
 
-export function soloTrials(engine,snapshot,unit,{samples=512,step=1/60,cost,seedStart=0}={}) {
+export function soloTrials(engine,snapshot,unit,{samples=512,step=1/battleHz,cost,seedStart=0}={}) {
   if (!Number.isSafeInteger(seedStart) || seedStart<0 || !Number.isSafeInteger(samples+seedStart) || samples<2 || samples%2 || !(step>0 && Number.isFinite(step)))
     throw new Error('Expected two equal sample groups and a positive time step');
   const {world,stats,reference}=snapshot;

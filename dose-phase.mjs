@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import {recentEvents} from './event-log.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,7 +21,7 @@ export async function dosePhase(engine,data,name,item,amount,seedStart,events,
   if (!Number.isFinite(clock) || !Number.isFinite(surgeReadyAt) ||
       !Number.isSafeInteger(endTick) || !Number.isFinite(gauge) || gauge<0)
     throw new Error('Missing combat phase');
-  const settings={samples:24,seconds:30,carry:true,measured:true,hz:60,seedStart,split:true};
+  const settings={samples:24,seconds:30,carry:true,measured:true,hz:battleHz,seedStart,split:true};
   for (const state of [before,snapshot]) await verify(engine,state);
   const [a,b]=[before,snapshot].map(state=>measure(engine,{...data,snapshot:state},settings));
   if ([a,b].some(t=>t?.firstTen?.length!==24 || t.results?.length!==24))

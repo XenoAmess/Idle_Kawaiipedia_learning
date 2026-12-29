@@ -1,3 +1,4 @@
+import {battleHz} from './battle-clock.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,7 +47,7 @@ export async function achievementImpact(engine,snapshot,catalog,id,stage) {
     report.native.push({seconds,samples,damage,gain:damage[1]/damage[0]-1});
   }
   for (const plan of plans) await verifyWarmControl(engine,plan);
-  const params={seconds:30,samples:48,hz:60,seedStart:160,carry:false,split:true};
+  const params={seconds:30,samples:48,hz:battleHz,seedStart:160,carry:false,split:true};
   const [a,b]=plans.map(plan=>projectCombat(engine,{snapshot:plan},params));
   report.frames={seedStart:params.seedStart,firstTen:pairedDamage(a.firstTen,b.firstTen),
     ...coverage(a.results,b.results,stage.hp)};
