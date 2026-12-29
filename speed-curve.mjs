@@ -75,7 +75,7 @@ export async function speedCurve(snapshot,names,limit,send,{screen=false,seedSta
         // missed the safety margin. Recompute the native 160 trials even
         // here. Any different gain gets the ordinary full review.
         if (key==='fast' && small && Number.isFinite(rejectedGain) && rejectedGain>=.005 &&
-            rejectedGain<=.00515 && row.gains[key]>=.005 && row.gains[key]<=.00515 &&
+            rejectedGain<=.0055 && row.gains[key]>=.005 && row.gains[key]<=.0055 &&
             smallStack(snapshot,row.speedId,row.amount) && Math.abs(rejectedGain-row.gains[key])<=1e-9) {
           row.repeatMargin=true;
           row.failedAt='fast-below-1pct';

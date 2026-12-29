@@ -565,7 +565,7 @@ test('a repeated narrow miss reprices the fast panel but cannot create a speed n
   m.reference={damage:30000,dps:{a:1000}};
   m.stats.a.speed=7500;
   m.world.itemInventory.speed_up=39;
-  for(const [previous,short,skip] of [[gain,153,true],[gain,162,false],[.0052,156,false],
+  for(const [previous,short,skip] of [[gain,153,true],[gain,162,false],[.0054,162,true],[.0056,168,false],
     [undefined,153,false],[NaN,153,false],['0.0051',153,false]]) {
     const seen=[];
     const pool=async (_,run)=>run(async q=>{
@@ -614,6 +614,36 @@ test('only the next compatible reprice can use two failed independent opening ma
     review.next=0;
     assert.ok(await start(state));
     assert.equal(child.message.rejectedGain,fault?undefined:gain,fault);
+    assert.equal(review.marginMiss,undefined);
+  }
+});
+
+test('a broader refill-only margin requires a slow full review and a pair of independent misses',async t=>{
+  const at=1800000;
+  let clock=at;
+  t.mock.method(Date,'now',()=>clock);
+  for(const [ms,gain,eligible] of [[59999,.00537653,false],[60000,.00537653,true],
+    [140382,.0055,true],[140382,.005501,false],[15000,.0051,true]]) {
+    clock=at;
+    const {review,api,child,start}=fixture();
+    const state={...structuredClone(s),supply20Extra:true,items:{speed_up:42}};
+    const copy=structuredClone(data);
+    copy.stats.a.speed=7774;
+    copy.world.itemInventory.speed_up=42;
+    api.read=async()=>state;
+    api.capture=async()=>structuredClone(copy);
+    assert.ok(await start(structuredClone(state)));
+    clock+=ms;
+    child.emit('message',{blocks:child.message.seeds.map(seed=>({
+      failed:'fast-below-1pct',audit:'firstTen-margin',directGauge:true,
+      firstTen:gain,full:gain,gain,seed}))});
+    child.emit('exit',0);
+    assert.equal(!!review.marginMiss,eligible);
+    assert.equal(review.proof,undefined);
+    clock+=121000;
+    state.progress='new';
+    assert.ok(await start(state));
+    assert.equal(child.message.rejectedGain,eligible?gain:undefined);
     assert.equal(review.marginMiss,undefined);
   }
 });

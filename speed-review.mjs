@@ -302,7 +302,10 @@ export class SpeedReview {
         if (amount>13 && Number.isFinite(speed) && amount<=Math.ceil(speed/50) &&
             Number.isSafeInteger(used) && used>=0 && gain>0 && gain<.01 && msg.blocks[1].gain===gain) {
           this.lowGain.refill={id:carry.id,amount,speed,used,captured:now,gain};
-          if (amount>=39 && Number.isFinite(gain) && gain>=.005 && gain<=.00515 &&
+          // Beyond the narrow 3% band above the margin, allow a 10%
+          // band only if the previous double miss cost a minute or more.
+          if (amount>=39 && Number.isFinite(gain) && gain>=.005 &&
+              gain<=(finished-now>=60000 ? .0055 : .00515) &&
               msg.blocks.every((b,i)=>b.failed==='fast-below-1pct' && b.audit==='firstTen-margin' &&
                 b.seed===now+i*160 && b.directGauge===true && b.firstTen>0 && b.full>0))
             this.marginMiss={at:finished,id:carry.id,amount,speed,used,gain};
