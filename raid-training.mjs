@@ -1,3 +1,4 @@
+import {sevenBudget} from './training-dose.mjs';
 import {battleHz,soloStartMs} from './battle-clock.mjs';
 import {replay,sameForecast} from './replay.mjs';
 
@@ -48,7 +49,7 @@ function project(stats,speed,mult,rate=0) {
 
 // After five qualifications the next pair may need more than one pack.
 // Price the whole route on copies before scheduling even a free attempt.
-function sevenStep(engine,snapshot,id) {
+function sevenStep(engine,snapshot,id,short=false) {
   const {world,stats}=snapshot,u=world.units[id],entry=world.satellite.byUnit[id];
   const uses=u?.permanentItemUses,best=entry?.best??0,s=stats[id];
   if (!uses || !(u.constellation>0) || engine.isAngelUnit(id) || best>=10 ||
@@ -63,8 +64,9 @@ function sevenStep(engine,snapshot,id) {
   if (prepare && engine.commitSatelliteResult(target,id,reach,1)?.equipped!==9) return;
   // Target a fixed cumulative use count. A new quote after a partial
   // dose must shrink, even if the initial batch was small.
-  const room=2400-rateUsed;
-  const rates=room>0 && room<=1500 && s.critRate+room/50<=100 ? [0,room] : [0];
+  const room=(short?400:2400)-rateUsed;
+  const refill=room>0 && room<=1500 && s.critRate+room/50<=100;
+  const rates=short ? [refill?room:0] : refill ? [0,room] : [0];
   for (const total of new Set([multUsed,100,125,150,175,200])) {
     if (total<multUsed) continue;
     for (const rate of rates) {
@@ -131,7 +133,7 @@ function findStep(engine,snapshot,id) {
   }
 }
 
-export function chooseMembers(gate,options) {
+export function chooseMembers(gate,options,spent) {
   // A single bounded speed correction and at most three packs of
   // multiplier. Prefer no diversion; then minimize ordinary income lost.
   const ranked=options.filter(x=>x && reliableStep(x.check) && (!x.prep || reliableStep(x.prep)))
@@ -150,21 +152,38 @@ export function chooseMembers(gate,options) {
           !Number.isSafeInteger(p.mult) || p.mult<0)) continue;
     const speed=picks.reduce((sum,p)=>sum+p.speed,0),mult=picks.reduce((sum,p)=>sum+p.mult,0);
     if (gate.need===7) {
-      if (speed || mult>300 || picks.reduce((sum,p)=>sum+p.rate,0)>1500) continue;
+      const rate=picks.reduce((sum,p)=>sum+p.rate,0);
+      if (speed || !sevenBudget({picks,members:gate.members,rate,mult},spent)) continue;
+      // Stage 20 supplies both items in batches of 50. Quotes for the
+      // same number of packs should leave the carry more multiplier.
+      const packs=Math.ceil(Math.max(rate,mult)/50);
+      if (!best || packs<best.packs || (packs===best.packs && mult<best.mult))
+        best={picks,speed,mult,packs};
+      continue;
     } else if (correction ? speed!==16 || mult!==0 || picks.some(p=>p.prep) : speed>1 || mult>150) continue;
     if (!best || mult+3*speed<best.mult+3*best.speed) best={picks,speed,mult};
   }
   if (best?.picks.some(x=>x.prep||x.speed||x.mult||x.rate)) return best;
 }
 
-export async function compareTraining(engine,snapshot,samples=24) {
+export async function compareTraining(engine,snapshot,samples=24,spent) {
   const gate=trainingGate(snapshot,engine);
   if (!gate) return;
   const measure=s=>replay(engine.estimateDpsByUnit,s,{seconds:30,samples});
   if (!sameForecast(snapshot.reference,await measure(snapshot)))
     throw new Error('Training control mismatch');
   const step=gate.need===7?sevenStep:findStep;
-  const selection=chooseMembers(gate,gate.top.map(id=>step(engine,snapshot,id)));
+  const options=gate.top.map(id=>step(engine,snapshot,id));
+  if (gate.need===7) {
+    // Rebalance only already viable, equipped tier-nine allies. The
+    // eight-pack alternative trades extra multiplier on one for fewer
+    // rate bottles on the other. Never simulate a second copy as a member.
+    for (const q of options.slice()) {
+      if (q?.best===9 && (q.rate || q.rateUsed<400))
+        options.push(sevenStep(engine,snapshot,q.id,true));
+    }
+  }
+  const selection=chooseMembers(gate,options,spent);
   if (!selection) return;
   const {picks,speed,mult}=selection,{lead,hp,won,need,members}=gate;
   const built=structuredClone(snapshot),carry=structuredClone(snapshot);

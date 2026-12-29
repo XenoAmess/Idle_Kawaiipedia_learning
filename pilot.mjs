@@ -471,7 +471,8 @@ async function run(expected,onReady,progress) {
                 snapshot.reference={damage,dps};
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
-                soloOdds({snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training})
+                soloOdds({snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
+                  spent:dosing.saved.raidSpend?.seven})
                   .then(({evaluated,qualification,training,gear})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
                   if (gear) {

@@ -267,3 +267,21 @@ test('overlap the last equal pack requirements only with a verified stage 20 sup
     assert.ok(get('crit_rate_up'));
   }
 });
+
+test('confirm the short rate target on the exact owner and reject a shifted endpoint',()=>{
+  const {s,state,p,proof,validate}=sevenParty();
+  const [d,e]=p.picks;
+  d.rateUsed=state.units.d.permanentItemUses.crit_rate_up=2400;
+  d.rate=0;
+  e.rateUsed=state.units.e.permanentItemUses.crit_rate_up=50;
+  p.rate=e.rate=350;
+  const spent={seven:{crit_rate_up:{d:900,e:50}}};
+  const get=()=>trainingPlan(proof,s,'crit_rate_up',5200,spent);
+  const req={...get(),stock:126,proof};
+  assert.equal(req.id,'e');
+  assert.ok(validate(req));
+  assert.equal(validate({...req,id:'d'}),false);
+  p.rate=e.rate=351;
+  assert.equal(get(),undefined);
+  assert.equal(validate(req),false);
+});

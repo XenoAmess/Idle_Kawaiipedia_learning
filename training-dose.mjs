@@ -34,7 +34,7 @@ export function verifiedTraining(proof,s,now,item) {
     if (seven) {
       if (q.best!==9 || q.speed!==0 || lower<963/1024 ||
           !Number.isSafeInteger(q.rateUsed) || q.rateUsed<0 ||
-          !Number.isSafeInteger(q.rate) || q.rate<0 || (q.rate && q.rateUsed+q.rate!==2400)) return false;
+          !Number.isSafeInteger(q.rate) || q.rate<0 || (q.rate && ![400,2400].includes(q.rateUsed+q.rate))) return false;
       rate+=q.rate;
       probability-=1-lower;
     } else probability*=lower;
@@ -81,19 +81,23 @@ export function trainingPlan(proof,s,item,now,spent={}) {
 
 // The previous five-member investment is already included in the
 // observed build. Keep one independent, durable budget for tier fourteen.
-function sevenDose(plan,s,item,spent={}) {
-  const rate=item==='crit_rate_up';
-  if (!Number.isSafeInteger(s.items?.[item])) return;
+export function sevenBudget(plan,spent={}) {
   for (const [key,field,limit] of [['crit_rate_up','rate',1500],['crit_mult_up','mult',300]]) {
     let total=plan[field];
     for (const [id,used] of Object.entries(spent[key]??{})) {
       const q=plan.picks.find(p=>p.id===id);
       if (!Number.isSafeInteger(used) || used<=0 || (!plan.members.includes(id) &&
-          !(q && q[field+'Used']>=used))) return;
+          !(q && q[field+'Used']>=used))) return false;
       total+=used;
     }
-    if (total>limit) return;
+    if (!Number.isSafeInteger(total) || total<0 || total>limit) return false;
   }
+  return true;
+}
+
+function sevenDose(plan,s,item,spent) {
+  const rate=item==='crit_rate_up';
+  if (!Number.isSafeInteger(s.items?.[item]) || !sevenBudget(plan,spent)) return;
   const field=rate?'rate':'mult';
   const q=plan.picks.find(p=>p[field]>0);
   if (!q) return;

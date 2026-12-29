@@ -191,7 +191,7 @@ export async function qualificationGear(engine,snapshot,path,samples) {
   }
 }
 
-export async function reviewSolo(engine,{snapshot,watch,samples,path,training}) {
+export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent}) {
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
   // The nine-roll median can cross the last tier before both 20 Hz
@@ -202,7 +202,7 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training}) 
      (path?.route.won===3 && path.route.need===7));
   if (fallback) checked.gear=await qualificationGear(engine,snapshot,path,samples);
   if (!checked.gear && ((training && !path) || fallback))
-    checked.training=await compareTraining(engine,snapshot,samples);
+    checked.training=await compareTraining(engine,snapshot,samples,spent);
   return checked;
 }
 

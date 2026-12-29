@@ -299,3 +299,38 @@ test('a failed second contender can finish a seven-member plan after both native
   assert.ok(passed.qualification.accepted);
   assert.equal(passed.training,undefined);
 });
+
+test('balance both worn allies by remaining packs, keeping partial uses across restarts',async()=>{
+  const {s,w,engine}=seven();
+  for (const id of ['f','g']) w.satellite.byUnit[id]={best:9,equipped:9};
+  const spent={crit_rate_up:{g:350},crit_mult_up:{}};
+  w.units.g.permanentItemUses.crit_rate_up=1400;
+  s.stats.g.critRate=58;
+  const old=engine.soloReach;
+  engine.soloReach=engine.soloFight=(world,u,b)=>{
+    if (u.id==='f' && b.critRate>=56 && b.critMult>=4.25) return 110;
+    if (u.id==='g' && b.critMult>=4.75) return 110;
+    return old(world,u,b);
+  };
+  const review=()=>compareTraining(engine,s,24,structuredClone(spent));
+  const initial=await review();
+  assert.equal(initial.rate,400);
+  assert.equal(initial.mult,300);
+  assert.deepEqual(initial.picks.map(q=>[q.id,q.rate,q.mult]),[['f',400,125],['g',0,175]]);
+  for (const [rate,mult] of [[50,0],[100,0],[200,50],[350,125],[400,125]]) {
+    spent.crit_rate_up.f=w.units.f.permanentItemUses.crit_rate_up=rate;
+    w.units.f.permanentItemUses.crit_mult_up=mult;
+    if (mult) spent.crit_mult_up.f=mult;
+    s.stats.f.critRate=48+rate/50;
+    s.stats.f.critMult=3+mult/100;
+    const remaining=await review();
+    assert.equal(remaining.rate,400-rate);
+    assert.equal(remaining.mult,300-mult);
+    assert.equal(remaining.picks.find(q=>q.id==='g').mult,175);
+  }
+  spent.crit_mult_up.f++;
+  assert.equal(await review(),undefined);
+  spent.crit_mult_up.f--;
+  spent.crit_rate_up.outsider=1;
+  assert.equal(await review(),undefined);
+});
