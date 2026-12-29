@@ -125,7 +125,7 @@ export async function reviewWeapons(engine,snapshot,samples,targets) {
           !safeWeapon(owner.items.find(item=>item.instanceId===c.from),id) ||
           !safeWeapon(matches[0],id)) return;
     }
-    checks.push({id,rank:u.constellation});
+    checks.push({id,rank:u.constellation,favoriteSeconds:u.favoriteSeconds,best:w.satellite.byUnit[id]?.best??0});
   }
   if (cost.rate>4000 || cost.attack>300 || cost.mult>150) return;
   const control=await tenControl(engine,snapshot,{samples});

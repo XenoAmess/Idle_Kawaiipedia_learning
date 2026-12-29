@@ -1,3 +1,4 @@
+import {raidFitReady} from './qualification-gear.mjs';
 import {zenithRoll} from './zenith-odds.mjs';
 import {bagPlan,bagStep,bagWindow} from './bag-plan.mjs';
 import { worthPack } from './rewards.mjs';
@@ -22,7 +23,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
   allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit,canTrain=trainingReady,verifyTraining=verifiedTraining,confirmTraining=confirmTrainingDose,phaseReady=soloPhaseReady,tenRequest=tenTrainingDose,nativeBagSpace,
-  rates,chance,targetMultiplier,readRoll=zenithRoll,soloPool=soloRoster) {
+  rates,chance,targetMultiplier,readRoll=zenithRoll,soloPool=soloRoster,raidFit=raidFitReady) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -898,6 +899,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.fever.running || s.fever.ready || s.fever.charge>=1750 ||
         ['levels','formation','equipped','progress','gear','endTick','epoch'].some(k=>s[k]!==guard[k]) ||
         guard.epoch!==lock.epoch || blocked()) return false;
+    if (guard.raid!==undefined) {
+      if (guard.qualify!==undefined || !raidFit(change,guard.raid,s,
+          {state,angel:satelliteAngel,price:soloReach,stats:getBaseStats}) ||
+          guard.epoch!==lock.epoch || blocked() || screen()!=='home') return false;
+    }
     if (guard.qualify!==undefined) {
       const id=change.unitId,unit=state.units[id],entry=state.satellite?.byUnit?.[id];
       const next=owner.items.find(t=>t.instanceId===change.to);
@@ -2076,7 +2082,7 @@ export async function bind(cdp) {
   }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const target=args.pop(),chance=args.pop(),rates=args.pop(),space=args.pop(),refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()},space,rates,chance,target,${zenithRoll.toString()},${soloRoster.toString()});}`
+    functionDeclaration: `function(...args){const target=args.pop(),chance=args.pop(),rates=args.pop(),space=args.pop(),refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()},space,rates,chance,target,${zenithRoll.toString()},${soloRoster.toString()},${raidFitReady.toString()});}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   // The screen object is replaced on each open. Read its current binding

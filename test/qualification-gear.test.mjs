@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canFitWeapon,fitWeapon} from '../qualification-gear.mjs';
+import {canFitWeapon,fitWeapon,raidFitReady} from '../qualification-gear.mjs';
 
 function fixture() {
   const shared={formation:'f',progress:'p',equipped:'e',epoch:5,levels:20,ranks:{x:4,y:5}};
@@ -57,4 +57,72 @@ test('never equip through an interrupted, regressing or ambiguous weapon compari
   await assert.rejects(f.run(),/lost reply/);
   assert.equal(f.saved.at(-1).pending,true);
   assert.equal(await f.run(),undefined);
+});
+
+function futureFit() {
+  const f=fixture(),{s,offer}=f;
+  const members=Array.from({length:14},(_,i)=>'p'+i).sort();
+  const checks=[{id:'x',rank:4,best:0,favoriteSeconds:0},{id:'y',rank:5,best:9,favoriteSeconds:0}];
+  const rematch={won:6,need:16,lead:'p0',lower:963/1024,expected:.014,best:0,members,checks};
+  s.rateCapped='p0';
+  delete offer.qualification;
+  Object.assign(offer,{rematch,original:100,predicted:200});
+  const owner={equipped:{weapon:'old'},items:['old','new'].map(instanceId=>({
+    instanceId,slot:'weapon',quality:6,ownerUnitId:'x'}))};
+  const state={equipment:{byUnit:{x:owner}},units:{x:{constellation:4},y:{constellation:5}},
+    satellite:{raid:{best:6},byUnit:{y:{best:9,equipped:9}}}};
+  for(const id of members) {
+    state.units[id]={constellation:5};
+    state.satellite.byUnit[id]={best:10,equipped:16};
+  }
+  const live={state,stats:()=>({}),price:w=>w.equipment.byUnit.x.equipped.weapon==='old'?100:200,
+    angel:n=>({order:n,rematch:n===17,members:16,total:1000,unitId:'angel'+n})};
+  return {...f,owner,live};
+}
+
+test('a future weapon must still improve solo reach on the same unmodified tier seventeen party',()=>{
+  const {s,offer,owner,live}=futureFit(),copy=structuredClone(live.state);
+  const guard=Function('return ('+raidFitReady.toString()+')')();
+  const check=(proposal=offer,status=s)=>guard(proposal.change,proposal,status,live);
+  assert.equal(check(),true);
+  assert.deepEqual(live.state,copy);
+  for (const patch of [{expected:.009},{lower:962/1024},{won:5},{need:13},{best:1},{members:[]},{checks:[]}])
+    assert.equal(check({...offer,rematch:{...offer.rematch,...patch}}),false);
+  for(const diff of [{rateCapped:null},{ranks:{x:4,y:6}},{favoriteTimes:{y:60}},{worn:{}}])
+    assert.equal(check(offer,{...s,...diff}),false);
+  for(const patch of [{original:99},{predicted:201},{predicted:100}])
+    assert.equal(check({...offer,...patch}),false);
+  for(const item of owner.items) {
+    item.locked=true;
+    assert.equal(check(),false);
+    item.locked=false;
+  }
+  live.state.satellite.byUnit.y.equipped=8;
+  assert.equal(check(),false);
+  live.state.satellite.byUnit.y.equipped=9;
+  live.state.satellite.raid.best=5;
+  assert.equal(check(),false);
+});
+
+test('a verified fit holds the same owner, allows a separate teammate later and never spends a potion',async()=>{
+  const f=futureFit(),{offer,s,api,saved,end}=f;
+  const ready=prev=>canFitWeapon(offer,s,70000,null,prev);
+  assert.ok(ready());
+  const prior={at:4000,verified:true,fitted:['y']};
+  assert.ok(ready(prior));
+  assert.equal(ready({...prior,fitted:['x']}),false);
+  assert.equal(ready({...prior,at:20000}),false);
+  assert.equal(ready({...prior,pending:true}),false);
+  api.wear=(change,guard)=>{
+    assert.equal(guard.qualify,undefined);
+    assert.equal(guard.raid.predicted,200);
+    assert.ok(raidFitReady(change,guard.raid,s,f.live));
+    assert.equal(saved.at(-1).pending,true);
+    end.equipped='changed';
+    end.worn.x.weapon='new';
+    return true;
+  };
+  const result=await fitWeapon(api,s,offer,70000,null,prior,r=>saved.push(r),()=>false);
+  assert.equal(result.verified,true);
+  assert.deepEqual(saved.at(-1).fitted,['y','x']);
 });
