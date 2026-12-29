@@ -47,13 +47,28 @@ function measuredPair(trial,s,now) {
   return {...reverse(c),retention:gains,expires:(fresh??r).at+1800000};
 }
 
+// A new trial occupies the single undo slot. Keep at most one other
+// owner's still-valid reverse comparison, never its undo or a new term.
+export function priorRetention(previous,change,s,now) {
+  for (const t of [previous,previous?.retained]) {
+    if (!t?.change || t.change.unitId===change.unitId) continue;
+    const pair=measuredPair(t,s,now);
+    if (pair && pair.expires>now) {
+      const {retained,...proof}=t;
+      return proof;
+    }
+  }
+}
+
 export function measuredReversal(trial,request,s,now) {
-  const c=trial?.change;
-  if (!c || request?.action!=='equip' || !Array.isArray(request.bestUnits) ||
-      request.bestUnits.filter(id=>id===c.unitId).length!==1 ||
-      request.omitInactive?.includes(c.unitId) || s.epoch!==request.epoch) return;
-  const pair=measuredPair(trial,s,now);
-  if (pair && now<pair.expires) return pair;
+  if (request?.action!=='equip' || !Array.isArray(request.bestUnits) || s.epoch!==request.epoch) return;
+  for (const t of [trial,trial?.retained]) {
+    const c=t?.change;
+    if (!c || request.bestUnits.filter(id=>id===c.unitId).length!==1 ||
+        request.omitInactive?.includes(c.unitId) || request.omitOwner===c.unitId) continue;
+    const pair=measuredPair(t,s,now);
+    if (pair && now<pair.expires) return pair;
+  }
 }
 
 export function heldPair(trial,event) {
@@ -248,7 +263,7 @@ export function automaticReversal(previous,events,now) {
       (e.event==='paused' && ['player','grace'].includes(e.reason)));
 }
 
-export async function tryGear(api,first,change,undo,persist,stopped,recovered=false,report,workers) {
+export async function tryGear(api,first,change,undo,persist,stopped,recovered=false,report,workers,previous) {
   const keys=['levels','formation','equipped','progress','gear','endTick','epoch'];
   const guard=Object.fromEntries(keys.map(k=>[k,first[k]]));
   const check=s=>{
@@ -291,6 +306,8 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   const now=Date.now();
   const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,status:'pending',
     ...(evidence?{evidence}:{})};
+  const retained=priorRetention(previous,change,first,now);
+  if (retained) record.retained=retained;
   // Q6 is deliberately excluded from the ordinary CLI and recovery
   // shortcuts. Only a fully checked trial or its explicit undo may wear it.
   if (undo || (evidence?.eligible && report.change.quality===6)) guard.reviewedSix=true;
@@ -329,7 +346,7 @@ async function trial(args) {
       const s=await api.read();
       if (stopped() || !safe(s,epoch) || ((recover || reviewed) && nearRecruit(s,20))) throw new Error('Game busy or control changed');
       if (s.phase==='result' && s.resultLeft>=8.5) {
-        console.log(JSON.stringify(await tryGear(api,s,change,undo,saveTrial,stopped,recover,report)));
+        console.log(JSON.stringify(await tryGear(api,s,change,undo,saveTrial,stopped,recover,report,undefined,previous)));
         return;
       }
       await sleep(375);

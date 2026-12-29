@@ -50,7 +50,7 @@ export class GearWatch {
       if (s.phase!=='result' || s.resultLeft<9 || s.fever.charge>=1650) return;
       const report=this.ready;
       this.ready=this.review=undefined;
-      const applied=await tryGear(api,s,report.change,false,persist,stopped,false,report,this.workers);
+      const applied=await tryGear(api,s,report.change,false,persist,stopped,false,report,this.workers,trial);
       log({event:'gear-applied',name:report.change.name,slot:report.change.slot,
         status:applied.status,estimates:applied.estimates});
       return true;

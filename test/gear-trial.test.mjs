@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, permitsRowReview, reviewRetention, tryGear } from '../gear-trial.mjs';
+import { automaticReversal,filterTrial, heldPair, measuredReversal, monitorTrial, permitsRowReview, priorRetention, reviewRetention, tryGear } from '../gear-trial.mjs';
 
 const change={unitId:'x',slot:'weapon',from:'a',to:'b'};
 const back={...change,from:'b',to:'a'};
@@ -297,6 +297,17 @@ test('after trial expiry nominate only a recent measured reverse in the same con
   assert.equal(priced.status,'expired');
   assert.equal(candidate(priced,request,s,5300000).expires,7000001);
   assert.equal(candidate(priced,request,s,7000001),undefined);
+  const next={status:'active',change:{...change,unitId:'y'}};
+  assert.equal(priorRetention(priced,change,s,5400000),undefined);
+  assert.equal(priorRetention(priced,next.change,{...s,epoch:5},5400000),undefined);
+  assert.equal(priorRetention(priced,next.change,s,7000001),undefined);
+  next.retained=priorRetention(priced,next.change,s,5400000);
+  assert.deepEqual(candidate(next,request,s,5500000),candidate(priced,request,s,5500000));
+  assert.equal(candidate(next,{...request,omitOwner:'x'},s,5500000),undefined);
+  assert.equal(candidate(next,request,{...s,worn:{}},5500000),undefined);
+  assert.equal(candidate(next,request,s,7000001),undefined);
+  assert.deepEqual(priorRetention(next,{unitId:'z'},s,5500000),priced);
+  assert.equal(priorRetention({...priced,retained:trial},next.change,s,5500000).retained,undefined);
   assert.equal(await refresh(priced,5000000,6900000),undefined);
   assert.ok((await refresh(priced,5500000,6900000)).recheck);
   gain=1.009;
