@@ -280,13 +280,18 @@ test('a stale gear review cannot switch a search and relinquishes its cooldown a
   assert.equal(captures,1);
 });
 
-test('formation replay yields collection openings only for vacant slots, a missing search or a spent turn',async()=>{
-  for (const reason of ['normal','vacancy','drop','rotation','manual','player','pending','stop']) {
+test('formation replay yields to a vacancy, a missing search, a spent turn or a full board',async()=>{
+  for (const reason of ['normal','vacancy','drop','rotation','full','space','manual','player','pending','stop']) {
     const {s,c}=fixture();
     c.huntLimit=reason==='vacancy'?3:2;
     const h=new HuntController(null,()=>{});
     h.observe(c,1,3);
     if (reason==='rotation') h.saved.remaining=0;
+    if (['full','space'].includes(reason)) {
+      c.search=h.saved.search={id:'b',kind:'sticker'};
+      c.boards=[{sticker:Number(reason==='space')}];
+      h.saved.queue=[{...c.search,rate:0,turns:1}];
+    }
     if (['drop','manual','player','pending','stop'].includes(reason)) {
       c.search=null;
       c.copies.b.star=Number(reason!=='manual');
@@ -301,7 +306,7 @@ test('formation replay yields collection openings only for vacant slots, a missi
     const poll=(at,busy)=>h.poll(api,s,at,()=>{},()=>reason==='stop',busy);
     await poll(100,true);
     await poll(101,true);
-    assert.equal(captures,Number(['vacancy','drop','rotation'].includes(reason)),reason);
+    assert.equal(captures,Number(['vacancy','drop','rotation','full'].includes(reason)),reason);
     if (reason==='normal') {
       await poll(102,false);
       assert.equal(captures,1);
@@ -411,4 +416,23 @@ test('record an unchanged schedule in battle and rotate in a spare result before
   assert.equal(events.at(-1).verified,true);
   assert.equal(h.saved.remaining,6);
   assert.equal(h.saved.search.kind,'pin');
+});
+
+test('replace a single unusable board guarantee only when ordinary drops alone cover its score',()=>{
+  const ids=['a','b','c'],search={id:'b',kind:'sticker'},goal={id:'d',kind:'sacrament'};
+  const queue=[{...goal,turns:4,rate:.7}],boards=[{pin:1,sticker:0},{pin:0,sticker:0}];
+  const reviews=[1.67,1.65,1.64].map(gain=>({capacity:3,required:3,
+    current:{ids,score:100,search,queue:[{...search,rate:0,turns:1}]},
+    best:{ids:['d','c','a'],search:goal,score:100+gain,queue}}));
+  const choose=(r,layout)=>huntPlan(r,ids,search,layout);
+  assert.deepEqual(searchPlan(reviews,{ids,search},boards),{next:['a','c','d'],goal,queue});
+  assert.equal(choose(reviews),undefined);
+  assert.equal(choose(reviews,[...boards,{pin:0,sticker:1}]),undefined);
+  for (const edit of [r=>r.best.score=100.6,r=>r.current.queue[0].rate=.001,
+      r=>r.current.queue[0].id='c',r=>r.best.queue[0].rate=0,r=>r.current.queue.push({...goal}),
+      r=>r.best.ids=['c','b','d'],r=>r.best.queue[0].kind='sticker',r=>delete r.best.queue]) {
+    const next=structuredClone(reviews);
+    edit(next[1]);
+    assert.equal(choose(next,boards),undefined);
+  }
 });

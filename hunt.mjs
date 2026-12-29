@@ -17,10 +17,16 @@ const free=s=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='norm
   s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<1750 &&
   !s.fever.running && !nearRecruit(s);
 
+function fullBoardSearch(boards,search,queue) {
+  return ['sticker','pin'].includes(search?.kind) && Array.isArray(boards) && boards.length>0 &&
+    boards.every(b=>b?.[search.kind]===0) && queue?.length===1 && queue[0]?.rate===0 &&
+    same(goalOf(queue[0]),search);
+}
+
 // Filling unlocked slots takes priority over score thresholds. Use the
 // central damage estimate for a vacancy. Protect working rotations from
 // churn, but a spent queue has no active guarantee to interrupt.
-export function huntPlan(reviews,ids,search) {
+export function huntPlan(reviews,ids,search,boards) {
   if (!Array.isArray(reviews) || reviews.length!==3) return;
   const {best,required,capacity}=reviews[1];
   if (!Number.isSafeInteger(required) || required<1 || required>capacity || ids.length>required ||
@@ -33,7 +39,19 @@ export function huntPlan(reviews,ids,search) {
   const exhausted=!search && best.search && next.includes(best.search.id) &&
     reviews.every(r=>r.current.queue?.length===0 && !r.current.search &&
       same(goalOf(r.best.queue?.[0]),best.search));
-  const threshold=(same(ids,next) && !search) || exhausted ? 1 : 1.03;
+  // A non-gear guarantee can have no immediate use on a full board.
+  // Preserve every other slot and demand that even the new roster's
+  // natural drops cover the old total before counting its guarantee.
+  const blocked=search && retained.length===required-1 &&
+    ids.includes(search.id) && !next.includes(search.id) && next.includes(best.search?.id) &&
+    ['star','sacrament','relic'].includes(best.search?.kind) && reviews.every(r=>{
+      const old=r.current.queue,queue=r.best.queue;
+      return fullBoardSearch(boards,search,old) &&
+        queue?.length===1 && same(goalOf(queue[0]),best.search) &&
+        Number.isFinite(queue[0].rate) && queue[0].rate>0 &&
+        r.best.score-queue[0].rate>=r.current.score;
+    });
+  const threshold=(same(ids,next) && !search) || exhausted || blocked ? 1 : 1.03;
   if (same(ids,next) && same(goal,search)) return;
   if (ids.length===required && !reviews.every(r=>same(r.best.ids,best.ids) &&
       same(r.best.search,best.search) && r.current.score>=0 && r.best.score>r.current.score*threshold)) return;
@@ -42,8 +60,8 @@ export function huntPlan(reviews,ids,search) {
 
 // A roster may be retained by the replacement threshold. Its own
 // assignments must still run, including zero-damage room collectibles.
-export function searchPlan(reviews,state) {
-  const change=huntPlan(reviews,state.ids,state.search);
+export function searchPlan(reviews,state,boards) {
+  const change=huntPlan(reviews,state.ids,state.search,boards);
   const {current,best,required}=reviews[1];
   const next=change?.next || state.ids;
   if (next.length!==required) return;
@@ -159,7 +177,8 @@ export class HuntController {
     // A formation replay can occupy many battles. Only routine repricing
     // of a functioning full lineup can wait for it. Never delay a vacancy,
     // a spent rotation, a ready save, or the next search after a drop.
-    if (formationBusy && state.ids.length===state.capacity && state.search && state.remaining!==0) return;
+    if (formationBusy && state.ids.length===state.capacity && state.search && state.remaining!==0 &&
+        !fullBoardSearch(s.collection.boards,state.search,state.queue)) return;
     if (s.phase!=='battle' || !(s.battleLeft>=5)) return;
     this.next=now+60000;
     const p=await api.encounters('economy');
@@ -184,7 +203,7 @@ export class HuntController {
         return;
       }
       const {reviews,tiers,workers,fallback}=report;
-      const plan=searchPlan(reviews,this.saved);
+      const plan=searchPlan(reviews,this.saved,p.boards);
       const change=plan && (!same(plan.next,this.saved.ids) || !same(plan.goal,this.saved.search));
       log({event:'hunt-review',...reviews[1],tiers,workers,fallback,plan:change?plan:undefined,elapsed:at-now,
         margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)});
