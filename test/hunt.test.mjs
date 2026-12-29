@@ -665,7 +665,9 @@ test('recover one interrupted disagreement timer only for its exact unchanged sc
     return h.resume(game,[{...review,...patch},record],400000);
   };
   assert.equal(restore().next,280000);
-  for (const state of [{pending:{}},{manualUntil:500000},{recheck:true},{recheck:false},{next:1905000}])
+  assert.equal(restore({recheck:false},{split:[1,2,3]}),undefined);
+  assert.equal(restore({recheck:false}).next,280000);
+  for (const state of [{pending:{}},{manualUntil:500000},{recheck:true},{next:1905000}])
     assert.equal(restore(state),undefined);
   for (const patch of [{plan:{}},{required:1},{margins:[.4,.03,.4]},{margins:[.5,.4,NaN]},
       {current:{ids:['b','a'],search}}]) assert.equal(restore({},patch),undefined);

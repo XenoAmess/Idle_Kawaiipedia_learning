@@ -305,7 +305,7 @@ function queueFor(all,list,a) {
 // composition fixes the denominator of the time shares and the native
 // encounter probabilities. Select the top k margins, then allow a
 // single substitution for the target that earns extra turns.
-export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
+export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd,preferred}) {
   if (!Number.isSafeInteger(capacity) || capacity<1 || ids.length>capacity ||
       !rows.length || new Set(rows.map(r=>r.id)).size!==rows.length) throw Error('Invalid hunt dimensions');
   const all=rows.map((u,i)=>({...u,i,pick:u.searches.toSorted((a,b)=>rank(b.bonus)-rank(a.bonus) ||
@@ -389,8 +389,17 @@ export function optimizeHunts(rows,capacity,odds,{ids,search,star,cd}) {
   }
   enumerate(0,[],0);
   // Shorter lists are diagnostics only, even if they score higher.
-  const best=bySize[required];
-  return {current,best,bySize,patterns,combinations,capacity,required};
+  // Different sums can give tied owners different last bits. Reprice
+  // the central lineup with this panel's own odds and guarantee choices.
+  // Use a fixed reference, never a tolerance in the sort comparator.
+  const top=bySize[required];
+  if (Array.isArray(preferred) && preferred.length===required && new Set(preferred).size===required &&
+      preferred.every(id=>eligible.some(u=>u.id===id)) && preferred.some((id,i)=>id!==top.ids[i])) {
+    const other=price(preferred);
+    const gap=Math.abs(top.score-other.score);
+    if (gap<=8*Number.EPSILON*Math.abs(top.score)) bySize[required]=other;
+  }
+  return {current,best:bySize[required],bySize,patterns,combinations,capacity,required};
 }
 
 export function huntOdds(e,p,ids) {
@@ -409,6 +418,8 @@ export function compareHunts(e,p,values,damage,share=0) {
     throw Error('Live encounter mismatch');
   const rolls=huntRolls(p.enemyBoost,e.reel);
   const fever=feverDraws(e,p,share);
-  return [.65,1,1.35].map(k=>optimizeHunts(dropValues(e,p,values,k*damage,rolls,fever),p.capacity,odds,
-    {ids:p.hunted,search:p.search,star:p.star,cd:p.cd?.id}));
+  const panel=(k,preferred)=>optimizeHunts(dropValues(e,p,values,k*damage,rolls,fever),p.capacity,odds,
+    {ids:p.hunted,search:p.search,star:p.star,cd:p.cd?.id,preferred});
+  const central=panel(1);
+  return [panel(.65,central.best.ids),central,panel(1.35,central.best.ids)];
 }

@@ -280,3 +280,22 @@ test('FEVER uses the separate reel, native damage and drop boost, and never stac
   assert.equal(feverDraws(engine,p,0),undefined);
   assert.throws(()=>feverDraws(engine,p,1.1));
 });
+
+test('reprice a central tie on each panel using local probabilities and local non-gear choices',()=>{
+  const rows=['a','b','c','d'].map(id=>({id,name:id,eligible:id!=='d',rare:1,
+    on:id==='a'?2+Number.EPSILON*2:id==='c'?4:2,off:0,
+    searches:id==='c'?[]:[{id,kind:'sacrament',bonus:.2,wins:5}]}));
+  const odds=ids=>rows.map(u=>ids.includes(u.id)?.05+.8/ids.length:.05);
+  const price=preferred=>optimizeHunts(rows,2,odds,{ids:['a','c'],preferred});
+  assert.deepEqual(price().best.ids,['a','c']);
+  const other=price(['c','b']);
+  assert.deepEqual(other.best.ids,['c','b']);
+  assert.deepEqual(other.best.search,{id:'b',kind:'sacrament'});
+  assert.equal(other.best.queue[0].rate,.45*.2);
+  assert.equal(other.best,other.bySize[2]);
+  assert.deepEqual(other.current.ids,['a','c']);
+  for(const preferred of [['c'],['c','c'],['c','missing'],['d','c'],['a','b']])
+    assert.deepEqual(price(preferred).best.ids,['a','c']);
+  rows[1].on-=1e-10;
+  assert.deepEqual(price(['c','b']).best.ids,['a','c']);
+});

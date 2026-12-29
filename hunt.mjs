@@ -85,7 +85,7 @@ export function searchPlan(reviews,state,boards) {
 // Three large improvements can still disagree on the winner. A retry
 // may only advance pricing, never choose the names from an old report.
 function splitReview(report,state) {
-  return !state.recheck && !state.manualUntil && !state.pending && state.search &&
+  return !state.manualUntil && !state.pending && state.search &&
     state.ids.length===state.capacity && report?.required===state.capacity &&
     report.capacity===state.capacity && !report.plan && same(report.current?.ids,state.ids) &&
     same(report.current.search,state.search) && report.best?.ids?.length===state.capacity &&
@@ -103,17 +103,17 @@ export class HuntController {
       !saved.manualUntil && !saved.checkedEmpty;
     this.next=!reprice && (saved?.queue || saved?.manualUntil) ? (saved.next || 0) : 0;
   }
-  // An unchanged schedule saved before the retry marker was introduced
-  // can use the same bounded retry after reattachment.
+  // On upgrade, reprice a divided older schedule that did not yet
+  // compare the same candidate across all three panels.
   resume(s,history,now) {
     const state=this.saved;
-    if (!state || state.recheck!==undefined || !state.queue?.length || !(state.next>now) ||
+    if (!state || state.recheck || !state.queue?.length || !(state.next>now) ||
         !free(s) || !same(state.ids,s.collection.huntIds) || !same(state.search,target(s.collection)) ||
         state.capacity!==s.collection.huntLimit) return;
     const events=history.filter(e=>e.event.startsWith('hunt-'));
     const schedule=events.at(-1),review=events.at(-2);
     const at=state.next-1800000;
-    if (schedule?.event!=='hunt-schedule' || review?.event!=='hunt-review' ||
+    if (schedule?.event!=='hunt-schedule' || review?.event!=='hunt-review' || review.split ||
         !(now>=at && Math.abs(Date.parse(schedule.time)-at)<1000 && Date.parse(review.time)<=at &&
           at-Date.parse(review.time)<600000) || !same(schedule.queue,state.queue) || !splitReview(review,state)) return;
     this.next=at+180000;
@@ -268,8 +268,9 @@ export class HuntController {
       const change=plan && (!same(plan.next,this.saved.ids) || !same(plan.goal,this.saved.search));
       const summary={event:'hunt-review',...reviews[1],tiers,workers,fallback,fever,plan:change?plan:undefined,elapsed:at-now,
         margins:reviews.map(x=>x.current.score>0?x.best.score/x.current.score-1:null)};
-      const recheck=!!(plan && splitReview(summary,this.saved));
-      log({...summary,...(recheck?{split:reviews.map(r=>({ids:r.best.ids,search:r.best.search}))}:{})});
+      const split=plan && splitReview(summary,this.saved);
+      const recheck=!!split && !this.saved.recheck;
+      log({...summary,...(split?{split:reviews.map(r=>({ids:r.best.ids,search:r.best.search}))}:{})});
       if (plan) {
         this.ready={...quote,plan:{...plan,q6Pursuit,recheck}};
         this.next=0;
