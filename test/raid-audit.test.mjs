@@ -8,7 +8,7 @@ import {trainingPlan,noteTraining} from '../training-dose.mjs';
 import {reviewSolo} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
 import {auditTen,tenControl,tenPreparation} from '../raid-audit.mjs';
-import {weaponRows,searchWeapons} from '../raid-weapons.mjs';
+import {weaponRows,searchWeapons,weaponRoute,reviewWeapons} from '../raid-weapons.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle} from '../raid-training.mjs';
 import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming} from '../raid-search.mjs';
@@ -1266,4 +1266,32 @@ test('a collection drop on the final power-only refill holds both stacks across 
   assert.deepEqual(scout.powerWait(s,110000,renewed),{attack_up:225000,crit_mult_up:225000});
   assert.equal(scout.refreshTraining(s,120000,{...proof,at:102000}),undefined);
   assert.equal(proof.revision,1112);
+});
+
+test('replay a proposed route on a fresh control, never carry a detached weapon grade forward',async()=>{
+  const {engine,snapshot}=weaponFixture(),control=await tenControl(engine,snapshot,{samples:24});
+  const {best}=await searchWeapons(engine,control);
+  const pending=weaponRoute(control,best);
+  assert.equal(pending.weapons.length,3);
+  const check=(m=snapshot,t=pending)=>reviewWeapons(engine,m,24,t);
+  const offer=await check();
+  assert.equal(offer.id,'j');
+  assert.equal(offer.rematch.lower,1);
+  assert.equal(offer.rematch.checks.length,3);
+  assert.equal(offer.rematch.members.length,13);
+  assert.equal(offer.rematch.expected,best.expected);
+  for (const change of [m=>m.pool.j=[],m=>m.pool.j[0].locked=true,m=>m.world.equipment.byUnit.j.pending=true,
+    m=>m.world.equipment.byUnit.j.equipped.weapon='manual',m=>m.world.satellite.raid.best=5,m=>m.rateCapped='c']) {
+    const m=structuredClone(snapshot);
+    change(m);
+    assert.equal(await check(m),undefined);
+  }
+  for(const change of [t=>t.weapons[0].rate=4001,t=>t.weapons[1].speed=1,t=>t.owners.pop(),
+    t=>t.weapons[2].weapon.unitId='k',t=>t.weapons[2].weapon.slot='jewel']) {
+    const t=structuredClone(pending);
+    change(t);
+    assert.equal(await check(snapshot,t),undefined);
+  }
+  engine.soloFight=()=>0;
+  assert.equal(await check(),undefined);
 });

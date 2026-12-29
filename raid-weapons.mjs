@@ -1,7 +1,7 @@
 // Pure planning. Compare an ordinary Q6 weapon before buying any new
 // qualifications. The scout must start over after every real change.
 import {changeGear,replay} from './replay.mjs';
-import {auditTen} from './raid-audit.mjs';
+import {auditTen,tenControl} from './raid-audit.mjs';
 import {screenAlly,rankTen,tenTiming,auditShortlist} from './raid-search.mjs';
 
 function safeWeapon(item,id) {
@@ -82,4 +82,50 @@ export async function searchWeapons(engine,control,{limit=6,spent}={}) {
   const passed=results.filter(r=>r.passes && r.fittings?.length);
   const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
   return {candidates:candidates.length,tested:results.length,passed:passed.length,best,results};
+}
+
+// A scout can outlive several battles. Retain only a proposed allocation,
+// then repeat the complete comparison on a fresh matched control.
+export function weaponRoute(control,result) {
+  if (control.won!==6 || control.need!==16 || !result?.passes || !result.fittings?.length ||
+      !result.offers?.some(x=>x.weapon) || result.offers.length!==control.missing) return;
+  const units=Object.values(control.snapshot.world.units);
+  const owners=result.offers.map(({name})=>({id:units.find(u=>u.name===name && u.constellation>0)?.id}));
+  if (!owners.every(x=>x.id)) return;
+  return {won:6,lead:control.lead,owners,weapons:result.offers};
+}
+
+export async function reviewWeapons(engine,snapshot,samples,targets) {
+  const offers=targets?.weapons,w=snapshot.world;
+  if (w.satellite.raid.best!==6 || targets?.won!==6 || snapshot.rateCapped!==targets.lead ||
+      !Array.isArray(offers) || !offers.length || offers.length>3 ||
+      !offers.some(x=>x.weapon) || targets.owners?.length!==offers.length || samples!==24) return;
+  const checks=[],cost={rate:0,attack:0,mult:0};
+  for (const [i,row] of offers.entries()) {
+    const id=targets.owners[i].id,u=w.units[id],owner=w.equipment?.byUnit[id];
+    if (!id || u?.name!==row.name || !(u.constellation>0) || row.speed!==0) return;
+    for (const key of Object.keys(cost)) {
+      if (!Number.isSafeInteger(row[key]) || row[key]<0) return;
+      cost[key]+=row[key];
+    }
+    const c=row.weapon;
+    if (c) {
+      const matches=snapshot.pool?.[id]?.filter(item=>item.instanceId===c.to);
+      if (c.unitId!==id || c.slot!=='weapon' || !c.from || c.from===c.to ||
+          owner?.equipped.weapon!==c.from || owner.pending || matches?.length!==1 ||
+          !safeWeapon(owner.items.find(item=>item.instanceId===c.from),id) ||
+          !safeWeapon(matches[0],id)) return;
+    }
+    checks.push({id,rank:u.constellation});
+  }
+  if (cost.rate>4000 || cost.attack>300 || cost.mult>150) return;
+  const control=await tenControl(engine,snapshot,{samples});
+  if (control.missing!==offers.length) return;
+  const audit=await weaponAudit(engine,control)(offers);
+  const first=audit.fittings?.[0];
+  if (!audit.passes || !first || !(first.predicted>=first.original*1.01 && first.original>0)) return;
+  const id=first.change.unitId;
+  return {...first,id,rematch:{won:6,need:16,lead:control.lead,checks,expected:audit.expected,
+    members:[...engine.raidMemberIds(w.satellite)].sort(),best:w.satellite.byUnit[id]?.best??0,
+    lower:Math.min(...audit.allies.flatMap(a=>a.steps.map(t=>t.lower)))}};
 }
