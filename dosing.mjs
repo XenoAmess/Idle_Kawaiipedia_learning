@@ -437,9 +437,16 @@ export class Dosing {
     const k=advance?.missing;
     const left=k-Number(preview);
     if (!(left>=0 && left<=2 && advance.remaining<=left*20000 && s.nextHp>0)) return false;
-    const floor=k<=2 && damage.length===5-k && damage.every(v=>Number.isFinite(v) && v>0)
-      ? damage.toSorted((a,b)=>a-b)[2-k] : 0;
-    return forecast*.7+floor*.9>=s.nextHp*.95;
+    const ordered=k<=2 && damage.length===5-k && damage.every(v=>Number.isFinite(v) && v>0)
+      ? damage.toSorted((a,b)=>a-b) : null;
+    const qualifies=median=>forecast*.7+median*.9>=s.nextHp*.95;
+    if (qualifies(ordered?.[2-k]??0)) return true;
+    // A previous bundle inflates the 15-minute intake rate long after
+    // the bottles are spent. Give a possible fifth result at most two
+    // more battles when no item has even a 12-bottle batch. The third
+    // known damage is the highest median any future samples can give.
+    return !!ordered && forecast>=s.nextHp*.95 && qualifies(ordered[2]) &&
+      rotation.every(item=>Number.isSafeInteger(s.items?.[item]) && s.items[item]>=0 && s.items[item]<12);
   }
   allowDuringCollection(s,now,advance,forecast,damage=[]) {
     if (this.protectsAdvance(s,advance,forecast,damage)) return false;

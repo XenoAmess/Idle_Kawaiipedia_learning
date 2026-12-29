@@ -664,3 +664,25 @@ test('reserve an emptied attack stack for the waiting multiplier and only quote 
   assert.equal(p.supplyWindow(supply,now,ledger),true);
   assert.deepEqual(p.pricing(supply,now,'supply').map(t=>t.id),[20]);
 });
+
+test('a fast intake history with only leftovers cannot repeatedly reset a feasible fifth result',()=>{
+  const now=900000,d=new Dosing(),forecast=1.9679474424836585e23;
+  const items={crit_mult_up:0,attack_up:2,speed_up:0,crit_rate_up:8};
+  const state={...s,items,nextHp:2.048e23};
+  d.rounds=[{},{},{}];
+  d.track({...state,items:{...items,crit_rate_up:0}},7,now-60000);
+  d.track(state,7,now);
+  const damage=[7.331e22,6.539e22,2.124e22];
+  const pick=(samples,remaining=0,stock=items)=>d.allowDuringCollection({...state,items:stock},now,
+    {missing:5-samples.length,remaining},forecast,samples);
+  assert.ok(d.pick(state,now));
+  assert.equal(pick(damage,40001),true);
+  assert.equal(pick(damage,40000),false);
+  assert.equal(pick(damage,0,{...items,crit_rate_up:12}),true);
+  assert.equal(pick([5.285e22,5.165e22,2.566e22]),true);
+  assert.equal(pick([...damage,1.797e22]),false);
+  assert.equal(pick([7.331e22,2.124e22,1.797e22,5.165e22]),true);
+  assert.equal(pick([NaN,6.539e22,2.124e22]),true);
+  const p=Object.assign(new Policy(),{forecast,damage:[...damage,1.797e22,7.976e22]});
+  assert.ok(p.estimate()>=state.nextHp*.95);
+});
