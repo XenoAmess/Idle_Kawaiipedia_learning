@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { choices, priority, compareElixirs, measuredCritical } from '../elixirs.mjs';
@@ -198,5 +199,36 @@ test('cap singles, fallback trials and the primary batch by effective critical r
     assert.equal(best.id,room?'a':'b');
     assert.ok(sizes.every(n=>n<=room));
     if (room===1 || room===2 || room===24) assert.equal(best.amount,room);
+  }
+});
+
+test('speed horizons need exact live prefix and full counters for both variants, otherwise reprice live',async t=>{
+  t.mock.method(os,'availableParallelism',()=>32);
+  const s={epoch:6,mode:'normal',view:'home',phase:'result',endTick:90,resultLeft:9,
+    fever:{},items:{speed_up:26,attack_up:50},favoriteTimes:{},roster:3};
+  const hint={id:'a',amount:26,blocks:[{},{}],speed:100,used:0,position:0};
+  const rounds=Array(3).fill({damage:1000,byUnit:{a:1000}});
+  const panel=n=>({screen:n,damage:n,epoch:6,counters:Object.fromEntries([8,40].map(k=>
+    [k,[['a',k*n],['b',0],['c',0]]]))});
+  let calls=0,change;
+  const api={read:async()=>s,previewSpeed:async()=>{
+    const p={before:panel(6000),after:panel(6060),elapsed:800,seconds:{10:[2000,2040],60:[12000,12120]}};
+    change?.(p);return p;
+  },elixirControl:async()=>({...panel(6000),units:[{...unit,pos:0}],prefixDps:[200]}),
+    elixirPanels:async()=>panel(6060),simulate:async(_,n,plan)=>{
+      calls++;return {epoch:6,damage:6000+(plan?180:0)};
+    }};
+  const price=async()=>(await compareElixirs(api,'speed_up',1,rounds,true,[hint])).finalists[0];
+  const p=await price();
+  assert.deepEqual(p.horizons,{10:.02,60:.01});
+  assert.equal(p.speedPreview.matched,true);
+  assert.equal(calls,0);
+  for (change of [p=>p.before.counters[8][0][1]++,p=>p.after.counters[40][2][1]++,
+    p=>p.seconds[10].pop(),()=>{throw Error('timeout');}]) {
+    calls=0;
+    const out=await price();
+    assert.equal(out.speedPreview.matched,false);
+    assert.deepEqual(out.horizons,{10:.03,60:.03});
+    assert.equal(calls,4);
   }
 });

@@ -267,8 +267,17 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     } catch { return; }
   };
   const early=screened ? preview(prepared.ids) : undefined;
+  // Run the two extra speed horizons alongside the live panels only
+  // when a second power dose could fit. Recheck both sides at 8 and 40.
+  const hint=item==='speed_up' && hints?.length===1 && hints[0];
+  const speed=hint?.blocks && hint.amount===stock && stock>=20 && stock<=192 &&
+    resultTick!=null && first.resultLeft>=8 && (first.items.attack_up>=24 || first.items.crit_mult_up>=24) &&
+    rounds.length>=3 && rounds.slice(-3).every(r=>r.damage>0 && r.byUnit?.[hint.id]>=r.damage*.98) &&
+    api.previewSpeed && api.elixirControl && api.elixirPanels && os.availableParallelism()>=20;
+  const trial=speed ? Promise.resolve().then(()=>api.previewSpeed(first,{id:hint.id,item,amount:stock}))
+    .catch(()=>undefined) : undefined;
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
-    control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power));
+    control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power || speed));
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
         ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
         !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
@@ -375,12 +384,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
+  let speedPanel;
   for (const plan of finalists) {
     const unit = baseline.units.find(u=>u.id === plan.id);
     plan.used = unit.uses[item] || 0;
     plan.share = unit.dps*30/base;
     const detailed=powerRivals && plan.share<.9;
-    const sim = cached.get(plan.id) ?? (paired || powerRivals ? await panels(plan,!!detailed) : await sample(40,plan));
+    const sim = cached.get(plan.id) ?? (paired || powerRivals ? await panels(plan,!!(detailed || speed)) : await sample(40,plan));
+    if (speed && plan.id===hint.id && plan.amount===stock) speedPanel=sim;
     if (paired || powerRivals) plan.screen=detailed ? matchedGain(control,sim,8) : gainOver(sim.screen,start.damage);
     plan.damage = sim.damage;
     plan.gain = detailed ? matchedGain(control,sim,40) : gainOver(sim.damage,base);
@@ -624,12 +635,18 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   if (item === 'speed_up') {
     // A faster gauge can shift an attack or a buff past the end of a short simulation.
     const positive = finalists.filter(p=>p.gain>0 && p.screen>0);
+    const result=speedPanel && positive.length===1 ? await trial : undefined;
+    const matched=result && samePanels(result.before,control,first.roster) &&
+      samePanels(result.after,speedPanel,first.roster) && [10,60].every(t=>
+        result.seconds?.[t]?.length===2 && result.seconds[t].every(n=>Number.isInteger(n) && n>0));
     for (const seconds of [10,60]) {
       if (!positive.length) break;
-      const control = await sample(24,null,seconds);
+      const window=matched && result.seconds[seconds];
+      const before=window ? window[0] : (await sample(24,null,seconds)).damage;
       for (const p of positive) {
-        const delta = gainOver((await sample(24,p,seconds)).damage,control.damage);
-        (p.horizons ??= {})[seconds] = delta / control.damage;
+        const after=window ? window[1] : (await sample(24,p,seconds)).damage;
+        (p.horizons ??= {})[seconds] = gainOver(after,before) / before;
+        if (speed) p.speedPreview={matched:!!matched,elapsed:result?.elapsed};
       }
     }
   }

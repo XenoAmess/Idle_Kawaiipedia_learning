@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {powerSeries,previewPower,samePanels} from '../power-preview.mjs';
+import {powerSeries,previewPower,previewSpeed,samePanels} from '../power-preview.mjs';
 
 test('keep a full native power trajectory per worker and validate every counter',async()=>{
   const snapshot={world:{units:{a:{id:'a',position:1},b:{id:'b',position:2},c:{id:'c',position:3}}},
@@ -50,4 +50,30 @@ test('keep a full native power trajectory per worker and validate every counter'
   assert.equal(await previewPower(capture,first,plans.toReversed(),50,run),undefined);
   assert.equal(await previewPower(capture,first,plans,50,async()=>{throw Error('worker failed');}),undefined);
   assert.equal(await previewPower(capture,first,plans,50,async()=>[price]),undefined);
+});
+
+test('a full speed preview runs six native series and rejects incomplete or inconsistent horizons',async()=>{
+  const units=Object.fromEntries(['a','b','c'].map((id,position)=>[id,{id,position}]));
+  const snapshot={world:{units},stats:{a:{speed:100},b:{speed:2},c:{speed:3}},rows:[]};
+  const first={roster:3,items:{speed_up:26}},plan={id:'a',item:'speed_up',amount:26};
+  const capture=async()=>({snapshot,variants:[{...plan,base:{speed:126}}]});
+  const run=async(data,variants)=>variants.map(({id,base,seconds,samples})=>
+    powerSeries((w,t,helpers)=>(positions,n,dealt)=>{
+      assert.equal(n,t===30?40:24);
+      return {steps:function*(){
+        for (const u of Object.values(w.units))
+          dealt.set(u.id,(dealt.get(u.id)??0)+helpers.getBaseStats(u).speed*t);
+      }};
+    },data,id,base,seconds,samples));
+  const result=await previewSpeed(capture,first,plan,run);
+  assert.deepEqual(result.seconds,{10:[1050,1310],60:[6300,7860]});
+  assert.equal(result.after.damage,3930);
+  assert.equal(snapshot.stats.a.speed,100);
+  for(const change of [p=>p.pop(),p=>p[0].damage++,p=>p[4].counters[24][0][0]='missing',
+    p=>p[5].counters[8][2][1]=NaN])
+    assert.equal(await previewSpeed(capture,first,plan,async(...args)=>{
+      const p=await run(...args);change(p);return p;
+    }),undefined);
+  assert.equal(await previewSpeed(capture,first,{...plan,amount:25},run),undefined);
+  assert.equal(await previewSpeed(capture,first,plan,async()=>{throw Error('timeout');}),undefined);
 });

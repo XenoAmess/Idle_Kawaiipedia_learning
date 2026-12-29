@@ -5,18 +5,18 @@ import { loadEstimator } from './replay.mjs';
 
 // Run a full native series per variant. Splitting the seeds across
 // workers would reset warm state and change the floating-point sums.
-export function powerSeries(factory,{world,stats,rows},id,base) {
+export function powerSeries(factory,{world,stats,rows},id,base,seconds=30,samples=40) {
   const positions=new Map(Object.values(world.units).map(u=>[u.id,u.position]));
   const dealt=new Map();
-  const {steps}=factory(world,30,{getBaseStats:u=>u.id===id?base:stats[u.id],
-    getRowBonuses:()=>new Map(rows)})(positions,40,dealt);
+  const {steps}=factory(world,seconds,{getBaseStats:u=>u.id===id?base:stats[u.id],
+    getRowBonuses:()=>new Map(rows)})(positions,samples,dealt);
   const counters={};
   let screen,damage;
-  for (let n=1;n<=40;n++) {
+  for (let n=1;n<=samples;n++) {
     for (const _ of steps(n-1)) { /* native generator */ }
-    if (n!==8 && n!==40) continue;
+    if (n!==8 && n!==samples) continue;
     counters[n]=[...dealt].map(([key,v])=>[String(key),v]);
-    const total=Math.round([...dealt.values()].reduce((dps,v)=>dps+v/n/30,0)*30);
+    const total=Math.round([...dealt.values()].reduce((dps,v)=>dps+v/n/seconds,0)*seconds);
     if (n===8) screen=total;
     else damage=total;
   }
@@ -25,8 +25,8 @@ export function powerSeries(factory,{world,stats,rows},id,base) {
 
 if (!isMainThread && workerData?.power) {
   const {formationEstimator}=await loadEstimator({recruit:true});
-  parentPort.on('message',({id,base})=>
-    parentPort.postMessage(powerSeries(formationEstimator,workerData.power,id,base)));
+  parentPort.on('message',({id,base,seconds,samples})=>
+    parentPort.postMessage(powerSeries(formationEstimator,workerData.power,id,base,seconds,samples)));
 }
 
 export function parallelPanels(snapshot,variants) {
@@ -61,13 +61,13 @@ export function samePanels(expected,actual,size) {
 
 // Validate the arithmetic of every returned price, including the smaller
 // doses that only have an independent live check at eight samples.
-function validPrice(panel,roster) {
-  return [8,40].every(n=>{
+function validPrice(panel,roster,seconds=30,samples=40) {
+  return [8,samples].every(n=>{
     const total=panel?.[n===8?'screen':'damage'],rows=panel?.counters?.[n];
     return Number.isInteger(total) && total>0 && Array.isArray(rows) && rows.length===roster &&
       rows.every(([id,v])=>typeof id==='string' && Number.isFinite(v) && v>=0) &&
       new Set(rows.map(([id])=>id)).size===roster &&
-      Math.round(rows.reduce((sum,[,v])=>sum+v/n/30,0)*30)===total;
+      Math.round(rows.reduce((sum,[,v])=>sum+v/n/seconds,0)*seconds)===total;
   });
 }
 
@@ -85,4 +85,31 @@ export async function previewPower(capture,first,plans,stock,run=parallelPanels)
   } catch {
     return;
   }
+}
+
+// Run both sides of the extra speed horizons during the live 30 s trials.
+// Start the two longest series first. No partial batch or shared worker state.
+export async function previewSpeed(capture,first,plan,run=parallelPanels) {
+  const {epoch,endTick,favoriteTimes,roster}=first;
+  const stock=first.items?.speed_up,at=performance.now();
+  if (run===parallelPanels && os.availableParallelism()<20) return;
+  if (!plan?.id || plan.item!=='speed_up' || plan.amount!==stock ||
+      !Number.isSafeInteger(stock) || stock<20 || stock>192) return;
+  try {
+    const input=await capture({epoch,endTick,favoriteTimes,plans:[plan],stock});
+    const trial=input?.variants?.[0],base=input?.snapshot?.stats?.[plan.id];
+    if (input?.variants?.length!==1 || !base || !trial?.base ||
+        ['id','item','amount'].some(k=>trial[k]!==plan[k]) ||
+        !Number.isFinite(base.speed) || trial.base.speed!==base.speed+stock ||
+        ['attack','critRate','critMult'].some(k=>trial.base[k]!==base[k])) return;
+    const variants=[60,30,10].flatMap(seconds=>[base,trial.base].map(stats=>({
+      id:plan.id,base:stats,seconds,samples:seconds===30?40:24})));
+    const panels=await run(input.snapshot,variants);
+    if (panels?.length!==6 || !panels.every((p,i)=>validPrice(p,roster,variants[i].seconds,variants[i].samples) &&
+        p.counters[8].every(([id])=>Object.hasOwn(input.snapshot.stats,id)) &&
+        p.counters[variants[i].samples].every(([id])=>Object.hasOwn(input.snapshot.stats,id)))) return;
+    const [longBefore,longAfter,before,after,shortBefore,shortAfter]=panels;
+    return {before,after,seconds:{10:[shortBefore.damage,shortAfter.damage],60:[longBefore.damage,longAfter.damage]},
+      elapsed:Math.round(performance.now()-at)};
+  } catch { return; }
 }
