@@ -63,7 +63,7 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
           "\nexport {getEquipmentAbilityProfile,abilityReachTokens,equipmentTargetPositions} from './equipment-combat.js';";
         if (recruit) extra+='\nexport {formationEstimator};';
         if (solo) extra+="\nexport {soloReach,soloFight} from './satellite-all.js';"+
-          "\nexport {satelliteDefinition,satelliteProgress} from './satellite.js';";
+          "\nexport {satelliteDefinition,satelliteProgress,satelliteAngel,commitSatelliteResult,commitRaidResult,raidMemberIds,raidStageLimit,isAngelUnit} from './satellite.js';";
       }
       const source=a.get(id);
       const body=frames && id==='src/renderer/systems/offline.js'?frameSource(source):source;

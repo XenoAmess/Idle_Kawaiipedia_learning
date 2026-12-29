@@ -1,5 +1,6 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {loadEstimator,replay,sameForecast} from './replay.mjs';
+import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
 
 // Only a matched, observed miss from the current cooldown may earn a
@@ -103,6 +104,10 @@ export async function soloOdds(data) {
 }
 
 if (!isMainThread && workerData?.soloReview) {
-  const {snapshot,watch,samples,path}=workerData;
-  parentPort.postMessage(await evaluateSolo(await loadEstimator({solo:true}),snapshot,watch,samples,path));
+  const {snapshot,watch,samples,path,training}=workerData;
+  const engine=await loadEstimator({solo:true});
+  const checked=training && !watch.length && !path ? {evaluated:[]} :
+    await evaluateSolo(engine,snapshot,watch,samples,path);
+  if (training) checked.training=await compareTraining(engine,snapshot,samples);
+  parentPort.postMessage(checked);
 }

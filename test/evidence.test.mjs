@@ -233,3 +233,15 @@ test('angel recruitment needs an added roster member with the earned ID at its n
   assert.equal(result.tier,1);
   assert.equal(result.level,1);
 });
+
+test('training does not claim a qualification or spend the later qualifying cooldown',()=>{
+  const e=new Evidence(),p=new Policy(),s={epoch:3,mode:'solo'};
+  const request={action:'solo',value:'a',prediction:{route:{kind:'train'},tier:9,predicted:120}};
+  e.expect(s,request,0);
+  p.done(s,request,true,1000);
+  const [result]=e.update({...s,solo:{id:'a',before:0,best:9,equipped:9}},22000);
+  assert.equal(result.prepared,true);
+  assert.equal(result.qualified,undefined);
+  assert.equal(p.soloAt.a,undefined);
+  assert.equal(p.soloAt['train/a'],1000);
+});

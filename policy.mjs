@@ -394,7 +394,7 @@ export class Policy {
     const raid=this.raid,route=raid?.route;
     // Rare, already-unlocked rematches can be worth several full refills.
     // Only displace an actually priced supply, never a pending dose or study.
-    const rematch=route?.kind==='rematch',review=this.review;
+    const rematch=route?.kind==='rematch',train=route?.kind==='train',review=this.review;
     const pack=refill==='supply' && review?.bundleChecked && review.epoch===s.epoch &&
       review.endTick===s.endTick && review.levels===s.levels && now>=review.at && now-review.at<=10000 &&
       review.values?.[0];
@@ -404,13 +404,13 @@ export class Policy {
     // comparison. The supply window itself admits this remainder.
     const power=[s.items?.attack_up,s.items?.crit_mult_up];
     const smallStock=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
-      power[0]+power[1]<=(rematch?6:0);
+      power[0]+power[1]<=((rematch||train)?6:0);
     if (route && this.forecast && !holdBuild && (preferRematch || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         smallStock && raid.epoch===s.epoch &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
         now-this.lastSolo>=(rematch?15000:240000) &&
-        now-(this.soloAt[rematch?'raid/'+raid.tier:raid.id]??-Infinity)>=3600000) {
+        now-(this.soloAt[rematch?'raid/'+raid.tier:train?'train/'+raid.id:raid.id]??-Infinity)>=3600000) {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRematch?{...raid,deferredPackGain:pack.gain}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
@@ -493,7 +493,8 @@ export class Policy {
     }
     if (action === 'solo') {
       this.lastSolo = now;
-      const key=request.prediction?.route?.kind==='rematch'?'raid/'+request.prediction.tier:value;
+      const kind=request.prediction?.route?.kind;
+      const key=kind==='rematch'?'raid/'+request.prediction.tier:kind==='train'?'train/'+value:value;
       this.soloAt[key] = now;
       this.raid=undefined;
       this.forecast = null;

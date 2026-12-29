@@ -19,6 +19,7 @@ import { Dosing, recoverRotation } from './dosing.mjs';
 import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
+import { trainingBattle } from './raid-training.mjs';
 import { soloMisses,soloOdds,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
@@ -421,7 +422,7 @@ async function run(expected,onReady,progress) {
             const reviewPath=qualifying && canReview && now>=reviewAt ? path : undefined;
             if (qualifying && !reviewPath)
               forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
-            if (canReview && (watch?.length || reviewPath)) {
+            if (canReview && (watch?.length || reviewPath || sim?.training)) {
               const {snapshot}=sim;
               if (!snapshot) {
                 forecastAt=now+20000;
@@ -432,8 +433,13 @@ async function run(expected,onReady,progress) {
                 snapshot.reference={damage,dps};
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
-                soloOdds({snapshot,samples,watch:watch??[],path:reviewPath}).then(({evaluated,qualification})=>{
+                soloOdds({snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training})
+                  .then(({evaluated,qualification,training})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
+                  if (sim.training) {
+                    logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,...training});
+                    policy.raid=trainingBattle(training,s.epoch,now);
+                  }
                   if (reviewPath) {
                     logEvent({event:'qualification-odds',name:path.name,accepted:false,...qualification});
                     if (qualification?.accepted) policy.raid={...raid,qualification};
