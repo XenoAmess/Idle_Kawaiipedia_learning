@@ -313,7 +313,7 @@ async function run(expected,onReady,progress) {
           const swap=formations.candidate;
           if (strongSwap(swap) && strongSwap(swap.confirmation) && !policy.job && !placing &&
               !advance && !s.angelReady && !dosing.saved.pending && !dosing.saved.study &&
-              !batch && !gearReview && !speedReview.child && !zenith.child && !hunts.child &&
+              !batch && !gearReview && !speedReview.child && !zenith.child && hunts.yieldsToConfirmedSwap(s) &&
               !gearWatch.child && !scout.child && !fs.existsSync(stop) && performance.now()-started<300 &&
               await formations.apply(api,s,now,logEvent,()=>fs.existsSync(stop),trial)) continue;
           // Do not wait for the end of a speed review or an entire dose
@@ -367,7 +367,8 @@ async function run(expected,onReady,progress) {
             policy.supplySoon(s,now,dosing.saved);
           const refill=supplyDue?'supply':!!(reserve && !gearReview && api.canStart && policy.refillWindow(s,now,dosing.saved));
           const holdBuild=gearReview || protectStudy(dosing.saved.study,s);
-          const holdGear=formations.holdEquipment(s,trial,now) || hunts.holdGear(s,now) || !!(lastWeapon?.verified && lastWeapon.epoch===s.epoch &&
+          const rowHold=formations.holdEquipment(s,trial,now);
+          const holdGear=rowHold || hunts.holdGear(s,now) || !!(lastWeapon?.verified && lastWeapon.epoch===s.epoch &&
             now>=lastWeapon.at && now-lastWeapon.at<240000 && lastWeapon.at>policy.lastSolo &&
             s.worn?.[lastWeapon.id]?.weapon===lastWeapon.change.to);
           const prepWindow=!advance && !batch && !speedReview.child && !gearReview && !placing &&
@@ -723,7 +724,7 @@ async function run(expected,onReady,progress) {
           }
           if (idle && !reviewed && !gearReview && !dosing.saved.pending && !zenith.child &&
               !speedReview.child && performance.now()-started<300) {
-            try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop),!!formations.child,advance); }
+            try { reviewed=!!await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop),!!formations.child || rowHold,advance); }
             catch (error) { logEvent({event:'hunt-error',message:error.message.slice(0,120)}); }
           }
           const observing=observationSlot(s,dosing.saved.study);

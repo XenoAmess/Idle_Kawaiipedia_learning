@@ -174,6 +174,15 @@ export class HuntController {
     return fork(import.meta.filename,[],{windowsHide:true,
       execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
   }
+  // The child can only price its copy. A confirmed formation can take
+  // a settlement while a full roster still has a working guarantee.
+  // A successful move invalidates the old key before poll can save it.
+  yieldsToConfirmedSwap(s) {
+    if (!this.child) return true;
+    const c=s.collection,state=this.saved;
+    return !!(free(s) && state?.search && !state.pending && state.remaining!==0 &&
+      state.ids.length===c.huntLimit && same(state.ids,c.huntIds) && same(state.search,target(c)));
+  }
   // Protect only a live, unchanged quote, including the handoff to the
   // next result. A slow or abandoned worker cannot lock out upgrades.
   holdGear(s,now) {

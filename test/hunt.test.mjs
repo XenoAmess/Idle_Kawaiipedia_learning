@@ -749,3 +749,39 @@ test('full boards survive duplicate stock but protect first copies, layout and f
   await h.poll(api,s,105,()=>{},()=>false);
   assert.equal(revision,4);
 });
+
+test('a working hunt lets a confirmed formation use a settlement, then discards the previous layout price',async()=>{
+  const {s,c,sim}=fixture(),logs=[];
+  const h=new HuntController(null,()=>{});
+  c.huntLimit=2;
+  h.observe(c,1,3);
+  const child=new EventEmitter();
+  child.send=()=>{};
+  h.spawn=()=>child;
+  Object.assign(s,{phase:'battle',battleLeft:8,formation:'old'});
+  const api={read:async()=>s,capture:async()=>({}),simulate:async()=>sim,
+    selectSearch:()=>assert.fail('no write from stale layout'),
+    encounters:async()=>({capacity:2,hunted:c.huntIds,search:c.search,listed:[]})};
+  const poll=now=>h.poll(api,s,now,e=>logs.push(e),()=>false);
+  await poll(100);
+  assert.equal(h.child,child);
+  Object.assign(s,{phase:'result',resultLeft:9});
+  assert.equal(h.yieldsToConfirmedSwap(s),true);
+  for (const diff of [{paused:true},{focused:true},{collection:{...c,huntLimit:3}},
+    {collection:{...c,search:null}},{collection:{...c,huntIds:['b','a']}}])
+    assert.equal(h.yieldsToConfirmedSwap({...s,...diff}),false);
+  h.saved.remaining=0;
+  assert.equal(h.yieldsToConfirmedSwap(s),false);
+  h.saved.remaining=5;
+  const current={ids:c.huntIds,score:1,queue:[]};
+  const goal={id:'c',kind:'star'},best={ids:['a','c'],score:2,search:goal,queue:[{...goal,turns:1}]};
+  child.emit('message',{reviews:Array(3).fill({current,best,required:2,capacity:2})});
+  child.emit('exit');
+  assert.ok(h.ready);
+  s.formation='new';
+  await poll(1000);
+  assert.equal(h.ready,undefined);
+  assert.equal(logs.at(-1).event,'hunt-deferred');
+  assert.deepEqual(h.saved.ids,c.huntIds);
+  assert.equal(h.saved.remaining,5);
+});
