@@ -160,7 +160,8 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
       for (const name of required) if (!names.has(name)) return;
       const {windows,refills}=tenTiming(control,line);
       const score=margin/windows;
-      const offers=line.map(({name,rate,attack,mult})=>({name,rate,attack,mult,speed:0}));
+      const offers=line.map(({name,rate,attack,mult,weapon})=>({name,rate,attack,mult,speed:0,
+        ...(weapon?{weapon}:{})}));
       const choice={offers,score,refills};
       if (!leastRefills || refills<leastRefills.refills ||
           (refills===leastRefills.refills && score>leastRefills.score))
@@ -190,7 +191,8 @@ export function rankTen(control,groups,gain,limit=6,spent={}) {
 // A single optimistic 64-sample dose can occupy every finalist. When
 // the full qualification check rejects it, prefer a fresh allocation
 // within the same audit budget. Keep the original list as a fallback.
-const variant=({name,attack=0,mult=0,rate=0,speed=0})=>JSON.stringify([name,attack,mult,rate,speed]);
+const variant=({name,attack=0,mult=0,rate=0,speed=0,weapon})=>
+  JSON.stringify([name,attack,mult,rate,speed,weapon?.to]);
 export async function auditShortlist(groups,rank,audit) {
   const initial=rank(groups),results=[],failed=new Set(),seen=new Set();
   const key=offers=>JSON.stringify(offers.map(variant).sort());
@@ -269,7 +271,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend:undefined;
   const engine=await loadEstimator({solo:true});
   const control=await tenControl(engine,source,{spent:spent?.seven});
-  const {results,...summary}=await searchTen(engine,control,{spent:control.won===5?spent?.thirteen:spent?.ten});
+  const {results,...summary}=await searchTen(engine,control,{spent:control.won===6?spent?.sixteen:control.won===5?spent?.thirteen:spent?.ten});
   console.log(JSON.stringify({...summary,alternatives:results.map(r=>({
     offers:r.offers,passes:r.passes,reason:r.reason,expected:r.expected,packs:r.packs
   }))},null,2));

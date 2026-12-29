@@ -8,6 +8,7 @@ import {trainingPlan,noteTraining} from '../training-dose.mjs';
 import {reviewSolo} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
 import {auditTen,tenControl,tenPreparation} from '../raid-audit.mjs';
+import {weaponRows,searchWeapons} from '../raid-weapons.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle} from '../raid-training.mjs';
 import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming} from '../raid-search.mjs';
@@ -1154,4 +1155,77 @@ test('a tier seventeen forecast rejects wrong stages, incomplete checks and unqu
   await assert.rejects(tenControl(engine,snapshot),/thirteen to fifteen/);
   snapshot.world.satellite.raid.best=7;
   await assert.rejects(tenControl(engine,snapshot),/late raid forecast/);
+});
+
+function weaponFixture() {
+  const f=sixteenFixture(),{engine,snapshot}=f;
+  const sword={instanceId:'old',ownerUnitId:'j',slot:'weapon',quality:6};
+  snapshot.world.equipment={byUnit:{j:{equipped:{weapon:'old'},items:[sword]}}};
+  snapshot.pool={j:[{...sword,instanceId:'new'}]};
+  const fitted=w=>w.equipment.byUnit.j.equipped.weapon==='new';
+  const reach=engine.soloReach;
+  engine.soloReach=(w,u)=>u.id==='j' && !fitted(w)?20:reach(w,u);
+  engine.soloFight=(w,u)=>engine.soloReach(w,u);
+  const estimate=engine.estimateDpsByUnit;
+  engine.estimateDpsByUnit=(w,...args)=>{
+    const d=estimate(w,...args).get('a')*1e6;
+    return new Map([['a',d],['j',fitted(w)?20:10]]);
+  };
+  snapshot.reference={damage:318000000300,dps:{a:10600000000,j:10}};
+  return f;
+}
+
+test('a hypothetical Q6 fit can open a complete tier seventeen route but never authorizes doses',async()=>{
+  const {engine,snapshot}=weaponFixture(),prior=structuredClone(snapshot);
+  const ctrl=await tenControl(engine,snapshot);
+  const plan=await searchWeapons(engine,ctrl);
+  assert.equal(plan.best.passes,true);
+  assert.equal(plan.best.fittings.length,1);
+  const fit=plan.best.fittings[0];
+  assert.deepEqual(fit.change,{unitId:'j',slot:'weapon',from:'old',to:'new'});
+  assert.equal(fit.original,20);
+  assert.equal(fit.predicted,120);
+  assert.equal(fit.personal,1);
+  assert.equal(plan.best.base,fit.after);
+  assert.equal(tenTargets(ctrl,plan.best),undefined);
+  assert.deepEqual(snapshot,prior);
+  assert.deepEqual(ctrl.snapshot,prior);
+  assert.equal(await searchWeapons(engine,ctrl,{spent:{crit_rate_up:{i:1}}}),undefined);
+  assert.equal(await searchWeapons(engine,{...ctrl,won:5}),undefined);
+});
+
+test('skip unsafe, duplicated and non-improving weapons on both sides',async()=>{
+  const {engine,snapshot}=weaponFixture(),ctrl=await tenControl(engine,snapshot);
+  const s=ctrl.snapshot,owner=s.world.equipment.byUnit.j;
+  const run=()=>weaponRows(engine,ctrl,s.world.units.j);
+  assert.ok(run().length);
+  for (const item of [owner.items[0],s.pool.j[0]]) for (const patch of [
+    {ownerUnitId:'i'},{slot:'jewel'},{quality:5},{quality:7},{locked:true},{legacy:true},
+    {reforge:{pending:true}},{autoSalvage:true}
+  ]) {
+    const prior={...item};
+    Object.assign(item,patch);
+    assert.deepEqual(run(),[]);
+    for (const key of Object.keys(patch)) delete item[key];
+    Object.assign(item,prior);
+  }
+  s.pool.j.push({...s.pool.j[0]});
+  assert.deepEqual(run(),[]);
+  s.pool.j.pop();
+  owner.pending=true;
+  assert.deepEqual(run(),[]);
+  delete owner.pending;
+  engine.soloReach=()=>120;
+  assert.deepEqual(run(),[]);
+  assert.equal(await searchWeapons(engine,ctrl),undefined);
+});
+
+test('a weapon that loses ordinary party or individual damage is rejected before promotion',async()=>{
+  for (const line of [[10599999980,20],[10600000000,10]]) {
+    const {engine,snapshot}=weaponFixture(),control=await tenControl(engine,snapshot);
+    engine.estimateDpsByUnit=()=>new Map([['a',line[0]],['j',line[1]]]);
+    const result=await searchWeapons(engine,control);
+    assert.equal(result.best,undefined);
+    assert.equal(result.results[0].reason,'weapon comparison');
+  }
 });
