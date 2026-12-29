@@ -321,9 +321,11 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   if (!forRow && !reprice && !confirm && (trial?.status!=='active' || !(trial.until>now && trial.until-now<=180000) ||
       trial.review?.until===trial.until)) return;
   if (!api.canWear || stopped()) return;
-  // A single missed confirmation may yield one opening. Do not let
-  // this delay another slot, a row quote, or the final minute of a trial.
-  const ordinary=confirm && !forRow && !reprice && trial.status==='active' && trial.until-now>60000;
+  // A retained 80-sample trial has one last confirmation window after
+  // its original expiry. Yield one opening there too, without extending
+  // either deadline or delaying the last minute before either one.
+  const deadline=now>=trial.until && trial.review?.samples===80 ? trial.until+180000 : trial.until;
+  const ordinary=confirm && !forRow && !reprice && trial.status==='active' && deadline-now>60000;
   const delay=ordinary && retries?.get(trial);
   if (delay && delay.review===trial.review && delay.change===trial.change &&
       delay.epoch===first.epoch && delay.equipped===first.equipped &&
@@ -371,7 +373,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       const event={event:'gear-review-deferred',id:change.unitId,slot:change.slot,
         reason:error.message.slice(0,100),elapsed:Math.round(performance.now()-started)};
       if (ordinary && retries && event.reason==='Equipment review timed out') {
-        const at=clock(),until=Math.min(at+30000,trial.until-60000);
+        const at=clock(),until=Math.min(at+30000,deadline-60000);
         if (at>=now && until>at) {
           retries.set(trial,{at,until,review:trial.review,change:trial.change,
             epoch:first.epoch,equipped:first.equipped});
