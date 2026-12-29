@@ -1,6 +1,6 @@
 # 实验交接
 
-21:50 Melancia 收件箱 Q6 共鸣宝石逐帧复测 320 对全胜，等本地新快照独立验证。检查 gear-shortlist、gear-confirm-start、gear-scan、gear-applied，排查超时和被续期挤占。已清 5 人，继续确认 El 和 Polka，以及满仓触发后仍可持续清理。下一步定位速度审核与用药结算重叠的超时。
+21:53 新宝石筛选已部署，Melancia 的离线强候选尚待实机自动入选。核查 gear-shortlist 和 gear-confirm-start 是否被续期、用药、联赛或换阵阻塞。El/Polka 未见清仓回执，核对首次 steady 及额外 3 秒以上的用药比价是否能被采用。
 
 ## 实时核对
 

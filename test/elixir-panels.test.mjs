@@ -358,7 +358,19 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.equal(leader.batchReview.rivalGain,33000);
       }
     }
-    api.read=readPair;s.items[other]=50;full=false;
+    api.read=readPair;
+    s.resultLeft=9;
+    s.items[other]=0;
+    drift=false;full=true;
+    priced=[];carry=[];order=[];
+    const solo=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared,false);
+    const single=selectRecipient(solo.finalists,rounds);
+    assert.equal(single.batchReview.parallel.status,'matched');
+    assert.deepEqual(order,['preview','control']);
+    assert.deepEqual(carry,[50]);
+    assert.equal(single.amount,50);
+    assert.equal(single.rivalGain,33000);
+    s.items[other]=50;full=false;
     cores=16;
     drift=false;
     const stale={...prepared,pool:prepared.pool.slice(0,-1)};

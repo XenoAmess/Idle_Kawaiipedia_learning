@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {powerSeries,previewPower,previewSpeed,samePanels} from '../power-preview.mjs';
+import {powerBudget,powerSeries,previewPower,previewSpeed,samePanels} from '../power-preview.mjs';
 
 test('keep a full native power trajectory per worker and validate every counter',async()=>{
   const snapshot={world:{units:{a:{id:'a',position:1},b:{id:'b',position:2},c:{id:'c',position:3}}},
@@ -76,4 +76,12 @@ test('a full speed preview runs six native series and rejects incomplete or inco
     }),undefined);
   assert.equal(await previewSpeed(capture,first,{...plan,amount:25},run),undefined);
   assert.equal(await previewSpeed(capture,first,plan,async()=>{throw Error('timeout');}),undefined);
+});
+
+test('allow a slow full control only when both opening and capture have ample time',()=>{
+  assert.equal(powerBudget(9.8,9.4,52,5),5200);
+  assert.equal(powerBudget(9,8.2,52,5),4600);
+  assert.equal(powerBudget(8,9.1,24,5),4400);
+  for (const args of [[9,7.9,50,5],[7.9,9,50,5],[9,9,52,4],[9,9,13,5],
+      [9,undefined,52,5],[NaN,9,52,5]]) assert.equal(powerBudget(...args),3000);
 });

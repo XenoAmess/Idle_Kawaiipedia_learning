@@ -396,7 +396,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       if (!Number.isFinite(seconds) || seconds<0 || !(seconds<=(u.favoriteSeconds??0))) return;
       u.favoriteSeconds=seconds;
     }
-    return {snapshot:snapshotData,variants};
+    return {snapshot:snapshotData,variants,remaining:s.resultLeft};
   }
   function carrySnapshot() {
     if (blocked() || screen()!=='home' || state.battlePhase!=='result') return null;

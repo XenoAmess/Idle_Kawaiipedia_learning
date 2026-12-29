@@ -29,13 +29,21 @@ if (!isMainThread && workerData?.power) {
     parentPort.postMessage(powerSeries(formationEstimator,workerData.power,id,base,seconds,samples)));
 }
 
-export function parallelPanels(snapshot,variants) {
+// Long openings can absorb a slow first panel. Reserve more than the
+// midpoint gate for the independent live check, final reads and write.
+export function powerBudget(first,remaining,stock,count) {
+  const left=Math.min(first,remaining);
+  if (count!==5 || !(stock>=24) || !Number.isFinite(left) || left<8) return 3000;
+  return Math.min(5200,Math.floor(left*1000)-3600);
+}
+
+export function parallelPanels(snapshot,variants,budget=3000) {
   const count=Math.min(variants.length,5,Math.floor(os.availableParallelism()/4));
   return withReplayWorkers(null,async send=>{
     let timer;
     try {
       return await Promise.race([Promise.all(variants.map(send)),new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(Error('Power preview timeout')),3000);
+        timer=setTimeout(()=>reject(Error('Power preview timeout')),budget);
       })]);
     } finally { clearTimeout(timer); }
   },{
@@ -79,7 +87,8 @@ export async function previewPower(capture,first,plans,stock,run=parallelPanels)
     const input=await capture({epoch,endTick,favoriteTimes,plans,stock});
     if (!input?.snapshot || input.variants?.length!==plans.length || ![4,5].includes(plans.length) ||
         !plans.every((p,i)=>['id','item','amount'].every(k=>p[k]===input.variants[i][k]))) return;
-    const panels=await run(input.snapshot,input.variants);
+    const budget=powerBudget(first.resultLeft,input.remaining,stock,plans.length);
+    const panels=await run(input.snapshot,input.variants,budget);
     if (panels?.length!==plans.length || !panels.every(p=>validPrice(p,roster))) return;
     return {panels,elapsed:Math.round(performance.now()-tick)};
   } catch {

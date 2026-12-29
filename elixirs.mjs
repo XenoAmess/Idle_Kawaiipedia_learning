@@ -249,9 +249,13 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const power=allowPower && limit===3 && stock>=4 && api.elixirPanels &&
     (item==='attack_up' || item==='crit_mult_up');
   const other=item==='attack_up'?'crit_mult_up':'attack_up';
-  // A first-clear bundle can leave a single large power stack after a
-  // missed pair. Only quote a compact curve for a complete stock.
-  const largeOpening=stock>96 && first.resultLeft>=8 && os.availableParallelism()>=20;
+  // A missed pair can leave one large stack. With a current shortlist
+  // it can start the full parallel comparison alongside the live control.
+  const currentScreen=power && prepared?.item===item && prepared.stock===stock &&
+    prepared.ids?.length===3 && sameOpening(prepared,first) &&
+    rounds.every(r=>r.damage>0 && r.byUnit[prepared.ids[0]]>=r.damage*.99);
+  const largeOpening=(stock>96 || (stock>=24 && currentScreen)) &&
+    first.resultLeft>=8 && os.availableParallelism()>=20;
   const smallPower=power && !secondPower && stock<24 && first.resultLeft>=8 && os.availableParallelism()>=20;
   const pairedPower=power && api.elixirControl && api.previewPower && (smallPower || stock>=24) && stock<=192 &&
     resultTick!=null && (smallPower || secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
@@ -259,9 +263,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // Only identities from the battle cross into this settlement. Capture
   // fresh inputs concurrently with the live control; discard all local
   // prices if the final shortlist or the dominant unit changes.
-  const screened=pairedPower && prepared?.item===item && prepared.stock===stock &&
-    sameOpening(prepared,first) && prepared.ids?.length===3 &&
-    rounds.every(r=>r.damage>0 && r.byUnit[prepared.ids[0]]>=r.damage*.99);
+  const screened=pairedPower && currentScreen;
   const fullCheck=pairedPower && !smallPower && os.availableParallelism()>=20 &&
     (secondPower ? screened && stock<=96 && first.items[other]===0 : first.resultLeft>=8);
   const preview=async ids=>{
