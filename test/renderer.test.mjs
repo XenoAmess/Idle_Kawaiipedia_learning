@@ -737,7 +737,7 @@ test('skip both protected gear rows and confirm only a complete remaining select
   const rows=['x','y','x'].map(unit=>({
     dataset:{unit},checkVisibility:()=>true,closest:()=>null,checked:'true',
     getAttribute(){return this.checked;},click(){
-      assert.equal(this.dataset.unit,'x');
+      assert.ok(this.dataset.unit==='x' || (mode==='pair' && this.dataset.unit==='z'));
       if(mode!=='stuck')this.checked='false';
       if(mode==='focus')f.focus();
       if(mode==='drift')rows[1].checked='false';
@@ -768,6 +768,18 @@ test('skip both protected gear rows and confirm only a complete remaining select
   assert.equal(api.click({...req,epoch:1}),false);
   assert.equal(api.click({...req,omitOwner:'z'}),false);
   assert.ok(rows.every(r=>r.checked==='true'));
+  mode='pair';
+  f.state.units.z={id:'z',constellation:1};
+  rows.push({...rows[0],dataset:{unit:'z'}});
+  const paired={...req,bestUnits:['x','y','x','z'],omitPartner:'z'};
+  assert.equal(api.click({...paired,omitPartner:'x'}),false);
+  assert.equal(api.click({...paired,omitPartner:'absent'}),false);
+  assert.equal(api.click({...paired,omitOwner:undefined}),false);
+  assert.equal(api.click(paired),true);
+  assert.deepEqual(api.snapshot().bestUnits,['y']);
+  rows.pop();
+  for (const row of rows) row.checked='true';
+  mode=undefined;
   f.state.units.x.constellation=0;
   const active=p.decide(api.snapshot(),9200);
   assert.deepEqual(active.omitInactive,['x','x']);
@@ -789,7 +801,7 @@ test('skip both protected gear rows and confirm only a complete remaining select
     if (mode==='ok')assert.deepEqual(api.snapshot().bestUnits,['y']);
     if (mode==='focus')assert.equal(rows[2].checked,'true');
   }
-  assert.equal(f.count(),2);
+  assert.equal(f.count(),3);
 });
 
 test('critical samples look one doubling ahead on the leader without exceeding the stat cap',t=>{

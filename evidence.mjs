@@ -83,7 +83,7 @@ export class Evidence {
     if (request?.action!=='equip' || !Array.isArray(ids)) return [];
     const candidates=[];
     for (const id of ids) {
-      if (id===request.omitOwner || request.omitInactive?.includes(id) || ids.indexOf(id)!==ids.lastIndexOf(id)) continue;
+      if (id===request.omitOwner || id===request.omitPartner || request.omitInactive?.includes(id) || ids.indexOf(id)!==ids.lastIndexOf(id)) continue;
       const last=this.recentGear.get(id+'/weapon');
       if (last?.epoch===s.epoch && last?.from && last.to===s.worn?.[id]?.weapon &&
           now>last.at && now-last.at<=gearWindow)
@@ -92,9 +92,9 @@ export class Evidence {
     return candidates;
   }
 
-  expect(s, { action, value, prediction, bestUnits, omitInactive, omitOwner, omitUnstable }, now, forecast) {
+  expect(s, { action, value, prediction, bestUnits, omitInactive, omitOwner, omitPartner, omitUnstable }, now, forecast) {
     const selected=action==='equip' && Array.isArray(bestUnits) ?
-      bestUnits.filter(id=>id!==omitOwner && !omitInactive?.includes(id) && !omitUnstable?.includes(id)) : undefined;
+      bestUnits.filter(id=>id!==omitOwner && id!==omitPartner && !omitInactive?.includes(id) && !omitUnstable?.includes(id)) : undefined;
     if (['equip','recruit','fever','start','collect','solo'].includes(action))
       this.pending.push({ action, value, now, s, forecast, prediction,selected });
   }

@@ -710,8 +710,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           if (!ids.includes(request.omitOwner)) return false;
           owners.add(request.omitOwner);
         }
+        if (request.omitPartner!==undefined) {
+          if (request.omitOwner===undefined || request.omitOwner===request.omitPartner ||
+              !ids.includes(request.omitPartner)) return false;
+          owners.add(request.omitPartner);
+        }
         if (owners.size && !omitBestOwners(owners,ids,epoch)) return false;
-      } else if (request.bestUnits || request.omitInactive || request.omitOwner!==undefined ||
+      } else if (request.bestUnits || request.omitInactive || request.omitOwner!==undefined || request.omitPartner!==undefined ||
           !shown(element('#equipment-inventory .eq-total'))) return false;
     }
     const button = element(selector);
@@ -1636,7 +1641,7 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
     if (change.retention!==undefined && !measured) continue;
     if ((slot!=='weapon' && !(measured && slot==='jewel')) || !from || !to || from===to ||
         checks.some(c=>c.id===id) || !ids.includes(id) ||
-        ids.indexOf(id)!==ids.lastIndexOf(id) || id===request.omitOwner ||
+        ids.indexOf(id)!==ids.lastIndexOf(id) || id===request.omitOwner || id===request.omitPartner ||
         request.omitInactive?.includes(id) || !(unit?.constellation>0) || owner?.equipped?.[slot]!==from ||
         ![from,to].every(key=>owner.items?.some(x=>x.instanceId===key && x.ownerUnitId===id &&
           x.slot===slot && x.quality>=1 && x.quality<=5 && !x.legacy && !x.locked))) continue;
@@ -1660,7 +1665,7 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
     checks.push({id,name:unit.name,gains,hold:gains[1]*gains[2]<0});
   }
   const omitted=checks.filter(c=>c.hold).map(c=>c.id);
-  const keep=ids.some(id=>id!==request.omitOwner && !request.omitInactive?.includes(id) && !omitted.includes(id));
+  const keep=ids.some(id=>id!==request.omitOwner && id!==request.omitPartner && !request.omitInactive?.includes(id) && !omitted.includes(id));
   const action=keep?'equip':'cancel';
   return {action,checks,omitted,success:this.click({...request,action},omitted)};
 }

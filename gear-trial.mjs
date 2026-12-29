@@ -19,6 +19,22 @@ export function saveTrial(data) {
 
 const reverse=({unitId,slot,from,to})=>({unitId,slot,from:to,to:from});
 
+// A second, independently verified owner may join an existing trial.
+// Keep the two original receipts flat. Never stack pending writes.
+export const gearTrials=trial=>[trial,trial?.partner].filter(Boolean);
+
+export function canPairGear(trial,s,now,change) {
+  const records=gearTrials(trial);
+  if (records.some(t=>t.status==='pending')) return false;
+  const active=records.filter(t=>t.status==='active');
+  if (!active.length) return true;
+  const [other]=active,c=other.change;
+  return active.length===1 && !!c?.unitId && c.unitId!==change?.unitId &&
+    !!c.to && s.worn?.[c.unitId]?.[c.slot]===c.to && !other.recovered && !other.undo &&
+    other.samples===160 && other.evidence?.eligible===true && provenGearPanels(other.evidence) &&
+    now>=other.at+180000 && other.until-now>180000;
+}
+
 // After full protection lapses, a single exact reverse may still be
 // harmful to the team. This only nominates a comparison with the live
 // row. No owner-wide hold, new trial or automatic re-equip is allowed.
@@ -50,11 +66,11 @@ function measuredPair(trial,s,now) {
 // A new trial occupies the single undo slot. Keep at most one other
 // owner's still-valid reverse comparison, never its undo or a new term.
 export function priorRetention(previous,change,s,now) {
-  for (const t of [previous,previous?.retained]) {
+  for (const t of [...gearTrials(previous),previous?.retained]) {
     if (!t?.change || t.change.unitId===change.unitId) continue;
     const pair=measuredPair(t,s,now);
     if (pair && pair.expires>now) {
-      const {retained,...proof}=t;
+      const {retained,partner,...proof}=t;
       return proof;
     }
   }
@@ -62,10 +78,10 @@ export function priorRetention(previous,change,s,now) {
 
 export function measuredReversal(trial,request,s,now) {
   if (request?.action!=='equip' || !Array.isArray(request.bestUnits) || s.epoch!==request.epoch) return;
-  for (const t of [trial,trial?.retained]) {
+  for (const t of [...gearTrials(trial),trial?.retained]) {
     const c=t?.change;
     if (!c || request.bestUnits.filter(id=>id===c.unitId).length!==1 ||
-        request.omitInactive?.includes(c.unitId) || request.omitOwner===c.unitId) continue;
+        request.omitInactive?.includes(c.unitId) || request.omitOwner===c.unitId || request.omitPartner===c.unitId) continue;
     const pair=measuredPair(t,s,now);
     if (pair && now<pair.expires) return pair;
   }
@@ -106,6 +122,10 @@ export function confirmRetention(trial,now) {
 // rest of the formation. Both independent audits must have priced the
 // exact current loadout after the item was equipped. Never move its owner.
 export function permitsRowReview(trial,s,pick,now) {
+  return gearTrials(trial).every(t=>t.status!=='pending' && permitsSingle(t,s,pick,now));
+}
+
+function permitsSingle(trial,s,pick,now) {
   if (trial?.status!=='active') return true;
   const c=trial.change,r=trial.review;
   if (!c?.to || s.worn?.[c.unitId]?.[c.slot]!==c.to || trial.undo || trial.recovered ||
@@ -137,20 +157,25 @@ export function monitorTrial(trial,s,now) {
 
 // Only omit the exact reversal. A newly recommended item in this slot remains eligible.
 export function filterTrial(req,trial,s) {
-  if (trial?.status!=='active' || req.action!=='equip') return req;
+  if (req.action!=='equip') return req;
+  const records=gearTrials(trial);
+  if (records.some(t=>t.status==='pending')) return {...req,action:'cancel'};
+  const active=records.filter(t=>t.status==='active');
   // The 1.1.3 dialog exposes selected owners but no trustworthy slot IDs.
-  const omitOwner=trial.change.unitId;
-  if (s.bestUnits?.includes(omitOwner)) {
-    if (!s.bestUnits.some(id=>id!==omitOwner && !req.omitInactive?.includes(id)) ||
+  const omitIds=active.map(t=>t.change.unitId).filter(id=>s.bestUnits?.includes(id));
+  if (omitIds.length) {
+    if (!s.bestUnits.some(id=>!omitIds.includes(id) && !req.omitInactive?.includes(id)) ||
         !Array.isArray(req.bestUnits) ||
         req.bestUnits.length!==s.bestUnits.length || req.bestUnits.some((id,i)=>id!==s.bestUnits[i]))
       return {...req,action:'cancel'};
-    return {...req,omitOwner};
+    return {...req,omitOwner:omitIds[0],...(omitIds.length>1?{omitPartner:omitIds[1]}:{})};
   }
   if (!Array.isArray(s.recommendations)) return req;
-  const omit=reverse(trial.change);
-  if (!s.recommendations.some(p=>Object.keys(omit).every(k=>p[k]===omit[k]))) return req;
-  return s.recommendations.length===1 ? {...req,action:'cancel'} : {...req,omit};
+  const omitted=active.map(t=>reverse(t.change)).filter(omit=>
+    s.recommendations.some(p=>Object.keys(omit).every(k=>p[k]===omit[k])));
+  if (!omitted.length) return req;
+  return s.recommendations.length===1 || omitted.length>1
+    ? {...req,action:'cancel'} : {...req,omit:omitted[0]};
 }
 
 function safe(s,epoch) {
@@ -306,6 +331,13 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
   const now=Date.now();
   const record={change,undo,estimates,samples,recovered,at:now,until:now+1800000,endTick:first.endTick,status:'pending',
     ...(evidence?{evidence}:{})};
+  const other=gearTrials(previous).find(t=>t.status==='active' && (!undo || t!==previous));
+  if (!undo && (!canPairGear(previous,first,now,change) || (other && !evidence?.eligible)))
+    throw new Error('Another equipment trial is protected');
+  if (other) {
+    const {partner,retained,...proof}=other;
+    record.partner=proof;
+  }
   const retained=priorRetention(previous,change,first,now);
   if (retained) record.retained=retained;
   // Q6 is deliberately excluded from the ordinary CLI and recovery
@@ -321,11 +353,13 @@ export async function tryGear(api,first,change,undo,persist,stopped,recovered=fa
 }
 
 async function trial(args) {
-  const previous=readTrial();
+  let previous=readTrial();
   const undo=args.length===1 && args[0]==='undo';
   const recover=args.length===2 && args[0]==='recover';
   const reviewed=args.length===2 && args[0]==='reviewed';
-  if (previous?.status==='pending' || undo!==(previous?.status==='active'))
+  if (previous?.status!=='active' && previous?.status!=='pending' && previous?.partner?.status==='active')
+    previous=previous.partner;
+  if (gearTrials(previous).some(t=>t.status==='pending') || undo!==(previous?.status==='active'))
     throw new Error('Check the local trial and current slot');
   if (!reviewed && !recover && !undo && args.length!==4) throw new Error('Supply unit ID, slot, old instance and new instance');
   const [unitId,slot,from,to]=args;

@@ -24,7 +24,7 @@ import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
 import { boardMapWriter } from './board-map.mjs';
-import { filterTrial, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
+import { filterTrial, gearTrials, heldPair, measuredReversal, monitorTrial, readTrial, reviewRetention, saveTrial } from './gear-trial.mjs';
 import { SpeedScout, currentHints, speedWindow } from './speed-scout.mjs';
 import { SpeedReview,speedWindowPlan } from './speed-review.mjs';
 import { GearWatch } from './gear-watch.mjs';
@@ -101,8 +101,11 @@ async function run(expected,onReady,progress) {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
-        const hold=history.findLast(e=>e.event==='gear-reversal-check' && heldPair(trial,e));
-        let lastHeld=hold?Date.parse(hold.time):0;
+        const lastHeld=new Map();
+        for (const t of gearTrials(trial)) {
+          const hold=history.findLast(e=>e.event==='gear-reversal-check' && heldPair(t,e));
+          if (hold) lastHeld.set(t.at,Date.parse(hold.time));
+        }
         const launch=policy.recoverLaunch(initial,attachedPid,Date.now());
         if (launch) {
           persistPolicy();
@@ -141,11 +144,13 @@ async function run(expected,onReady,progress) {
           }
           const prediction=projection.poll(s,now);
           if (prediction) logEvent(prediction);
-          const release=monitorTrial(trial,s,now);
-          if (release) {
-            trial.status=release;
-            saveTrial(trial);
-            logEvent({event:'gear-release',reason:release});
+          for (const t of gearTrials(trial)) {
+            const release=monitorTrial(t,s,now);
+            if (release) {
+              t.status=release;
+              saveTrial(trial);
+              logEvent({event:'gear-release',reason:release,id:t.change.unitId,slot:t.change.slot});
+            }
           }
           const resumed=policy.resumeMenu(s,now);
           if (resumed) logEvent(resumed);
@@ -275,10 +280,14 @@ async function run(expected,onReady,progress) {
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
-            if (adjusted!==req) logEvent({event:'gear-retained',slot:trial.change.slot,
-              id:trial.change.unitId,remaining:adjusted.action==='cancel'?0:
-                adjusted.omitOwner?s.bestUnits.filter(id=>id!==adjusted.omitOwner &&
-                  !adjusted.omitInactive?.includes(id)).length:s.recommendations.length-1});
+            if (adjusted!==req) {
+              const kept=gearTrials(trial).filter(t=>t.status==='active' &&
+                (!adjusted.omitOwner || [adjusted.omitOwner,adjusted.omitPartner].includes(t.change.unitId)));
+              for (const t of kept) logEvent({event:'gear-retained',slot:t.change.slot,
+                id:t.change.unitId,remaining:adjusted.action==='cancel'?0:
+                  adjusted.omitOwner?s.bestUnits.filter(id=>id!==adjusted.omitOwner && id!==adjusted.omitPartner &&
+                    !adjusted.omitInactive?.includes(id)).length:s.recommendations.length-1});
+            }
             req=adjusted;
           }
           if (!req && (!reserve || refill) && !fs.existsSync(stop)) {
@@ -356,7 +365,7 @@ async function run(expected,onReady,progress) {
             const checked=prior.length ? await api.checkGear?.(req,prior,()=>fs.existsSync(stop)) : undefined;
             if (checked) {
               success=checked.success;
-              if (heldPair(trial,checked)) lastHeld=Date.now();
+              for (const t of gearTrials(trial)) if (heldPair(t,checked)) lastHeld.set(t.at,Date.now());
               if (checked.action) req={...req,action:checked.action,omitUnstable:checked.omitted};
               if (checked.checks?.length) logEvent({event:'gear-reversal-check',success,
                 checks:checked.checks,held:checked.omitted.length});
@@ -375,7 +384,7 @@ async function run(expected,onReady,progress) {
             if (success && ['start','back','solo'].includes(req.action)) persistPolicy();
             logEvent({ event: req.action, target: req.value, success, changes: s.changes, prediction:req.prediction,
               ...(req.omitInactive?.length || req.omitUnstable?.length?{inactiveRows:req.omitInactive?.length??0,
-                selectedRows:req.action==='cancel'?0:req.bestUnits.filter(id=>id!==req.omitOwner &&
+                selectedRows:req.action==='cancel'?0:req.bestUnits.filter(id=>id!==req.omitOwner && id!==req.omitPartner &&
                   !req.omitInactive?.includes(id) && !req.omitUnstable?.includes(id)).length}:{}),
               ...(req.earlyRetry?{earlyRetry:true}:{}),
               sealEstimate:success && req.action==='start'?policy.sealEstimate():undefined,
@@ -524,14 +533,17 @@ async function run(expected,onReady,progress) {
             }
           }
           if (idle && !reviewed && performance.now()-started<500 && trial) {
-            const result=await reviewRetention(trial,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld,undefined,logEvent);
-            if (result) {
-              Object.assign(trial,result);
+            for (const t of gearTrials(trial).sort((a,b)=>a.until-b.until)) {
+              if (performance.now()-started>=500) break;
+              const result=await reviewRetention(t,api,s,now,()=>fs.existsSync(stop),Date.now,lastHeld.get(t.at),undefined,logEvent);
+              if (!result) continue;
+              Object.assign(t,result);
               saveTrial(trial);
               const quote=result.recheck??result.review;
-              logEvent({event:result.recheck?'gear-reprice':'gear-review',id:trial.change.unitId,
-                slot:trial.change.slot,...quote,expires:result.recheck?quote.at+1800000:trial.until});
+              logEvent({event:result.recheck?'gear-reprice':'gear-review',id:t.change.unitId,
+                slot:t.change.slot,...quote,expires:result.recheck?quote.at+1800000:t.until});
               reviewed=true;
+              break;
             }
           }
           const speedRate=supply?.items.speed_up.rate;

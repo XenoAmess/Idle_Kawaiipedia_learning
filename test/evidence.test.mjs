@@ -187,3 +187,16 @@ test('only request a support check on a single still worn weapon in the same con
   const changed={...beforeGear,equipped:'third',worn:{...beforeGear.worn,y:{weapon:'fresh'}}};
   assert.deepEqual(e.update(changed,1000)[0].slots,[{id:'y',slot:'weapon',from:'p',to:'fresh'}]);
 });
+
+test('both protected owners are excluded from reversal probes and expected gear writes',()=>{
+  const evidence=new Evidence();
+  const request={action:'equip',bestUnits:['a','b','c','d'],omitOwner:'a',omitPartner:'b',omitInactive:['d']};
+  const s={epoch:1,worn:{}};
+  for(const id of request.bestUnits) {
+    s.worn[id]={weapon:'after'};
+    evidence.recentGear.set(id+'/weapon',{from:'before',to:'after',epoch:1,at:10});
+  }
+  assert.deepEqual(evidence.recentWeapons(s,request,20).map(c=>c.unitId),['c']);
+  evidence.expect(s,request,20);
+  assert.deepEqual(evidence.pending[0].selected,['c']);
+});

@@ -163,13 +163,13 @@ test('direct support is kept in the gear shortlist even with negligible personal
 test('carry only an available gear identity across doses and reprice on a new protected snapshot',async()=>{
   const {GearWatch}=await import('../gear-watch.mjs');
   const {EventEmitter}=await import('node:events');
-  for (const kind of ['apply','stale','takeover','timeout','locked','other','failed','refused']) {
+  for (const kind of ['apply','partner','stale','takeover','timeout','locked','other','failed','refused']) {
     const source=sample(),at=Date.now()-2000,seen=[],events=[],changes=[];
     const state={epoch:4,view:'home',mode:'normal',phase:'battle',battleLeft:9,invites:[],formation:'f',
       equipped:'original',fever:{charge:200},nextSeal:35,worn:{x:{weapon:'a'}}};
     const api={canWear:true,read:async()=>state,capture:async()=>structuredClone(source),
       simulate:async()=>({epoch:4,damage:1000,units:[{id:'x',dps:1}]}),
-      wear:async change=>{assert.equal(kind,'apply');state.worn.x.weapon=change.to;return true;}};
+      wear:async change=>{assert.ok(['apply','partner'].includes(kind));state.worn.x.weapon=change.to;return true;}};
     const spawn=()=>{
       const thread=new EventEmitter();
       thread.send=data=>seen.push(data);
@@ -178,8 +178,18 @@ test('carry only an available gear identity across doses and reprice on a new pr
     };
     const watch=new GearWatch(spawn,workers);
     const log=e=>events.push(e.event);
-    const poll=now=>watch.poll(api,structuredClone(state),now,null,t=>changes.push(t.status),log,()=>false);
+    let prior;
+    if (kind==='partner') {
+      state.worn.y={jewel:'old'};
+      prior={status:'active',change:{unitId:'y',slot:'jewel',to:'old'},samples:160,
+        at:at-400000,until:at+1400000,evidence:gearEvidence(await review(source))};
+    }
+    const poll=now=>watch.poll(api,structuredClone(state),now,prior,t=>{
+      assert.deepEqual(t.partner,prior);
+      changes.push(t.status);
+    },log,()=>false);
     await poll(at);
+    assert.equal(seen[0].protectedId,prior?.change.unitId);
     assert.equal(watch.protect(state,at,log),false);
     const old=await review(seen[0].snapshot);
     watch.child.emit('message',{pick:old.change,checked:1});
@@ -313,4 +323,41 @@ test('price upstream support even if the intermediate unit has no spare gear',as
   check();
   routes.delete(38);
   assert.deepEqual(Object.keys(gearFocus(s,(_,from,to)=>routes.get(from)===to).pool),['x']);
+});
+
+test('two independent owners keep separate terms and a pending receipt protects both',async()=>{
+  const {canPairGear,filterTrial,gearTrials,monitorTrial,permitsRowReview}=await import('../gear-trial.mjs');
+  const s=sample(),report=await review(s),now=Date.now();
+  const state={epoch:4,mode:'normal',view:'home',phase:'result',resultLeft:9,
+    invites:[],fever:{charge:0},worn:{x:{weapon:'a'},y:{jewel:'d'}}};
+  const first={change:{unitId:'y',slot:'jewel',from:'c',to:'d'},status:'active',samples:160,
+    evidence:gearEvidence(report),at:now-400000,until:now+1400000};
+  assert.equal(canPairGear(first,state,now,report.change),true);
+  for (const patch of [{at:now-100},{until:now+180000},{samples:80},{status:'pending'},
+    {evidence:{eligible:true}},{recovered:true},{undo:true}])
+    assert.equal(canPairGear({...first,...patch},state,now,report.change),false);
+  assert.equal(canPairGear(first,state,now,first.change),false);
+  const writes=[],api={canWear:true,read:async()=>state,capture:async()=>s,
+    simulate:async()=>({epoch:4,damage:1000,units:[{id:'x',dps:1}]}),
+    wear:async change=>{state.worn.x.weapon=change.to;return true;}};
+  const run=previous=>tryGear(api,state,report.change,false,x=>writes.push(structuredClone(x)),
+    ()=>false,false,report,workers,previous);
+  await assert.rejects(run({...first,status:'pending'}),/protected/);
+  assert.equal(writes.length,0);
+  const second=await run(first);
+  assert.deepEqual(writes.map(t=>t.status),['pending','active']);
+  assert.deepEqual(writes[0].partner,first);
+  assert.deepEqual(second.partner,first);
+  assert.equal(canPairGear(second,state,now+300000),false);
+  const req={action:'equip',bestUnits:['x','y','y','z']};
+  assert.equal(filterTrial(req,writes[0],req).action,'cancel');
+  assert.deepEqual(filterTrial(req,second,req),{...req,omitOwner:'x',omitPartner:'y'});
+  assert.equal(filterTrial({...req,omitInactive:['z']},second,req).action,'cancel');
+  assert.equal(filterTrial({...req,bestUnits:['y','z']},second,req).action,'cancel');
+  assert.deepEqual(gearTrials(second).map(t=>monitorTrial(t,state,first.until)),[undefined,'expired']);
+  second.status='slot-changed';
+  assert.equal(permitsRowReview(second,state,undefined,now+2000),false);
+  assert.deepEqual(filterTrial(req,second,req),{...req,omitOwner:'y'});
+  state.worn.y.jewel='manual';
+  assert.equal(monitorTrial(second.partner,state,now+1),'slot-changed');
 });

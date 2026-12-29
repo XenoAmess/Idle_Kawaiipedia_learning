@@ -3,7 +3,7 @@ import {pathToFileURL} from 'node:url';
 import os from 'node:os';
 import {analysisChild} from './analysis-child.mjs';
 import {nearRecruit} from './rounds.mjs';
-import {tryGear} from './gear-trial.mjs';
+import {canPairGear,gearTrials,tryGear} from './gear-trial.mjs';
 import {reviewGear} from './gear-evidence.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {gearFocus,compareGear,gearOptions} from './gear-scout.mjs';
@@ -61,7 +61,15 @@ export class GearWatch {
   }
   async poll(api,s,now,trial,persist,log,stopped,study) {
     if (study && !this.duringStudy(s,study,now)) return;
-    if (!api.canWear || !free(s) || stopped() || ['active','pending'].includes(trial?.status)) return;
+    if (!api.canWear || !free(s) || stopped()) return;
+    if (!canPairGear(trial,s,now,this.ready?.change??this.nominee?.pick)) {
+      if (this.review) {
+        this.close();
+        log({event:'gear-discarded',reason:'protected owner or retention due'});
+      }
+      return;
+    }
+    const protectedId=gearTrials(trial).find(t=>t.status==='active')?.change.unitId;
     if (this.ready && (this.ready.epoch!==s.epoch || now-Date.parse(this.ready.time)>=900000))
       this.ready=this.review=undefined;
     if (this.ready) {
@@ -83,7 +91,7 @@ export class GearWatch {
     }
     if ((!offer && now<this.next) || s.phase!=='battle' || s.battleLeft<7 ||
         s.nextSeal<31 || s.fever.charge>=1550 || (offer && nearRecruit(s,180))) return;
-    const input=JSON.stringify([s.epoch,s.formation,s.equipped,s.gear,s.zenith?.raised]);
+    const input=JSON.stringify([s.epoch,s.formation,s.equipped,s.gear,s.zenith?.raised,protectedId]);
     if (!offer && input===this.last) return;
     if (!offer) this.next=now+120000;
     const snapshot=await api.capture(true);
@@ -141,16 +149,19 @@ export class GearWatch {
       this.child=undefined;
       if (!this.ready) this.review=undefined;
     });
-    child.send({snapshot,pick:offer?.pick});
+    child.send({snapshot,pick:offer?.pick,protectedId});
     return true;
   }
 }
 
 if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
-  analysisChild(async ({snapshot:data,pick})=>{
+  analysisChild(async ({snapshot:data,pick,protectedId})=>{
     const engine=await loadEstimator({combat:true});
     const snapshot=gearFocus(data,equippedReach(data,engine));
+    // Keep the worn support in the graph and every combat control.
+    // Exclude only replacement items belonging to that owner.
+    if (protectedId) delete snapshot.pool[protectedId];
     if (pick) return {report:await reviewGear(snapshot,pick.name,pick.slot,pick.to,Date.now())};
     const {screened,results}=await compareGear(snapshot);
     const selected=nominateGear(results);
