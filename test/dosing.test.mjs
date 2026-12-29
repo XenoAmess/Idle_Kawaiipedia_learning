@@ -854,3 +854,46 @@ test('an unclaimed dose can be cancelled across a rebind without accepting late 
     assert.equal(state.itemInventory.attack_up,7-used*3);
   }
 });
+
+test('one saturated-carry supply pair can lead minor critical gains without moving a speed turn',()=>{
+  const now=1000000,at=now-78000;
+  const stock={crit_rate_up:104,attack_up:56,crit_mult_up:50,speed_up:39};
+  const state={...s,rateCapped:'a',items:stock};
+  const make=()=>{
+    const d=ready();
+    d.rounds=d.rounds.map(x=>({...x,rateCapped:'a',byUnit:{a:99.99999997}}));
+    d.saved={last:now-260000,usedAt:{speed_up:1,crit_rate_up:2,attack_up:3,crit_mult_up:4},
+      flow:{epoch:state.epoch,since:1,last:now-1000,stock:{...stock},changes:[
+        ...['attack_up','crit_mult_up','crit_rate_up'].map(item=>({at,item,count:50})),
+        {at,item:'speed_up',count:13}]}};
+    return d;
+  };
+  const d=make();
+  assert.equal(d.pick(state,now),'speed_up');
+  assert.equal(d.due(state,now,0,true),'attack_up');
+  const tiny=make();
+  tiny.saved.usedAt.speed_up=2.5;
+  tiny.saved.flow.stock.speed_up=13;
+  const recent={...state,items:{...stock,speed_up:13}};
+  assert.equal(tiny.pick(recent,now),'attack_up');
+  tiny.speedProof={};
+  assert.equal(tiny.pick(recent,now),'crit_rate_up');
+  d.hold.speed_up=now+5000;
+  assert.equal(d.pick(state,now),'attack_up');
+  d.rounds.pop();
+  assert.equal(d.due(state,now,2000),'attack_up');
+  assert.equal(d.due(state,now),'crit_rate_up');
+  for(const edit of [(d,s)=>s.epoch++,(d,s)=>s.rateCapped='b',d=>d.rounds[2].rateCapped=undefined,
+    d=>d.rounds[1].byUnit.a=99.98,d=>d.saved.flow.stock.attack_up++,
+    d=>d.saved.flow.changes[0].at++,d=>d.saved.flow.changes[1].count=23,
+    d=>d.saved.flow.changes.push({at:at+1,item:'attack_up',count:-50}),
+    d=>d.saved.flow.last=now-60001,d=>d.saved.flow.changes.forEach(e=>e.at=now-180000),
+    (d,s)=>s.items.crit_rate_up=d.saved.flow.stock.crit_rate_up=192,
+    (d,s)=>s.items.crit_mult_up=d.saved.flow.stock.crit_mult_up=23,
+    d=>d.hold.crit_mult_up=now+60000,d=>d.saved.usedAt.speed_up=3.5]){
+    const d=make(),input=structuredClone(state);
+    edit(d,input);
+    if (d.saved.usedAt.speed_up===1) d.hold.speed_up=now+60000;
+    assert.equal(d.pick(input,now),'crit_rate_up',String(edit));
+  }
+});

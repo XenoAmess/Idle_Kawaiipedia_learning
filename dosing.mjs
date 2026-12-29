@@ -43,6 +43,29 @@ function backlog(s,saved,now,collecting=false) {
     rotation.some(item=>s.items[item]>=36 || (s.items[item]>0 && rates?.[item].rate>=2));
 }
 
+// Price the two primary stacks first when the current top damage dealer
+// can no longer use critical chance. Only one turn from the same verified
+// supply bundle may move. Never displace a speed review or a 192-stack.
+function freshPowerPair(order,s,saved,now,rounds,preview,speedReady) {
+  const [first,...rest]=order;
+  // A small unverified speed stack in the middle cannot spend this turn.
+  // A leading speed review still goes through the normal attempt path.
+  const [a,b]=speedReady || s.items.speed_up>26 ? rest : rest.filter(k=>k!=='speed_up');
+  const {flow}=saved,carry=s.rateCapped;
+  if (first!=='crit_rate_up' || !(s.items[first]>=24 && s.items[first]<192) ||
+      !carry || !Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch || !flow.stock ||
+      !Array.isArray(flow.changes) || !(now>=flow.last && now-flow.last<60000) ||
+      ![a,b].every(k=>['attack_up','crit_mult_up'].includes(k) && s.items[k]>=24 && s.items[k]<=192) ||
+      ![first,a,b].every(k=>s.items[k]===flow.stock[k]) ||
+      rounds.length<(preview?2:3) || !rounds.slice(-3).every(r=>r.rateCapped===carry &&
+        Number.isFinite(r.damage) && r.damage>0 && r.byUnit?.[carry]>=r.damage*.9999 && r.byUnit[carry]<=r.damage))
+    return;
+  const {changes}=flow;
+  const bundle=changes.findLast(x=>x.item===first && x.count>=24 && now>=x.at && now-x.at<180000);
+  if (bundle && [a,b].every(k=>changes.some(x=>x.item===k && x.at===bundle.at && x.count>=24) &&
+      !changes.some(x=>x.item===k && x.count<0 && x.at>=bundle.at))) return a;
+}
+
 // A long period with no stock should not give two new bottles priority
 // over an older power batch. Swap adjacent turns only, and only until
 // the next verified receipt. Never move a speed review or an old tail.
@@ -395,7 +418,8 @@ export class Dosing {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       const order=rotation.filter(eligible).sort((a,b)=>
         (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
-      return backlogHead(order,s,this.saved,now);
+      return freshPowerPair(order,s,this.saved,now,this.rounds,lookahead>0,this.speedProof) ??
+        backlogHead(order,s,this.saved,now);
     }
     if (elapsed+lookahead<interval) {
       const f=this.followup;
