@@ -140,9 +140,13 @@ export function forecastFromTotals(dealt,samples,seconds) {
 
 // For carried combat use a new copy for every seed. The control follows the game's reset behavior.
 export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,measured=false,hz=1,byUnit=false,
-                                          split=false,seedStart=0}={}) {
+                                          split=false,seedStart=0,spreadWarmup=false}={}) {
   if (![1,battleHz].includes(hz) || (engine?.frameHz!=null && engine.frameHz!==hz))
     throw new Error('Invalid replay tick rate');
+  // Confirmation uses 48 distinct offsets in each half. The four
+  // sample engine check must reproduce the same prefix on both paths.
+  if (spreadWarmup && (carry || hz!==battleHz || seconds!==30 || !split || ![4,96].includes(samples)))
+    throw new Error('Invalid row confirmation warmup');
   const minute=carry && split && seconds===60;
   if (split && seconds!==30 && !minute) throw new Error('Invalid combat split');
   if (!Number.isSafeInteger(seedStart) || seedStart<0 || !Number.isSafeInteger(seedStart+samples))
@@ -172,11 +176,12 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const results=[];
   const firstTen=[],firstThirty=[];
   const dealt=byUnit?new Map():undefined;
-  const warmup=carry?0:15;
   const direct=hz===battleHz && engine.simulateFrame;
   const step=direct || engine.simulateCombatSecond;
   const control=carry ? null : template.map(u=>({...u}));
   for (let sample=0;sample<samples;sample++) {
+    // 19 and 48 are coprime. Each step is exactly 15 game ticks.
+    const warmup=carry?0:15+(spreadWarmup?(sample*19%48)*.75:0);
     engine.checkpoint?.();
     const units=control || template.map(u=>({...u,...structuredClone(dynamic[u.id])}));
     if (control) for (const u of units) Object.assign(engine.resetEquipmentSpecials(u),
@@ -200,7 +205,7 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
     results.push(damage);
   }
   return {mean:Math.round(results.reduce((a,b)=>a+b,0)/samples),
-    median:Math.round(median(results)),samples,seconds,carry,results,
+    median:Math.round(median(results)),samples,seconds,carry,results,...(spreadWarmup?{spreadWarmup:true}:{}),
     ...(split?{firstTen}:{}),...(minute?{firstThirty}:{}),
     ...(byUnit?{damageByUnit:Object.fromEntries([...dealt].map(([id,total])=>[id,total/samples])),
       forecast:forecastFromTotals(dealt,samples,seconds)}:{})};

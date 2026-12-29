@@ -129,8 +129,9 @@ if (!isMainThread && workerData?.snapshot) {
       // before using it on the same fixed build at the game tick rate.
       const warm={...engine,refreshEquipmentStats:cachedStats(engine.refreshEquipmentStats)};
       await verifyWarmControl(warm,trial);
-      const settings=options.seedStart==null ? speedHoldout :
-        {...speedHoldout,seedStart:options.seedStart,samples:options.samples};
+      const settings={...speedHoldout,
+        ...(options.seedStart==null?{}:{seedStart:options.seedStart,samples:options.samples}),
+        ...(options.spreadWarmup===true?{spreadWarmup:true}:{})};
       // Both paths use the same simulation clock. Only the signature stat
       // cache changes. Compare four seeds before a long frame block.
       if (warm.simulateFrame && [96,160].includes(settings.samples) && engine.steadyWeapons?.size) {

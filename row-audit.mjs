@@ -145,6 +145,10 @@ export async function auditRows(source,plan,options={},workers=withReplayWorkers
 // same worker budget as other replays and a fresh VM per layout.
 export async function auditRowGroup(source,plans,options={},workers=withReplayWorkers) {
   const holdout=frameEvidence(options.seedStart,options.samples);
+  if (options.spreadWarmup===true) {
+    if (holdout.samples!==96) throw new Error('Expected 96 phase samples');
+    holdout.spreadWarmup=true;
+  }
   if (!Array.isArray(plans) || !plans.length || plans.length>3) throw new Error('Expected 1 to 3 plans');
   const units=Object.values(source.world.units);
   if (source.formation!==undefined && source.formation!==units.map(u=>u.position+':'+u.element).join('|'))
@@ -182,6 +186,7 @@ export async function auditRowGroup(source,plans,options={},workers=withReplayWo
       if (i!==0 && !active.includes(i)) return;
       const frames=await send({frames:true,...holdout});
       if (frames?.seedStart!==holdout.seedStart) throw new Error('Mismatched row replay seeds');
+      if (frames.spreadWarmup!==holdout.spreadWarmup) throw new Error('Mismatched row warmup');
       if ([frames.firstTen,frames.results].some(h=>!Array.isArray(h) || h.length!==holdout.samples))
         throw new Error('Incomplete paired holdout');
       return frames;

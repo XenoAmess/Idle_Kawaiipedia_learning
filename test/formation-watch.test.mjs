@@ -761,10 +761,12 @@ test('a restart between passing and confirming repeats both audits without inher
   await b.poll(91000);
   assert.equal(b.sent[0].snapshot.reference.damage,203);
   assert.equal(b.sent[0].seedStart,91000);
+  assert.equal(b.sent[0].spreadWarmup,false);
   await finish(b,100000);
   assert.equal(b.watch.candidate,undefined);
   assert.equal(b.watch.queue.confirmations[0].equipped,'new');
   await b.poll(110000);
+  assert.equal(b.sent.at(-1).spreadWarmup,true);
   await finish(b,130000);
   assert.equal(files['row-audit'].confirmationDue,false);
   assert.equal(b.watch.candidate.confirmation.holdout.seedStart,91000);

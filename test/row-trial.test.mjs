@@ -423,3 +423,24 @@ test('live screening drops only failed lanes, with identical full evidence for t
   assert.deepEqual((await run(true,true)).calls,[[30],[30],[30],[30]]);
   await assert.rejects(run(true,true,true),/reference mismatch/);
 });
+
+test('a phase confirmation requires 96 matched offset samples on every lane',async()=>{
+  const {state}=fixture();
+  const source={world:state,rows:[],reference:{damage:100,dps:{}}};
+  const plan={positions:{4:5,5:4},elements:{},rows:0};
+  const settings={seedStart:1900,samples:96,spreadWarmup:true};
+  const workers=bad=>(snapshot,task)=>task(async req=>{
+    const changed=snapshot!==source;
+    if (!req.frames) return {damage:changed?120:100,dps:{}};
+    assert.equal(req.spreadWarmup,true);
+    const results=Array(req.samples).fill(changed?120:100);
+    const firstTen=results.map((n,i)=>changed && i>=47?99:n);
+    return {firstTen,results,seedStart:req.seedStart,spreadWarmup:bad && changed?undefined:true};
+  });
+  const [r]=await auditRowGroup(source,[plan],settings,workers(false));
+  assert.equal(r.holdout.spreadWarmup,true);
+  assert.equal(r.frames[0].wins,47);
+  assert.equal(r.eligible,false);
+  await assert.rejects(auditRowGroup(source,[plan],settings,workers(true)),/warmup/);
+  await assert.rejects(auditRowGroup(source,[plan],{...settings,samples:48},workers(false)),/96 phase/);
+});

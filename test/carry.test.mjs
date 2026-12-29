@@ -333,3 +333,29 @@ test('steady weapon signatures can reuse unchanged stats but never a live weapon
   assert.equal(tick(),8);
   assert.equal(tick(),9);
 });
+
+test('row confirmation spreads warmups evenly while scoring exactly 10 and 30 seconds',()=>{
+  const snapshot={world:{units:{a:{id:'a',position:0}}},stats:{},rows:[]};
+  const noop=()=>{},starts=[];
+  const engine={collectionBonuses:noop,achievementBonuses:noop,starStatMultiplier:noop,
+    pinUnitBonuses:noop,satelliteDamageMultiplier:noop,getEquipmentModifiers:noop,
+    resetEquipmentSpecials:u=>u,seededRandom:noop,nextAbilitySurgeAt:noop,comparisonDice:noop,
+    simulateFrame(units,positions,update,random,clock,surge,dice,dealt) {
+      if (clock===50) starts.push(null);
+      if (dealt && starts.at(-1)===null) starts[starts.length-1]=clock-50;
+      return 1;
+    }};
+  const params={seconds:30,samples:96,seedStart:300,hz:20,split:true,byUnit:true,carry:false,spreadWarmup:true};
+  const r=projectCombat(engine,{snapshot},params);
+  assert.equal(r.spreadWarmup,true);
+  assert.deepEqual(r.firstTen,Array(96).fill(200));
+  assert.deepEqual(r.results,Array(96).fill(600));
+  assert.deepEqual(starts.slice(0,48),starts.slice(48));
+  assert.deepEqual(starts.slice(0,48).sort((a,b)=>a-b),Array.from({length:48},(_,i)=>15000+750*i));
+  projectCombat(engine,{snapshot},{...params,samples:4});
+  assert.deepEqual(starts.slice(-4),starts.slice(0,4));
+  projectCombat(engine,{snapshot},{...params,spreadWarmup:false,samples:4});
+  assert.deepEqual(starts.slice(-4),[15000,15000,15000,15000]);
+  for (const patch of [{carry:true},{hz:1},{samples:48},{split:false}])
+    assert.throws(()=>projectCombat(engine,{snapshot},{...params,...patch}),/warmup/);
+});

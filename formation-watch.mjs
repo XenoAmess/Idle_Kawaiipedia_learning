@@ -789,9 +789,10 @@ export class FormationWatch {
       this.confirmationStarted=this.confirming?now:undefined;
       if (queue) {
         const plans=confirmationPlans(queue.results,queue.confirmations);
-        child.send({snapshot:data,source:queue.time,plans,seedStart:now});
+        const spreadWarmup=!!queue.confirmations?.length;
+        child.send({snapshot:data,source:queue.time,plans,seedStart:now,spreadWarmup});
         log({event:'row-audit-start',roster:s.roster,source:queue.time,candidates:plans.length,
-          ...(queue.confirmations?{confirming:queue.confirmations.length}:{}),
+          ...(queue.confirmations?{confirming:queue.confirmations.length,spreadWarmup}:{}),
           ...(this.auditPriority?.at===now?{priority:true}:{})});
       } else {
         const request=resume?{frozen:data,checkpoint:sweep.checkpoint}:{frozen:data};
@@ -818,7 +819,7 @@ if (process.send && process.argv[1] && import.meta.url===pathToFileURL(process.a
     const {snapshot,source,plans,seedStart}=data;
     const workers=(source,run,options)=>withReplayWorkers(source,run,{...options,gate});
     const results=await auditShortlist(snapshot,plans,seedStart,(source,group,opts)=>
-      auditRowGroup(source,group,{...opts,screen:true},workers));
+      auditRowGroup(source,group,{...opts,screen:true,spreadWarmup:data.spreadWarmup},workers));
     return {source,time:snapshot.time,results};
   });
 }
