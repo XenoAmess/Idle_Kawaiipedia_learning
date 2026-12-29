@@ -303,10 +303,12 @@ async function run(expected,onReady,progress) {
           // rotation when a targeted bag is close to suspending drops.
           const targetBag=bags.urgentTarget(s,now,gearTrials(trial));
           if (targetBag && !policy.job && !placing && !advance && !holdBoard && !s.angelReady &&
-              !dosing.saved.pending && !gearReview && !zenith.child && !hunts.child &&
+              !dosing.saved.pending && !gearReview && !zenith.child &&
               (!dosing.saved.study || (observationSlot(s,dosing.saved.study) && !dosing.pick(s,now))) &&
               !fs.existsSync(stop) && performance.now()-started<300) {
-            const steady=!!(speedReview.child || batch || dosing.saved.study);
+            // Hunt pricing works on a copy and may outlast several drops.
+            // Keep its roster unchanged and recheck the live target twice.
+            const steady=!!(hunts.child || speedReview.child || batch || dosing.saved.study);
             try {
               if (await bags.poll(api,s,now,gearTrials(trial),logEvent,()=>fs.existsSync(stop),steady,targetBag)) {
                 if (!steady) forecastAt=0;

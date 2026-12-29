@@ -252,6 +252,37 @@ test('priority skips only the idle scan interval and rechecks both the bag and t
   }
 });
 
+test('a priority hunt cleanup can coexist with detached pricing only at a stable level',async()=>{
+  for (const fault of ['level','target','takeover',null]) {
+    const t=setup(),{watch,s}=t;
+    s.collection={huntIds:['a'],bags:{a:{free:2}}};
+    t.owner.inbox.splice(-2);
+    if (fault!=='level') {
+      t.e.collectionManaAmount=m=>m;
+      t.e.addMana=(u,m)=>u.mana+=m;
+    }
+    const step=t.api.bagStep;
+    t.api.bagStep=req=>{
+      if (req.commit && fault==='target') s.collection.huntIds=['b'];
+      if (req.commit && fault==='takeover') s.focused=true;
+      return step(req);
+    };
+    watch.next=2e6;
+    const target=watch.urgentTarget(s,1e6);
+    assert.equal(target,'a');
+    const changed=await watch.poll(t.api,s,1e6,[],v=>t.events.push(v),()=>false,true,target);
+    assert.equal(changed,!fault);
+    assert.equal(t.state.units.a.constellation,4);
+    if (fault) assert.deepEqual(t.calls,[]);
+    else {
+      const [receipt]=t.events;
+      assert.ok(receipt.priority && receipt.steady && receipt.saved && receipt.verified);
+      assert.equal(receipt.count,30);
+      assert.equal(receipt.freeAfter,32);
+    }
+  }
+});
+
 test('target inventory counts never produce a removal plan, including under pressure',()=>{
   for(const n of [198,220,224,225]){
     const {owner,e}=example(n);
