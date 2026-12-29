@@ -177,3 +177,37 @@ test('only admit intact post-dose observations without a next level or change in
     assert.equal(t.state.units.a.constellation,4);
   }
 });
+
+test('keep a renewed Q6 trial and its rollback item through repeated bag pressure',async()=>{
+  const change={unitId:'a',slot:'weapon',quality:6,from:'110',to:'111'};
+  for (const fault of ['wrong quality','missing old','new lock on plan','changed slot',null]) {
+    const t=setup();
+    t.s.worn={a:{weapon:'111'}};
+    t.owner.items[110].quality=t.owner.items[111].quality=6;
+    const step=t.api.bagStep;
+    t.api.bagStep=req=>{
+      if (req.commit && fault==='wrong quality') t.owner.items[110].quality=4;
+      if (req.commit && fault==='missing old') t.owner.items[110].instanceId='missing';
+      if (req.commit && fault==='changed slot') t.owner.equipped.weapon='110';
+      if (req.commit && fault==='new lock on plan') t.owner.items[0].locked=true;
+      return step(req);
+    };
+    const ok=await t.poll([{status:'active',change}]);
+    assert.equal(ok,!fault);
+    if (fault) assert.deepEqual(t.calls,[]);
+    else {
+      assert.equal(t.events[0].freeAfter,32);
+      assert.equal(t.events[0].verified,true);
+      for (const k of ['110','111']) assert.ok(t.owner.items.some(i=>i.instanceId===k));
+    }
+  }
+});
+
+test('recheck a near-full bag on the next settlement without clearing early',async()=>{
+  const t=setup();
+  t.owner.inbox.splice(-5);
+  assert.equal(await t.poll(),false);
+  assert.equal(t.watch.next,1e6+16000);
+  assert.deepEqual(t.calls,[]);
+  assert.deepEqual(t.journal,[]);
+});

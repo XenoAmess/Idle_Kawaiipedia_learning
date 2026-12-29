@@ -61,11 +61,23 @@ export async function bagStep(state,e,req,planFor,allowed) {
   if (!s) return null;
   const eq=state.equipment;
   const priority=id=>id===s.collection.starId?2:s.collection.huntIds.includes(id)?1:0;
-  const unit=Object.values(state.units).filter(u=>u.constellation>0 && eq.byUnit[u.id] &&
-    !req.skip.includes(u.id) && e.equipmentFreeSpace(eq,u.id)<=4)
+  let soon=false;
+  const unit=Object.values(state.units).filter(u=>{
+    if (!(u.constellation>0) || !eq.byUnit[u.id] || req.skip.includes(u.id)) return false;
+    const free=e.equipmentFreeSpace(eq,u.id);
+    if (free>4 && free<=10) soon=true;
+    return free<=4;
+  })
     .sort((a,b)=>priority(b.id)-priority(a.id) || eq.byUnit[b.id].suspended-eq.byUnit[a.id].suspended)[0];
-  if (!unit) return null;
+  if (!unit) return soon && !req.commit?{soon:true}:null;
   const {id,name}=unit,owner=eq.byUnit[id];
+  // Long-lived Q6 trials need room for new drops too. Both the equipped
+  // and the rollback item must still be unambiguously above the cutoff.
+  for (const c of req.protect??[]) if (c.unitId===id) {
+    if (c.quality!==6 || owner.equipped?.[c.slot]!==c.to || c.from===c.to ||
+        ![c.from,c.to].every(k=>owner.items.filter(i=>i.instanceId===k && i.quality===6 &&
+          i.slot===c.slot && i.ownerUnitId===id).length===1)) return req.commit?null:{id,name,blocked:true};
+  }
   const plan=planFor(e,id,owner);
   if (!plan?.ids.length) return req.commit?null:{id,name,blocked:true};
   const {ids,witnesses,used}=plan;

@@ -29,16 +29,23 @@ export class BagWatch {
       return false;
     }
     if (last && (last.endTick===s.endTick || now<last.next)) return false;
-    const skip=trials.filter(t=>t.status==='active').map(t=>t.change.unitId);
+    const skip=[],protect=[];
+    for (const t of trials.filter(t=>t.status==='active')) {
+      const c=t.change;
+      if (c.quality===6 && c.from && c.to && c.from!==c.to && s.worn?.[c.unitId]?.[c.slot]===c.to)
+        protect.push(c);
+      else skip.push(c.unitId);
+    }
     for (const [id,until] of this.backoff) {
       if (until>now) skip.push(id);
       else this.backoff.delete(id);
     }
     this.next=now+60000;
-    const req={epoch:s.epoch,endTick:s.endTick,skip,steady};
+    const req={epoch:s.epoch,endTick:s.endTick,skip,steady,protect};
     const offer=await api.bagStep(req);
     if (!offer || stopped()) return false;
     this.next=now+16000;
+    if (offer.soon) return false;
     if (offer.wouldLevel) {
       this.backoff.set(offer.id,now+40000);
       return false;
@@ -50,6 +57,7 @@ export class BagWatch {
     }
     const {plan,summary}=offer;
     if (plan.id!==summary.id || skip.includes(plan.id) || !plan.ids.length ||
+        protect.some(c=>c.unitId===plan.id && (plan.ids.includes(c.from) || plan.ids.includes(c.to))) ||
         summary.count!==plan.ids.length || summary.highest>4 || summary.freeAfter>32 ||
         plan.free>4 || plan.witnesses.length!==plan.ids.length) throw Error('Unexpected bag plan');
     const intent={...req,commit:plan,summary};
