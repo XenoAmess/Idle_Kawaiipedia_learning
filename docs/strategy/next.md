@@ -1,6 +1,6 @@
 # 实验交接
 
-上海时间 2026-12-29 00:06:40 已热重载 c220fb3，后续为离线验证与文档更新。Melancia、El、Mina 已实际 3/3。用 node hunt-report.mjs 复核当前搜索与本地排队种类、node health.mjs 查守护。观察到换装使一次估值过期，已验证自动重试。由本地执行，不安排模型巡检。
+2026-12-29 上海时间，逐人核算暴击率同量报价已通过原生模拟验证。热重载后用 node elixir-audit.mjs 30 与本地 elixir 回执核验 curve.perUnit、实际库存及重复核销，另用 node health.mjs 复核守护。
 
 ## 实时核对
 

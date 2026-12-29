@@ -720,7 +720,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (typeof tasks?.yield==='function') return tasks.yield();
     return new Promise(resolve=>setTimeout(resolve,0));
   }
-  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false, favoriteTimes, resultTick, raised) {
+  async function simulation(swaps = [], samples = 8, elixir = null, pin = null, seconds = 30, gear = null, layout = null, panels = false, favoriteTimes, resultTick, raised, detailed = false) {
     const epoch = lock.epoch;
     const expired=()=>resultTick!=null && (state.battlePhase!=='result' || !(state.resultTimer>=1.2) ||
       Math.round((Math.round(state.damageClockSeconds*60)+Math.round(state.battleTimer*60))/6)!==resultTick);
@@ -831,6 +831,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       const dealt=new Map();
       const run=formationEstimator(world,seconds,{getBaseStats:base,getRowBonuses})(positions,40,dealt);
       let since=performance.now(),prefix,damage,first;
+      // Snapshot each cumulative counter before the next seed mutates it.
+      // Keep the Map order for exact reconstruction of both rounded totals.
+      const counters=detailed ? {} : undefined;
       const byUnit=n=>new Map([...dealt].map(([id,total])=>[String(id),total/n/seconds]));
       for (let i=0;i<40;i++) {
         for (const _ of run.steps(i)) {
@@ -840,6 +843,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           since=performance.now();
         }
         if (i===7 || i===39) {
+          if (detailed) counters[i+1]=[...dealt].map(([id,v])=>[String(id),v]);
           const dps=[...dealt.values()].reduce((sum,v)=>sum+v/(i+1)/seconds,0);
           const total=Math.round(dps*seconds);
           if (!Number.isInteger(total) || total<=0) return null;
@@ -850,11 +854,13 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         }
       }
       if (cancel() || screen()!=='home') return null;
+      const result={epoch,screen:prefix,damage};
+      if (detailed) result.counters=counters;
       if (control) {
-        const units=describe(byUnit(40));
-        return {epoch,screen:prefix,damage,units,prefixDps:units.map(u=>Math.round(first.get(u.id)||0))};
+        result.units=describe(byUnit(40));
+        result.prefixDps=result.units.map(u=>Math.round(first.get(u.id)||0));
       }
-      return {epoch,screen:prefix,damage};
+      return result;
     }
     // The game's own offline simulator builds temporary units and uses seeded combat samples.
     const result = await estimateDps(world, seconds, { positions, samples }, { getBaseStats:base, getRowBonuses },
@@ -1808,12 +1814,12 @@ export async function bind(cdp) {
     doseReceipt: (token,cancel) => call(function (input) { return this.doseReceipt(input); }, {token,cancel}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
-    elixirControl: factory?.objectId ? (favoriteTimes,resultTick)=>call(function (input) {
-      return this.simulation([],40,null,null,30,null,null,'control',input.favoriteTimes,input.resultTick);
-    },{favoriteTimes,resultTick}) : undefined,
-    elixirPanels: factory?.objectId ? (plan,favoriteTimes,resultTick)=>call(function (input) {
-      return this.simulation([],40,input.plan,null,30,null,null,true,input.favoriteTimes,input.resultTick);
-    },{plan,favoriteTimes,resultTick}) : undefined,
+    elixirControl: factory?.objectId ? (favoriteTimes,resultTick,detailed)=>call(function (input) {
+      return this.simulation([],40,null,null,30,null,null,'control',input.favoriteTimes,input.resultTick,null,input.detailed);
+    },{favoriteTimes,resultTick,detailed}) : undefined,
+    elixirPanels: factory?.objectId ? (plan,favoriteTimes,resultTick,detailed)=>call(function (input) {
+      return this.simulation([],40,input.plan,null,30,null,null,true,input.favoriteTimes,input.resultTick,null,input.detailed);
+    },{plan,favoriteTimes,resultTick,detailed}) : undefined,
     simulate: (swaps, samples, elixir, pin, seconds, gear, favoriteTimes, resultTick) => call(function (input) {
       return this.simulation(input.swaps, input.samples, input.elixir, input.pin, input.seconds, input.gear,
         null,false,input.favoriteTimes,input.resultTick);

@@ -30,6 +30,9 @@ test('read the first eight samples and all forty in order from one hypothetical 
   assert.equal(panels.screen,3105);
   assert.equal(panels.damage,3585);
   count=0;
+  const detailed=await api.simulation([],40,{id:'x',item:'attack_up',amount:48},null,30,null,null,true,null,null,null,true);
+  assert.deepEqual(detailed.counters,{8:[['x',3105*8]],40:[['x',3585*40]]});
+  count=0;
   scale=2**50;
   assert.deepEqual(await price(48),{epoch:panels.epoch,screen:3105*scale,damage:3585*scale});
   assert.deepEqual(s,before);
@@ -147,5 +150,50 @@ test('paired controls preserve shortlist and full prices, never substitute for a
       {...control,prefixDps:prefixDps.map(()=>NaN)}]){
     api.elixirControl=async()=>bad;
     await assert.rejects(run(),/interrupted/);
+  }
+});
+
+test('price small critical gains against matched counters, including all teammates and both horizons',async()=>{
+  const s={epoch:8,endTick:100,items:{crit_rate_up:500},mode:'normal',phase:'result',
+    resultLeft:8,view:'home',fever:{},rateCapped:'a'};
+  const byUnit={a:2**75,b:3e10,c:3e10,d:3e10};
+  const units=Object.entries(byUnit).map(([id,v])=>({id,dps:Math.round(v/30),rateRoom:id==='a'?0:400,
+    base:{critRate:40,critMult:5},uses:{crit_rate_up:0}}));
+  const curve=[.00005,.0001,.0002,.0004,.0008,.0016,.0032];
+  const rounds=Array(3).fill({byUnit,damage:byUnit.a+9e10,rateCapped:'a',settledRates:{b:curve,c:curve,d:curve}});
+  const panel=(change={})=>{
+    const counters={};
+    const total=n=>{
+      counters[n]=Object.entries(byUnit).map(([id,v])=>[id,(v+(change[id]||0))*n]);
+      return Math.round(counters[n].reduce((dps,[,v])=>dps+v/n/30,0)*30);
+    };
+    return {epoch:8,screen:total(8),damage:total(40),counters};
+  };
+  const control={...panel(),units,prefixDps:units.map(u=>u.dps)};
+  const api={read:async()=>s,simulate:async()=>control,
+    elixirPanels:async p=>panel({[p.id]:96e6})};
+  const run=()=>compareElixirs(api,'crit_rate_up',3,rounds,true,[],true);
+  const legacy=await run();
+  assert.ok(legacy.finalists.every(p=>p.gain===0 && p.screen===0));
+  api.elixirControl=async(_,tick,detailed)=>{
+    assert.equal(tick,s.endTick);
+    assert.equal(detailed,true);
+    return control;
+  };
+  const changes={b:{b:96e6},c:{c:120e6,d:-130e6},d:{a:2**23,d:96e6}};
+  api.elixirPanels=async (p,_,tick,detailed)=>{
+    assert.equal(tick,s.endTick);
+    assert.equal(detailed,true);
+    return panel(changes[p.id]);
+  };
+  const {finalists}=await run();
+  assert.deepEqual(finalists.map(p=>[p.id,p.screen,p.gain]),[['b',96e6,96e6],['c',-1e7,-1e7],['d',0,0]]);
+  assert.ok(finalists[0].curve.perUnit);
+  assert.ok(!JSON.stringify(finalists).includes('counters'));
+  for (const corrupt of [p=>p.counters[8].pop(),p=>p.counters[40][1][0]='a',
+    p=>p.counters[8][1][1]=NaN,p=>p.counters[40][1][1]=-1,p=>p.counters[8][1][0]='unknown',
+    p=>p.damage*=2,p=>delete p.counters]) {
+    api.elixirPanels=async()=>{const p=panel(changes.b);corrupt(p);return p;};
+    await assert.rejects(run(),/Incomplete per-unit/);
   }
 });

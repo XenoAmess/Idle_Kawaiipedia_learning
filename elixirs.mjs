@@ -16,6 +16,39 @@ function measuredGain(value,base,units) {
   return delta;
 }
 
+// An unchanged carry can dwarf every other unit. Subtract matched raw
+// counters before summing so its rounding error never enters the gain.
+// Validate coverage and the original panel totals in native iteration order.
+function matchedGain(control,trial,n) {
+  const roster=new Set(control.units.map(u=>u.id));
+  function counters(panel) {
+    const entries=panel.counters?.[n];
+    const values=new Map();
+    let dps=0;
+    if (!Array.isArray(entries) || entries.length!==control.units.length) return;
+    for (const pair of entries) {
+      if (!Array.isArray(pair) || pair.length!==2) return;
+      const [id,total]=pair;
+      if (!roster.has(id) || values.has(id) || !Number.isFinite(total) || total<0) return;
+      values.set(id,total);
+      dps+=total/n/30;
+    }
+    if (Math.round(dps*30)===panel[n===8?'screen':'damage']) return values;
+  }
+  const before=counters(control),after=counters(trial);
+  if (!before || !after) throw new Error('Incomplete per-unit simulation');
+  let delta=0,scale=0,changed=0;
+  for (const [id,v] of before) {
+    const next=after.get(id);
+    if (next===v) continue;
+    delta+=(next-v)/n;
+    scale+=Math.max(next,v)/n;
+    changed++;
+  }
+  if (delta>0 && delta<=2*(changed+40)*Number.EPSILON*scale) return 0;
+  return Math.round(delta);
+}
+
 // First-order screening only. Gear, attack thresholds and teammate interactions require simulation.
 export function priority(u,item) {
   const { critRate,critMult,speed } = u.base;
@@ -156,12 +189,12 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         !(result.damage>0)) throw new Error('Simulation interrupted');
     return result;
   }
-  async function panels(plan) {
+  async function panels(plan,detailed=false) {
     if (!api.elixirPanels) {
       const screen=(await sample(8,plan)).damage;
       return {screen,damage:(await sample(40,plan)).damage};
     }
-    const result=await api.elixirPanels(plan,first.favoriteTimes,resultTick);
+    const result=await api.elixirPanels(plan,first.favoriteTimes,resultTick,detailed);
     if (!result || result.epoch!==first.epoch || !Number.isInteger(result.screen) ||
         result.screen<=0 || !Number.isInteger(result.damage) || result.damage<=0 ||
         !Number.isFinite(Math.max(result.screen,result.damage)*8*5000))
@@ -172,8 +205,13 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // Retain the separate eight-sample DPS for shortlisting and use the
   // full forty only for pricing. Discard an interrupted control outright.
   let start,control;
-  if (api.elixirControl && resultTick!=null && item!=='crit_rate_up') {
-    control=await api.elixirControl(first.favoriteTimes,resultTick);
+  const stock = first.items[item];
+  const rate = item === 'crit_rate_up';
+  const split=rate && first.rateCapped && stock>=48 && api.elixirPanels && allowPower && limit===3 &&
+    resultTick!=null && rounds.length>=3 &&
+    rounds.every(r=>r.rateCapped===first.rateCapped && r.byUnit[first.rateCapped]>=r.damage*.99);
+  if (api.elixirControl && resultTick!=null && (!rate || split)) {
+    control=await api.elixirControl(first.favoriteTimes,resultTick,!!split);
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
         ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
         !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
@@ -182,8 +220,6 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       throw new Error('Paired simulation interrupted');
     start={damage:control.screen,units:control.units.map((u,i)=>({...u,dps:control.prefixDps[i]}))};
   } else start=await sample(8);
-  const stock = first.items[item];
-  const rate = item === 'crit_rate_up';
   const units = rate ? measuredCritical(start.units,rounds) : start.units;
   const gainOver=(value,base)=>measuredGain(value,base,units);
   let plans = previewPlans(units,Math.min(limit,stock),item,hints);
@@ -211,16 +247,16 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // A three-bottle roll is too small to screen the secondary units.
   const carry=rate && baseline.units.find(u=>u.id===first.rateCapped &&
     (u.rateRoom===0 || u.base.critRate>=100) && u.dps*30>=base*.99 && u.dps*30<base);
-  if (carry && stock>=48 && paired && allowPower && expand && limit===3 && resultTick!=null &&
-      rounds.length>=3 && rounds.every(r=>r.rateCapped===carry.id && r.byUnit[carry.id]>=r.damage*.99)) {
+  if (carry && split) {
     const trials=splitTrials(baseline,rounds,carry,stock);
     if (trials) {
       const {amount,pool}=trials;
       const prices=[];
       for (const {unit,expectedGain} of pool) {
-        const sim=await panels({id:unit.id,item,amount});
-        prices.push({id:unit.id,amount,expectedGain,screen:gainOver(sim.screen,start.damage),
-          gain:gainOver(sim.damage,base)});
+        const sim=await panels({id:unit.id,item,amount},!!control);
+        prices.push({id:unit.id,amount,expectedGain,
+          screen:control ? matchedGain(control,sim,8) : gainOver(sim.screen,start.damage),
+          gain:control ? matchedGain(control,sim,40) : gainOver(sim.damage,base)});
       }
       const end=await api.read();
       if (busy(end) || end.items[item]!==stock || end.phase!=='result' || end.endTick!==resultTick ||
@@ -232,7 +268,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         return {id,name:u.name,item,amount,stock,used:u.uses[item]||0,screen,gain,expectedGain,
           share:u.dps*30/base,observedShare:rounds.reduce((sum,r)=>sum+r.byUnit[id],0)/total,
           damage:base+gain,gainPercent:100*gain/base,expectedPercent:100*expectedGain/base,
-          curve:{trials:prices,intervals,windows,capped:{id:carry.id,rate:carry.base.critRate,room:carry.rateRoom,
+          curve:{trials:prices,intervals,windows,perUnit:!!control,capped:{id:carry.id,rate:carry.base.critRate,room:carry.rateRoom,
             native:[base,carry.dps*30,u.dps*30],rounds:rounds.map(r=>[r.damage,r.byUnit[carry.id],r.byUnit[id]])}}};
       });
       return {item,stock,samples:40,baseline:base,roster:end.roster,levels:end.levels,finalists};
