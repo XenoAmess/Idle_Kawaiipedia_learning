@@ -1,4 +1,5 @@
 import { doseTarget } from './elixir-flow.mjs';
+import { samePanels } from './power-preview.mjs';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { attach } from './game.mjs';
@@ -304,12 +305,37 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       return {item,stock,samples:40,baseline:base,roster:end.roster,levels:end.levels,finalists};
     }
   }
+  // Only parallelize a possible two-dose opening. Price the carry's
+  // small and full trials live, and recheck its complete small panel
+  // against the local copy before trusting the two rivals or midpoint.
+  const other=item==='attack_up'?'crit_mult_up':'attack_up';
+  let parallel,half;
+  const cached=new Map();
+  if (powerRivals && api.previewPower && stock>=24 && stock<=96 && resultTick!=null &&
+      (secondPower || first.items[other]>=24) && doseTarget(item,stock,supply)===stock &&
+      finalists.length===3 && rounds.length>=3 && first.resultLeft>=5.8) {
+    const carry=finalists.find(p=>p.amount===3 && baseline.units.some(u=>u.id===p.id &&
+      u.dps*30>=base*.99 && u.uses[item]>=48) && rounds.every(r=>r.byUnit[p.id]>=r.damage*.99));
+    if (carry) {
+      const tests=[carry,...finalists.filter(p=>p!==carry),{...carry,amount:Math.floor(stock/2)}]
+        .map(({id,item,amount})=>({id,item,amount}));
+      const [copy,actual]=await Promise.all([api.previewPower(first,tests,stock),panels(carry,true)]);
+      cached.set(carry.id,actual);
+      const match=copy && samePanels(actual,copy.panels[0],baseline.units.length);
+      parallel={status:match?'matched':copy?'mismatch':'unavailable',elapsed:copy?.elapsed};
+      if (match) {
+        cached.set(tests[1].id,copy.panels[1]);
+        cached.set(tests[2].id,copy.panels[2]);
+        half={...tests[3],result:copy.panels[3]};
+      }
+    }
+  }
   for (const plan of finalists) {
     const unit = baseline.units.find(u=>u.id === plan.id);
     plan.used = unit.uses[item] || 0;
     plan.share = unit.dps*30/base;
     const detailed=powerRivals && plan.share<.9;
-    const sim = paired || powerRivals ? await panels(plan,!!detailed) : await sample(40,plan);
+    const sim = cached.get(plan.id) ?? (paired || powerRivals ? await panels(plan,!!detailed) : await sample(40,plan));
     if (paired || powerRivals) plan.screen=detailed ? matchedGain(control,sim,8) : gainOver(sim.screen,start.damage);
     plan.damage = sim.damage;
     plan.gain = detailed ? matchedGain(control,sim,40) : gainOver(sim.damage,base);
@@ -457,9 +483,13 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // panels. Keep the final 1.2s transaction guard in either case.
     const sameCost=!secondPower && compact && amount>=48 && leader.screen>0 &&
       finalists.every(p=>p===leader || p.gain<leader.gain);
-    const required=timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
+    const midpoint=compact && half?.id===leader.id && half.amount===Math.floor(amount/2);
+    // With the midpoint already measured only the live full trial
+    // remains. Preserve the independent final 1.2-second guard.
+    const required=midpoint ? 3 : timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
       sameCost ? 3.6 : 4.2;
-    if (secondPower || sameCost) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
+    if (secondPower || sameCost || midpoint) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
+    if (parallel) leader.batchReview.parallel={...parallel,midpoint:!!midpoint};
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && live.resultLeft>=required) {
       leader.batchReview.started=true;
       const screen=[],gain=[];
@@ -472,7 +502,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           continue;
         }
         const plan={id:leader.id,item,amount:n};
-        const result=await panels(plan);
+        const result=midpoint && n===middle ? half.result : await panels(plan);
         screen.push(gainOver(result.screen,start.damage));
         gain.push(gainOver(result.damage,base));
       }

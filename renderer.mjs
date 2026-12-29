@@ -348,6 +348,33 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { rows,stats,pool,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
       achievements:{earned:achievements.earned},room:{lamps:source.room.lamps},itemInventory} };
   }
+  // Snapshot a single settlement for separate native power trials.
+  // Only the base-stat callback differs between variants.
+  function powerInputs({epoch,endTick,favoriteTimes,plans,stock}) {
+    if (!Array.isArray(plans) || plans.length!==4 || !favoriteTimes ||
+        !Number.isSafeInteger(stock) || stock<24 || stock>96) return;
+    const s=snapshot();
+    if (s.paused || s.focused || s.epoch!==epoch || s.endTick!==endTick ||
+        s.phase!=='result' || s.resultLeft<3 || s.fever.ready || s.invites.length) return;
+    const snapshotData=combatSnapshot();
+    if (!snapshotData) return;
+    const variants=[];
+    for (const {id,item,amount} of plans) {
+      if (!Object.hasOwn(snapshotData.stats,id) || !['attack_up','crit_mult_up'].includes(item) ||
+          item!==plans[0].item || stock!==state.itemInventory[item] ||
+          (amount!==3 && amount!==Math.floor(stock/2))) return;
+      const u=state.units[id],used=u.permanentItemUses?.[item]??0;
+      if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return;
+      const base=getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,[item]:used+amount}});
+      variants.push({id,item,amount,base});
+    }
+    for (const u of Object.values(snapshotData.world.units)) {
+      const seconds=favoriteTimes[u.id]??0;
+      if (!Number.isFinite(seconds) || seconds<0 || !(seconds<=(u.favoriteSeconds??0))) return;
+      u.favoriteSeconds=seconds;
+    }
+    return {snapshot:snapshotData,variants};
+  }
   function carrySnapshot() {
     if (blocked() || screen()!=='home' || state.battlePhase!=='result') return null;
     const snapshot=combatSnapshot();
@@ -1232,7 +1259,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       ...(watch.length?{watch}:{}),
       ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
   }
-  return { snapshot, click, simulation, swap, forecast, dose, doseReceipt, combatSnapshot, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
+  return { snapshot, click, simulation, swap, forecast, dose, doseReceipt, combatSnapshot, powerInputs, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
 }
 
 // On-demand read for the encounter audit. Never roll the game's random stream.
@@ -1882,6 +1909,10 @@ export async function bind(cdp) {
     doseReceipt: (token,cancel) => call(function (input) { return this.doseReceipt(input); }, {token,cancel}),
     dose: plan => call(function (input) { return this.dose(input); }, plan),
     forecast: (misses={}) => call(function (value) { return this.forecast(value); },misses),
+    previewPower: factory?.objectId ? async (first,plans,stock)=>{
+      const {previewPower}=await import('./power-preview.mjs');
+      return previewPower(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock);
+    } : undefined,
     elixirControl: factory?.objectId ? (favoriteTimes,resultTick,detailed)=>call(function (input) {
       return this.simulation([],40,null,null,30,null,null,'control',input.favoriteTimes,input.resultTick,null,input.detailed);
     },{favoriteTimes,resultTick,detailed}) : undefined,

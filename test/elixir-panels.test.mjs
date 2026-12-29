@@ -286,6 +286,32 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.deepEqual(carry,[3,25,50]);
       assert.equal(plan.curve.middle,25);
     }
+    s.roster=5;
+    const other=item==='attack_up'?'crit_mult_up':'attack_up';
+    s.items[other]=50;
+    let drift=false;
+    api.previewPower=async(first,plans,stock)=>{
+      assert.equal(first.epoch,s.epoch);
+      assert.equal(stock,50);
+      assert.deepEqual(plans.map(p=>p.amount),[3,3,3,25]);
+      const panels=plans.map(p=>price(p,true));
+      if (drift) panels[0].counters[40][2][1]++;
+      return {panels,elapsed:1500};
+    };
+    for (const changed of [false,true]) {
+      priced=[];carry=[];drift=changed;
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared);
+      const best=selectRecipient(finalists,rounds);
+      assert.equal(best.rivalGain,33000);
+      assert.equal(best.batchReview.parallel.status,drift?'mismatch':'matched');
+      assert.equal(best.batchReview.parallel.midpoint,!drift);
+      assert.deepEqual(priced.sort(),drift?['a','d','e']:['a']);
+      assert.deepEqual(carry,drift?[3,25,50]:[3,50]);
+      assert.equal(best.amount,50);
+    }
+    delete s.items[other];
+    delete s.roster;
+    delete api.previewPower;
     // The old first-dose cutoff used the very same two panels on 6/12.
     const read=api.read;
     const limited=async(left,finish=1.6)=>{

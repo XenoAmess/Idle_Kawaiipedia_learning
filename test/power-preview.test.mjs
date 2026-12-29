@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {powerSeries,previewPower,samePanels} from '../power-preview.mjs';
+
+test('keep a full native power trajectory per worker and validate every counter',async()=>{
+  const snapshot={world:{units:{a:{id:'a',position:1},b:{id:'b',position:2},c:{id:'c',position:3}}},
+    stats:{a:1,b:2,c:3},rows:[[0,1]]};
+  let next=0;
+  const factory=(world,seconds,helpers)=>(positions,n,dealt)=>{
+    assert.equal(seconds,30);
+    assert.equal(n,40);
+    assert.equal(positions.get('b'),2);
+    assert.equal(helpers.getRowBonuses().get(0),1);
+    return {steps:function*(index){
+      assert.equal(index,next++);
+      for (const u of Object.values(world.units)) {
+        dealt.set(u.id,(dealt.get(u.id)??0)+helpers.getBaseStats(u)*seconds);
+        yield;
+      }
+    }};
+  };
+  const price=powerSeries(factory,snapshot,'b',7);
+  assert.equal(price.damage,330);
+  assert.equal(price.screen,330);
+  assert.equal(price.counters[8][1][1],1680);
+  assert.equal(snapshot.stats.b,2);
+  const plans=['a','b','c','a'].map((id,i)=>({id,amount:i===3?25:3,item:'attack_up'}));
+  const run=async()=>Array(4).fill(price);
+  const first={roster:3,endTick:100,epoch:42,favoriteTimes:{}};
+  const capture=async()=>({snapshot,variants:plans});
+  const result=await previewPower(capture,first,plans,50,run);
+  assert.ok(samePanels(price,result.panels[0],3));
+  for (const corrupt of [p=>p.screen++,p=>p.counters[8].pop(),
+    p=>p.counters[40].reverse(),p=>p.counters[40][1][1]++,p=>p.counters[8][1][1]=NaN]) {
+    const other=structuredClone(price);
+    corrupt(other);
+    assert.equal(samePanels(price,other,3),false);
+  }
+  assert.equal(await previewPower(capture,first,plans.toReversed(),50,run),undefined);
+  assert.equal(await previewPower(capture,first,plans,50,async()=>{throw Error('worker failed');}),undefined);
+  assert.equal(await previewPower(capture,first,plans,50,async()=>[price]),undefined);
+});
