@@ -435,6 +435,28 @@ test('speed proof requires two fresh distinct blocks and a live comparison befor
   assert.equal(asleep.resumeSpeed(team,now,proof).remaining,34000);
   assert.equal(asleep.pick(team,now),'speed_up');
   assert.equal(asleep.resumeSpeed(team,now,proof),undefined);
+  // A frame result can arrive just before a settlement, while the old
+  // missing-proof timer still has a few seconds left.
+  const stocked={...team,items:{speed_up:68,crit_rate_up:413,crit_mult_up:41}};
+  const full={...proof,amount:68,captured:now-151000};
+  const backlog=ready();
+  backlog.saved.usedAt={speed_up:now-600000,crit_rate_up:now-120000,crit_mult_up:now-180000};
+  assert.equal((await backlog.attempt({canDose:true},stocked,now-58000)).reason,
+    'no current frame-confirmed speed nominee');
+  assert.equal(backlog.pick(stocked,now),'crit_mult_up');
+  for (const patch of [{amount:65},{epoch:0},{blocks:[]},{boardRevision:9}])
+    assert.equal(backlog.resumeSpeed(stocked,now,{...full,...patch}),undefined);
+  for (const at of [undefined,now-600000,now-700000,now+1]) {
+    backlog.saved.usedAt.crit_mult_up=at;
+    assert.equal(backlog.resumeSpeed(stocked,now,full),undefined);
+  }
+  backlog.saved.usedAt.crit_mult_up=now-180000;
+  assert.deepEqual(backlog.resumeSpeed(stocked,now,full),
+    {event:'speed-audit-ready',amount:68,remaining:2000,queued:2});
+  assert.equal(backlog.pick(stocked,now),'speed_up');
+  assert.equal(backlog.resumeSpeed(stocked,now,full),undefined);
+  backlog.saved.study={};
+  assert.equal(backlog.pick(stocked,now),undefined);
   for(const gain of [1,30]){
     const d=ready();
     const next={...team,items:{...team.items,attack_up:6}};

@@ -393,16 +393,21 @@ export class Dosing {
     return other[0];
   }
   resumeSpeed(s,now,proof) {
-    // Only release the missing-nomination timer. A rejected price, a
-    // failed write or another waiting item keeps its own turn.
+    // Only release the missing-nomination timer, never a rejection or
+    // a pending write. An already oldest full stack can rejoin the same
+    // rotation without displacing any unserved or older item.
     if (!(this.missingSpeedUntil>now) || this.hold.speed_up!==this.missingSpeedUntil ||
         s.focused || s.paused || this.saved.pending || s.invites?.length ||
-        s.waiting?.some(([,sec])=>sec<=30) || rotation.some(k=>k!=='speed_up' && s.items[k]>0) ||
+        s.waiting?.some(([,sec])=>sec<=30) ||
         !matchesSpeedProof(proof,s,now) || this.saved.usedAt?.speed_up>=proof.captured) return;
+    const other=rotation.filter(k=>k!=='speed_up' && s.items[k]>0);
+    const used=this.saved.usedAt;
+    if (other.length && (proof.amount<20 || proof.amount!==s.items.speed_up ||
+        !other.every(k=>used?.[k]>(used?.speed_up??0) && used[k]<=now))) return;
     const remaining=this.missingSpeedUntil-now;
     delete this.hold.speed_up;
     delete this.missingSpeedUntil;
-    return {event:'speed-audit-ready',amount:proof.amount,remaining};
+    return {event:'speed-audit-ready',amount:proof.amount,remaining,...(other.length?{queued:other.length}:{})};
   }
   pick(s, now) {
     if (this.rounds.length < 3 || s.resultLeft < 6) return;

@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 10:17:49 上海时间，已安全交接含收集并发、换装让位与大型阵容 4 线程逻辑的版本。用 node hunt-report.mjs 核对实机保存，查看 row-review 的 workers、elapsed、row-paused 与速度复核实际用时。长期稳定性由本机累计。
+上海时间 2026-12-29 10:20:18 已确认 Kira 圣物保底与 3/3。速度药等待调整通过离线调度验证。交接后看 speed-audit-ready 的 queued、remaining 与真实 elixir 回执。阵容候选实测 192 组一致，待本地累计整轮数据。
 
 ## 实时核对
 
