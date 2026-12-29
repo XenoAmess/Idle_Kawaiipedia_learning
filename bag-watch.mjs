@@ -11,11 +11,11 @@ export function observationSlot(s,study) {
 // Only the current star and hunt targets can claim an earlier settlement.
 // Native planning still recomputes space and ownership before both steps.
 export function urgentBag(s,skip=[]) {
-  if (!bagWindow(s) || !(s.resultLeft>=7) || !s.collection?.bags) return;
+  if (!(s.resultLeft>=7) || !s.collection?.bags) return;
   const {starId,huntIds,bags}=s.collection;
   return [starId,...(huntIds??[])].find(id=>{
     const n=bags[id]?.free;
-    return !!id && !skip.includes(id) && Number.isSafeInteger(n) && n>=0 && n<=4;
+    return !!id && !skip.includes(id) && bagWindow(s,id) && Number.isSafeInteger(n) && n>=0 && n<=4;
   });
 }
 
@@ -57,7 +57,7 @@ export class BagWatch {
     return {skip,protect};
   }
   async poll(api,s,now,trials,log,stopped,steady=false,target) {
-    if (!bagWindow(s) || stopped() || (!target && now<this.next) || !api.bagStep ||
+    if (!bagWindow(s,target) || stopped() || (!target && now<this.next) || !api.bagStep ||
         trials.some(t=>t.status==='pending')) return false;
     const {last,pending}=this.state;
     if (pending) {

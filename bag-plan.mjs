@@ -89,9 +89,14 @@ export function bagPlan(e,id,owner,reportOnly=false) {
     coveredLow,coveredQ5,coveredSingle,q5,singleCount,ids,witnesses};
 }
 
-export function bagWindow(s) {
+export function bagWindow(s,target) {
+  // An almost full tracked bag can lose drops throughout six FEVER
+  // battles. Keep at least twelve charge seconds before activation.
+  const free=target && s.collection?.bags?.[target]?.free;
+  const urgent=target && Number.isSafeInteger(free) && free>=0 && free<=4 &&
+    (s.collection.starId===target || s.collection.huntIds?.includes(target));
   return !s.paused && !s.focused && !s.skillActive && !s.fever.running && !s.fever.ready &&
-    s.fever.charge<1750 && s.view==='home' && s.mode==='normal' && s.phase==='result' &&
+    s.fever.charge<(urgent?1788:1750) && s.view==='home' && s.mode==='normal' && s.phase==='result' &&
     s.resultLeft>=3 && !s.invites.length && !s.waiting?.some(([,n])=>n<=40);
 }
 
@@ -100,7 +105,7 @@ export function bagWindow(s) {
 export async function bagStep(state,e,req,planFor,allowed) {
   const current=()=>{
     const s=this.snapshot();
-    return allowed(s) && s.epoch===req.epoch && s.endTick===req.endTick && s;
+    return allowed(s,req.target) && s.epoch===req.epoch && s.endTick===req.endTick && s;
   };
   const s=current();
   if (!s) return null;

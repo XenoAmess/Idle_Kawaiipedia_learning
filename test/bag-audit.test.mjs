@@ -561,3 +561,30 @@ test('cancel a single-effect proposal on a changed tier, lock, target, witness o
     assert.deepEqual(t.calls,[]);
   }
 });
+
+test('only urgent tracked bags get a late pre-fever window, checked again on commit',async()=>{
+  for (const fault of ['threshold','ready','focus','missing','switched',null]) {
+    const t=setup(),{watch,s}=t;
+    s.fever.charge=1785;
+    s.collection.bags={a:{free:1}};
+    t.owner.inbox.splice(-1);
+    assert.equal(urgentBag(s),'a');
+    assert.equal(bagWindow(s),false);
+    assert.equal(bagWindow(s,'other'),false);
+    assert.equal(bagWindow({...s,fever:{charge:1788}},'a'),false);
+    const step=t.api.bagStep;
+    t.api.bagStep=req=>{
+      if (req.commit) {
+        if (fault==='threshold') s.fever.charge=1788;
+        if (fault==='ready') s.fever.ready=true;
+        if (fault==='focus') s.focused=true;
+        if (fault==='missing') delete s.collection.bags;
+        if (fault==='switched') s.collection={starId:'b',huntIds:['b'],bags:s.collection.bags};
+      }
+      return step(req);
+    };
+    const ok=await watch.poll(t.api,s,1e6,[],e=>t.events.push(e),()=>false,false,'a');
+    assert.equal(ok,!fault);
+    assert.equal(t.calls.filter(c=>c==='live').length,fault?0:1);
+  }
+});
