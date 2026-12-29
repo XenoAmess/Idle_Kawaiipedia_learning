@@ -135,26 +135,31 @@ function sameOpening(a,b) {
 
 // Predict the shortlist during the last battle. Transfer only identifiers
 // across level-ups. Every score used to spend is measured at settlement.
-export async function screenPower(api,s,item,stopped) {
+export async function screenPower(api,s,item,stopped,report={}) {
+  const reject=reason=>{report.reason=reason;};
   if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4 ||
-      s.phase!=='battle' || !sameOpening(s,s)) return;
+      s.phase!=='battle' || !sameOpening(s,s)) return reject('opening');
   const tick=performance.now();
+  const other=item==='attack_up'?'crit_mult_up':'attack_up';
+  const budget=s.battleLeft>=7 && s.items[item]>=24 && s.items[other]>=24 ? 2400 : 1550;
   const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
-  if (base?.epoch!==s.epoch) return;
+  if (base?.epoch!==s.epoch) return reject('control');
   const plans=choices(base.units,{[item]:3},item);
-  if (plans.length<=3) return;
+  if (plans.length<=3) return reject('already shortlisted');
   const pool=plans.map(p=>p.id);
   for (const p of plans) {
-    if (stopped() || performance.now()-tick>1550) return;
+    if (stopped()) return reject('stopped');
+    if (performance.now()-tick>budget) return reject('time budget');
     const sim=await api.simulate([],8,p,null,30,null,s.favoriteTimes);
-    if (!sim || sim.epoch!==s.epoch) return;
+    if (!sim || sim.epoch!==s.epoch) return reject('interrupted');
     p.gain=previewGain(sim,base);
   }
   const end=await api.read();
   if (stopped() || !sameOpening(s,end) || end.phase!=='battle' || end.levels!==s.levels ||
-      end.items[item]!==s.items[item]) return;
+      end.items[item]!==s.items[item]) return reject('opening changed');
   plans.sort((a,b)=>b.gain-a.gain);
-  if (plans[0].id!==pool[0] || !(plans[1].gain>0 && plans[0].gain>=4*plans[1].gain)) return;
+  if (plans[0].id!==pool[0]) return reject('leader changed');
+  if (!(plans[1].gain>0 && plans[0].gain>=4*plans[1].gain)) return reject('rival margin');
   const {epoch,formation,equipped,endTick,progress,roster}=s;
   return {item,epoch,formation,equipped,endTick,progress,roster,stock:s.items[item],
     pool,ids:plans.slice(0,3).map(p=>p.id),elapsed:Math.round(performance.now()-tick)};
@@ -235,6 +240,23 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     rounds.every(r=>r.rateCapped===first.rateCapped && r.byUnit[first.rateCapped]>=r.damage*.99);
   const power=allowPower && limit===3 && stock>=4 && api.elixirPanels &&
     (item==='attack_up' || item==='crit_mult_up');
+  const other=item==='attack_up'?'crit_mult_up':'attack_up';
+  const pairedPower=power && api.elixirControl && api.previewPower && stock>=24 && stock<=96 &&
+    resultTick!=null && (secondPower || first.items[other]>=24) && doseTarget(item,stock,supply)===stock &&
+    rounds.length>=3 && first.resultLeft>=5.8;
+  // Only identities from the battle cross into this settlement. Capture
+  // fresh inputs concurrently with the live control; discard all four
+  // prices if the final shortlist or the dominant unit changes.
+  const preview=async ids=>{
+    try {
+      return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
+        {id:ids[0],item,amount:Math.floor(stock/2)}],stock);
+    } catch { return; }
+  };
+  const early=pairedPower && prepared?.item===item && prepared.stock===stock &&
+    sameOpening(prepared,first) && prepared.ids?.length===3 &&
+    rounds.every(r=>r.damage>0 && r.byUnit[prepared.ids[0]]>=r.damage*.99) ?
+    preview(prepared.ids) : undefined;
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
     control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power));
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
@@ -308,25 +330,24 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // Only parallelize a possible two-dose opening. Price the carry's
   // small and full trials live, and recheck its complete small panel
   // against the local copy before trusting the two rivals or midpoint.
-  const other=item==='attack_up'?'crit_mult_up':'attack_up';
   let parallel,half;
   const cached=new Map();
-  if (powerRivals && api.previewPower && stock>=24 && stock<=96 && resultTick!=null &&
-      (secondPower || first.items[other]>=24) && doseTarget(item,stock,supply)===stock &&
-      finalists.length===3 && rounds.length>=3 && first.resultLeft>=5.8) {
+  if (powerRivals && pairedPower && finalists.length===3) {
     const carry=finalists.find(p=>p.amount===3 && baseline.units.some(u=>u.id===p.id &&
       u.dps*30>=base*.99 && u.uses[item]>=48) && rounds.every(r=>r.byUnit[p.id]>=r.damage*.99));
     if (carry) {
-      const tests=[carry,...finalists.filter(p=>p!==carry),{...carry,amount:Math.floor(stock/2)}]
-        .map(({id,item,amount})=>({id,item,amount}));
-      const [copy,actual]=await Promise.all([api.previewPower(first,tests,stock),panels(carry,true)]);
+      const ids=[carry.id,...finalists.filter(p=>p!==carry).map(p=>p.id)];
+      const order=early && prescreen && prepared.ids[0]===carry.id && ids.every(id=>prepared.ids.includes(id)) ?
+        prepared.ids : !early ? ids : undefined;
+      const [copy,actual]=await Promise.all([order && (early ?? preview(order)),panels(carry,true)]);
       cached.set(carry.id,actual);
       const match=copy && samePanels(actual,copy.panels[0],baseline.units.length);
-      parallel={status:match?'matched':copy?'mismatch':'unavailable',elapsed:copy?.elapsed};
+      parallel={status:match?'matched':copy?'mismatch':order?'unavailable':'shortlist changed',
+        elapsed:copy?.elapsed,early:!!early};
       if (match) {
-        cached.set(tests[1].id,copy.panels[1]);
-        cached.set(tests[2].id,copy.panels[2]);
-        half={...tests[3],result:copy.panels[3]};
+        cached.set(order[1],copy.panels[1]);
+        cached.set(order[2],copy.panels[2]);
+        half={id:carry.id,amount:Math.floor(stock/2),result:copy.panels[3]};
       }
     }
   }

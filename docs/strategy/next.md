@@ -1,6 +1,6 @@
 # 实验交接
 
-2026-12-29 上海时间。用户要求全程跟踪。核对 batchReview.parallel、elixir-pair-skipped 与 paired 的实机扣账。观察 12～47 瓶暴击率药小批次，Bricia 续期到 11:45:53，跟踪反向推荐实际拦截。用事件文件或单次读取，勿在 status.json.tmp 写入时反复读取目标文件。
+2026-12-29 上海时间。跟踪 batchReview.parallel.early 和 paired 的回执。实查 Bricia 宝石到期后全员推荐处理情况，考虑仅对准确反向项复测保留。核对小库存暴击率药与收集轮换。
 
 ## 实时核对
 

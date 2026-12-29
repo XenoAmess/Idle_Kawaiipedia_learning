@@ -479,9 +479,10 @@ export class Dosing {
     this.screenTick=s.endTick;
     this.prepared=undefined;
     try {
-      this.prepared=await screenPower(api,s,item,stopped);
-      return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,
-        ...(behindSpeed?{behindSpeed}:{}),elapsed:this.prepared?.elapsed};
+      const start=performance.now(),report={};
+      this.prepared=await screenPower(api,s,item,stopped,report);
+      return {event:'elixir-screen',item,endTick:s.endTick,ready:!!this.prepared,...report,
+        ...(behindSpeed?{behindSpeed}:{}),elapsed:this.prepared?.elapsed??Math.round(performance.now()-start)};
     } catch (err) {
       return {event:'elixir-screen',item,endTick:s.endTick,ready:false,reason:err.message.slice(0,120)};
     }
