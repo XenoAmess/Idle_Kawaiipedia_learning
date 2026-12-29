@@ -6,7 +6,7 @@ import {analysisChild} from './analysis-child.mjs';
 import {fork} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
-import {autoRows} from './row-trial.mjs';
+import {autoRows,confirmedPairs} from './row-trial.mjs';
 import {permitsRowReview,rowCheckNeeded,recentRowPrice,gearTrials,readTrial} from './gear-trial.mjs';
 import {settledSupports,jointPool,jointSupport} from './support-combinations.mjs';
 import {nearRecruit} from './rounds.mjs';
@@ -288,6 +288,11 @@ export function strongSwap(r) {
     }));
 }
 
+function conditionalPriority(pass) {
+  return pass.conditional===true && pass.before.length===8 && pass.native[0].gain>=.10 &&
+    pass.native.slice(1).every((h,i)=>h.gain>=conditionalMinimum[i]) && pass.frames.every(h=>h.gain>=.10);
+}
+
 // The equipment control reads both loadouts on copies. It can fit
 // inside a matching observation battle without changing the next result.
 export function canPriceSwap(s,pick,study) {
@@ -423,10 +428,8 @@ export class FormationWatch {
       age>=run && age<240000 && run>=0 && run<100000 &&
       pass.equipped && pass.equipped===s.equipped && pass.guard?.epoch===s.epoch &&
       pass.guard?.formation===s.formation && !s.focused && !s.paused &&
-      (pass.conditional===true && pass.before.length===8 ?
-        pass.native[0].gain>=.10 && pass.native.slice(1).every((h,i)=>h.gain>=conditionalMinimum[i]) :
-        pass.native.slice(1).every((h,i)=>h.gain>=(i===2 ? .05 : .10))) &&
-      pass.frames.every(h=>h.gain>=.10));
+      (pass.conditional===true && pass.before.length===8 ? conditionalPriority(pass) :
+        pass.native.slice(1).every((h,i)=>h.gain>=(i===2 ? .05 : .10)) && pass.frames.every(h=>h.gain>=.10)));
   }
   deferRepeat(s,now,low,log) {
     if (!this.jointConfirmation(s,now) || !low || low.epoch!==s.epoch ||
@@ -530,10 +533,18 @@ export class FormationWatch {
           a.guard?.epoch!==s.epoch || a.equipped!==s.equipped)) return false;
     const firstAge=now-Date.parse(pick.confirmation.time);
     // Two renewed jewels after a takeover can require four distinct
-    // battles. Extend both clocks once, only while proofs keep arriving.
-    if ((age>=180000 || firstAge>=300000) &&
-        !(firstAge<420000 && pick.before.length>=4 && recentRowPrice(trial,s,pick,now))) return false;
-    return !!rowCheckNeeded(trial,s,pick,now) || permitsRowReview(trial,s,pick,now);
+    // battles. Keep both reservations bounded by the snapshot clocks.
+    const outstanding=rowCheckNeeded(trial,s,pick,now);
+    if (age>=180000 || firstAge>=300000) {
+      if (firstAge>=420000 || pick.before.length<4) return false;
+      // The first clock can already be past five minutes when the second
+      // audit returns. Give a proven four-pair swap its first price window
+      // within the existing seven-minute ceiling. Never renew on attempts.
+      const delayed=age<180000 && outstanding && conditionalPriority(pick) &&
+        conditionalPriority(pick.confirmation) && confirmedPairs(pick,pick.confirmation)===4;
+      if (!delayed && !recentRowPrice(trial,s,pick,now)) return false;
+    }
+    return !!outstanding || permitsRowReview(trial,s,pick,now);
   }
   // Only throttle the timed-out read. Never postpone an item's renewal,
   // or transfer a delay to a different slot or independent nomination.

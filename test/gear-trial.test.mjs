@@ -581,6 +581,32 @@ test('after takeover a joint swap needs both fresh current and proposed gear com
   s.worn.y={weapon:'b'};
   assert.equal(hold(partner,299999),true);
   assert.equal(hold(partner,300000),false);
+
+  // First captured at 110s, second at 341s. The second completes
+  // around 422s, already past the normal first-pass reservation.
+  const panel=(ms,seed)=>{
+    const r=audit(ms,seed);
+    const members=Array.from({length:8},(_,i)=>({id:String(i),position:i+1,element:'water'}));
+    return {...r,before:members,after:members.map((u,i)=>({...u,position:1+(i^1)})),conditional:true,
+      native:r.native.map((h,i)=>({...h,gain:[.13,.23,.127,.034][i]})),
+      frames:r.frames.map(h=>({...h,gain:.20,halves:[.18,.22]}))};
+  };
+  const late={...panel(341000,400),confirmation:panel(110000,300)};
+  watch.candidate=late;
+  assert.equal(hold(partner,495000),true);
+  assert.equal(permitsRowReview(partner,s,late,495000),false);
+  assert.equal(hold(partner,521000),false);
+  assert.equal(hold({...partner,undo:true},495000),false);
+  for (const patch of [{focused:true},{paused:true},{epoch:5},{equipped:'new'}])
+    assert.equal(hold(partner,495000,patch),false);
+  for (const mutate of [p=>p.confirmation.native[2].gain=.119,p=>p.frames[1].gain=.09,
+      p=>p.confirmation.conditional=false,p=>p.confirmation.holdout.seedStart=350,
+      p=>p.after[0].position=99,p=>p.confirmation.time=new Date(75000).toISOString()]) {
+    watch.candidate=structuredClone(late);
+    mutate(watch.candidate);
+    assert.equal(hold(partner,495000),false);
+  }
+  watch.candidate=pick;
   assert.equal(hold(control),true);
   assert.equal(hold(control,380000),false);
   assert.equal(hold({...checked,partner},390000),true);
