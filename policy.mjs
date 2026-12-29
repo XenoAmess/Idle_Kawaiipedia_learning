@@ -32,10 +32,15 @@ export function qualificationValue(raid) {
 // first one with a fresh price for all remaining contenders.
 // Never compete with a quoted refill or bypass the live qualification.
 export function tenQualificationOpening(raid,s,now) {
-  const r=raid?.route;
+  const r=raid?.route,value=qualificationValue(raid);
+  // Even perfect tier 16/17 routes cannot earn .8% per fight across
+  // three qualifications and a rematch. Require the same total as a
+  // two-ally route and zero misses, only in an otherwise idle opening.
+  const trio=r?.contenders?.length===3 && value*4>=.008*3 &&
+    raid.qualification.checks.every(q=>q.clears.every(n=>n===256));
   return !!(r?.kind==='qualify' && lateParty(r) && r.solo>=4*r.hp &&
     now>=raid.at && now-raid.at<60000 && raid.epoch===s.epoch &&
-    qualificationValue(raid)>=.008 && r.members.includes(r.leader) &&
+    (value>=.008 || trio) && r.members.includes(r.leader) &&
     Array.isArray(raid.inputs) && raid.inputs.length===r.contenders.length &&
     raid.inputs.every(({id,rank,favoriteSeconds},i)=>id===r.contenders[i] &&
       Number.isSafeInteger(rank) && rank>0 && rank===s.ranks?.[id] && s.favoriteTimes &&
@@ -477,8 +482,8 @@ export class Policy {
       raid.tier===9 && raid.best<9 && raid.rank>0 && s.ranks?.[raid.id]===raid.rank &&
       raid.prep?.native===raid.predicted && raid.prep?.n===4096 &&
       raid.prep.hits?.length===4 && raid.prep.hits.every(n=>n===1024);
-    const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) ||
-      (this.damage.length<=2 && tenQualificationOpening(raid,s,now)) ||
+    const qualifier=prepWindow && !refill && this.damage.length<=2 && tenQualificationOpening(raid,s,now);
+    const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) || qualifier ||
       (route?.won===3 && route.need===7 && (prepared || finish) && (this.damage.length<=1 ||
         (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)))));
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
@@ -493,7 +498,7 @@ export class Policy {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRaid?
         {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:
-        early && (finish || tenPrep)?{...raid,idleOpening:true,...(perFight?{perFight}:{})}:raid,
+        early && (finish || tenPrep || qualifier)?{...raid,idleOpening:true,...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (reserveDose && !refill) return;
