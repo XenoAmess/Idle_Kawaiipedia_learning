@@ -28,6 +28,15 @@ export function qualificationValue(raid) {
   return r.gain*(1-misses/256)/(ids.length+1);
 }
 
+// A normal ten-second battle moves the four-second skill clock by
+// two seconds. Only the current safe phase can be used to start a fight.
+export function followsBlockedPhase(raid,clock) {
+  const first=raid?.qualification?.checks?.[0];
+  return raid?.route?.kind==='qualify' && raid.route.won===3 && raid.route.need===7 &&
+    Number.isSafeInteger(clock) && clock>=10000 && soloPhaseReady(raid,clock) &&
+    Array.isArray(first?.blocked) && first.blocked.includes((clock-10000)%4000);
+}
+
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
 export const attackReserve=12;
 
@@ -442,13 +451,14 @@ export class Policy {
       raid.prep?.native===raid.predicted && raid.prep?.n===2048 &&
       raid.prep.hits?.length===2 && raid.prep.hits.every(n=>n===1024);
     // A few residual bottles can block both qualified allies through
-    // an entire FEVER. Only take an otherwise idle first settlement.
+    // an entire FEVER. An idle second settlement can recover a blocked phase.
     const finish=route?.hp>0 && route.solo>=4*route.hp && now-raid.at<120000 &&
       (perFight>=.008 || (rematch && raid.id===route.leader && raid.tier===4 &&
         route.gain>=.02 && route.members?.length===7 && new Set(route.members).size===7 &&
         route.members.includes(raid.id)));
     const early=prepWindow && !refill && route?.won===3 && route.need===7 &&
-      (prepared || finish) && this.damage.length<=1;
+      (prepared || finish) && (this.damage.length<=1 ||
+        (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)));
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
       power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0);
     if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&

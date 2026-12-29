@@ -239,6 +239,13 @@ test('a verified seven-member qualification can use an idle opening with eight p
   assert.equal(result?.action,'solo');
   assert.equal(result.prediction.idleOpening,true);
   assert.ok(result.prediction.perFight>.009);
+  p.damage.push(400);
+  assert.equal(choose({soloClock:65950})?.action,'solo');
+  for (const soloClock of [undefined,1950,63950,66000,65951,NaN])
+    assert.notEqual(choose({soloClock})?.action,'solo');
+  p.damage.push(500);
+  assert.notEqual(choose({soloClock:65950})?.action,'solo');
+  p.damage.splice(1);
   for(const patch of [{soloClock:3900},{soloClock:7950},{epoch:3},{paused:true},{focused:true},
     {fever:{charge:1650}},{fever:{running:true,charge:0}},{items:{attack_up:59,crit_mult_up:52}}])
     assert.notEqual(choose(patch)?.action,'solo');
