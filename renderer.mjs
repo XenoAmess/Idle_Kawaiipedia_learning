@@ -351,7 +351,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   // Snapshot a single settlement for separate native power trials.
   // Only the base-stat callback differs between variants.
   function powerInputs({epoch,endTick,favoriteTimes,plans,stock}) {
-    if (!Array.isArray(plans) || plans.length!==4 || !favoriteTimes ||
+    if (!Array.isArray(plans) || ![4,5].includes(plans.length) || !favoriteTimes ||
         !Number.isSafeInteger(stock) || stock<24 || stock>96) return;
     const s=snapshot();
     if (s.paused || s.focused || s.epoch!==epoch || s.endTick!==endTick ||
@@ -362,7 +362,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     for (const {id,item,amount} of plans) {
       if (!Object.hasOwn(snapshotData.stats,id) || !['attack_up','crit_mult_up'].includes(item) ||
           item!==plans[0].item || stock!==state.itemInventory[item] ||
-          (amount!==3 && amount!==Math.floor(stock/2))) return;
+          (amount!==3 && amount!==Math.floor(stock/2) && amount!==stock)) return;
       const u=state.units[id],used=u.permanentItemUses?.[item]??0;
       if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return;
       const base=getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,[item]:used+amount}});

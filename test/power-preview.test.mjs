@@ -30,6 +30,17 @@ test('keep a full native power trajectory per worker and validate every counter'
   const capture=async()=>({snapshot,variants:plans});
   const result=await previewPower(capture,first,plans,50,run);
   assert.ok(samePanels(price,result.panels[0],3));
+  const five=[...plans,{...plans[0],amount:50}];
+  const broad=()=>({snapshot,variants:five});
+  assert.equal(await previewPower(broad,first,five,50,run),undefined);
+  const preview=await previewPower(broad,first,five,50,async()=>Array(5).fill(price));
+  assert.ok(samePanels(price,preview.panels[4],3));
+  for (const corrupt of [p=>p.damage++,p=>p.counters[40][1][0]='a',p=>p.counters[8][0][1]=-1]) {
+    const other=structuredClone(price);
+    corrupt(other);
+    const drift=async()=>[other,...Array(4).fill(price)];
+    assert.equal(await previewPower(broad,first,five,50,drift),undefined);
+  }
   for (const corrupt of [p=>p.screen++,p=>p.counters[8].pop(),
     p=>p.counters[40].reverse(),p=>p.counters[40][1][1]++,p=>p.counters[8][1][1]=NaN]) {
     const other=structuredClone(price);

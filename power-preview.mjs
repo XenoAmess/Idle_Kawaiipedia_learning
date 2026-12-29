@@ -30,7 +30,7 @@ if (!isMainThread && workerData?.power) {
 }
 
 export function parallelPanels(snapshot,variants) {
-  const count=Math.min(variants.length,4,Math.floor(os.availableParallelism()/4));
+  const count=Math.min(variants.length,5,Math.floor(os.availableParallelism()/4));
   return withReplayWorkers(null,async send=>{
     let timer;
     try {
@@ -39,12 +39,12 @@ export function parallelPanels(snapshot,variants) {
       })]);
     } finally { clearTimeout(timer); }
   },{
-    count,spawn:()=>new Worker(import.meta.filename,{workerData:{power:snapshot},
+    count,limit:5,spawn:()=>new Worker(import.meta.filename,{workerData:{power:snapshot},
       execArgv:['--experimental-vm-modules','--no-warnings']})
   });
 }
 
-// The live small carry dose is also computed offline. An exact match
+// The live carry dose is also computed offline. An exact match
 // of both complete panels is required before using any other prices.
 export function samePanels(expected,actual,size) {
   if (!Number.isSafeInteger(size) || size<3) return false;
@@ -59,18 +59,28 @@ export function samePanels(expected,actual,size) {
   });
 }
 
+// Validate the arithmetic of every returned price, including the smaller
+// doses that only have an independent live check at eight samples.
+function validPrice(panel,roster) {
+  return [8,40].every(n=>{
+    const total=panel?.[n===8?'screen':'damage'],rows=panel?.counters?.[n];
+    return Number.isInteger(total) && total>0 && Array.isArray(rows) && rows.length===roster &&
+      rows.every(([id,v])=>typeof id==='string' && Number.isFinite(v) && v>=0) &&
+      new Set(rows.map(([id])=>id)).size===roster &&
+      Math.round(rows.reduce((sum,[,v])=>sum+v/n/30,0)*30)===total;
+  });
+}
+
 export async function previewPower(capture,first,plans,stock,run=parallelPanels) {
   const {epoch,endTick,favoriteTimes,roster}=first;
   const tick=performance.now();
   if (run===parallelPanels && os.availableParallelism()<16) return;
   try {
     const input=await capture({epoch,endTick,favoriteTimes,plans,stock});
-    if (!input?.snapshot || input.variants?.length!==4 || plans.length!==4 ||
+    if (!input?.snapshot || input.variants?.length!==plans.length || ![4,5].includes(plans.length) ||
         !plans.every((p,i)=>['id','item','amount'].every(k=>p[k]===input.variants[i][k]))) return;
     const panels=await run(input.snapshot,input.variants);
-    if (panels?.length!==4 || !panels.every(p=>p?.screen>0 && p.damage>0 &&
-        Number.isInteger(p.screen) && Number.isInteger(p.damage) &&
-        [8,40].every(n=>p.counters?.[n]?.length===roster))) return;
+    if (panels?.length!==plans.length || !panels.every(p=>validPrice(p,roster))) return;
     return {panels,elapsed:Math.round(performance.now()-tick)};
   } catch {
     return;

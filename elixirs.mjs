@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { doseTarget } from './elixir-flow.mjs';
 import { samePanels } from './power-preview.mjs';
 import { pathToFileURL } from 'node:url';
@@ -245,12 +246,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     resultTick!=null && (secondPower || first.items[other]>=24) && doseTarget(item,stock,supply)===stock &&
     rounds.length>=3 && first.resultLeft>=5.8;
   // Only identities from the battle cross into this settlement. Capture
-  // fresh inputs concurrently with the live control; discard all four
+  // fresh inputs concurrently with the live control; discard all local
   // prices if the final shortlist or the dominant unit changes.
+  const fullCheck=pairedPower && !secondPower && os.availableParallelism()>=20 && first.resultLeft>=8;
   const preview=async ids=>{
     try {
       return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
-        {id:ids[0],item,amount:Math.floor(stock/2)}],stock);
+        {id:ids[0],item,amount:Math.floor(stock/2)},
+        ...(fullCheck?[{id:ids[0],item,amount:stock}]:[])],stock);
     } catch { return; }
   };
   const early=pairedPower && prepared?.item===item && prepared.stock===stock &&
@@ -327,10 +330,10 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       return {item,stock,samples:40,baseline:base,roster:end.roster,levels:end.levels,finalists};
     }
   }
-  // Only parallelize a possible two-dose opening. Price the carry's
-  // small and full trials live, and recheck its complete small panel
-  // against the local copy before trusting the two rivals or midpoint.
-  let parallel,half;
+  // At a long first opening compare the complete full dose live while
+  // the workers run. Also check the small dose with a native eight-seed
+  // trial. Shorter openings still check the complete small dose first.
+  let parallel,half,full;
   const cached=new Map();
   if (powerRivals && pairedPower && finalists.length===3) {
     const carry=finalists.find(p=>p.amount===3 && baseline.units.some(u=>u.id===p.id &&
@@ -339,12 +342,19 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const ids=[carry.id,...finalists.filter(p=>p!==carry).map(p=>p.id)];
       const order=early && prescreen && prepared.ids[0]===carry.id && ids.every(id=>prepared.ids.includes(id)) ?
         prepared.ids : !early ? ids : undefined;
-      const [copy,actual]=await Promise.all([order && (early ?? preview(order)),panels(carry,true)]);
-      cached.set(carry.id,actual);
-      const match=copy && samePanels(actual,copy.panels[0],baseline.units.length);
+      const checkFull=!!order && fullCheck;
+      const check=checkFull ? {...carry,amount:stock} : carry;
+      const [copy,actual]=await Promise.all([order && (early ?? preview(order)),panels(check,true)]);
+      if (!checkFull) cached.set(carry.id,actual);
+      const match=copy && samePanels(actual,copy.panels[checkFull?4:0],baseline.units.length) &&
+        (!checkFull || (await sample(8,carry)).damage===copy.panels[0]?.screen);
       parallel={status:match?'matched':copy?'mismatch':order?'unavailable':'shortlist changed',
-        elapsed:copy?.elapsed,early:!!early};
+        elapsed:copy?.elapsed,early:!!early,checked:check.amount};
       if (match) {
+        if (checkFull) {
+          full={id:carry.id,amount:stock,result:actual};
+          cached.set(carry.id,copy.panels[0]);
+        }
         cached.set(order[1],copy.panels[1]);
         cached.set(order[2],copy.panels[2]);
         half={id:carry.id,amount:Math.floor(stock/2),result:copy.panels[3]};
@@ -505,8 +515,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const sameCost=!secondPower && compact && amount>=48 && leader.screen>0 &&
       finalists.every(p=>p===leader || p.gain<leader.gain);
     const midpoint=compact && half?.id===leader.id && half.amount===Math.floor(amount/2);
-    // With the midpoint already measured only the live full trial
-    // remains. Preserve the independent final 1.2-second guard.
+    // The full trial may also be ready. Keep both time checks even
+    // then, including the independent final 1.2-second guard.
     const required=midpoint ? 3 : timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
       sameCost ? 3.6 : 4.2;
     if (secondPower || sameCost || midpoint) Object.assign(leader.batchReview,{opening:first.resultLeft,required});
@@ -523,7 +533,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           continue;
         }
         const plan={id:leader.id,item,amount:n};
-        const result=midpoint && n===middle ? half.result : await panels(plan);
+        const result=midpoint && n===middle ? half.result :
+          full?.id===leader.id && n===full.amount ? full.result : await panels(plan);
         screen.push(gainOver(result.screen,start.damage));
         gain.push(gainOver(result.damage,base));
       }

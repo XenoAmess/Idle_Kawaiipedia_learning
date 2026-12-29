@@ -1,4 +1,5 @@
 import test from 'node:test';
+import os from 'node:os';
 import assert from 'node:assert/strict';
 import {observe} from '../renderer.mjs';
 import {compareElixirs,screenPower} from '../elixirs.mjs';
@@ -237,7 +238,9 @@ test('use three matching stack quotes below 48, otherwise fall back to a measure
   }
 });
 
-test('a dominant power batch still needs a live positive rival when the team total hides every rival',async()=>{
+test('a dominant power batch still needs a live positive rival when the team total hides every rival',async t=>{
+  let cores=16;
+  t.mock.method(os,'availableParallelism',()=>cores);
   for (const item of ['attack_up','crit_mult_up']) {
     const s={epoch:9,endTick:100,roster:5,items:{[item]:50},mode:'normal',phase:'battle',
       resultLeft:9,view:'home',fever:{}};
@@ -291,7 +294,7 @@ test('a dominant power batch still needs a live positive rival when the team tot
     }
     const other=item==='attack_up'?'crit_mult_up':'attack_up';
     s.items[other]=50;
-    let drift=false;
+    let drift=false,full=false;
     let order=[];
     const control=api.elixirControl;
     api.elixirControl=(...args)=>{order.push('control');return control(...args);};
@@ -299,9 +302,10 @@ test('a dominant power batch still needs a live positive rival when the team tot
       order.push('preview');
       assert.equal(first.epoch,s.epoch);
       assert.equal(stock,50);
-      assert.deepEqual(plans.map(p=>p.amount),[3,3,3,25]);
+      assert.deepEqual(plans.map(p=>p.amount),full?[3,3,3,25,50]:[3,3,3,25]);
       const panels=plans.map(p=>price(p,true));
-      if (drift) panels[0].counters[40][2][1]++;
+      if (drift==='small') panels[0].screen*=2;
+      else if (drift) panels.at(full?4:0).counters[40][2][1]++;
       return {panels,elapsed:1500};
     };
     for (const changed of [false,true]) {
@@ -317,6 +321,21 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.deepEqual(carry,drift?[3,25,50]:[3,50]);
       assert.equal(best.amount,50);
     }
+    cores=32;
+    for (const [left,second,fault] of [[9,false,false],[9,false,'full'],[9,false,'small'],[7,false,false],[9,true,false]]) {
+      s.resultLeft=left;full=left>=8 && !second;drift=fault;
+      priced=[];carry=[];order=[];
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared,second);
+      const best=selectRecipient(finalists,rounds);
+      assert.equal(best.amount,50);
+      assert.equal(best.rivalGain,33000);
+      assert.equal(best.batchReview.parallel.checked,full?50:3);
+      assert.equal(best.batchReview.parallel.status,fault?'mismatch':'matched');
+      assert.deepEqual(carry,fault?[50,3,25,50]:full?[50]:[3,50]);
+      assert.deepEqual(priced.sort(),fault?['a','d','e']:['a']);
+      assert.deepEqual(order,['preview','control']);
+    }
+    cores=16;
     drift=false;
     const stale={...prepared,pool:prepared.pool.slice(0,-1)};
     priced=[];carry=[];

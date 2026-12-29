@@ -144,11 +144,11 @@ export class ReplayGate extends EventEmitter {
 }
 
 export async function withReplayWorkers(snapshot,run,{
-  gate,count=Math.max(1,Math.min(4,Math.floor(os.availableParallelism()/4))),
+  gate,count=Math.max(1,Math.min(4,Math.floor(os.availableParallelism()/4))),limit=4,
   spawn=()=>new Worker(import.meta.filename,{workerData:{snapshot},
     execArgv:['--experimental-vm-modules']})
 }={}) {
-  if (!Number.isInteger(count) || count<1 || count>4) throw new Error('Invalid replay worker count');
+  if (![4,5].includes(limit) || !Number.isInteger(count) || count<1 || count>limit) throw new Error('Invalid replay worker count');
   const workers=[],waiting=[];
   let failure;
   function fail(error) {
