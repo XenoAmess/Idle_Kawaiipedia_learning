@@ -1957,6 +1957,32 @@ test('a full failed twenty-member panel retires the stale route and bounds repea
   assert.equal(scout.targets,undefined);
 });
 
+test('an equipment regression can retire a late well quote only on a complete matching failure',()=>{
+  for (const [won,need] of [[8,25],[9,30]]) {
+    const t={won,lead:'a',owners:[{name:'b',id:'b'}]};
+    const step={tier:10,hits:[1024,1024,1024,1024],holdout:[1024,1024,278,1024,1024,1024,1024,1024],
+      lower:278/1024,native:652319388};
+    const q={won,need,expansion:true,passes:false,expected:-.00527,allies:[{name:'b',steps:[step]}]};
+    const scout=Object.assign(new TenScout(),{targets:t,epoch:6,next:1800000,lead:t.lead,confirmed:t});
+    for (const change of [v=>v.expansion=false,v=>v.need=20,v=>v.won=7,v=>v.passes=true,
+        v=>v.allies[0].name='c',v=>v.allies[0].steps[0].holdout.pop(),v=>v.allies[0].steps[0].lower=.99]) {
+      const other=structuredClone(q);
+      change(other);
+      assert.equal(scout.reviewed(t,other,1000),undefined);
+      assert.equal(scout.targets,t);
+    }
+    const s={epoch:6,mode:'normal',view:'home'};
+    assert.deepEqual(scout.reviewed(t,q,1000),{name:'b',tier:10,worst:278,delay:0});
+    assert.equal(scout.targets,undefined);
+    assert.equal(scout.confirmed,undefined);
+    assert.equal(scout.observe(s,2000),true);
+    scout.targets=t;
+    assert.equal(scout.reviewed(t,q,31000).delay,270000);
+    assert.equal(scout.observe(s,300999),undefined);
+    assert.equal(scout.observe(s,301000),true);
+  }
+});
+
 test('a rate-only live review retains the raw preparation panels and skips only an identical carry replay',async()=>{
   const {engine,snapshot,offers}=twentyFixture();
   const original=engine.estimateDpsByUnit,calls=[];

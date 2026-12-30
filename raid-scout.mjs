@@ -285,10 +285,13 @@ export class TenScout {
   }
   reviewed(targets,quote,now=Date.now()) {
     if (targets && targets===this.targets) {
-      // Growth can move the native forecast past tier ten, removing
-      // a planned tier-nine bonus. A complete failed seed panel is
-      // evidence to search again, never to lower the acceptance floor.
-      if (targets.won===7 && !targets.weapons && quote?.won===7 && quote.need===20 &&
+      // Growth can remove a planned tier-nine bonus. A weapon change
+      // can also destroy the odds while the native forecast still clears.
+      // Retire only a fully sampled miss for this party and owner.
+      const extra=expansionSize(targets.won);
+      const route=extra ? quote?.expansion===true && quote.need===extra :
+        targets.won===7 && quote?.need===20;
+      if (route && !targets.weapons && quote.won===targets.won &&
           quote.passes===false && !this.child && Number.isFinite(quote.expected)) {
         for (const ally of quote.allies??[]) for (const step of ally.steps??[]) {
           if (![9,10].includes(step.tier) || step.hits?.length!==4 || step.holdout?.length!==8 ||
