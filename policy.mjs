@@ -72,6 +72,24 @@ export function followsBlockedPhase(raid,clock) {
     Array.isArray(first?.blocked) && first.blocked.includes((clock-10000)%4000);
 }
 
+// Well stock can exceed the former two-pack limit for many minutes.
+// A fully paid power bill cannot benefit from waiting for its removal.
+// Borrow only the first idle result, with the same live training proof.
+function wellPreparation(s,raid,proof,forecast,ledger,now) {
+  const p=proof?.plan,c=p?.cost;
+  return !!(s.well && s.stage20Pack===false && s.supply20===false &&
+    s.raidBest===7 && raid.route.need===20 && s.resultLeft>=7 && now-raid.at<60000 &&
+    ledger && !ledger.pending && !ledger.study && proof?.at===raid.at && proof.epoch===s.epoch &&
+    ['formation','progress','equipped'].every(k=>proof[k] && proof[k]===s[k]) &&
+    p?.base===forecast && p.preparation?.id===raid.id && p.preparation.prep?.native===raid.predicted &&
+    p.won===7 && p.need===20 && p.lead===raid.route.leader && p.expected===raid.route.expected &&
+    c?.attack===0 && c.mult===0 && c.speed===0 && Number.isSafeInteger(c.rate) && c.rate>=0 &&
+    Number.isSafeInteger(s.items.crit_rate_up) && s.items.crit_rate_up>=c.rate &&
+    Array.isArray(p.picks) && p.picks.length && p.picks.some(q=>q.id===raid.id) &&
+    p.picks.every(q=>q.rank===s.ranks[q.id] &&
+      (q.favoriteSeconds??0)===(s.favoriteTimes?.[q.id]??0)));
+}
+
 // Two maximum attack doses. Check again as soon as the reserve shrinks.
 export const attackReserve=12;
 
@@ -542,8 +560,10 @@ export class Policy {
     const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) || qualifier ||
       (route?.won===3 && route.need===7 && (prepared || finish) && (this.damage.length<=1 ||
         (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)))));
+    const wellPrep=early && tenPrep && power[0]+power[1]>110 &&
+      wellPreparation(s,raid,this.training,this.forecast,ledger,now);
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
-      power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0);
+      (wellPrep || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
     if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         stockOk && raid.epoch===s.epoch && soloPhaseReady(raid,s.soloClock) &&
@@ -554,7 +574,7 @@ export class Policy {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRaid?
         {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:
-        early && (finish || tenPrep || qualifier)?{...raid,idleOpening:true,...(perFight?{perFight}:{})}:raid,
+        early && (finish || tenPrep || qualifier)?{...raid,idleOpening:true,...(wellPrep?{wellPrep:true}:{}),...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (reserveDose && !refill) return;

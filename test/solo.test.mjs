@@ -446,3 +446,39 @@ test('connection shutdown cancels a running replay and forbids another review on
   // The non-cloneable field would fail if a worker were started.
   await assert.rejects(soloOdds({bad:()=>{}},signal),{name:'AbortError'});
 });
+
+test('well stock does not strand a free twenty-person preparation on a first idle result',()=>{
+  const route={kind:'train',leader:'a',won:7,need:20,gain:.027,expected:.024,hp:10000,
+    members:[...'abcdefghijklmnop']};
+  const raid={route,id:'A',tier:9,best:0,rank:196,predicted:193,at:300000,epoch:2,
+    prep:{native:193,n:12288,hits:Array(12).fill(1024)}};
+  const inputs={formation:'F',progress:'P',equipped:'E',epoch:2};
+  const plan={need:20,won:7,lead:'a',cost:{rate:380,attack:0,mult:0,speed:0},expected:.024,
+    preparation:{id:'A',prep:raid.prep},base:1e8,picks:[{id:'A',rank:196,favoriteSeconds:252840}]};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[300],training:{...inputs,at:raid.at,plan}});
+  const items={attack_up:1249,crit_mult_up:688,crit_rate_up:2906,speed_up:0};
+  const state={...s,...inputs,items,well:{},stage20Pack:false,supply20:false,raidBest:7,
+    resultLeft:10,ranks:{A:196},favoriteTimes:{A:252840}};
+  const choose=(patch={},ledger={},now=312000,opening=true)=>
+    p.decide({...state,...patch},now,true,false,false,false,opening,ledger);
+  assert.equal(choose()?.prediction.wellPrep,true);
+  for (const patch of [{focused:true},{paused:true},{resultLeft:6.9},{fever:{charge:1650}},
+      {well:null},{supply20:true},{stage20Pack:true},{raidBest:8},{items:{...items,crit_rate_up:379}},
+      {favoriteTimes:{A:252900}},{ranks:{A:197}},{equipped:'new'},{progress:'new'},{epoch:3}])
+    assert.notEqual(choose(patch)?.action,'solo');
+  for(const saved of [{pending:{}},{study:{}}]) assert.notEqual(choose({},saved)?.action,'solo');
+  assert.notEqual(choose({}, {},360000)?.action,'solo');
+  assert.notEqual(choose({}, {},312000,false)?.action,'solo');
+  p.damage.push(301);
+  assert.notEqual(choose()?.action,'solo');
+  p.damage.pop();
+  for(const change of [q=>q.at++,q=>q.plan.base++,q=>q.plan.cost.attack++,q=>q.plan.cost.mult++,
+      q=>q.plan.preparation.id='B',q=>q.plan.preparation.prep.native++]) {
+    p.training=structuredClone({...inputs,at:raid.at,plan});
+    change(p.training);
+    assert.notEqual(choose()?.action,'solo');
+  }
+  p.training={...inputs,at:raid.at,plan};
+  raid.prep.hits[11]--;
+  assert.notEqual(choose()?.action,'solo');
+});
