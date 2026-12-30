@@ -11,7 +11,7 @@ import {auditTen,shortlistAuditor,tenControl,tenPreparation,trimWellPair} from '
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
 import {freeAdmissionReady,trainingReady} from '../raid-plan.mjs';
 import {trainingBattle,qualificationScores} from '../raid-training.mjs';
-import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming,twentyExchange} from '../raid-search.mjs';
+import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming,twentyExchange,repairWellPair} from '../raid-search.mjs';
 
 function fixture() {
   const ids=[...'abcdefghij'];
@@ -2075,6 +2075,39 @@ test('mixed refinement needs a funded path short of chance, two native steps and
   delete w.satellite.byUnit.h;
   w.units.i.name='h';
   assert.equal(trimWellPair(engine,c,r),undefined);
+});
+
+test('reprice one near miss above the failed chance, with both promotions and the existing ledger',()=>{
+  const {engine,snapshot}=fixture(),w=snapshot.world;
+  w.satellite.raid.best=8;
+  w.itemInventory={crit_rate_up:50,attack_up:0,crit_mult_up:0};
+  const c={snapshot,won:8,need:25,expansion:true,missing:1};
+  const old={name:'h',rate:1100,attack:100,mult:0,speed:0};
+  const best={passes:true,expansion:true,offers:[old],cost:{rate:1100,attack:100}};
+  const timing=tenTiming(c,best.offers);
+  const near=(rate=700,attack=125,lower=956/1024)=>({
+    passes:false,offers:[{...old,rate,attack}],
+    allies:[{name:'h',steps:[{tier:9,lower:1},{tier:10,lower}]}]
+  });
+  const failed=near(),result={best,timing,results:[near(600,125,922/1024),failed,best]};
+  const prior=structuredClone({c,result});
+  const pick=repairWellPair(engine,c,result,{attack_up:{a:175}});
+  assert.deepEqual(pick,{name:'h',before:1100,after:800,extraAttack:25,
+    offers:[{...old,attack:125,rate:800}]});
+  assert.deepEqual({c,result},prior);
+  assert.equal(repairWellPair(engine,c,{...result,results:[near(700,100)]}).extraAttack,0);
+  assert.equal(repairWellPair(engine,c,result,{attack_up:{a:176}}),undefined);
+  assert.equal(repairWellPair(engine,c,{...result,timing:{wellMinutes:0,windows:1}}),undefined);
+  assert.equal(repairWellPair(engine,{...c,projectedSeven:true},result),undefined);
+  for(const bad of [near(900,150),near(1000),near(700,125,963/1024),near(600,125,922/1024),
+    {...failed,passes:true},{...failed,offers:[{...failed.offers[0],outfit:[]}]},
+    {...failed,offers:[{...failed.offers[0],name:'i'}]}])
+    assert.equal(repairWellPair(engine,c,{...result,results:[bad]}),undefined);
+  engine.soloFight=()=>92;
+  assert.equal(repairWellPair(engine,c,result),undefined);
+  engine.soloReach=()=>102;
+  engine.soloFight=()=>102;
+  assert.equal(repairWellPair(engine,c,result),undefined);
 });
 
 test('five additional well allies are priced only on detached copies at both final gates',async()=>{

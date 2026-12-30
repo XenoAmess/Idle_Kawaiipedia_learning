@@ -9,7 +9,7 @@ import {raidLedger} from './raid-plan.mjs';
 import {permanentStats} from './growth.mjs';
 import {loadEstimator} from './replay.mjs';
 import {qualificationScores} from './raid-training.mjs';
-import {tenControl,shortlistAuditor,minimumTenClearRate,expansionParty} from './raid-audit.mjs';
+import {tenControl,shortlistAuditor,minimumTenClearRate,expansionParty,testWellPair} from './raid-audit.mjs';
 
 function grid(limit,spacing,used=0) {
   // Align interior probes to cumulative consumption. Always include both
@@ -276,6 +276,39 @@ export function twentyExchange(control,best,spent,screen) {
       selected={offers,windows:after.windows,mult:row.mult};
   }
   return selected?.offers;
+}
+
+// An independent miss can eliminate an entire coarse power/crit pair.
+// Retry the next 100 chance only if it still beats the chosen waiting
+// time. Vary one bill, keeping its owner, order and every other receipt.
+export function repairWellPair(engine,control,result,spent) {
+  const {best,results,timing}=result;
+  if (!expansionParty(control) || !best?.passes || !best.expansion || !(timing?.wellMinutes>0) ||
+      best.offers.length!==control.missing || best.offers.some(o=>o.speed || o.weapon || o.outfit)) return;
+  const budget=tenBudget(control,spent);
+  if (!budget) return;
+  const choices=[];
+  for (const failed of results) {
+    if (failed.passes!==false || failed.offers.some(o=>o.speed || o.outfit || o.weapon)) continue;
+    for (const [i,ally] of (failed.allies??[]).entries()) {
+      const prev=failed.offers[i],steps=ally.steps;
+      if (steps?.length!==2 || steps[0].tier!==9 || steps[0].lower!==1 || steps[1].tier!==10 ||
+          !(steps[1].lower>=minimumTenClearRate-16/1024 && steps[1].lower<minimumTenClearRate) ||
+          !prev || prev.name!==ally.name || !(prev.attack>0) || prev.mult || !Number.isSafeInteger(prev.rate) ||
+          prev.rate<0) continue;
+      const index=best.offers.findIndex(o=>o.name===ally.name),old=best.offers[index];
+      if (!old || old.mult || !(old.attack>0)) continue;
+      const rate=prev.rate+100,extra=prev.attack-old.attack;
+      if (rate>old.rate-100 || ![0,25].includes(extra) ||
+          best.cost.attack+extra>budget.remaining.attack_up) continue;
+      const offer={...old,attack:prev.attack,rate},offers=best.offers.with(index,offer);
+      const windows=tenTiming(control,offers).windows;
+      if (windows<timing.windows) choices.push({windows,offer,offers,extra,before:old.rate});
+    }
+  }
+  const pick=choices.sort((a,b)=>a.windows-b.windows || a.extra-b.extra)[0];
+  if (!pick || !testWellPair(engine,control,pick.offer)) return;
+  return {name:pick.offer.name,before:pick.before,after:pick.offer.rate,extraAttack:pick.extra,offers:pick.offers};
 }
 
 export async function searchTen(engine,control,{limit=6,spent,onBlocked,compareOutfits}={}) {

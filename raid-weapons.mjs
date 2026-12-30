@@ -2,7 +2,7 @@
 // qualifications. The scout must start over after every real change.
 import {changeGear,replay} from './replay.mjs';
 import {auditTen,expansionParty,shortlistAuditor,tenControl,trimFinalChance,trimWellPair} from './raid-audit.mjs';
-import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen} from './raid-search.mjs';
+import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen,repairWellPair} from './raid-search.mjs';
 
 function safeWeapon(item,id,slot='weapon') {
   return item?.instanceId && item.ownerUnitId===id && item.slot===slot && item.quality===6 &&
@@ -196,25 +196,30 @@ export async function scoutRematch(engine,control,spent,limit=6) {
     const direct=trimFinalChance(engine,control,result.best);
     const trim=direct || (limit>1 && Date.now()-started<240000 &&
       trimWellPair(engine,control,result.best));
-    if (!trim) return result;
-    const {offers,...saving}=trim;
-    const audit=result.best.fittings?.length ? await weaponAudit(engine,control)(offers) :
-      await auditTen(engine,control,offers);
-    result.results.push({offers,...audit});
-    result.tested++;
-    if (!audit.passes) return result;
-    result.passed++;
-    const timing=tenTiming(control,offers);
-    // For a mixed bill, require an actual shorter wait and a better
-    // return per window on both independent panels and their worst case.
-    const better=direct ? audit.expected>=result.best.expected && timing.windows<=result.timing.windows :
-      timing.windows<result.timing.windows && ['primary','independent','expected'].every(k=>
-        audit[k]>=.01 && audit[k]/timing.windows>result.best[k]/result.timing.windows);
-    if (better && audit.allies.find(q=>q.name===trim.name)?.steps[0]?.lower===1) {
-      result.best=result.results.at(-1);
-      result.timing=timing;
-      result.saving=saving;
-    }
+    const compare=async (proposal,field)=>{
+      if (!proposal) return;
+      const {offers,...saving}=proposal;
+      const audit=result.best.fittings?.length ? await weaponAudit(engine,control)(offers) :
+        await auditTen(engine,control,offers);
+      result.results.push({offers,...audit});
+      result.tested++;
+      if (!audit.passes) return;
+      result.passed++;
+      const timing=tenTiming(control,offers);
+      // For a mixed bill, require an actual shorter wait and a better
+      // return per window on both independent panels and their worst case.
+      const better=direct ? audit.expected>=result.best.expected && timing.windows<=result.timing.windows :
+        timing.windows<result.timing.windows && ['primary','independent','expected'].every(k=>
+          audit[k]>=.01 && audit[k]/timing.windows>result.best[k]/result.timing.windows);
+      if (better && audit.allies.find(q=>q.name===proposal.name)?.steps[0]?.lower===1) {
+        result.best=result.results.at(-1);
+        result.timing=timing;
+        result[field]=saving;
+      }
+    };
+    await compare(trim,'saving');
+    if (!direct && limit>1 && Date.now()-started<240000)
+      await compare(repairWellPair(engine,control,result,spent),'repair');
     return result;
   }
   return searchTen(engine,control,{spent,limit,

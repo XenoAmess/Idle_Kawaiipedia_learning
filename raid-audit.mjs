@@ -292,8 +292,7 @@ export function trimWellPair(engine,control,report) {
   if (!expansionParty(control) || !report?.passes || !report.expansion ||
       report.offers?.length!==control.missing || report.allies?.length!==control.missing ||
       report.offers.some(o=>o.weapon || o.outfit || o.speed)) return;
-  const {snapshot:s}=control,{angels}=engine.satelliteDefinition();
-  const stock=s.world.itemInventory?.crit_rate_up;
+  const stock=control.snapshot.world.itemInventory?.crit_rate_up;
   if (!Number.isSafeInteger(stock) || stock<0 || !(report.cost?.rate>stock)) return;
   const index=report.offers.map((o,i)=>i).filter(i=>{
     const o=report.offers[i],a=report.allies[i];
@@ -303,22 +302,28 @@ export function trimWellPair(engine,control,report) {
   }).sort((i,j)=>report.offers[j].rate-report.offers[i].rate)[0];
   if (index===undefined) return;
   const offer=report.offers[index],{name,rate}=offer;
-  const owners=Object.values(s.world.units).filter(u=>u.name===name && u.constellation>0);
+  for (const cut of [75,50,25]) {
+    const q={...offer,rate:rate-cut};
+    if (testWellPair(engine,control,q))
+      return {name,before:rate,after:q.rate,offers:report.offers.with(index,q)};
+  }
+}
+
+export function testWellPair(engine,control,offer) {
+  const {snapshot:s}=control,{angels}=engine.satelliteDefinition();
+  const owners=Object.values(s.world.units).filter(u=>u.name===offer.name && u.constellation>0);
   if (owners.length!==1) return;
   const id=owners[0].id,entry=s.world.satellite.byUnit[id];
   if (engine.isAngelUnit(id) || (entry?.best??0)>=9 || (entry?.best??0)!==(entry?.equipped??0)) return;
-  for (const cut of [75,50,25]) {
-    const q={...offer,rate:rate-cut},trial=structuredClone(s);
-    add(trial,id,q);
-    const w=trial.world,u=w.units[id],stats=trial.stats[id];
-    const first=Math.round(engine.soloReach(w,u,stats));
-    if (!(first>=angels[8].total && first<angels[9].total)) continue;
-    const pass=(tier,floor)=>[271000,310000,350000,400000,430000,470000].every(seed=>
-      qualificationScores(engine,w,u,stats,angels[tier-1].total,seed,2048,floor));
-    if (!pass(9,1024) || engine.commitSatelliteResult(w,id,first,1)?.equipped!==9 ||
-        !pass(10,minimumTenClearRate*1024)) continue;
-    return {name,before:rate,after:q.rate,offers:report.offers.with(index,q)};
-  }
+  const trial=structuredClone(s);
+  add(trial,id,offer);
+  const w=trial.world,u=w.units[id],stats=trial.stats[id];
+  const first=Math.round(engine.soloReach(w,u,stats));
+  if (!(first>=angels[8].total && first<angels[9].total)) return;
+  const pass=(tier,floor)=>[271000,310000,350000,400000,430000,470000].every(seed=>
+    qualificationScores(engine,w,u,stats,angels[tier-1].total,seed,2048,floor));
+  return pass(9,1024) && engine.commitSatelliteResult(w,id,first,1)?.equipped===9 &&
+    pass(10,minimumTenClearRate*1024);
 }
 
 // Refine a single direct tier-ten chance leg on a fresh seed panel.
