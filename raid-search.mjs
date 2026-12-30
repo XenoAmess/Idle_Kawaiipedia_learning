@@ -167,12 +167,12 @@ export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false
     const margin=(1+Math.max(0,1-loss)*gain)/alt-1;
     if (margin<.01) return;
     if (line.length===missing) {
-      if (requireWeapon && !line.some(o=>o.weapon)) return;
+      if (requireWeapon && !line.some(o=>o.weapon || o.outfit?.length)) return;
       for (const name of required) if (!names.has(name)) return;
       const {windows,refills}=tenTiming(control,line);
       const score=margin/windows;
-      const offers=line.map(({name,rate,attack,mult,weapon})=>({name,rate,attack,mult,speed:0,
-        ...(weapon?{weapon}:{})}));
+      const offers=line.map(({name,rate,attack,mult,weapon,outfit})=>({name,rate,attack,mult,speed:0,
+        ...(weapon?{weapon}:{}),...(outfit?{outfit}:{})}));
       const choice={offers,score,refills};
       if (!leastRefills || refills<leastRefills.refills ||
           (refills===leastRefills.refills && score>leastRefills.score))
@@ -202,8 +202,8 @@ export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false
 // A single optimistic 64-sample dose can occupy every finalist. When
 // the full qualification check rejects it, prefer a fresh allocation
 // within the same audit budget. Keep the original list as a fallback.
-const variant=({name,attack=0,mult=0,rate=0,speed=0,weapon})=>
-  JSON.stringify([name,attack,mult,rate,speed,weapon?.to]);
+const variant=({name,attack=0,mult=0,rate=0,speed=0,weapon,outfit})=>
+  JSON.stringify([name,attack,mult,rate,speed,weapon?.to,outfit?.map(c=>c.to)]);
 export async function auditShortlist(groups,rank,audit) {
   const initial=rank(groups),results=[],failed=new Set(),seen=new Set();
   const key=offers=>JSON.stringify(offers.map(variant).sort());
@@ -269,7 +269,7 @@ export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
   const passed=results.filter(r=>r.passes);
   const value=r=>r.expected/tenTiming(control,r.offers).windows;
   const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
-  if (!best && onBlocked && control.won===6 && budget && !budget.required.size) {
+  if (!best && onBlocked && (control.won===6 || tierEighteen(control)) && budget && !budget.required.size) {
     // A failed coarse winner can still outrank every weapon candidate.
     // Exclude the individual doses disproved by the full frame trials.
     const failed=new Set(results.flatMap(r=>(r.allies??[])

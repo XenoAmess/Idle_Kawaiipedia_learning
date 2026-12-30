@@ -18,7 +18,7 @@ export function tenTargets(control,result) {
   const units=Object.values(control.snapshot.world.units),owners=[];
   for (const offer of result.offers) {
     // A projection assuming even one unfitted weapon is never a dose target.
-    if (offer.weapon) return;
+    if (offer.weapon || offer.outfit) return;
     const matches=units.filter(u=>u.name===offer.name && u.constellation>0);
     const u=matches[0],goal={};
     if (matches.length!==1 || !u.id || owners.some(p=>p.id===u.id)) return;

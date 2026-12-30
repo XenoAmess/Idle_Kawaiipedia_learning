@@ -15,7 +15,7 @@ export function tenTrainingPlan(snapshot,quote) {
   for(const [i,offer] of quote.offers.entries()) {
     const owners=Object.values(w.units).filter(u=>u.name===offer.name && u.constellation>0);
     const u=owners[0],ally=quote.allies[i];
-    if (offer.weapon || owners.length!==1 || ally.name!==offer.name || !u.permanentItemUses) return;
+    if (offer.weapon || offer.outfit || owners.length!==1 || ally.name!==offer.name || !u.permanentItemUses) return;
     const best=sat.byUnit[u.id]?.best??0;
     if ((sat.byUnit[u.id]?.equipped??0)!==best) return;
     picks.push({...offer,id:u.id,best,rank:u.constellation,favoriteSeconds:u.favoriteSeconds,
@@ -47,7 +47,7 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   if (!Number.isSafeInteger(stock) || stock<1) return;
   let loss=0,rate=0,attack=0,mult=0;
   for (const q of p.picks) {
-    if (!q?.id || q.weapon || !q.used || !(q.rank>0 && s.ranks[q.id]===q.rank) ||
+    if (!q?.id || q.weapon || q.outfit || !q.used || !(q.rank>0 && s.ranks[q.id]===q.rank) ||
         (q.favoriteSeconds??0)!==(s.favoriteTimes?.[q.id]??0) ||
         !Number.isInteger(q.best) || q.best<0 || q.best>=10 ||
         ![q.rate,q.attack,q.mult,q.used.crit_rate_up,q.used.attack_up,q.used.crit_mult_up,q.used.speed_up]

@@ -36,32 +36,127 @@ export function weaponRows(engine,control,u) {
   return [];
 }
 
+
+// Tier eighteen has four open slots and an owner can need both pieces.
+// Consider either order, but require each intermediate solo to improve.
+// This is an offline list only. The ordinary team comparison follows.
+export function soloFittings(engine,control,u) {
+  const {snapshot:s}=control,{world:w}=s,id=u.id,entry=w.satellite.byUnit[id];
+  const owner=w.equipment?.byUnit[id],stats=s.stats[id],pool=s.pool?.[id];
+  if (control.won!==7 || control.need!==20 || w.satellite.raid.best!==7 || !owner?.equipped ||
+      owner.pending || !Array.isArray(owner.items) || !Array.isArray(pool) || !stats || id===control.lead ||
+      !(u.constellation>0) || engine.isAngelUnit(id) || (entry?.best??0)>=10 ||
+      (entry?.best??0)!==(entry?.equipped??0)) return [];
+  const price=snapshot=>Math.round(engine.soloReach(snapshot.world,u,stats));
+  const base=price(s);
+  if (!(base>0 && Number.isFinite(base))) return [];
+  function slots(slot) {
+    const from=owner.equipped[slot];
+    const valid=item=>item?.instanceId && item.ownerUnitId===id && item.slot===slot &&
+      item.quality===6 && !item.locked && !item.legacy && !item.autoSalvage && !item.reforge?.pending;
+    const current=owner.items.filter(item=>item.instanceId===from);
+    if (current.length!==1 || !valid(current[0])) return [];
+    return pool.filter(i=>valid(i) && i.instanceId!==from &&
+      pool.filter(t=>t.instanceId===i.instanceId).length===1).map(i=>{
+      const change={unitId:id,slot,from,to:i.instanceId};
+      return {change,value:price(changeGear(s,change))};
+    });
+  }
+  const weapons=slots('weapon'),jewels=slots('jewel');
+  const improves=(a,b)=>Number.isFinite(a) && a>=b*1.01;
+  const options=[...weapons,...jewels].filter(t=>improves(t.value,base))
+    .map(t=>({value:t.value,outfit:[t.change]}));
+  for (const weapon of weapons) for (const jewel of jewels) {
+    if (!improves(weapon.value,base) && !improves(jewel.value,base)) continue;
+    const value=price(changeGear(changeGear(s,weapon.change),jewel.change));
+    const first=[weapon,jewel].find(t=>improves(t.value,base) && improves(value,t.value));
+    if (first) options.push({value,outfit:[first.change,(first===weapon?jewel:weapon).change]});
+  }
+  return options.sort((a,b)=>b.value-a.value || a.outfit.length-b.outfit.length);
+}
+
+// Rehearse only the best few loadouts for each owner. An attractive
+// single fight cannot excuse an ordinary regression on either step.
+// Keep the worn options in the ranking, including zero-cost allies.
+async function searchTwentyGear(engine,control,{spent,survivors,limit}) {
+  if (!control.snapshot.pool || Object.values(spent??{}).some(ledger=>Object.keys(ledger??{}).length)) return;
+  const {snapshot}=control,groups=survivors.map(group=>[...group]);
+  const {angels}=engine.satelliteDefinition(),gain=(angels[17].damage-angels[16].damage)/(1+angels[16].damage);
+  const rank=rows=>rankTen(control,rows,gain,limit,spent,true);
+  const compare=fittingComparison(engine,control);
+  const units=Object.values(snapshot.world.units);
+  for (const u of units) {
+    if (!u.name || units.filter(x=>x.constellation>0 && x.name===u.name).length!==1) continue;
+    const group=groups.find(g=>g[0].name===u.name);
+    if (group?.some(o=>!o.loss && !o.rate && !o.attack && !o.mult)) continue;
+    for (const {outfit} of soloFittings(engine,control,u).slice(0,3)) {
+      const candidate=outfit.reduce(changeGear,snapshot);
+      const rows=screenAlly(engine,{...control,snapshot:candidate},u);
+      if (!rows.length || !(await compare([{name:u.name,outfit}])).fittings) continue;
+      const fitted=rows.map(row=>({...row,outfit}));
+      if (group) group.push(...fitted);
+      else groups.push(fitted);
+      break;
+    }
+  }
+  const anchor=rank(groups)[0];
+  if (!anchor) return;
+  if (limit>1) for (const offer of anchor) {
+    const u=units.find(u=>u.constellation>0 && u.name===offer.name);
+    const candidate=(offer.outfit??[]).reduce(changeGear,snapshot);
+    const group=groups.find(g=>g[0].name===offer.name);
+    for (const row of screenAlly(engine,{...control,snapshot:candidate},u,offer)) {
+      if (!group.some(t=>t.attack===row.attack && t.rate===row.rate && t.mult===row.mult &&
+        !!offer.outfit===!!t.outfit)) group.push({...row,...(offer.outfit?{outfit:offer.outfit}:{})});
+    }
+  }
+  const shortlist=rows=>{
+    const ranked=rank(rows);
+    if (rows!==groups) return ranked;
+    return [anchor,...ranked.filter(x=>JSON.stringify(x)!==JSON.stringify(anchor))].slice(0,limit);
+  };
+  const results=await auditShortlist(groups,shortlist,weaponAudit(engine,control,true,compare));
+  const passed=results.filter(r=>r.passes && r.fittings?.length);
+  const score=r=>r.expected/tenTiming(control,r.offers).windows;
+  const best=passed.toSorted((a,b)=>score(b)-score(a))[0];
+  return {candidates:groups.length,tested:results.length,passed:passed.length,best,results};
+}
+
 // Reprice the party against the same equipment on both sides. Every
 // intermediate state also has to improve the owner's ordinary output.
-function weaponAudit(engine,control,screen=false) {
-  const cache=new Map(),auditors=new Map();
+function fittingComparison(engine,control) {
+  const cache=new Map();
   return async offers=>{
     let snapshot=control.snapshot,prior=snapshot.reference;
     const fittings=[],key=[];
-    for (const {name,weapon} of offers) {
-      if (!weapon) continue;
-      const id=weapon.unitId,u=snapshot.world.units[id];
-      key.push([id,weapon.to]);
+    const changes=offers.flatMap(({name,weapon,outfit})=>(outfit??(weapon?[weapon]:[]))
+      .map(change=>({name,change})));
+    for (const {name,change} of changes) {
+      const id=change.unitId,u=snapshot.world.units[id];
+      key.push([id,change.slot,change.from,change.to]);
       const prefix=JSON.stringify(key);
-      const trial=changeGear(snapshot,weapon);
+      const trial=changeGear(snapshot,change);
       if (!cache.has(prefix)) cache.set(prefix,await replay(engine.estimateDpsByUnit,trial,
         {samples:control.samples,seconds:30}));
       const after=cache.get(prefix),own=prior.dps[id],next=after.dps[id];
       if (!(own>0 && next>=own*1.01 && after.damage>=prior.damage) ||
           !Number.isFinite(next+after.damage)) return {passes:false,reason:'weapon comparison',name};
-      fittings.push({name,change:weapon,before:prior.damage,after:after.damage,personal:next/own-1,
+      fittings.push({name,change,before:prior.damage,after:after.damage,personal:next/own-1,
         original:Math.round(engine.soloReach(snapshot.world,u,snapshot.stats[id])),
         predicted:Math.round(engine.soloReach(trial.world,u,trial.stats[id]))});
       snapshot=trial;
       prior=after;
     }
-    const fitted={...control,snapshot,base:prior.damage};
-    const loadout=JSON.stringify(key);
+    return {fitted:{...control,snapshot,base:prior.damage},loadout:JSON.stringify(key),fittings};
+  };
+}
+
+function weaponAudit(engine,control,screen=false,compare=fittingComparison(engine,control)) {
+  const auditors=new Map();
+  return async offers=>{
+    const priced=await compare(offers);
+    if (!priced.fittings) return priced;
+    const {fitted,loadout,fittings}=priced;
     if (screen && !auditors.has(loadout)) auditors.set(loadout,shortlistAuditor(engine,fitted));
     const result=screen ? await auditors.get(loadout)(offers) : await auditTen(engine,fitted,offers);
     return {...result,fittings};
@@ -93,7 +188,8 @@ export async function searchWeapons(engine,control,{limit=6,spent,survivors}={})
 
 export function scoutRematch(engine,control,spent,limit=6) {
   return searchTen(engine,control,{spent,limit,
-    onBlocked:survivors=>searchWeapons(engine,control,{limit,spent,survivors})});
+    onBlocked:survivors=>control.won===7 ? searchTwentyGear(engine,control,{limit,spent,survivors}) :
+      searchWeapons(engine,control,{limit,spent,survivors})});
 }
 
 // A scout can outlive several battles. Retain only a proposed allocation,

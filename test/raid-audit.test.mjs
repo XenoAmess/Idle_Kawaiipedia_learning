@@ -1601,3 +1601,64 @@ test('the tier eighteen search prices all four owners before choosing on a detac
   assert.ok(result.best.passes && result.best.independent>=.01);
   assert.deepEqual(snapshot,prior);
 });
+
+function twentyGearFixture() {
+  const f=twentyFixture(),{snapshot,engine}=f;
+  const item=(slot,instanceId)=>({instanceId,ownerUnitId:'j',slot,quality:6});
+  const owner={equipped:{weapon:'old',jewel:'oldgem'},items:[item('weapon','old'),item('jewel','oldgem')]};
+  snapshot.world.equipment={byUnit:{j:owner}};
+  snapshot.pool={j:[item('weapon','fresh'),item('jewel','gem')]};
+  const reach=engine.soloReach,estimate=engine.estimateDpsByUnit;
+  const index=w=>Number(w.equipment.byUnit.j.equipped.weapon==='fresh')+
+    2*Number(w.equipment.byUnit.j.equipped.jewel==='gem');
+  f.reach=[20,55,30,120];
+  f.dps=[10,20,9,40];
+  engine.soloReach=(w,u)=>u.id==='j'?f.reach[index(w)]:reach(w,u);
+  engine.soloFight=(w,u)=>engine.soloReach(w,u);
+  engine.estimateDpsByUnit=(w,...args)=>new Map([
+    ['a',estimate(w,...args).get('a')*1e6],['j',f.dps[index(w)]]]);
+  snapshot.reference={damage:327000000300,dps:{a:10900000000,j:10}};
+  return f;
+}
+
+test('tier eighteen can discover two sequential Q6 changes without counting either as worn',async()=>{
+  const {engine,snapshot}=twentyGearFixture(),prior=structuredClone(snapshot);
+  const c=await tenControl(engine,snapshot);
+  assert.equal((await searchTen(engine,c)).best,undefined);
+  const result=await scoutRematch(engine,c,{},4);
+  assert.ok(result.best?.passes);
+  assert.deepEqual(result.best.fittings.map(x=>[x.change.slot,x.original,x.predicted]),
+    [['weapon',20,55],['jewel',55,120]]);
+  assert.equal(result.best.base,result.best.fittings[1].after);
+  assert.equal(tenTargets(c,result.best),undefined);
+  assert.equal(weaponRoute(c,result.best),undefined);
+  assert.deepEqual(c.snapshot,prior);
+  assert.deepEqual(snapshot,prior);
+});
+
+test('a stronger solo jewel losing ordinary damage leaves a qualifying weapon as fallback',async()=>{
+  const f=twentyGearFixture(),{engine,snapshot}=f;
+  f.reach=[20,115,25,120];
+  f.dps=[10,20,12,19];
+  const ctrl=await tenControl(engine,snapshot);
+  const result=await scoutRematch(engine,ctrl,{},4);
+  assert.deepEqual(result.best.fittings.map(q=>q.change.slot),['weapon']);
+  f.dps[1]=9;
+  assert.equal((await scoutRematch(engine,ctrl,{},4)).best,undefined);
+});
+
+test('skip a tier eighteen pair on a locked, ambiguous, pending or lower quality jewel',async()=>{
+  const {engine,snapshot}=twentyGearFixture();
+  const run=s=>scoutRematch(engine,s,{},4);
+  for(const side of ['worn','pool']) for(const patch of [{locked:true},{quality:5},{quality:7},
+      {slot:'weapon'},{ownerUnitId:'i'},{autoSalvage:true},{legacy:true},{reforge:{pending:true}}]){
+    const c=await tenControl(engine,snapshot),s=c.snapshot;
+    Object.assign(side==='pool'?s.pool.j[1]:s.world.equipment.byUnit.j.items[1],patch);
+    assert.equal((await run(c)).best,undefined);
+  }
+  for(const change of [s=>s.pool.j.push({...s.pool.j[1]}),s=>s.world.equipment.byUnit.j.pending=true]) {
+    const c=await tenControl(engine,snapshot);
+    change(c.snapshot);
+    assert.equal((await run(c)).best,undefined);
+  }
+});
