@@ -482,3 +482,35 @@ test('well stock does not strand a free twenty-person preparation on a first idl
   raid.prep.hits[11]--;
   assert.notEqual(choose()?.action,'solo');
 });
+
+test('a paid twenty-person route can use a spare well opening with every half above the floor',()=>{
+  const contenders=['P','J','A','T'],members=Array.from({length:16},(_,i)=>'u'+i);
+  const route={kind:'qualify',won:7,need:20,leader:'u0',members,contenders,
+    gain:1/37,solo:4e17,hp:180e9};
+  const checks=contenders.map((id,i)=>({id,native:700000000-i*1000000,
+    clears:[[256,256],[244,243],[237,248],[256,256]][i]}));
+  const raid={route,id:'P',best:0,tier:10,predicted:checks[0].native,epoch:2,at:300000,
+    qualification:{accepted:true,goal:633815530,samples:512,checks},
+    inputs:contenders.map(id=>({id,rank:80,favoriteSeconds:0}))};
+  const state={...s,epoch:2,raidBest:7,resultLeft:9,well:{},stage20Pack:false,supply20:false,
+    items:{attack_up:71,crit_mult_up:68},ranks:{P:80,J:80,A:80,T:80},favoriteTimes:{}};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[300,400]});
+  const get=(patch={},now=320000,ledger={})=>p.decide({...state,...patch},now,true,false,false,false,true,ledger);
+  const q=get();
+  assert.equal(q.action,'solo');
+  assert.ok(q.prediction.wellQual && q.prediction.idleOpening);
+  assert.ok(q.prediction.perFight<.005 && q.prediction.perFight*5>.02);
+  for (const patch of [{supply20:true},{stage20Pack:true},{well:null},{raidBest:6},
+      {favoriteTimes:{J:60}},{ranks:{P:80,J:79,A:80,T:80}},{epoch:3},{resultLeft:6.9},
+      {focused:true},{paused:true},{fever:{charge:1650}}])
+    assert.notEqual(get(patch)?.action,'solo');
+  for (const patch of [{study:{}},{pending:{}}])
+    assert.notEqual(get({},320000,patch)?.action,'solo');
+  assert.notEqual(get({},360000)?.action,'solo');
+  assert.notEqual(p.decide(state,320000,true,false,false,false,false,{})?.action,'solo');
+  checks[2].clears[0]=230;
+  assert.notEqual(get()?.action,'solo');
+  checks[2].clears[0]=237;
+  route.gain=.022;
+  assert.notEqual(get()?.action,'solo');
+});

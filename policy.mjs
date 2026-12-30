@@ -44,6 +44,17 @@ export function qualificationValue(raid) {
   return r.gain*(1-misses/256)/(ids.length+1);
 }
 
+// There is no repeatable supply fight in the well build. At twenty
+// members, charge the worst half of every contender against the whole
+// route. Keep the 231/256 floor in qualificationValue even when the
+// per-fight value of four qualifications plus a rematch is below .8%.
+function wellQualification(raid,s,value) {
+  const r=raid?.route,n=r?.contenders?.length;
+  return !!(s.well && s.stage20Pack===false && s.supply20===false && s.raidBest===7 &&
+    r?.kind==='qualify' && r.won===7 && r.need===20 && n>=1 && n<=4 &&
+    value*(n+1)>=.02 && s.resultLeft>=7);
+}
+
 // After a tier-nine preparation, a second idle settlement may be the
 // first one with a fresh price for all remaining contenders.
 // Never compete with a quoted refill or bypass the live qualification.
@@ -56,7 +67,7 @@ export function tenQualificationOpening(raid,s,now) {
     raid.qualification.checks.every(q=>q.clears.every(n=>n===256));
   return !!(r?.kind==='qualify' && lateParty(r) && r.solo>=4*r.hp &&
     now>=raid.at && now-raid.at<60000 && raid.epoch===s.epoch &&
-    (value>=.008 || perfect) && r.members.includes(r.leader) &&
+    (value>=.008 || perfect || wellQualification(raid,s,value)) && r.members.includes(r.leader) &&
     Array.isArray(raid.inputs) && raid.inputs.length===r.contenders.length &&
     raid.inputs.every(({id,rank,favoriteSeconds},i)=>id===r.contenders[i] &&
       Number.isSafeInteger(rank) && rank>0 && rank===s.ranks?.[id] && s.favoriteTimes &&
@@ -556,14 +567,16 @@ export class Policy {
       raid.tier===9 && raid.best<9 && raid.rank>0 && s.ranks?.[raid.id]===raid.rank &&
       raid.prep?.native===raid.predicted && raid.prep?.n===(route.need===20?12288:4096) &&
       raid.prep.hits?.length===(route.need===20?12:4) && raid.prep.hits.every(n=>n===1024);
-    const qualifier=prepWindow && !refill && this.damage.length<=2 && tenQualificationOpening(raid,s,now);
+    const qualifier=prepWindow && !refill && !ledger?.study && !ledger?.pending &&
+      this.damage.length<=2 && tenQualificationOpening(raid,s,now);
     const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) || qualifier ||
       (route?.won===3 && route.need===7 && (prepared || finish) && (this.damage.length<=1 ||
         (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)))));
     const wellPrep=early && tenPrep && power[0]+power[1]>110 &&
       wellPreparation(s,raid,this.training,this.forecast,ledger,now);
+    const wellQual=qualifier && !!ledger && wellQualification(raid,s,perFight);
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
-      (wellPrep || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
+      (wellPrep || wellQual || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
     if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         stockOk && raid.epoch===s.epoch && soloPhaseReady(raid,s.soloClock) &&
@@ -574,7 +587,7 @@ export class Policy {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRaid?
         {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:
-        early && (finish || tenPrep || qualifier)?{...raid,idleOpening:true,...(wellPrep?{wellPrep:true}:{}),...(perFight?{perFight}:{})}:raid,
+        early && (finish || tenPrep || qualifier)?{...raid,idleOpening:true,...(wellPrep?{wellPrep:true}:{}),...(wellQual?{wellQual:true}:{}),...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (reserveDose && !refill) return;
