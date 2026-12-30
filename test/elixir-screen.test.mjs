@@ -371,7 +371,7 @@ test('a late-game pair can screen before a forecast without carrying any price i
   assert.equal(late.calls.length,6);
 });
 
-test('reserve the last four seconds but finish tiny and medium well shortlists before settlement',async t=>{
+test('reserve four seconds for handoff across all isolated well shortlist sizes',async t=>{
   let elapsed=0;
   t.mock.method(performance,'now',()=>elapsed);
   for (const [diff,delay,budget] of [[{},537,3600],[{battleLeft:7},600,3000],
@@ -379,6 +379,11 @@ test('reserve the last four seconds but finish tiny and medium well shortlists b
       [{well:null},537,2400],[{items:{attack_up:24,crit_mult_up:95}},537,3200],
       [{items:{attack_up:0,crit_mult_up:97}},537,2400],
       [{items:{attack_up:0,crit_mult_up:2}},630,3600],
+      [{items:{attack_up:0,crit_mult_up:4}},630,3600],
+      [{items:{attack_up:0,crit_mult_up:6},battleLeft:7.1},616.4,3100],
+      [{items:{attack_up:0,crit_mult_up:6},battleLeft:7.08},616.4,3080],
+      [{items:{attack_up:0,crit_mult_up:23}},720,3600],
+      [{items:{attack_up:24,crit_mult_up:6}},630,3000],
       [{items:{attack_up:1,crit_mult_up:3},battleLeft:7},600,3000],
       [{items:{attack_up:0,crit_mult_up:2},battleLeft:6.99},630,1550],
       [{items:{attack_up:25,crit_mult_up:2}},630,2400]]) {
@@ -394,7 +399,7 @@ test('reserve the last four seconds but finish tiny and medium well shortlists b
     else {
       assert.equal(calls.length,6);
       assert.deepEqual(offer.ids,['a','e','b']);
-      assert.equal(offer.elapsed,6*delay);
+      assert.equal(offer.elapsed,Math.round(6*delay));
     }
   }
 });

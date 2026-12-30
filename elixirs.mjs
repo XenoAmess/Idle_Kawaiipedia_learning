@@ -158,11 +158,11 @@ export async function screenPower(api,s,item,stopped,report={}) {
   // points. Finish its ID screen in battle with at least four seconds
   // budgeted for the last in-flight trial and the settlement transition.
   const small=s.items[item]>=4 && s.items[item]<24;
-  // An isolated two- or three-bottle remainder scans the same pool as
-  // a medium stack. Without its shortlist, the live settlement may
-  // spend its entire clock screening. Leave four seconds for handoff.
+  // In the well, isolated stacks of 2 through 96 scan the same pool.
+  // Give them the same deadline for starting the last ID probe,
+  // preserving four seconds for in-flight work and handoff.
   const isolated=s.well && s.stage20Pack===false && s.supply20===false &&
-    !small && s.items[item]<=96 && s.items[other]>=0 && s.items[other]<24 &&
+    s.items[item]<=96 && s.items[other]>=0 && s.items[other]<24 &&
     s.battleLeft>=7;
   const budget=pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
     isolated ? Math.min(3600,Math.floor(s.battleLeft*1000)-4000) :
