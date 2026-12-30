@@ -989,7 +989,7 @@ async function run(expected,onReady,progress) {
           reviewed=reviewed || wantsSpeed || !!gearWatch.review || performance.now()-started>=350;
           await formations.poll(api,s,now,logEvent,idle && !reviewed && !gearWatch.child &&
             !scout.child && !speedReview.child && (!speedSlot.reserved || auditOpening));
-          if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now) && !placing)
+          if (idle && !reviewed && !speedSlot.reserved && !speedReview.child && !batch && speedWindow(s,dosing,now) && !formations.deferSpeed(s,now,trial) && !placing)
             await scout.start(api,s,now,logEvent);
           if (idle && !reviewed && s.phase==='battle' && !dosing.saved.study && !dosing.saved.pending &&
               !batch && !placing && !s.platePlan && !gearReview && !speedSlot.reserved && !speedReview.child &&

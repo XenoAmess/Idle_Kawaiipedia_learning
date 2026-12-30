@@ -452,9 +452,14 @@ export class FormationWatch {
       const last=history.findLastIndex(e=>['row-audit','row-confirmation-restarted',
         'row-applied','row-deferred','control-change'].includes(e.event));
       const lastAudit=history[last],change=history[last-1];
-      const finalists=audited && !audit.finalGear && audit.confirmationDue===false && now-Date.parse(audit.time)<600000 &&
+      // If a final pair was interrupted *between* passes, a restart
+      // can still take the one exact nomination. Never stack restarts.
+      const interrupted=age>1800000 && audited && audit.finalGear===true && audit.confirmationDue===true &&
+        !audit.interrupted && last>=0 && !history.slice(last+1).some(e=>e.event==='row-audit-start');
+      const stopped=!audit?.finalGear && audit?.confirmationDue===false &&
+        change?.event==='row-gear-change' && change.scheduled===false && !change.finalGear;
+      const finalists=audited && (interrupted || stopped) && now-Date.parse(audit.time)<600000 &&
         lastAudit?.event==='row-audit' && lastAudit.source===report.time && lastAudit.passed>0 &&
-        change?.event==='row-gear-change' && change.scheduled===false && !change.finalGear &&
         Date.parse(lastAudit.time)>=Date.parse(audit.time) && Date.parse(lastAudit.time)<=now &&
         Array.isArray(audit.results) && audit.results.filter(r=>strongSwap(r) && r.before.length>=4 &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard.formation===s.formation);
@@ -477,7 +482,8 @@ export class FormationWatch {
       if (audited && !retry && !report.deferredEarlier) return;
       this.earlierOnly=report.deferredEarlier===true;
       if (retryGear && retry) this.queue={time:report.time,results:late || confirmationPlans(report.results,finalists),
-        rechecked:true,finalGear:true,...(late?{prioritizeUntil:now+180000}:{})};
+        rechecked:true,finalGear:true,...(late?{prioritizeUntil:now+180000}:{}),
+        ...(interrupted?{interrupted:true}:{})};
       else if (!audited || retry) this.queue={time:report.time,results:report.results,
         ...(audited && audit.finalGear?{rechecked:true,finalGear:true}:{})};
       this.layout=this.complete=key.layout;
@@ -496,8 +502,14 @@ export class FormationWatch {
   }
   // A speed scan takes longer than a normal combat cycle. Give the
   // changed formation one opportunity to capture the next battle start.
-  deferSpeed(s,now) {
+  deferSpeed(s,now,trial) {
     if (this.child || nearRecruit(s)) return true;
+    // A just-published first pass deliberately waits a second before
+    // recapturing. A minutes-long scout must not take that same poll,
+    // nor the opening reserved for the finalist's equipment comparisons.
+    if (free(s) && this.epoch===s.epoch && this.layout===identity(s) &&
+        (this.holdEquipment(s,trial,now) ||
+         (this.queue?.finalGear && now<this.queue.prioritizeUntil && s.fever.charge<1680))) return true;
     if (this.complete===identity(s) && !this.queue) return false;
     if (!free(s) || now<this.next) return false;
     this.waitingSince??=now;
@@ -786,6 +798,7 @@ export class FormationWatch {
           }
         }
         this.save('row-audit',{...report,confirmationDue:!!this.queue,
+          ...(prior?.interrupted?{interrupted:true}:{}),
           ...(this.queue?.finalGear || prior?.finalGear?{finalGear:true}:{})});
         log({event:'row-audit',roster:s.roster,checked:report.results.length,
           passed:report.results.filter(r=>r.eligible).length,skippedFrames:report.results.filter(r=>r.skippedFrames).length,source:report.source});

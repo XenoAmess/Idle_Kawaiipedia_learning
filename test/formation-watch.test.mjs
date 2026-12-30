@@ -1270,6 +1270,32 @@ test('a fresh joint result can renominate only the exact layout after a slow sca
   watch.queue=undefined;
   watch.refreshGear(final,[],at+1,()=>{},[r]);
   assert.equal(watch.queue,undefined);
+  const recover=(patch={},events=history)=>{
+    const f=trial();
+    const audit={...files['row-audit'],confirmationDue:true,finalGear:true,...patch};
+    f.watch.resume(321,f.s,at,()=>{},k=>k==='row-audit'?audit:files[k],events);
+    return f.watch.queue;
+  };
+  assert.deepEqual(recover(),{...queue,interrupted:true});
+  assert.equal(recover({interrupted:true}),undefined);
+  assert.equal(recover({confirmationDue:false}),undefined);
+  for(const event of ['row-audit-start','row-confirmation-restarted','row-deferred','row-applied','control-change'])
+    assert.equal(recover({},[...history,{event}]),undefined);
+  // A first pass is published while its one-second delay still holds.
+  // The speed scout would otherwise launch before the second capture.
+  s.equipped='old';
+  s.fever.charge=500;
+  watch.next=at+1000;
+  watch.queue=queue;
+  assert.equal(watch.deferSpeed(s,at),true);
+  watch.queue={...queue,prioritizeUntil:at,confirmations:[r]};
+  assert.equal(watch.deferSpeed(s,at),true);
+  assert.equal(watch.deferSpeed({...s,equipped:'new'},at),false);
+  assert.equal(watch.deferSpeed({...s,epoch:2},at),false);
+  assert.equal(watch.deferSpeed({...s,focused:true},at),false);
+  assert.equal(watch.deferSpeed(s,at,{status:'pending'}),false);
+  watch.next=at+100000;
+  assert.equal(watch.deferSpeed(s,at+90000),false);
   source.results.push(pick);
   assert.equal(boot(),undefined);
 });
