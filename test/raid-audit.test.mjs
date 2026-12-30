@@ -1570,3 +1570,34 @@ test('a lucky shortlist cannot mask one failed independent panel, including a pr
   delete snapshot.world.satellite.byUnit.q;
   await assert.rejects(tenControl(engine,snapshot),/sixteen to nineteen/);
 });
+
+test('four-ally rankings charge extra packs and reserve already paid slots only at the twenty-member gate',async()=>{
+  const {engine,snapshot}=twentyFixture(),control=await tenControl(engine,snapshot);
+  const groups=['h','i','j','t'].map(name=>[{name,rate:1100,attack:0,mult:0,loss:0}]);
+  const rank=(spent={},c=control)=>rankTen(c,groups,.027,1,{crit_rate_up:spent});
+  assert.equal(rank()[0].length,4);
+  for (const patch of [{won:6},{need:16},{projectedSeven:true}])
+    assert.throws(()=>rank({},{...control,...patch}),/missing count/);
+  assert.equal(rank({a:600}).length,1);
+  assert.deepEqual(rank({a:601}),[]);
+  assert.deepEqual(rankTen(control,[groups[0],...groups.slice(0,3)],.027),[]);
+  groups[0][0].loss=.008;
+  groups[0].push({...groups[0][0],rate:1150,loss:0});
+  control.snapshot.world.itemInventory={crit_rate_up:919};
+  assert.equal(rank()[0][0].rate,1100);
+  control.snapshot.world.itemInventory.crit_rate_up=5000;
+  assert.equal(rank()[0][0].rate,1150);
+  groups[0][1].rate=1700;
+  assert.equal(rank()[0][0].rate,1100); // Six more doses even with full stock.
+  const f=sixteenFixture(),lower=await tenControl(f.engine,f.snapshot);
+  assert.deepEqual(rankTen(lower,groups.slice(1),.027,1,{crit_rate_up:{a:701}}),[]);
+});
+
+test('the tier eighteen search prices all four owners before choosing on a detached snapshot',async()=>{
+  const {engine,snapshot}=twentyFixture(),prior=structuredClone(snapshot);
+  const result=await searchTen(engine,await tenControl(engine,snapshot));
+  assert.equal(result.candidates,4);
+  assert.equal(result.best.offers.length,4);
+  assert.ok(result.best.passes && result.best.independent>=.01);
+  assert.deepEqual(snapshot,prior);
+});

@@ -93,11 +93,18 @@ export function screenAlly(engine,control,u,center) {
     t.mult<=q.mult && t.rate<=q.rate && t.loss<=q.loss));
 }
 
+function tierEighteen(control) {
+  return control.won===7 && control.need===20 && !control.projectedSeven &&
+    control.snapshot.world.satellite?.raid?.best===7;
+}
+
 // A paid ally occupies a slot until actually qualified. Spending on the
 // same ally across items only binds one slot, even after a partial dose.
-function tenBudget({snapshot,missing=3},spent={}) {
-  const units=Object.values(snapshot.world.units);
-  const remaining={crit_rate_up:4000,attack_up:300,crit_mult_up:150},required=new Set();
+function tenBudget(control,spent={}) {
+  const {snapshot,missing=3}=control,units=Object.values(snapshot.world.units);
+  // The extra slot can save scarce power at the cost of surplus chance.
+  // Rank by time to finish, not by exhausting the higher ceiling.
+  const remaining={crit_rate_up:tierEighteen(control)?5000:4000,attack_up:300,crit_mult_up:150},required=new Set();
   for (const key of Object.keys(remaining)) {
     for (const [id,n] of Object.entries(spent[key]??{})) {
       if (!Number.isSafeInteger(n) || n<=0 || (remaining[key]-=n)<0) return;
@@ -145,7 +152,7 @@ export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false
   const shortlist=[],names=new Set();
   const byValue=(a,b)=>b.score-a.score || a.refills-b.refills;
   let leastRefills;
-  if (![1,2,3].includes(missing)) throw Error('Invalid missing count');
+  if (![1,2,3].includes(missing) && !(missing===4 && tierEighteen(control))) throw Error('Invalid missing count');
   if (!(base.attack>0 && base.critMult>0 && gain>0) || !Number.isSafeInteger(limit) || limit<1)
     throw Error('Invalid search settings');
   const uses=unit.permanentItemUses;
@@ -233,7 +240,7 @@ export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
     budget.required.size<(control.missing??3) || budget.required.has(u.name)) : [];
   const groups=pool.map(u=>screenAlly(engine,control,u)).filter(g=>g.length);
   const rank=rows=>rankTen(control,rows,gain,limit,spent);
-  const anchor=[5,6].includes(control.won) && limit>1 && rank(groups)[0];
+  const anchor=([5,6].includes(control.won) || tierEighteen(control)) && limit>1 && rank(groups)[0];
   let refined=0;
   // A restart near the end of a paid route can otherwise round every
   // remaining dose up to the coarse grid, adding a whole extra refill.
@@ -285,7 +292,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend:undefined;
   const engine=await loadEstimator({solo:true});
   const control=await tenControl(engine,source,{spent:spent?.seven});
-  const {results,...summary}=await searchTen(engine,control,{spent:spent?.[raidLedger(control.need)]});
+  const {results,...summary}=await searchTen(engine,control,{spent:spent?.[control.need===20?'twenty':raidLedger(control.need)]});
   console.log(JSON.stringify({...summary,alternatives:results.map(r=>({
     offers:r.offers,passes:r.passes,reason:r.reason,expected:r.expected,packs:r.packs
   }))},null,2));
