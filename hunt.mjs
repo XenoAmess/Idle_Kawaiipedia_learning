@@ -385,7 +385,12 @@ export class HuntController {
     // A formation replay can occupy many battles. Only routine repricing
     // of a functioning full lineup can wait for it. Never delay a vacancy,
     // a spent rotation, a ready save, or a newly acquired first kit.
-    if (formationBusy && !state.recheck && state.ids.length===state.capacity && state.search && state.remaining!==0 &&
+    // A passive drop retires the queue, not the active owner's clock.
+    // Reprice while that owner finishes their turn so a long formation
+    // search cannot keep the empty schedule waiting for its last win.
+    const retired=!state.queue && state.next===0 && Number.isSafeInteger(state.remaining) &&
+      state.remaining>0 && !(state.manualUntil>now);
+    if (formationBusy && !retired && !state.recheck && state.ids.length===state.capacity && state.search && state.remaining!==0 &&
         !poolChange(state,s) &&
         !fullBoardSearch(s.collection.boards,state.search,state.queue)) return;
     if (s.phase!=='battle' || !(s.battleLeft>=5)) return;

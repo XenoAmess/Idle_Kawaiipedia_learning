@@ -880,6 +880,31 @@ test('a passive first copy retires only the old queue and preserves time spent o
   }
 });
 
+test('a passive drop can start repricing during a formation search before the current owner runs out',async()=>{
+  for(const fault of ['ok','restart','still scheduled','player','manual','late','invalid count']) {
+    const {s,c}=fixture();
+    c.huntIds=['a','b','c'];
+    c.copies={a:{relic:0},b:{star:0},c:{sacrament:1}};
+    const queue=[{id:'b',kind:'star',turns:4},{id:'c',kind:'sacrament',turns:1},{id:'a',kind:'relic',turns:1}];
+    const saved={ids:c.huntIds,capacity:3,queue,roster:3,pricedRoster:3,remaining:3,
+      search:{id:'b',kind:'star'},next:0};
+    if(fault==='still scheduled') c.copies.c.sacrament=0;
+    let h=new HuntController(saved,()=>{});
+    h.observe(c,1,3,s);
+    assert.equal(h.saved.remaining,2);
+    if(fault==='restart') h=new HuntController(h.saved,()=>{});
+    if(fault==='invalid count') h.saved.remaining=-1;
+    if(fault==='manual') h.saved.manualUntil=1000;
+    Object.assign(s,{roster:3,phase:'battle',battleLeft:fault==='late'?4.9:8,focused:fault==='player'});
+    let captures=0;
+    const api={encounters:async()=>{captures++;return null;}};
+    for(const at of [10,11]) await h.poll(api,s,at,()=>{},()=>false,true);
+    assert.equal(captures,Number(['ok','restart'].includes(fault)),fault);
+    assert.equal(h.saved.remaining,fault==='invalid count'?-1:2);
+    assert.equal(c.search.wins,25);
+  }
+});
+
 test('an earned guarantee can hand off once in the same settlement before FEVER while repricing stays due',async()=>{
   for (const fault of ['ok','manual','focus','paused','tick','epoch','short','ready','late','owned','changed','stop']) {
     const {s,c}=fixture();
