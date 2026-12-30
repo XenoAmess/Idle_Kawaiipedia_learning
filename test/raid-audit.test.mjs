@@ -1499,3 +1499,74 @@ test('price only surplus rate on a paid borderline qualifier and stop when both 
   w.itemInventory.crit_rate_up=47;
   assert.equal(eligible(),undefined);
 });
+
+function twentyFixture() {
+  const f=sixteenFixture(),{snapshot,engine}=f,w=snapshot.world;
+  for(const id of 'qrst') {
+    w.units[id]={...structuredClone(w.units.h),id,name:id};
+    snapshot.stats[id]={...snapshot.stats.h};
+    if(id!=='t') w.satellite.byUnit[id]={best:10};
+  }
+  for(const entry of Object.values(w.satellite.byUnit)) entry.equipped=17;
+  w.satellite.raid.best=7;
+  snapshot.reference={damage:327000,dps:{a:10900}};
+  engine.satelliteDefinition().angels.push({order:18,total:180,members:20,damage:.9,rematch:true});
+  const qualify=engine.commitSatelliteResult;
+  engine.commitSatelliteResult=(w,...args)=>{
+    const r=qualify(w,...args);
+    if(r.qualified) r.equipped=17;
+    return r;
+  };
+  engine.raidStageLimit=n=>n>=20?8:7;
+  engine.commitRaidResult=(w,ids,damage,at,limit)=>{
+    if(ids.length!==20 || damage!==180 || limit!==8) return;
+    w.satellite.byUnit.a.equipped=18;
+    return w.satellite.raid={best:8};
+  };
+  f.offers=[{name:'h',rate:500},{name:'i',mult:50},{name:'j',attack:50},{name:'t',rate:100}];
+  return f;
+}
+
+test('audit the four missing members at tier eighteen on independent panels without authorizing training',async()=>{
+  const {snapshot,engine,offers}=twentyFixture();
+  for(let n=4;n>0;n--) {
+    const prior=structuredClone(snapshot),control=await tenControl(engine,snapshot);
+    assert.deepEqual([control.won,control.need,control.missing],[7,20,n]);
+    const result=await auditTen(engine,control,offers.slice(0,n));
+    assert.ok(result.passes);
+    assert.equal(result.expected,result.primary);
+    assert.equal(result.expected,result.independent);
+    assert.ok(result.allies.every(x=>x.steps.every(y=>y.hits.length===4 && y.holdout.length===8)));
+    assert.equal(tenTrainingPlan(snapshot,{...result,won:7,need:20,offers:offers.slice(0,n)}),undefined);
+    assert.deepEqual(snapshot,prior);
+    engine.commitSatelliteResult(snapshot.world,offers[n-1].name,120);
+  }
+  await assert.rejects(tenControl(engine,snapshot),/sixteen to nineteen/);
+});
+
+test('a lucky shortlist cannot mask one failed independent panel, including a prerequisite',async()=>{
+  const {snapshot,engine,offers}=twentyFixture(),control=await tenControl(engine,snapshot);
+  const fight=engine.soloFight;
+  engine.soloFight=(w,u,s,seed,opt)=>{
+    const i=Number(seed.split(':')[1]);
+    return u.id==='h' && opt.goal===90 && i>=213000 && i<213062 ? 0 : fight(w,u,s,seed,opt);
+  };
+  const result=await auditTen(engine,control,offers);
+  const step=result.allies[0].steps[0];
+  assert.deepEqual([step.tier,step.primary,step.independent,step.lower],[9,1,962/1024,962/1024]);
+  assert.ok(result.primary>result.independent && result.independent>.01);
+  assert.equal(result.passes,false);
+  engine.soloFight=(w,u,s,seed,opt)=>{
+    const i=Number(seed.split(':')[1]);
+    return u.id==='j' && i>=119000 && i<119060 ? 0 : fight(w,u,s,seed,opt);
+  };
+  const close=await auditTen(engine,control,offers.map(o=>o.name==='j'?{...o,attack:155}:o));
+  assert.ok(close.primary>.01 && close.independent<.01);
+  assert.ok(close.allies.every(x=>x.steps.every(y=>y.lower>=963/1024)));
+  assert.equal(close.expected,close.independent);
+  assert.equal(close.passes,false);
+  await assert.rejects(auditTen(engine,control,offers.slice(0,3)));
+  await assert.rejects(auditTen(engine,control,[...offers.slice(0,3),offers[0]]));
+  delete snapshot.world.satellite.byUnit.q;
+  await assert.rejects(tenControl(engine,snapshot),/sixteen to nineteen/);
+});

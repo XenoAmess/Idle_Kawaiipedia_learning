@@ -37,7 +37,10 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   const snapshot=structuredClone(source),lead=snapshot.rateCapped;
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const w=snapshot.world,won=w.satellite?.raid?.best;
-  if ((won!==3 && !lateSize(won)) || engine.satelliteDefinition().base!==10 ||
+  // Tier eighteen is offline-only. Keep the live training allowlist
+  // independent until a four-ally route also passes a fresh holdout.
+  const twenty=won===7 && engine.satelliteDefinition().angels[17]?.members===20;
+  if ((won!==3 && !lateSize(won) && !twenty) || engine.satelliteDefinition().base!==10 ||
       !lead || !source.reference || !sameForecast(source.reference,await measure(snapshot)))
     throw Error('Need a matched late raid forecast and a capped carry');
   if (won===3) {
@@ -54,21 +57,22 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   }
   const members=engine.raidMemberIds(w.satellite);
   const base=won===3 ? await measure(snapshot) : source.reference;
-  const current=won===3?4:won,need=lateSize(current);
+  const current=won===3?4:won,need=twenty?20:lateSize(current);
   const {angels}=engine.satelliteDefinition(),next=angels[10+current],old=angels[9+current];
   if (!next?.rematch || next.order!==11+current || next.members!==need || !(next.total>0) ||
-      !(old?.damage>0 && next.damage>old.damage) || members.length<need-3 || members.length>=need ||
+      !(old?.damage>0 && next.damage>old.damage) || members.length<need-(twenty?4:3) || members.length>=need ||
       new Set(members).size!==members.length || !members.includes(lead) ||
       w.satellite.byUnit[lead]?.equipped!==10+current || !(base.dps[lead]*30>=base.damage*.999999 && base.damage>0))
     throw Error(current===4?'Need seven to nine members with a dominant carry wearing tier fourteen':
       current===5?'Need ten to twelve members with a dominant carry wearing tier fifteen':
+      twenty?'Need sixteen to nineteen members with a dominant carry wearing tier seventeen':
       'Need thirteen to fifteen members with a dominant carry wearing tier sixteen');
   return {snapshot,base:base.damage,lead,won:current,need,missing:need-members.length,projectedSeven:won===3,samples};
 }
 
 export const minimumTenClearRate=963/1024;
 
-function auditStage(engine,s,id,goal,screen=false) {
+function auditStage(engine,s,id,goal,screen=false,twenty=false) {
   const run=seed=>qualificationScores(engine,s.world,s.world.units[id],s.stats[id],goal,seed,2048);
   const first=run(24000);
   if (!first) return;
@@ -79,7 +83,18 @@ function auditStage(engine,s,id,goal,screen=false) {
   const second=run(58000);
   if (first.native!==second?.native) return;
   const hits=[...first.hits,...second.hits];
-  return {native:first.native,hits,lower:Math.min(...hits)/1024};
+  const primary=Math.min(...hits)/1024;
+  if (!twenty) return {native:first.native,hits,lower:primary};
+  // The search ranks many allocations on the first two panels. Never
+  // let a lucky ranking spend the same rolls again as confirmation.
+  const holdout=[];
+  for (const seed of [119000,150000,183000,213000]) {
+    const extra=run(seed);
+    if (extra?.native!==first.native) return;
+    holdout.push(...extra.hits);
+  }
+  const independent=Math.min(...holdout)/1024;
+  return {native:first.native,hits,holdout,primary,independent,lower:Math.min(primary,independent)};
 }
 
 // A projected ninth-tier clear may rely on thousands of future doses.
@@ -119,9 +134,10 @@ export async function auditTen(engine,control,offers,memo) {
   const {angels}=engine.satelliteDefinition();
   const cost={rate:0,mult:0,speed:0,attack:0},allies=[];
   let loss=0;
-  if (!lateParty(control) || w.satellite.raid.best!==won ||
+  const twenty=won===7 && need===20 && !projectedSeven;
+  if ((!lateParty(control) && !twenty) || w.satellite.raid.best!==won ||
       angels[10+won]?.members!==need || w.satellite.byUnit[lead]?.equipped!==10+won ||
-      offers.length!==need-members.size || offers.length!==control.missing || !offers.length || offers.length>3)
+      offers.length!==need-members.size || offers.length!==control.missing || !offers.length || offers.length>(twenty?4:3))
     throw Error('Provide exactly the missing members for the current rematch');
   for (const offer of offers) {
     const owners=Object.values(w.units).filter(u=>u.constellation>0 && u.name===offer.name);
@@ -135,7 +151,7 @@ export async function auditTen(engine,control,offers,memo) {
     if (memo) prefix.push([id,offer.attack??0,offer.rate??0,offer.mult??0,offer.speed??0]);
     const qualify=(n,at)=>{
       const key=memo && JSON.stringify([prefix,n]);
-      const check=memo?.get(key) ?? auditStage(engine,built,id,angels[n-1].total,!!memo);
+      const check=memo?.get(key) ?? auditStage(engine,built,id,angels[n-1].total,!!memo && !twenty,twenty);
       if (memo && check) memo.set(key,check);
       if (!check) return false;
       steps.push({tier:n,...check});
@@ -155,11 +171,14 @@ export async function auditTen(engine,control,offers,memo) {
   add(carry,lead,{mult:cost.mult,speed:cost.speed,attack:cost.attack});
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const alternative=(await measure(carry)).damage,upgraded=(await measure(built)).damage;
-  const expected=(base+Math.max(0,1-loss)*(upgraded-base))/alternative-1;
+  const margin=miss=>(base+Math.max(0,1-miss)*(upgraded-base))/alternative-1;
+  const expected=margin(loss);
+  const panel=field=>margin(allies.flatMap(q=>q.steps).reduce((sum,t)=>sum+1-t[field],0));
   const passes=allies.every(q=>q.steps.every(t=>t.lower>=minimumTenClearRate)) &&
     alternative>=base && upgraded>base && expected>=.01;
   const packs=Math.max(Math.ceil(cost.rate/50),Math.ceil(cost.mult/50),Math.ceil(cost.speed/13),Math.ceil(cost.attack/50));
-  return {projectedSeven,cost,packs,allies,base,alternative,upgraded,expected,passes};
+  return {projectedSeven,cost,packs,allies,base,alternative,upgraded,expected,passes,
+    ...(twenty?{primary:panel('primary'),independent:panel('independent')}: {})};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
