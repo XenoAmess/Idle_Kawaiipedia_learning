@@ -347,7 +347,15 @@ function resumableSweep(progress,now) {
   // The main search can enter the same expensive repairs without a
   // prior nomination. Allow one extra 15-minute window for an active
   // majority prefix. Recheck at dispatch after any battle wait.
-  if (progress.earlierOnly===false) return active && age<=30*60000 && first.damages.length>=first.total/2;
+  if (progress.earlierOnly===false) {
+    if (!active || first.damages.length<first.total/2) return false;
+    if (age<=30*60000) return true;
+    // A completed sibling and a two-thirds main prefix can span multiple
+    // maintenance stops. Only the original offline search gets 45 minutes.
+    return age<=45*60000 && first.damages.length*3>=first.total*2 &&
+      Array.isArray(first.additional) && first.additional.some(b=>block(b) &&
+        b.signature!==first.signature && b.damages.length===b.total);
+  }
   if (progress.earlierOnly!==true) return false;
   if (age<=45*60000) return true;
   // Only an active second large sweep may extend recovery beyond 45

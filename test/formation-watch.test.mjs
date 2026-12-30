@@ -1334,6 +1334,39 @@ test('keep a recently saved main repair sweep across the battle wait at minute 1
   assert.notEqual(delayed.sent[0].time,frozen.time);
 });
 
+test('a late main sweep needs a complete sibling and active two-thirds checkpoint on dispatch',async()=>{
+  const f=trial();
+  f.watch.resume(321,f.s,40000,()=>{},()=>{});
+  await f.poll();
+  const frozen=f.sent[0],start=Date.parse(frozen.time),now=start+35*60000;
+  const sibling={damages:Array(4370).fill(20),total:4370,signature:'b'.repeat(64),digest:'1'.repeat(64)};
+  const checkpoint={damages:Array(27648).fill(30),total:39220,signature:'a'.repeat(64),
+    digest:'0'.repeat(64),additional:[sibling]};
+  f.child.emit('message',{time:frozen.time,progress:checkpoint});
+  const progress=Object.fromEntries(f.saved)['row-progress'];
+  f.watch.close();
+  const restore=(t,patch={},savedAt=t-1)=>{
+    const g=trial();
+    g.watch.resume(321,g.s,t,()=>{},k=>k==='row-progress'?
+      {...progress,savedAt,checkpoint:{...checkpoint,...patch}}:undefined);
+    return g;
+  };
+  const g=restore(now);
+  await g.poll(now+1);
+  assert.deepEqual(g.sent[0],{frozen,checkpoint});
+  assert.equal(g.watch.candidate,undefined);
+  for (const patch of [{damages:Array(25600)},{additional:[]},{additional:null},
+      {additional:[{...sibling,damages:Array(4096)}]},{additional:[{...sibling,digest:'bad'}]},
+      {additional:[{...sibling,signature:checkpoint.signature}]}])
+    assert.equal(restore(now,patch).watch.sweep,undefined);
+  assert.equal(restore(now,{},now-300001).watch.sweep,undefined);
+  const limit=start+45*60000,late=restore(limit);
+  assert.ok(late.watch.sweep);
+  await late.poll(limit+1);
+  assert.equal(late.sent[0].checkpoint,undefined);
+  assert.equal(restore(limit+1).watch.sweep,undefined);
+});
+
 test('extend only a substantial deferred coarse prefix, with a fixed deadline and fresh audits',async()=>{
   const f=trial();
   f.watch.resume(321,f.s,40000,()=>{},()=>{});
