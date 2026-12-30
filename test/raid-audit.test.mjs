@@ -7,7 +7,7 @@ import {Dosing} from '../dosing.mjs';
 import {trainingPlan,noteTraining} from '../training-dose.mjs';
 import {reviewSolo,missedTraining,rateContender,soloReviewBudget} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
-import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit.mjs';
+import {auditTen,shortlistAuditor,tenControl,tenPreparation,trimWellPair} from '../raid-audit.mjs';
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
 import {freeAdmissionReady,trainingReady} from '../raid-plan.mjs';
 import {trainingBattle,qualificationScores} from '../raid-training.mjs';
@@ -2024,6 +2024,57 @@ test('a rate-only live review retains the raw preparation panels and skips only 
     return reply;
   };
   await assert.rejects(reviewSolo({...engine,raidBlock:invalid},data),/Invalid raid qualification block/);
+});
+
+test('late mixed well trim replays both promotions on a detached copy and backs off on misses',()=>{
+  for (const [won,need] of [[8,25],[9,30]]) {
+    const {engine,snapshot}=fixture(),w=snapshot.world;
+    w.satellite.raid.best=won;
+    w.itemInventory={crit_rate_up:2500};
+    const c={snapshot,won,need,expansion:true,missing:2};
+    const offers=[{name:'i',attack:100,rate:1100},{name:'h',mult:25,rate:2000}];
+    const allies=offers.map(({name})=>({name,steps:[{tier:9,lower:1},{tier:10,lower:982/1024}]}));
+    const report={passes:true,expansion:true,cost:{rate:3100},offers,allies};
+    const prior=structuredClone({snapshot,report});
+    let fights=0;
+    engine.soloFight=(world,u,s,seed,{goal})=>{
+      fights++;
+      assert.equal(u.id,'h');
+      assert.equal(s.critMult,3.25);
+      if (goal===90) return seed==='preparation:472047' && s.critRate===58.5 ? 0 : 95;
+      assert.equal(world.satellite.byUnit.h.equipped,9);
+      return s.critRate===59 && Number(seed.slice(12))>=471986 ? 0 : 110;
+    };
+    const trim=trimWellPair(engine,c,report);
+    assert.deepEqual(trim,{name:'h',before:2000,after:1975,offers:[offers[0],{...offers[1],rate:1975}]});
+    assert.equal(fights,5*12288);
+    assert.deepEqual({snapshot,report},prior);
+    engine.soloReach=()=>120;
+    assert.equal(trimWellPair(engine,c,report),undefined);
+    assert.equal(fights,5*12288);
+  }
+});
+
+test('mixed refinement needs a funded path short of chance, two native steps and one matching owner',()=>{
+  const {engine,snapshot}=fixture(),w=snapshot.world;
+  w.satellite.raid.best=8;
+  w.itemInventory={crit_rate_up:100};
+  const c={snapshot,won:8,need:25,expansion:true,missing:1};
+  const o={name:'h',rate:2000,attack:150},a={name:'h',steps:[{tier:9,lower:1},{tier:10,lower:963/1024}]};
+  const r={passes:true,expansion:true,cost:{rate:2000},offers:[o],allies:[a]};
+  assert.equal(trimWellPair(engine,c,r).after,1925);
+  engine.soloReach=()=>assert.fail('ineligible refinement');
+  for (const changes of [{projectedSeven:true},{missing:2},{won:7,need:20},{expansion:false}])
+    assert.equal(trimWellPair(engine,{...c,...changes},r),undefined);
+  for (const changes of [{passes:false},{cost:{rate:100}},{allies:[{...a,name:'i'}]},
+    {allies:[{...a,steps:[a.steps[1]]}]},{allies:[{...a,steps:[{tier:9,lower:.99},a.steps[1]]}]},
+    ...[{outfit:{}},{weapon:{}},{rate:75},{attack:0},{speed:1}].map(change=>({offers:[{...o,...change}]}))])
+    assert.equal(trimWellPair(engine,c,{...r,...changes}),undefined);
+  w.satellite.byUnit.h={best:9,equipped:9};
+  assert.equal(trimWellPair(engine,c,r),undefined);
+  delete w.satellite.byUnit.h;
+  w.units.i.name='h';
+  assert.equal(trimWellPair(engine,c,r),undefined);
 });
 
 test('five additional well allies are priced only on detached copies at both final gates',async()=>{

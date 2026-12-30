@@ -285,6 +285,42 @@ export async function freeAdmission(engine,source,samples) {
   }
 }
 
+// Recheck the largest mixed two-step bill inside its last coarse
+// interval. A smaller chance allocation can change the native tier,
+// so neither the original promotion nor its odds can be reused.
+export function trimWellPair(engine,control,report) {
+  if (!expansionParty(control) || !report?.passes || !report.expansion ||
+      report.offers?.length!==control.missing || report.allies?.length!==control.missing ||
+      report.offers.some(o=>o.weapon || o.outfit || o.speed)) return;
+  const {snapshot:s}=control,{angels}=engine.satelliteDefinition();
+  const stock=s.world.itemInventory?.crit_rate_up;
+  if (!Number.isSafeInteger(stock) || stock<0 || !(report.cost?.rate>stock)) return;
+  const index=report.offers.map((o,i)=>i).filter(i=>{
+    const o=report.offers[i],a=report.allies[i];
+    return o.name===a?.name && (o.attack>0 || o.mult>0) && Number.isSafeInteger(o.rate) &&
+      o.rate>=100 && o.rate<=2500 && a.steps?.length===2 && a.steps[0].tier===9 &&
+      a.steps[0].lower===1 && a.steps[1].tier===10 && a.steps[1].lower>=minimumTenClearRate;
+  }).sort((i,j)=>report.offers[j].rate-report.offers[i].rate)[0];
+  if (index===undefined) return;
+  const offer=report.offers[index],{name,rate}=offer;
+  const owners=Object.values(s.world.units).filter(u=>u.name===name && u.constellation>0);
+  if (owners.length!==1) return;
+  const id=owners[0].id,entry=s.world.satellite.byUnit[id];
+  if (engine.isAngelUnit(id) || (entry?.best??0)>=9 || (entry?.best??0)!==(entry?.equipped??0)) return;
+  for (const cut of [75,50,25]) {
+    const q={...offer,rate:rate-cut},trial=structuredClone(s);
+    add(trial,id,q);
+    const w=trial.world,u=w.units[id],stats=trial.stats[id];
+    const first=Math.round(engine.soloReach(w,u,stats));
+    if (!(first>=angels[8].total && first<angels[9].total)) continue;
+    const pass=(tier,floor)=>[271000,310000,350000,400000,430000,470000].every(seed=>
+      qualificationScores(engine,w,u,stats,angels[tier-1].total,seed,2048,floor));
+    if (!pass(9,1024) || engine.commitSatelliteResult(w,id,first,1)?.equipped!==9 ||
+        !pass(10,minimumTenClearRate*1024)) continue;
+    return {name,before:rate,after:q.rate,offers:report.offers.with(index,q)};
+  }
+}
+
 // Refine a single direct tier-ten chance leg on a fresh seed panel.
 // Only a fully successful smaller dose earns a complete party reprice.
 // This does not assume monotone combat rolls or authorize a live dose.

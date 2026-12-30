@@ -1,7 +1,7 @@
 // Pure planning. Compare an ordinary Q6 weapon before buying any new
 // qualifications. The scout must start over after every real change.
 import {changeGear,replay} from './replay.mjs';
-import {auditTen,expansionParty,shortlistAuditor,tenControl,trimFinalChance} from './raid-audit.mjs';
+import {auditTen,expansionParty,shortlistAuditor,tenControl,trimFinalChance,trimWellPair} from './raid-audit.mjs';
 import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen} from './raid-search.mjs';
 
 function safeWeapon(item,id,slot='weapon') {
@@ -191,8 +191,11 @@ export async function searchWeapons(engine,control,{limit=6,spent,survivors}={})
 export async function scoutRematch(engine,control,spent,limit=6) {
   const gear=survivors=>searchPartyGear(engine,control,{limit,spent,survivors});
   if (expansionParty(control)) {
+    const started=Date.now();
     const result=await searchTen(engine,control,{spent,limit,compareOutfits:gear});
-    const trim=trimFinalChance(engine,control,result.best);
+    const direct=trimFinalChance(engine,control,result.best);
+    const trim=direct || (limit>1 && Date.now()-started<240000 &&
+      trimWellPair(engine,control,result.best));
     if (!trim) return result;
     const {offers,...saving}=trim;
     const audit=result.best.fittings?.length ? await weaponAudit(engine,control)(offers) :
@@ -202,8 +205,12 @@ export async function scoutRematch(engine,control,spent,limit=6) {
     if (!audit.passes) return result;
     result.passed++;
     const timing=tenTiming(control,offers);
-    if (audit.expected>=result.best.expected && timing.windows<=result.timing.windows &&
-        audit.allies.find(q=>q.name===trim.name)?.steps[0]?.lower===1) {
+    // For a mixed bill, require an actual shorter wait and a better
+    // return per window on both independent panels and their worst case.
+    const better=direct ? audit.expected>=result.best.expected && timing.windows<=result.timing.windows :
+      timing.windows<result.timing.windows && ['primary','independent','expected'].every(k=>
+        audit[k]>=.01 && audit[k]/timing.windows>result.best[k]/result.timing.windows);
+    if (better && audit.allies.find(q=>q.name===trim.name)?.steps[0]?.lower===1) {
       result.best=result.results.at(-1);
       result.timing=timing;
       result.saving=saving;
