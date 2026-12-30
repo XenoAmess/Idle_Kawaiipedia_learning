@@ -144,21 +144,21 @@ export function sameOpening(a,b) {
 // across level-ups. Every score used to spend is measured at settlement.
 export async function screenPower(api,s,item,stopped,report={}) {
   const reject=reason=>{report.reason=reason;};
-  if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4 ||
+  if (!['attack_up','crit_mult_up'].includes(item) || !Number.isSafeInteger(s.items[item]) || s.items[item]<2 ||
       s.phase!=='battle' || !sameOpening(s,s)) return reject('opening');
   const tick=performance.now();
   // Two pending stacks can use the spare battle clock. Reserve three
   // seconds for the last in-flight sample and a new settlement read.
   const other=item==='attack_up'?'crit_mult_up':'attack_up';
   const pair=s.items[item]>=24 && s.items[other]>=24 && s.battleLeft>=4.8;
-  // Even a six-bottle remainder screens the same five recipients.
-  // Let a single stack use the opening regardless of how many are left.
+  // Small remainders still screen the full recipient pool. Never quote
+  // a three-bottle comparison when only two bottles are available.
   const budget=pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
     s.battleLeft>=7 ? 2400 : 1550;
   if (pair || s.items[item]<24) report.budget=budget;
   const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (base?.epoch!==s.epoch) return reject('control');
-  const plans=choices(base.units,{[item]:3},item);
+  const plans=choices(base.units,{[item]:Math.min(3,s.items[item])},item);
   if (plans.length<=3) return reject('already shortlisted');
   const pool=plans.map(p=>p.id);
   for (const p of plans) {
@@ -331,7 +331,13 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       first.phase==='result' && sameOpening(prepared,first) &&
       plans.length===prepared.pool.length && plans.every((p,i)=>p.id===prepared.pool[i])) {
     const shortlist=plans.filter(p=>prepared.ids.includes(p.id));
-    if (shortlist.length===3) {
+    // A tiny remainder has no expanded dose curve. Use the saved IDs
+    // only when the new control and all three rounds agree on the carry.
+    const leader=prepared.ids[0];
+    const dominant=stock>=4 || (stock>=2 && rounds.length>=3 &&
+      start.units.some(u=>u.id===leader && u.dps*30>=start.damage*.99) &&
+      rounds.slice(-3).every(r=>r.damage>0 && r.byUnit?.[leader]>=r.damage*.99));
+    if (shortlist.length===3 && dominant) {
       prescreen={elapsed:prepared.elapsed,saved:plans.length-shortlist.length,
         ...(prepared.refill?{refill:prepared.refill}:{})};
       plans=shortlist;

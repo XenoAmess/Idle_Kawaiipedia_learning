@@ -656,7 +656,7 @@ export class Dosing {
       trainingPlan(policy.training,{...result,resultLeft:10},item,now+ahead,this.saved.raidSpend,timing);
       if (timing.reserveRate) item=this.due(result,now,ahead,!speedReady,true);
     }
-    if (!['attack_up','crit_mult_up'].includes(item) || s.items[item]<4) return;
+    if (!['attack_up','crit_mult_up'].includes(item) || !(s.items[item]>=2)) return;
     this.screenTick=s.endTick;
     this.prepared=undefined;
     try {

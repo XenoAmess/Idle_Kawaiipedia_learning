@@ -267,3 +267,63 @@ test('credit either screened stack only with a continuous ledger and unchanged o
     assert.equal(d.prepared.pair.refill,diff?undefined:2);
   }
 });
+
+test('screen two or three remaining bottles at their actual size and price three recipients live',async()=>{
+  for(const item of ['attack_up','crit_mult_up']) for(const stock of [2,3]){
+    const {api,d,calls}=fixture();
+    d.hold.crit_rate_up=90000;
+    const items={[item]:stock,crit_rate_up:291,speed_up:0};
+    const battle={...s,items};
+    api.state=battle;
+    assert.equal((await d.prepare(api,battle,42000,()=>false)).ready,true);
+    assert.deepEqual(calls.slice(1).map(c=>c[2]),Array(5).fill(stock));
+    api.state={...result,items};
+    d.record(api.state,{event:'round',damage:100});
+    const compare=async rounds=>{
+      calls.length=0;
+      return compareElixirs(api,item,3,rounds,true,undefined,true,0,d.prepared);
+    };
+    const direct=await compare(d.rounds);
+    for(const n of [8,40]) assert.deepEqual(calls.filter(c=>c[0]===n && c[2]===stock).map(c=>c[1]).sort(),['a','b','e']);
+    const prices=review=>review.finalists.map(({id,gain,screen})=>[id,gain,screen]).sort();
+    const ordinary=await compare([{damage:100,byUnit:{a:98}},...d.rounds.slice(-2)]);
+    assert.equal(calls.filter(c=>c[0]===8 && c[2]===stock).length,5);
+    assert.deepEqual(prices(direct),prices(ordinary));
+    api.state={...result,items:{...items,[item]:stock+1}};
+    await compare(d.rounds);
+    assert.deepEqual(calls.filter(c=>c[0]===8 && c[2]).slice(0,5).map(c=>c[1]),['a','b','c','d','e']);
+  }
+});
+
+test('one bottle never starts the speculative power screen',async()=>{
+  const {api,calls}=fixture();
+  const battle={...s,items:{attack_up:1}};
+  assert.equal(await screenPower(api,battle,'attack_up',()=>false),undefined);
+  assert.equal(calls.length,0);
+});
+
+test('a live two-bottle panel can skip five extra result screens only with a dominant control',async()=>{
+  const {api,calls,d}=fixture();
+  const battle={...s,items:{attack_up:2}};
+  api.state=battle;
+  const ids=await screenPower(api,battle,'attack_up',()=>false);
+  api.state={...result,items:battle.items};
+  d.record(api.state,{event:'round',damage:100});
+  let panels=0;
+  api.elixirPanels=async p=>{
+    panels++;
+    assert.equal(p.amount,2);
+    const damage=30000+2*(p.id==='a'?100:p.id==='e'?3:1);
+    return {epoch:2,damage,screen:damage};
+  };
+  for (const [dps,count] of [[990,0],[989,5]]) {
+    const current=[{...units[0],dps},...units.slice(1)];
+    api.elixirControl=async()=>({epoch:2,damage:30000,screen:30000,units:current,prefixDps:current.map(u=>u.dps)});
+    calls.length=panels=0;
+    const q=await compareElixirs(api,'attack_up',3,d.rounds,true,undefined,true,0,ids);
+    assert.equal(calls.filter(([n])=>n===8).length,count);
+    assert.equal(calls.filter(([n])=>n===40).length,count?3:0);
+    assert.equal(panels,count?0:3);
+    assert.equal(q.finalists.find(p=>p.id==='a').gain,200);
+  }
+});
