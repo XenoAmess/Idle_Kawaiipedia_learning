@@ -25,14 +25,20 @@ export function trainingGate(snapshot,engine) {
   return {lead,share,solo,members,top,won,need,hp:next.total};
 }
 
-export function qualificationScores(engine,world,u,stats,goal,start,n) {
+// A caller with a hard per-half floor can reject an impossible panel
+// early. Never expose partial counts as evidence or trim a passing block.
+export function qualificationScores(engine,world,u,stats,goal,start,n,minHits=0) {
+  if (minHits!==0 && (!Number.isInteger(minHits) || minHits<0 || n%2!==0 || minHits>n/2))
+    throw Error('Invalid qualification floor');
   const {duration}=engine.satelliteDefinition(),hits=[0,0];
   const native=Math.round(engine.soloReach(world,u,stats));
   if (!(native>=goal && Number.isFinite(native))) return;
   for(let i=0;i<n;i++) {
     const d=engine.soloFight(world,u,stats,engine.seededRandom('preparation:'+(start+i)),
       {seconds:duration,goal,step:1/battleHz,startMs:soloStartMs(start+i)});
-    if (Number.isFinite(d) && d>=goal) hits[i<n/2?0:1]++;
+    const half=i<n/2?0:1;
+    if (Number.isFinite(d) && d>=goal) hits[half]++;
+    else if (minHits && hits[half]+(half+1)*n/2-i-1<minHits) return;
   }
   return {native,hits,n};
 }

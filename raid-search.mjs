@@ -39,13 +39,13 @@ export function screenAlly(engine,control,u,center) {
     if (!(first>=nine)) return;
     let target=w,loss=0;
     const check=(world,hp)=>{
-      const q=qualificationScores(engine,world,copy,stats,hp,20000,64);
+      const q=qualificationScores(engine,world,copy,stats,hp,20000,64,30);
       if (!q || Math.min(...q.hits)<30) return false;
       loss+=1-Math.min(...q.hits)/32;
       return true;
     };
     if (first<goal) {
-      if (best>=9 || (screen && !check(w,nine))) return;
+      if (best>=9) return;
       if (!promoted) {
         const h={...w,satellite:structuredClone(w.satellite)};
         if (engine.commitSatelliteResult(h,id,first,1)?.equipped!==9) return;
@@ -54,7 +54,9 @@ export function screenAlly(engine,control,u,center) {
       target=promoted;
     }
     if (!screen) return Math.round(engine.soloReach(target,copy,stats))>=goal;
-    if (!check(target,goal)) return;
+    // Rehearse the final tier first. A failed ten cannot benefit from
+    // a successful preparation. Accepted paths still need both panels.
+    if (!check(target,goal) || (target!==w && !check(w,nine))) return;
     return {name:u.name,attack,mult,rate,loss};
   }
   const options=[];

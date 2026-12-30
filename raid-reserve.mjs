@@ -17,7 +17,7 @@ export function reserveForTwenty(engine,snapshot) {
       !(engine.soloReach(w,w.units[lead],snapshot.stats[lead])>=4*stage.total)) return;
   const reliable=(world,copy,stats,hp,minimum)=>{
     for (const seed of [24000,26000]) {
-      const panel=qualificationScores(engine,world,copy,stats,hp,seed,2048);
+      const panel=qualificationScores(engine,world,copy,stats,hp,seed,2048,minimum);
       if (!panel || !panel.hits.every(n=>n>=minimum)) return false;
     }
     return true;
@@ -49,8 +49,8 @@ export function reserveForTwenty(engine,snapshot) {
       const trial=reach(rate);
       if (!trial) continue;
       const {copy,stats,target}=trial;
-      if (target!==w && !reliable(w,copy,stats,nine,1024)) continue;
       if (!reliable(target,copy,stats,goal,963)) continue;
+      if (target!==w && !reliable(w,copy,stats,nine,1024)) continue;
       best={lead,id,name:u.name,rate,rank:u.constellation,prep:target!==w};
       break;
     }

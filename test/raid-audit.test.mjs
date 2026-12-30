@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
 import {trainingReady} from '../raid-plan.mjs';
-import {trainingBattle} from '../raid-training.mjs';
+import {trainingBattle,qualificationScores} from '../raid-training.mjs';
 import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming} from '../raid-search.mjs';
 
 function fixture() {
@@ -45,6 +45,41 @@ function fixture() {
   const offers=[{name:'h',rate:200},{name:'i',mult:50},{name:'j',speed:13}];
   return {engine,snapshot,offers};
 }
+
+test('reject impossible qualification blocks early and finish every passing half',()=>{
+  const {engine,snapshot}=fixture();
+  const fights=({misses,floor})=>{
+    let calls=0;
+    engine.soloFight=()=>misses.includes(calls++)?0:100;
+    const scores=qualificationScores(engine,snapshot.world,snapshot.world.units.j,snapshot.stats.j,
+      100,20000,64,floor);
+    return [scores?.hits,calls];
+  };
+  assert.deepEqual(fights({misses:[0,1,2],floor:30}),[undefined,3]);
+  assert.deepEqual(fights({misses:[0,31,32,34,50],floor:30}),[undefined,51]);
+  assert.deepEqual(fights({misses:[0,31,32,63],floor:30}),[[30,30],64]);
+  assert.deepEqual(fights({misses:[0,1,2]}),[[29,32],64]);
+  assert.deepEqual(fights({misses:[32],floor:32}),[undefined,33]);
+  for (const floor of [33,-1,1.5,NaN]) assert.throws(()=>fights({misses:[],floor}),/floor/);
+});
+
+test('a failed final qualification skips its preparation, a passing one still proves both',()=>{
+  const {engine,snapshot}=fixture(),original=structuredClone(snapshot);
+  const u=snapshot.world.units.h,offers=()=>screenAlly(engine,{snapshot},u);
+  let stages=[];
+  engine.soloFight=(w,u,s,seed,{goal})=>{stages.push(goal);return goal===100?0:goal};
+  assert.deepEqual(offers(),[]);
+  assert.ok(stages.length>0 && stages.every(x=>x===100));
+  stages=[];
+  engine.soloFight=(w,u,s,seed,{goal})=>{stages.push(goal);return goal===90?0:goal};
+  assert.deepEqual(offers(),[]);
+  assert.deepEqual(stages.slice(0,67),[...Array(64).fill(100),90,90,90]);
+  stages=[];
+  engine.soloFight=(w,u,s,seed,{goal})=>{stages.push(goal);return goal};
+  assert.ok(offers().length>0);
+  assert.deepEqual(stages.slice(0,128),[...Array(64).fill(100),...Array(64).fill(90)]);
+  assert.deepEqual(snapshot,original);
+});
 
 test('price the extra three only, with native direct vs prerequisite paths and untouched controls',async()=>{
   const {engine,snapshot,offers}=fixture(),original=structuredClone(snapshot);
