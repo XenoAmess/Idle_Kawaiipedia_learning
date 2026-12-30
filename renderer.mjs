@@ -1958,7 +1958,7 @@ export async function zenithAction(state,tier,can,write,reach,refund,sync,dirty,
 
 // Called in the renderer in the same synchronous turn as click(). Never
 // use localized labels to infer the proposed slot or the two instance IDs.
-export function checkedRecommendation(request,recent,screen,state,placeOf,outlook) {
+export function checkedRecommendation(request,recent,screen,state,placeOf,outlook,received,meanSupport) {
   const s=this.snapshot();
   if (request.action!=='equip' || s.paused || s.focused || s.epoch!==request.epoch ||
       s.view!=='bulk' || s.mode!=='normal' || !Array.isArray(request.bestUnits) ||
@@ -1986,16 +1986,25 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
       checks.push({id,name:unit.name,slot,retention:change.retention,hold:true});
       continue;
     }
-    const context=placeOf(unit),samples=context?.support;
+    const context=placeOf(unit),panel=context?.support;
+    // Newer builds pass a single native mean to the advisor. Recover
+    // the original moments only if the full mean exactly reproduces it.
+    if (!Array.isArray(panel)) continue;
+    const averaged=panel.length===1;
+    if (averaged && (typeof received?.of!=='function' || typeof meanSupport!=='function')) continue;
+    const samples=averaged ? received.of(id) : panel;
     if (!Array.isArray(samples) || samples.length!==28) continue;
-    const score=(support,supportRate=context.supportRate)=>{
+    if (averaged && (!samples.every(Array.isArray) ||
+        JSON.stringify(meanSupport(samples))!==JSON.stringify(panel))) continue;
+    const score=(moments,supportRate=context.supportRate)=>{
+      const support=averaged ? meanSupport(moments) : moments;
       const [r]=outlook(state.equipment,[unit],()=>({...context,support,supportRate}),[change]);
       return r?.unitId===id && r.slot===slot && r.from===from && r.to===to &&
         r.ability===false && !r.losesOwn ? r.gain : null;
     };
     const gains=[score(samples),score(samples.slice(0,14)),score(samples.slice(14))];
     if (!gains.every(Number.isFinite)) continue;
-    const check={id,name:unit.name,gains,hold:gains[1]*gains[2]<0};
+    const check={id,name:unit.name,gains,hold:gains[1]*gains[2]<0,...(averaged?{moments:28}:{})};
     // After an observed A-B-A cycle the two halves can still hide
     // disagreement. Do not penalize one small dissenting block.
     if (change.repeated && !check.hold) {
@@ -2155,9 +2164,16 @@ export async function bind(cdp) {
   const show=best?.objectId && (await props(best)).result.find(p=>p.name==='show')?.value;
   const place=gearVars.find(p=>p.name==='placeOf')?.value;
   const outlook=refresh?.objectId && (await moduleVars(refresh)).find(p=>p.name==='gearOutlook')?.value;
+  const received=vars.find(p=>p.name==='receivedSupport')?.value;
+  let supportArgs;
   const checkGear=show?.objectId && place?.objectId && outlook?.objectId ? async(request,recent,stopped)=>{
     const objectGroup='pilot-recommendation-'+result.result.objectId;
     try {
+      if (!supportArgs && received?.objectId) {
+        const mean=(await props(received)).result.find(p=>p.name==='meanOf')?.value;
+        const fold=mean?.objectId && (await moduleVars(mean)).find(p=>p.name==='meanSupport')?.value;
+        supportArgs=fold?.objectId ? [{objectId:received.objectId},{objectId:fold.objectId}] : [];
+      }
       const handle=await cdp.send('Runtime.callFunctionOn',{objectId:show.objectId,
         functionDeclaration:'function(){ return this; }',objectGroup,userGesture:false});
       const scopes=(await props(handle.result)).internalProperties?.find(p=>p.name==='[[Scopes]]');
@@ -2166,7 +2182,7 @@ export async function bind(cdp) {
       if (!screen?.objectId || stopped?.()) return;
       const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
         functionDeclaration:checkedRecommendation.toString(),arguments:[{value:request},{value:recent},
-          {objectId:screen.objectId},args[0],{objectId:place.objectId},{objectId:outlook.objectId}],
+          {objectId:screen.objectId},args[0],{objectId:place.objectId},{objectId:outlook.objectId},...(supportArgs??[])],
         returnByValue:true,userGesture:false});
       if (reply.exceptionDetails || !reply.result.value) throw Error('Check guarded gear submission');
       return reply.result.value;

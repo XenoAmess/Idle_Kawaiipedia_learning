@@ -77,6 +77,43 @@ test('preserve only an exact single-slot measured reversal while the review is f
     assert.equal(result.action,'equip');
   }
 });
+test('a native one-row mean needs matching raw moments and each subset must be averaged again',()=>{
+  const exercise=(fault,values=Array(14).fill(-4).concat(Array(14).fill(6)))=>{
+    const f=fixture(),{pair,row,request,control,screen,state,context}=f;
+    pair.repeated=true;
+    const moments=values.map(x=>[x]);
+    const mean=xs=>[[xs.reduce((sum,[value])=>sum+value,0)/xs.length]];
+    context.support=mean(moments);
+    if (fault==='mismatch') context.support[0][0]++;
+    if (fault==='short') moments.pop();
+    if (fault==='invalid') moments[27]=null;
+    const seen=[];
+    const received={of(id){assert.equal(id,'x');return moments;}};
+    const result=checkedRecommendation.call(control,request,[pair],screen,state,()=>context,
+      (equipment,units,place)=>{
+        const {support,supportRate}=place();
+        assert.equal(supportRate,2);
+        assert.equal(support.length,1);
+        const gain=support[0][0]/100;
+        seen.push(gain);
+        return [{...row,gain}];
+      },fault==='missing'?undefined:received,fault==='no mean'?undefined:mean);
+    return {seen,result};
+  };
+  for(const fault of ['mismatch','short','missing','no mean','invalid']) {
+    const {seen,result}=exercise(fault);
+    assert.deepEqual(seen,[]);
+    assert.deepEqual(result.omitted,[]);
+  }
+  const mixed=exercise();
+  assert.deepEqual(mixed.seen,[.01,-.04,.06]);
+  assert.equal(mixed.result.checks[0].moments,28);
+  assert.deepEqual(mixed.result.omitted,['x']);
+  const stable=exercise(null,Array(14).fill(2).concat(Array(14).fill(6)));
+  assert.deepEqual(stable.seen,[.04,.02,.06,.02,.02,.06,.06]);
+  assert.deepEqual(stable.result.omitted,[]);
+});
+
 test('only a repeated pair uses seven-sample blocks to detect hidden disagreement',()=>{
   for (const [blocks,hold] of [
     [[.06,-.004,.03,-.002],true],
