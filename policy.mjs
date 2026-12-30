@@ -261,6 +261,7 @@ export class Policy {
     const enabled={...s,canChallenge:true};
     if (this.advanceWindow(enabled,now)?.collect) return 'advance';
     if (mayRefill && this.refillWindow(enabled,now,ledger)) return 'refill';
+    if (mayRefill && this.pairedSupply(enabled,now,ledger) && this.supplyWindow(enabled,now,ledger)) return 'supply';
     if (mayRefill && this.supplySoon(enabled,now,ledger)) return 'supply';
     if (s.supply20 && !ledger?.pending && !ledger?.study && !nearRecruit(s,55) &&
         this.pricing(enabled,now).some(t=>t.bundle)) return 'supply';
@@ -276,6 +277,42 @@ export class Policy {
     return {reason,endTick:s.endTick,epoch:s.epoch,at:fresh?now:previous.at,
       attempt:fresh?1:2,delay:fresh?550:700};
   }
+  // An early check must have a current income estimate and clear triple
+  // the ordinary threshold. A weak check yields this turn to other work.
+  strongPack(pick) {
+    return pick?.id===20 && pick.bundle===true && Number.isFinite(pick.lostPower) &&
+      pick.gain>=.003 && worthPack(pick);
+  }
+  // A 13-speed remainder identifies the first pack after draining speed.
+  // Require the full receipt and both verified debits on one ledger. This
+  // can advance one stage-20 comparison, never another seal or first clear.
+  pairedSupply(s,now,ledger) {
+    const age=now-this.lastSeal;
+    if (!(age>=120000 && age<180000 && this.lastAdvance<this.lastSeal) ||
+        !ledger || ledger.study || ledger.pending || this.training || this.raid?.route ||
+        s.nextSeal!==41 || s.raidBest!==7 || !s.supply20 || !s.stage20Pack || !s.rateCapped ||
+        s.surplusCarry!==s.rateCapped || !(s.fever?.charge<1500) || this.damage.length<3 ||
+        !(this.forecast>0 && s.nextHp>this.forecast*10) || nearRecruit(s,100)) return false;
+    const {flow,recent,last,usedAt}=ledger,stock=s.items;
+    if (!Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch || !Array.isArray(flow.changes) ||
+        !(flow.since<=this.lastSeal && now>=flow.last && now-flow.last<60000) ||
+        stock?.speed_up!==13 || stock.attack_up!==0 || stock.crit_mult_up!==0 ||
+        !Number.isSafeInteger(stock.crit_rate_up) || stock.crit_rate_up<192 || recent?.verified!==true || recent.epoch!==s.epoch ||
+        recent.id!==s.rateCapped || recent.after?.stock!==0 || last!==usedAt?.[recent.item] ||
+        !(last<=flow.last && last-this.lastSeal<=90000 && s.endTick-recent.endTick>=300)) return false;
+    if (!['attack_up','crit_mult_up'].includes(recent.item) || recent.item===recent.paired?.item) return false;
+    const entries=flow.changes.filter(e=>e.at>this.lastSeal && e.at<=now);
+    const credit=entries.find(e=>e.item==='speed_up');
+    if (credit?.count!==13 || credit.at>last || !['attack_up','crit_mult_up','crit_rate_up','speed_up']
+        .every(k=>stock[k]===flow.stock?.[k] && entries.some(e=>e.at===credit.at &&
+          e.item===k && e.count===(k==='speed_up'?13:50)))) return false;
+    return ['attack_up','crit_mult_up'].every(item=>{
+      const dose=item===recent.item ? recent : recent.paired,at=usedAt?.[item];
+      return dose?.item===item && Number.isSafeInteger(dose.amount) && dose.amount>=50 &&
+        at>credit.at && at<=last && last-at<10000 &&
+        entries.some(e=>e.item===item && e.at===at && e.count===-dose.amount);
+    });
+  }
   // An unpriced speed remainder and a tiny power drop can otherwise
   // spend the third sample just before the full stage 20 restock.
   supplyWindow(s,now,ledger) {
@@ -287,10 +324,11 @@ export class Policy {
         this.damage.length<3 || this.job || now<this.next || !s.canChallenge ||
         s.paused || s.focused || s.skillActive || s.mode!=='normal' || s.view!=='home' ||
         s.phase!=='result' || s.invites.length || s.fever.running || s.fever.ready ||
-        now-this.lastSeal<180000 || this.advanceWindow(s,now)) return false;
+        (now-this.lastSeal<180000 && !this.pairedSupply(s,now,ledger)) || this.advanceWindow(s,now)) return false;
     if (this.review?.endTick===s.endTick)
-      return s.resultLeft>=3 && this.review.values?.[0]?.bundle===true;
-    return s.resultLeft>=7 && this.pricing(s,now).some(t=>t.bundle);
+      return s.resultLeft>=3 && this.review.values?.[0]?.bundle===true &&
+        (now-this.lastSeal>=180000 || this.strongPack(this.review.values[0]));
+    return s.resultLeft>=7 && this.pricing(s,now,'supply',ledger).some(t=>t.bundle);
   }
   // Keep three measured rounds for at most one more settlement if the
   // repeat cooldown expires before it. This can only defer a small dose.
@@ -325,17 +363,19 @@ export class Policy {
         ledger.recent.after?.stock===0 && attackRemainder(s,ledger,now)) return false;
     return this.repeats(s).some(t=>this.refillTarget(s,t));
   }
-  pricing(s, now, refill=false) {
+  pricing(s, now, refill=false, ledger) {
     if (this.job || now < this.next || s.paused || s.focused || s.view !== 'home' ||
         s.mode !== 'normal' || s.phase !== 'result' || s.resultLeft < 5 || s.skillActive ||
         !s.canChallenge || s.fever.running || s.fever.ready || s.fever.charge > 1750 ||
-        s.invites.length || now-this.lastSeal < 180000 ||
+        s.invites.length || (now-this.lastSeal < 180000 &&
+          !(refill==='supply' && this.pairedSupply(s,now,ledger))) ||
         this.review?.endTick === s.endTick || this.advanceWindow(s,now)) return [];
     const targets = this.repeats(s);
     // A one-round quote for the small seals cannot have priced the
     // four-item supply. Give it one comparison once three rounds exist.
     const freshBundle=this.review?.bundleChecked===false && targets.some(t=>t.bundle);
-    if (!freshBundle && (now-this.lastSeal < 900000 || this.deferForStock(s,this.review?.values?.[0])) &&
+    const ordinaryDue=this.review?.pairedSupply && now-this.lastSeal>=180000;
+    if (!ordinaryDue && !freshBundle && (now-this.lastSeal < 900000 || this.deferForStock(s,this.review?.values?.[0])) &&
         (this.review?.at ?? -Infinity) > now-120000) return [];
     if (now-this.lastSeal < 900000 && !targets.some(t=>s.items[t.item] <= 6)) return [];
     if (refill==='supply') return targets.filter(t=>t.bundle);
@@ -389,7 +429,7 @@ export class Policy {
     return {event:'menu-resumed',view:s.view,age:now-tag.at};
   }
 
-  decide(s, now, reserveDose = false, holdBuild = false, refill = false, holdGear = false, prepWindow = false) {
+  decide(s, now, reserveDose = false, holdBuild = false, refill = false, holdGear = false, prepWindow = false, ledger) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
@@ -542,7 +582,9 @@ export class Policy {
     // Normal rounds grow the rarity meter. Sample challenges only with enough normal damage.
     if (!s.canChallenge || s.fever.running || s.fever.charge > 1750 || s.skillActive ||
         s.resultLeft < 2 || !this.damage.length ||
-        now - this.lastSeal < 180000 || this.advanceWindow(s,now)) return;
+        this.advanceWindow(s,now)) return;
+    const earlyPack=now-this.lastSeal<180000;
+    if (earlyPack && !(refill==='supply' && this.pairedSupply(s,now,ledger) && this.strongPack(pack))) return;
     if (!review || review.epoch !== s.epoch || review.endTick !== s.endTick ||
         review.levels !== s.levels) return;
     const pick = review.values[0];
@@ -555,7 +597,7 @@ export class Policy {
     if (refill && (pick.item!=='attack_up' || pick.stress || !(pick.count>=6 && profitable))) return;
     if ((now-this.lastSeal < 900000 || this.damage.length < 3) &&
         (!profitable || !(s.items[pick.item]<=6))) return;
-    return { ...act('challenge',pick.id), prediction:refill?{...pick,refill:true}:pick };
+    return { ...act('challenge',pick.id), prediction:refill?{...pick,refill:true,...(earlyPack?{pairedAfter:now-this.lastSeal}:{})}:pick };
   }
 
   done(s, request, success, now) {

@@ -355,14 +355,17 @@ async function run(expected,onReady,progress) {
             }
           }
           const reserve = gearReview || (api.canDose && (holdBoard || dosing.reserve(s,now)));
-          recheck=policy.challengePoll(s,now,dosing.saved,reserve && !gearReview && api.canStart,sample,recheck);
+          const pairedSupply=!batch && !speedReview.child && !placing && !gearReview && api.canStart &&
+            policy.pairedSupply(s,now,dosing.saved);
+          recheck=policy.challengePoll(s,now,dosing.saved,(reserve || pairedSupply) && !gearReview && api.canStart,sample,recheck);
           if (recheck) {
             journal.record(s,policy,null,false,now,outcomes,queue());
             await sleep(recheck.delay);
             continue;
           }
           const maySupply=reserve && !gearReview && api.canStart && !batch && !speedReview.child;
-          const supplyDue=maySupply && policy.supplyWindow(s,now,dosing.saved);
+          const supplyDue=(pairedSupply || (maySupply && now-policy.lastSeal>=180000)) &&
+            policy.supplyWindow(s,now,dosing.saved);
           const waitSupply=maySupply && !supplyDue && dosing.pick(s,now) &&
             policy.supplySoon(s,now,dosing.saved);
           const refill=supplyDue?'supply':!!(reserve && !gearReview && api.canStart && policy.refillWindow(s,now,dosing.saved));
@@ -375,7 +378,7 @@ async function run(expected,onReady,progress) {
             !dosing.saved.study && !dosing.saved.pending && !dosing.pick(s,now) &&
             (dosing.rounds.length<=1 || (dosing.rounds.length===2 &&
               (followsBlockedPhase(policy.raid,s.soloClock) || tenQualificationOpening(policy.raid,s,now))));
-          let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear,prepWindow);
+          let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear,prepWindow,dosing.saved);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
@@ -390,11 +393,11 @@ async function run(expected,onReady,progress) {
             req=adjusted;
           }
           if (!req && (!reserve || refill) && !fs.existsSync(stop)) {
-            const targets = policy.pricing(s, now, refill);
+            const targets = policy.pricing(s, now, refill,dosing.saved);
             if (targets.length) {
               const values = await valueRewards(api,s,targets,lostPower(dosing.saved.flow,now));
               policy.review = {values,epoch:s.epoch,endTick:s.endTick,levels:s.levels,at:now,
-                bundleChecked:targets.some(t=>t.bundle)};
+                bundleChecked:targets.some(t=>t.bundle),pairedSupply};
               const studyInvite=policy.studyInvite(s,values[0],holdBuild,refill);
               logEvent({event:'seal-prices',values,forecast:policy.estimate(),...(refill?{refill:true}:{}),
                 ...(refillProof && targets.some(t=>t.bundle)?{speedRefill:refillProof.amount}:{}),

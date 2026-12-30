@@ -639,6 +639,51 @@ test('one small dose waits at most one normal round for a fresh four-item quote'
   assert.equal(soon(),false);
 });
 
+test('only a fully spent first stage-20 pack can bring a strong new quote forward',()=>{
+  const now=1000000,at=now-131000,credit=at+32000,last=at+57000;
+  const items={attack_up:0,crit_mult_up:0,crit_rate_up:803,speed_up:13};
+  const state={...s,items,raidBest:7,nextSeal:41,nextHp:3e32,stage20Pack:true,supply20:true,
+    surplusCarry:'a',rateCapped:'a',seals:Array(40).fill([200,1e29])};
+  const ledger={last,recent:{id:'a',epoch:s.epoch,verified:true,after:{stock:0},endTick:100,
+    item:'crit_mult_up',amount:50,paired:{item:'attack_up',amount:52}},
+    usedAt:{attack_up:last-3500,crit_mult_up:last},
+    flow:{since:1,epoch:s.epoch,last:now-100,stock:{...items},changes:[
+      ...Object.keys(items).map(item=>({at:credit,item,count:item==='speed_up'?13:50})),
+      {at:last-3500,item:'attack_up',count:-52},{at:last,item:'crit_mult_up',count:-50}]}};
+  const p=Object.assign(new Policy(),{lastSeal:at,damage:[3e28,4e28,5e28],forecast:1.75e29,
+    ratios:Array(12).fill(.5),gearId:s.gear});
+  const pick={id:20,bundle:true,item:'attack_up',count:50,powerGain:.0038,fullGain:.005,
+    lostPower:0,gain:.0038};
+  const decide=(input=state,d=ledger,when=now)=>p.decide(input,when,false,false,'supply',false,false,d);
+  assert.equal(p.challengeRecheck({...state,canChallenge:false},now,ledger,true),'supply');
+  assert.equal(p.supplyWindow(state,now,ledger),true);
+  assert.deepEqual(p.pricing(state,now,'supply',ledger).map(t=>t.id),[20]);
+  assert.deepEqual(p.pricing(state,now,true,ledger),[]);
+  assert.equal(decide(),undefined);
+  p.review={epoch:s.epoch,levels:s.levels,endTick:s.endTick,at:now-200,values:[pick],
+    pairedSupply:true,bundleChecked:true};
+  assert.equal(decide().prediction.pairedAfter,131000);
+  assert.equal(decide(state,ledger,now+11000),undefined);
+  for (const change of [{focused:true},{paused:true},{epoch:2},{raidBest:8},{nextHp:1e29},
+      {fever:{charge:1500}},{endTick:200},{rateCapped:'b'},{waiting:[[1,80]]},
+      {items:{...items,speed_up:26}},{items:{...items,attack_up:1}}])
+    assert.equal(decide({...state,...change}),undefined,JSON.stringify(change));
+  for (const edit of [x=>x.study={},x=>x.pending={},x=>x.recent.verified=false,x=>x.recent.paired.amount--,
+      x=>x.flow.changes[2].at++,x=>x.flow.changes.pop(),x=>x.flow.stock.speed_up++,
+      x=>x.flow.last=now-60000,x=>x.flow.epoch++,x=>x.usedAt.attack_up--]) {
+    const d=structuredClone(ledger);
+    edit(d);
+    assert.equal(decide(state,d),undefined,String(edit));
+  }
+  p.lastSeal=now-119999;
+  assert.equal(decide(),undefined);
+  p.lastSeal=at;
+  p.review.values=[{...pick,gain:.0029,powerGain:.0029}];
+  assert.equal(p.supplyWindow(state,now,ledger),false);
+  assert.equal(decide(),undefined);
+  assert.ok(p.pricing({...state,endTick:600},at+180000).some(t=>t.bundle));
+});
+
 test('ordinary income excludes full supply packs and debits',()=>{
   const changes=['attack_up','crit_mult_up','crit_rate_up'].map(item=>({item,at:300000,count:50}));
   changes.push({item:'attack_up',at:350000,count:15},{item:'attack_up',at:380000,count:-40});
