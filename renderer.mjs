@@ -405,14 +405,18 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   }
   // Snapshot a single settlement for separate native power trials.
   // Only the base-stat callback differs between variants.
-  function powerInputs({epoch,endTick,favoriteTimes,plans,stock}) {
+  function powerInputs({epoch,endTick,favoriteTimes,plans,stock,target=stock}) {
     const speed=plans?.length===1 && plans[0]?.item==='speed_up' &&
       plans[0].amount===stock && stock>=20;
     if (!Array.isArray(plans) || (!speed && ![4,5].includes(plans.length)) || !favoriteTimes ||
         !Number.isSafeInteger(stock) || stock<4 || (speed && stock>192)) return;
+    // A shrinking well queue can price a partial batch. Only the
+    // quarter steps use target. The inventory must still equal stock.
+    if (target!==stock && !(stock>192 && Number.isSafeInteger(target) &&
+        target>=stock/2 && target<stock && target%12===0)) return;
     const quarters=!speed && (stock<24 || stock>192);
     if (quarters) {
-      const step=Math.floor(stock/4);
+      const step=Math.floor(target/4);
       const doses=[3,3,3,...[step,2*step].filter(n=>n!==3)];
       if (plans.length!==doses.length || new Set(plans.slice(0,3).map(p=>p.id)).size!==3 ||
           plans.some((p,i)=>p.amount!==doses[i] || (i>=3 && p.id!==plans[0].id))) return;
@@ -2387,10 +2391,10 @@ export async function bind(cdp) {
     forecast: (misses={},assess=true,avoidMinute=false,trainingIds) => call(function (v) {
       return this.forecast(v.misses,v.assess,v.avoidMinute,v.trainingIds);
     },{misses,assess,avoidMinute,trainingIds}),
-    previewPower: factory?.objectId ? async (first,plans,stock,trace)=>{
+    previewPower: factory?.objectId ? async (first,plans,stock,trace,target)=>{
       const {previewPower,powerSession}=await import('./power-preview.mjs');
       quote??=powerSession();
-      return previewPower(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock,quote,trace);
+      return previewPower(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock,quote,trace,target);
     } : undefined,
     previewSpeed: factory?.objectId ? async (first,plan)=>{
       const {previewSpeed}=await import('./power-preview.mjs');

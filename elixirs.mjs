@@ -284,6 +284,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // The amount is still chosen by doseTarget. Only the quotes overlap.
   const widePower=power && stock>192 && (secondPower || first.resultLeft>=8) && os.availableParallelism()>=20;
   const quartersPower=smallPower || widePower;
+  const target=power ? doseTarget(item,stock,supply) : 0;
   // A delayed opening can cross 5.8 s. Never silently lose the parallel
   // comparison and run serial panels on an already short clock.
   const shortPair=secondPower && prepared?.compact===true && !powerWindow(first.resultLeft,5.8);
@@ -294,7 +295,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       throw Error('short settlement');
   }
   const pairedPower=power && api.elixirControl && api.previewPower && (smallPower || stock>=24) && (stock<=192 || widePower) &&
-    resultTick!=null && (smallPower || secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
+    resultTick!=null && (smallPower || secondPower || first.items[other]>=24 || largeOpening) &&
+    (target===stock || (widePower && target>=stock/2 && target%12===0)) &&
     rounds.length>=3 && powerWindow(first.resultLeft,shortPair?5.4:5.8);
   // Only identities from the battle cross into this settlement. Capture
   // fresh inputs concurrently with the live control; discard all local
@@ -308,12 +310,12 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const begin=performance.now();
   const preview=async ids=>{
     try {
-      const step=Math.floor(stock/4);
+      const step=Math.floor(target/4);
       const doses=quartersPower ? [step,2*step].filter(n=>n!==3) :
         [Math.floor(stock/2),...(fullCheck?[stock]:[])];
       timing.preview={};
       return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
-        ...doses.map(amount=>({id:ids[0],item,amount}))],stock,timing.preview);
+        ...doses.map(amount=>({id:ids[0],item,amount}))],stock,timing.preview,target);
     } catch { return; }
   };
   const early=screened ? preview(prepared.ids) : undefined;
@@ -456,7 +458,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           // Keep the exact original quarter steps even for an odd stock.
           // The three-bottle panel was matched live. Price the full stack
           // separately in the renderer after the same recipient wins.
-          const step=Math.floor(stock/4);
+          const step=Math.floor(target/4);
           quarter={id:carry.id,amount:step,result:step===3?actual:copy.panels[3]};
           half={id:carry.id,amount:2*step,result:copy.panels.at(-1)};
         } else half={id:carry.id,amount:Math.floor(stock/2),result:copy.panels[3]};
@@ -626,7 +628,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     // panels. Keep the final 1.2s transaction guard in either case.
     const sameCost=!secondPower && compact && amount>=48 && leader.screen>0 &&
       finalists.every(p=>p===leader || p.gain<leader.gain);
-    const pricedSteps=quartersPower && amount===stock && quarter?.id===leader.id &&
+    const pricedSteps=quartersPower && amount===target && quarter?.id===leader.id &&
       quarter.amount===Math.floor(amount/4) && half?.id===leader.id && half.amount===2*quarter.amount;
     const midpoint=pricedSteps || (compact && half?.id===leader.id && half.amount===Math.floor(amount/2));
     // With all three points measured, a second full-stack check only

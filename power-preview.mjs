@@ -135,12 +135,12 @@ function validPrice(panel,roster,seconds=30,samples=40) {
   });
 }
 
-export async function previewPower(capture,first,plans,stock,run=parallelPanels,trace={}) {
+export async function previewPower(capture,first,plans,stock,run=parallelPanels,trace={},target=stock) {
   const {epoch,endTick,favoriteTimes,roster}=first;
   const tick=performance.now();
   if (run===parallelPanels && os.availableParallelism()<16) return;
   try {
-    const input=await capture({epoch,endTick,favoriteTimes,plans,stock});
+    const input=await capture({epoch,endTick,favoriteTimes,plans,stock,target});
     if (!input?.snapshot || input.variants?.length!==plans.length || ![4,5].includes(plans.length) ||
         !plans.every((p,i)=>['id','item','amount'].every(k=>p[k]===input.variants[i][k]))) return;
     const budget=powerBudget(first.resultLeft,input.remaining,stock,plans.length);

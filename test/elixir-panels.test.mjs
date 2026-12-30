@@ -564,6 +564,33 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.deepEqual(carry,[3,step,2*step,stock]);
       }
     }
+    // A day of well production falls out of the fast supply window.
+    // Inventory stays constant while the proposed dose contracts.
+    for(const [rate,target] of [[186.4,2520],[0,1404]]) {
+      const stock=s.items[item]=2796;
+      const step=target/4;
+      let original;
+      for(const parallel of [false,true,'mismatch']) {
+        priced=[];carry=[];
+        if (parallel) api.previewPower=async(_,plans,inventory,trace,amount)=>{
+          assert.equal(inventory,stock);
+          assert.equal(amount,target);
+          assert.deepEqual(plans.map(p=>p.amount),[3,3,3,step,step*2]);
+          const panels=plans.map(p=>price(p,true));
+          if (parallel==='mismatch') panels[0].counters[8][1][1]++;
+          return {panels,elapsed:1200};
+        };
+        else delete api.previewPower;
+        const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,rate,{...prepared,stock});
+        const plan=selectRecipient(finalists,rounds);
+        assert.equal(plan.amount,target);
+        assert.equal(plan.curve.step,step);
+        assert.deepEqual(carry,parallel===true?[3,target]:[3,step,2*step,target]);
+        const result=[plan.id,plan.amount,plan.curve,plan.gain,plan.rivalGain];
+        if (!parallel) original=result;
+        else assert.deepEqual(result,original);
+      }
+    }
     cores=16;uses=1000;s.items[item]=50;
     api.elixirControl=control;
     delete s.items[other];
