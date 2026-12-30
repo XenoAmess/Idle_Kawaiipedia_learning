@@ -59,7 +59,7 @@ const free=(s,limit=1750)=>s.collection?.huntIds && !s.paused && !s.focused && s
   !s.fever.running && !nearRecruit(s);
 
 // An earned first copy can clear the shared guarantee during FEVER.
-// Carry just the next missing identity through the remaining FEVER rounds.
+// Carry just the next missing identity to the first safe settlement.
 // Never let an interruption or a different owner restore that intention.
 function validFeverFollow(follow,s,now) {
   const c=s?.collection;
@@ -243,7 +243,12 @@ export class HuntController {
   // start a review, rotate a working schedule or trust an old quote here.
   needsHandoff(s) {
     const state=this.saved,c=s.collection;
-    if (!(this.follow || this.ready) || !state || state.pending || !free(s,this.follow?1790:1750) ||
+    const fever=s.fever.running && this.follow?.feverAt!=null &&
+      this.follow.feverTick===s.endTick && this.follow.feverRound===s.fever.round &&
+      Number.isSafeInteger(s.fever.round) && s.fever.round>=1 && s.fever.round<=9 &&
+      s.fever.charge===0 && !s.fever.ready && s.resultLeft>=6 &&
+      !s.paused && !s.focused && s.mode==='normal' && s.view==='home' && !s.skillActive && !nearRecruit(s);
+    if (!(this.follow || this.ready) || !state || state.pending || !(fever || free(s,this.follow?1790:1750)) ||
         s.phase!=='result' || !(s.resultLeft>=5) || s.invites?.length || s.angelReady ||
         state.capacity!==c.huntLimit || !same(state.ids,c.huntIds) || !same(state.search,target(c))) return false;
     const plan=this.ready?.plan;
@@ -323,14 +328,14 @@ export class HuntController {
     const fallback=this.spare;
     this.close();
     // A first copy clears the one native guarantee. Keep just the next
-    // known missing choice, never the expired prices. FEVER can only
-    // nominate a choice for a future ordinary result.
+    // known missing choice, never the expired prices. Keep the FEVER
+    // settlement identity separate from the ordinary fallback tick.
     if (earned && s && (fever || free(s,1790)) && s.phase==='result' && s.resultLeft>=5 &&
         Number.isSafeInteger(s.endTick) && Number.isSafeInteger(s.epoch) &&
         !(prev.manualUntil>now) && ids.length===capacity && prev.capacity===capacity) {
       const next=successor(prev.queue,prev.search,c) ?? fallback;
       if (next) this.follow={from:goalOf(prev.search),goal:next.goal,turns:next.turns,epoch:s.epoch,
-        ...(fever?{feverAt:fallback?.at??now,ids:[...ids]}:{endTick:s.endTick})};
+        ...(fever?{feverAt:fallback?.at??now,ids:[...ids],feverTick:s.endTick,feverRound:s.fever.round}:{endTick:s.endTick})};
     }
     this.next=earned?0:now+900000;
     this.record({ids,search,capacity,roster,next:this.next,manualUntil:this.next});
@@ -341,7 +346,18 @@ export class HuntController {
       if (stopped() || !validFeverFollow(this.follow,s,now) || !Number.isSafeInteger(s.endTick) ||
           (this.follow.endTick!=null && this.follow.endTick!==s.endTick)) this.follow=undefined;
       else {
-        if (s.fever.running) return;
+        if (s.fever.running) {
+          // Only the settlement that cleared the previous guarantee.
+          // A rejected preflight may still use the ordinary fallback.
+          if (advance || !this.needsHandoff(s) || this.saved.manualUntil>now) return;
+          const f=this.follow;
+          this.follow=undefined;
+          const result=await this.apply(api,s,now,{next:this.saved.ids,goal:f.goal,earned:f.from,
+            turns:f.turns,feverRound:f.feverRound});
+          if (result.event==='hunt-deferred') this.follow={...f,feverTick:undefined};
+          log(result);
+          return true;
+        }
         // Defer pricing by at most one ordinary opening. A missed
         // settlement must never suppress the full review indefinitely.
         this.follow.endTick=s.endTick;
@@ -501,7 +517,7 @@ export class HuntController {
     this.record({...state,pending:{next,goal,now}});
     const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,choices:queue?.map(goalOf),q6Pursuit:updated.q6Pursuit,
       ids:state.ids,search:c.search,star:c.starId,capacity:c.huntLimit,epoch:s.epoch,endTick:s.endTick,
-      ...(plan.earned?{earned:plan.earned}:{}),
+      ...(plan.earned?{earned:plan.earned}:{}),...(plan.feverRound?{feverRound:plan.feverRound}:{}),
       boardRevision:c.revision,starRevision:c.starRevision});
     if (result===null) {
       this.retryAt=now+15000;
@@ -516,7 +532,7 @@ export class HuntController {
       this.record(rotate ? updated : {...updated,starQuote:starQuote(last)});
     }
     return {event:'hunt-selected',previous:c.hunt,targets:last?.hunt,search:last?.search,rotate,queue,
-      ...(plan.earned?{earned:plan.earned}:{}),
+      ...(plan.earned?{earned:plan.earned}:{}),...(plan.feverRound?{feverRound:plan.feverRound}:{}),
       verified,slots:next.length,capacity:c.huntLimit};
   }
 }

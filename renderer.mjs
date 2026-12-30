@@ -1713,8 +1713,15 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
       req.goal.id===earned.id || !ids.includes(earned.id) || !(s.resultLeft>=5) ||
       !(s.collection?.copies?.[earned.id]?.[earned.kind]>0) ||
       s.collection?.copies?.[req.goal.id]?.[req.goal.kind]!==0)) return null;
+  if (s.fever.running || req.feverRound!=null) {
+    const current=state.battleCollectionSearch;
+    if (!earned || !s.fever.running || !Number.isSafeInteger(req.feverRound) ||
+        req.feverRound<1 || req.feverRound>9 || req.feverRound!==s.fever.round ||
+        state.battleFever!==req.feverRound || s.fever.charge!==0 || !(s.resultLeft>=6) ||
+        !current || current.unitId!==earned.id || current.kind!==earned.kind) return null;
+  }
   if (!id || !Array.isArray(ids) || new Set(ids).size!==ids.length || s.epoch!==epoch ||
-      s.endTick!==endTick || s.focused || s.paused || s.skillActive || s.fever.running || s.fever.ready ||
+      s.endTick!==endTick || s.focused || s.paused || s.skillActive || s.fever.ready ||
       !(s.fever.charge<(earned?1790:1750)) || s.view!=='home' || s.mode!=='normal' || s.phase!=='result' ||
       !(s.resultLeft>=3) || s.invites.length || s.waiting?.some(([,n])=>n<=40) ||
       !same(ids,raw()) || !same(ids,targets(state)) || capacity!==limit(state) ||

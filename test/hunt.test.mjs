@@ -1225,3 +1225,77 @@ test('review an old room rotation once when idle, keeping the current owner and 
   assert.equal(manual.observe(c,1000,3,s),undefined);
   assert.equal(manual.next,state.next);
 });
+
+test('a confirmed FEVER drop can transfer only the empty guarantee during its own result',async()=>{
+  for(const fault of ['ok','stop','paused','player','epoch','lost','manual','small','later','wrong owner',
+      'other round','no proof','swapped','changed','owned','missing','charge','ready','invite','short','skill','save']){
+    const {s,c,state}=fixture();
+    c.huntLimit=2;
+    c.copies={a:{plate:0},b:{star:1}};
+    c.search=state.collectionSearch.target=null;
+    state.battleCollectionSearch={unitId:'b',kind:'star'};
+    state.battleFever=2;
+    s.fever={round:2,charge:0,ready:false,running:true};
+    s.resultLeft=8;
+    const h=new HuntController({ids:c.huntIds,capacity:2,search:{id:'b',kind:'star'},
+      queue:[{id:'b',kind:'star',turns:1},{id:'a',kind:'plate',turns:3}],
+      manualUntil:fault==='manual'?5000:0},()=>{});
+    h.observe(c,1000,2,s);
+    if(fault==='ok') assert.equal(h.needsHandoff(s),true);
+    if(fault==='paused') s.paused=true;
+    if(fault==='player') s.focused=true;
+    if(fault==='epoch') s.epoch++;
+    if(fault==='small') c.huntLimit=3;
+    if(fault==='later') s.endTick+=100;
+    if(fault==='wrong owner') state.battleCollectionSearch.unitId='a';
+    if(fault==='other round') state.battleFever=3;
+    if(fault==='no proof') state.battleCollectionSearch=null;
+    if(fault==='changed') state.collectionSearch.target={unitId:'a',kind:'pin'};
+    if(fault==='owned') c.copies.a.plate=1;
+    if(fault==='charge') s.fever.charge=1;
+    if(fault==='ready') s.fever.ready=true;
+    if(fault==='invite') s.invites=[2];
+    if(fault==='short') s.resultLeft=5.9;
+    if(fault==='skill') s.skillActive=true;
+    const events=[],calls=[];
+    const set=(w,id,kind)=>{
+      calls.push(w===state?'actual':'copy');
+      w.collectionSearch.target={unitId:id,kind};
+      return true;
+    };
+    const api={read:async()=>s,selectSearch:async req=>{
+      assert.equal(req.feverRound,2);
+      if(fault==='lost') delete req.feverRound;
+      if(fault==='swapped') req.next=['b','a'];
+      const result=await manageHunt.call({snapshot:()=>s},state,(...x)=>set(state,...x),()=>{
+        c.search={id:'a',kind:'plate'};
+      },async()=>{calls.push('save');return fault!=='save'},req,()=>2,()=>fault==='missing'?[]:['plate'],
+        w=>[w.equipment.targetUnitId,...w.equipment.extraTargetUnitIds],()=>true,assert.fail,set,assert.fail);
+      return result;
+    }};
+    for(const at of [1001,1002]) await h.poll(api,s,at,e=>events.push(e),()=>fault==='stop',true);
+    assert.deepEqual(calls,['ok','save'].includes(fault)?['copy','actual','save']:[],fault);
+    assert.deepEqual(state.equipment,{targetUnitId:'a',extraTargetUnitIds:['b']});
+    assert.deepEqual(state.collectionSearch.progress,{'star:b':25});
+    if(fault==='ok') {
+      assert.equal(events.length,1);
+      assert.equal(events[0].feverRound,2);
+      assert.equal(events[0].verified,true);
+      assert.equal(h.saved.remaining,18);
+      assert.equal(h.saved.next,0);
+    } else if(fault==='save') assert.ok(h.saved.pending);
+    else if(fault==='no proof') {
+      assert.equal(events.length,1);
+      assert.equal(events[0].event,'hunt-deferred');
+      assert.equal(h.needsHandoff(s),false);
+      s.fever={running:false,charge:20};
+      s.endTick+=100;
+      await h.poll({...api,selectSearch:q=>{
+        assert.equal(q.feverRound,undefined);
+        c.search=q.goal;
+        return {verified:true};
+      }},s,21000,e=>events.push(e),()=>false,true);
+      assert.equal(events.at(-1).verified,true);
+    }
+  }
+});
