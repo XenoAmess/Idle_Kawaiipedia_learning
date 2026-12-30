@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {raidPath,soloRoster} from '../raid-plan.mjs';
+import {raidPath,soloRoster,soloTrainingIds} from '../raid-plan.mjs';
 
 const angel=order=>({order,rematch:order>10,unitId:'angel'+order,
   total:order*100,damage:order*.05,members:[2,3,5][order-11]});
@@ -71,4 +71,21 @@ test('also examine a paid direct qualifier without using targets from another st
   assert.deepEqual(check(5,['u29']),[]);
   assert.deepEqual(check(6,['u27','u28','u29','u30']),[]);
   assert.deepEqual(check(6,null),[]);
+});
+
+test('a paid direct contender remains visible after takeover without restoring old goals or prices',()=>{
+  const ranked=Array.from({length:33},(_,i)=>({id:'p'+(i+1)}));
+  const sat={raid:{best:7},byUnit:{p25:{best:9,equipped:9},p29:{best:9,equipped:9}}};
+  const spent={sixteen:{attack_up:{p28:50}},twenty:{
+    attack_up:{p29:145,p25:25,p27:125},crit_rate_up:{p18:2112,p29:75}}};
+  const owners=soloTrainingIds(7,undefined,spent);
+  assert.deepEqual(owners,{won:7,ids:['p29','p25','p27','p18']});
+  assert.deepEqual(soloRoster(ranked,sat).slice(24),[ranked[24],ranked[28]]);
+  assert.deepEqual(soloRoster(ranked,sat,owners).slice(24),[ranked[24],ranked[26],ranked[28]]);
+  const live={won:7,owners:[{id:'p26',goal:{attack:100}}]};
+  assert.deepEqual(soloTrainingIds(7,live,spent),{won:7,ids:['p26']});
+  assert.equal(soloTrainingIds(6,live,spent),undefined);
+  assert.equal(soloTrainingIds(7,null,{twenty:{attack_up:{p27:-1,p29:0,p30:'100'}}}),undefined);
+  spent.twenty.attack_up.p26=5;
+  assert.equal(soloTrainingIds(7,undefined,spent),undefined);
 });

@@ -8,6 +8,24 @@ export function lateParty(p) {
   return sizes.has(p?.won) && p.need===lateSize(p.won);
 }
 
+// A takeover invalidates search goals and prices. Actual paid owners
+// are still worth examining, especially direct tier-ten contenders
+// outside the ordinary top 24. Supply identities only, never doses.
+export function soloTrainingIds(won,targets,spent) {
+  if (targets?.won===won && Array.isArray(targets.owners) && targets.owners.length)
+    return {won,ids:targets.owners.map(q=>q.id)};
+  if (won!==7) return;
+  const ledger=spent?.[raidLedger(lateSize(won))],ids=new Set();
+  for (const key of ['attack_up','crit_mult_up','crit_rate_up']) {
+    const rows=ledger?.[key];
+    if (!rows || typeof rows!=='object' || Array.isArray(rows)) continue;
+    for (const [id,count] of Object.entries(rows)) {
+      if (id && Number.isSafeInteger(count) && count>0) ids.add(id);
+    }
+  }
+  if (ids.size && ids.size<=4) return {won,ids:[...ids]};
+}
+
 // Ordinary damage is not a qualification ranking. Preserve the leader
 // order, then also examine ninth-tier owners and the current training
 // candidates, including those that can skip straight to tier ten.
