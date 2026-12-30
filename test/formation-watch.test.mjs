@@ -1229,6 +1229,51 @@ test('a strong joint pass on the newest loadout can earn just one extra confirma
   assert.equal(boot([stop,done]),undefined);
 });
 
+test('a fresh joint result can renominate only the exact layout after a slow scan consumed half an hour',async()=>{
+  const files=await interruptedReview(),source=files['row-review'];
+  const at=Date.parse(source.time)+2050000,time=new Date(at-90000).toISOString();
+  const before=['a','b','c','d'].map((id,position)=>({id,element:'water',position}));
+  const after=before.map(u=>({...u,position:u.position^1}));
+  const pick={...source.results[0],positions:{a:1,b:0,c:3,d:2},elements:{}};
+  source.results.push(pick);
+  const r={time,eligible:true,holdout:{samples:96},guard:{epoch:1,formation:'0:water'},
+    before,after,from:48,to:48,equipped:'old',
+    native:[[30,40],[10,160],[30,160],[60,160]].map(([seconds,samples])=>({seconds,samples,gain:.1})),
+    frames:[{gain:.55},{gain:.38}]};
+  const history=[{event:'row-gear-change',scheduled:false},
+    {event:'row-audit',source:source.time,time:new Date(at-1000).toISOString(),passed:1}];
+  const boot=(patch={},when=at)=>{
+    const f=trial();
+    files['row-audit']={time,source:source.time,confirmationDue:false,results:[{...r,...patch}]};
+    f.watch.resume(321,f.s,when,()=>{},k=>files[k],history);
+    assert.equal(f.watch.candidate,undefined);
+    return f.watch.queue;
+  };
+  assert.equal(boot({frames:[{gain:.2},{gain:.05}]}),undefined);
+  assert.equal(boot({guard:{epoch:2,formation:'0:water'}}),undefined);
+  assert.equal(boot({after:before}),undefined);
+  assert.equal(boot({},at+510000),undefined);
+  const queue=boot();
+  assert.deepEqual(queue.results,[pick]);
+  assert.equal(queue.confirmations,undefined);
+  assert.equal(queue.finalGear,true);
+  const {watch,s}=trial();
+  watch.resume(321,s,at,()=>{},k=>files[k],history);
+  assert.equal(watch.beforeGearScan(s,at,{}),true);
+  assert.equal(watch.beforeGearScan(s,at,{nominee:{}}),false);
+  assert.equal(watch.beforeGearScan(s,at+180000,{}),false);
+  assert.equal(watch.beforeGearScan({...s,epoch:2},at,{}),false);
+  watch.queue=undefined;
+  watch.refreshGear(source,[],at,()=>{},[r]);
+  assert.deepEqual(watch.queue,queue);
+  const final=watch.queue;
+  watch.queue=undefined;
+  watch.refreshGear(final,[],at+1,()=>{},[r]);
+  assert.equal(watch.queue,undefined);
+  source.results.push(pick);
+  assert.equal(boot(),undefined);
+});
+
 test('only a marked four-pair candidate can reserve on the conditional horizon thresholds',()=>{
   const {watch,s}=trial();
   s.fever.charge=800;

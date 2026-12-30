@@ -314,6 +314,20 @@ export function strongSwap(r) {
     }));
 }
 
+// A slow gear scan can consume the entire original shortlist window.
+// A recent, independently measured joint layout can still nominate
+// one last pair of fresh audits. Never fall back to the whole old list.
+function lateGearPlans(source,passed,now) {
+  const age=now-Date.parse(source?.time);
+  if (!(age>1800000 && age<=3600000) || source.finalGear || !source.results?.length) return;
+  const recent=passed?.filter(r=>strongSwap(r) && r.before.length>=4 &&
+    r.frames.every(h=>h.gain>=.1) && Date.parse(r.time)>=Date.parse(source.time) &&
+    now>=Date.parse(r.time) && now-Date.parse(r.time)<600000);
+  if (!recent?.length) return;
+  const plans=confirmationPlans(source.results,recent);
+  if (plans!==source.results && plans.length===recent.length) return plans;
+}
+
 function conditionalPriority(pass) {
   return pass.conditional===true && pass.before.length===8 && pass.native[0].gain>=.10 &&
     pass.native.slice(1).every((h,i)=>h.gain>=conditionalMinimum[i]) && pass.frames.every(h=>h.gain>=.10);
@@ -422,7 +436,7 @@ export class FormationWatch {
       if (key?.pid!==pid || key.epoch!==s.epoch || key.layout!==identity(s) ||
           report.roster!==s.roster || !Array.isArray(report.results) || !report.results.length) return;
       const age=now-Date.parse(report.time);
-      if (!(age>=0 && age<=1800000) || !auditCandidates(report.results).length) return;
+      if (!(age>=0 && age<=3600000) || !auditCandidates(report.results).length) return;
       const audit=read('row-audit');
       const audited=audit?.source===report.time;
       // A first pass can be on disk while the second pass is interrupted.
@@ -458,10 +472,12 @@ export class FormationWatch {
         (audit.confirmationDue===true && audit.results.some(r=>strongSwap(r) &&
           r.time===audit.time && r.guard?.epoch===s.epoch && r.guard?.formation===s.formation)));
       if (age>900000 && !fresh) return;
+      const late=retryGear && lateGearPlans(report,finalists,now);
+      if (age>1800000 && !late) return;
       if (audited && !retry && !report.deferredEarlier) return;
       this.earlierOnly=report.deferredEarlier===true;
-      if (retryGear && retry) this.queue={time:report.time,results:confirmationPlans(report.results,finalists),
-        rechecked:true,finalGear:true};
+      if (retryGear && retry) this.queue={time:report.time,results:late || confirmationPlans(report.results,finalists),
+        rechecked:true,finalGear:true,...(late?{prioritizeUntil:now+180000}:{})};
       else if (!audited || retry) this.queue={time:report.time,results:report.results,
         ...(audited && audit.finalGear?{rechecked:true,finalGear:true}:{})};
       this.layout=this.complete=key.layout;
@@ -592,8 +608,15 @@ export class FormationWatch {
   }
   // Keep at most one fresh first pass, never a mixed pair. Limit churn
   // when multiple bulk upgrades land while the same shortlist is running.
-  refreshGear(prior,passed,now,log) {
+  refreshGear(prior,passed,now,log,audited) {
     const age=now-Date.parse(prior?.time);
+    const late=lateGearPlans(prior,audited,now);
+    if (late) {
+      this.queue={time:prior.time,results:late,rechecked:true,finalGear:true,prioritizeUntil:now+180000};
+      this.next=now+1000;
+      log({event:'row-gear-change',scheduled:true,retained:0,finalGear:true,nominations:late.length});
+      return;
+    }
     // A second change *between* passes can leave one valid new
     // measurement. Allow exactly one confirmation on that same build.
     const finalGear=prior?.rechecked && !prior.finalGear && prior.confirmations?.length &&
@@ -677,6 +700,11 @@ export class FormationWatch {
   // resuming a large saved search. Let its original offline work start
   // first. A gear nomination or a live confirmation still takes priority.
   beforeGearScan(s,now,gear) {
+    // A routine inventory sweep just cost this finalist its first
+    // window. Allow one bounded head start, never over an actual offer.
+    if (this.queue?.finalGear && now<this.queue.prioritizeUntil &&
+        !gear.nominee && !gear.review && !gear.ready && !gear.child &&
+        this.epoch===s.epoch && this.layout===identity(s) && free(s)) return true;
     const progress=this.sweep,block=progress?.checkpoint;
     return !!(block && !gear.nominee && !gear.review && !gear.ready && !gear.child &&
       !this.queue && !this.candidate && !this.child && !this.pending &&
@@ -742,7 +770,7 @@ export class FormationWatch {
           .map(r=>({...r,equipped}));
         if (passed.length && prior && (equipped!==s.equipped ||
             prior.confirmations?.some(p=>p.equipped!==equipped))) {
-          this.refreshGear(prior,equipped===s.equipped?passed:[],now,log);
+          this.refreshGear(prior,equipped===s.equipped?passed:[],now,log,passed);
         } else if (passed.length && prior) {
           if (!prior.confirmations) {
             this.queue={...prior,confirmations:passed};
