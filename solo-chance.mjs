@@ -1,4 +1,5 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
+import os from 'node:os';
 import {changeGear,loadEstimator,replay,sameForecast,workerEstimator} from './replay.mjs';
 import {lateSize} from './raid-plan.mjs';
 import {reserveForTwenty} from './raid-reserve.mjs';
@@ -291,7 +292,12 @@ export function soloReviewBudget({training,path,targets,snapshot,rateReview,rese
 
 export async function soloOdds(data,signal) {
   signal?.throwIfAborted();
-  const worker=new Worker(import.meta.filename,{workerData:{...data,soloReview:true},execArgv:['--experimental-vm-modules']});
+  const serial=os.availableParallelism()<20 || !data.training || data.rateReview || data.path || data.targets?.weapons ||
+      data.targets?.won!==7 || data.snapshot?.world?.satellite?.raid?.best!==7 ||
+      data.targets.lead!==data.snapshot.rateCapped || ![1,2,3,4].includes(data.targets.owners?.length);
+  const entry=serial ? import.meta.filename : new URL('./raid-review.mjs',import.meta.url);
+  const worker=new Worker(entry,{workerData:serial ? {...data,soloReview:true} : {review:data},
+    execArgv:['--experimental-vm-modules']});
   let timer,cancel,result;
   try {
     result=await new Promise((resolve,reject)=>{

@@ -70,8 +70,11 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
 
 export const minimumTenClearRate=963/1024;
 
-function auditStage(engine,s,id,goal,screen=false,twenty=false) {
-  const run=seed=>qualificationScores(engine,s.world,s.world.units[id],s.stats[id],goal,seed,2048);
+const holdoutSeeds=[119000,150000,183000,213000];
+
+function auditStage(engine,s,id,goal,screen=false,twenty=false,blocks) {
+  const run=seed=>blocks ? blocks.get(seed) :
+    qualificationScores(engine,s.world,s.world.units[id],s.stats[id],goal,seed,2048);
   const first=run(24000);
   if (!first) return;
   // With a mandatory minimum in every block, no second seed panel
@@ -86,7 +89,7 @@ function auditStage(engine,s,id,goal,screen=false,twenty=false) {
   // The search ranks many allocations on the first two panels. Never
   // let a lucky ranking spend the same rolls again as confirmation.
   const holdout=[];
-  for (const seed of [119000,150000,183000,213000]) {
+  for (const seed of holdoutSeeds) {
     const extra=run(seed);
     if (extra?.native!==first.native) return;
     holdout.push(...extra.hits);
@@ -96,6 +99,24 @@ function auditStage(engine,s,id,goal,screen=false,twenty=false) {
   }
   const independent=Math.min(...holdout)/1024;
   return {native:first.native,hits,holdout,primary,independent,lower:Math.min(primary,independent)};
+}
+
+// Only independent seeds within the current step may overlap. Keep
+// the exact committed prefix for the next tier and the next ally.
+async function parallelStage(engine,s,id,goal) {
+  const {world,stats}=s;
+  const native=Math.round(engine.soloReach(world,world.units[id],stats[id]));
+  if (!Number.isFinite(native) || native<goal) return;
+  const blocks=await Promise.all([24000,58000,...holdoutSeeds].map(async seed=>{
+    const reply=await engine.raidBlock({world,id,stats:stats[id],goal,seed});
+    const q=reply?.result;
+    if (reply?.seed!==seed || q?.native!==native || q.n!==2048 ||
+        !Array.isArray(q.hits) || q.hits.length!==2 ||
+        ![q.hits[0],q.hits[1]].every(n=>Number.isSafeInteger(n) && n>=0 && n<=1024))
+      throw Error('Invalid raid qualification block');
+    return [seed,q];
+  }));
+  return auditStage(engine,s,id,goal,false,true,new Map(blocks));
 }
 
 // A projected ninth-tier clear may rely on thousands of future doses.
@@ -150,9 +171,11 @@ export async function auditTen(engine,control,offers,memo) {
     for (const key of Object.keys(cost)) cost[key]+=offer[key]??0;
     const steps=[],name=offer.name;
     if (memo) prefix.push([id,offer.attack??0,offer.rate??0,offer.mult??0,offer.speed??0]);
-    const qualify=(n,at)=>{
+    const qualify=async(n,at)=>{
       const key=memo && JSON.stringify([prefix,n]);
-      const check=memo?.get(key) ?? auditStage(engine,built,id,angels[n-1].total,!!memo,twenty);
+      const goal=angels[n-1].total;
+      const check=twenty && !memo && engine.raidBlock ? await parallelStage(engine,built,id,goal) :
+        memo?.get(key) ?? auditStage(engine,built,id,goal,!!memo,twenty);
       if (memo && check) memo.set(key,check);
       if (!check) return false;
       steps.push({tier:n,...check});
@@ -161,9 +184,9 @@ export async function auditTen(engine,control,offers,memo) {
       return n===9 ? result?.equipped===9 : result?.qualified && result.equipped===10+won;
     };
     const native=Math.round(engine.soloReach(w,w.units[id],built.stats[id]));
-    if (native<angels[9].total && ((entry?.best??0)>=9 || !qualify(9,1)))
+    if (native<angels[9].total && ((entry?.best??0)>=9 || !await qualify(9,1)))
       return {projectedSeven,name,reason:'prerequisite unavailable'};
-    if (!qualify(10,2)) return {projectedSeven,name,reason:'qualification unavailable'};
+    if (!await qualify(10,2)) return {projectedSeven,name,reason:'qualification unavailable'};
     allies.push({name,steps});
   }
   if (memo && allies.some(q=>q.steps.some(t=>t.lower<minimumTenClearRate)))

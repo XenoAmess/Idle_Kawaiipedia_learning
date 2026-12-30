@@ -1825,3 +1825,35 @@ test('reject the whole proposed outfit if the second change, stage or cost no lo
     assert.equal(await reviewWeapons(engine,s,24,t),undefined,fault);
   }
 });
+
+test('parallel tier eighteen seed blocks must match complete serial qualifications in committed order',async()=>{
+  const {engine,snapshot,offers}=twentyFixture(),control=await tenControl(engine,snapshot);
+  const serial=await auditTen(engine,control,offers);
+  let active=0,peak=0,step;
+  const seeds=[];
+  const raidBlock=async({world,id,stats,goal,seed})=>{
+    const key=JSON.stringify([id,goal,world.satellite]);
+    if (!active) step=key;
+    assert.equal(key,step);
+    active++;
+    peak=Math.max(peak,active);
+    seeds.push(seed);
+    await new Promise(resolve=>setImmediate(resolve));
+    const result=qualificationScores(engine,world,world.units[id],stats,goal,seed,2048);
+    active--;
+    return {seed,result};
+  };
+  const parallel=await auditTen({...engine,raidBlock},control,offers);
+  assert.deepEqual(parallel,serial);
+  assert.equal(peak,6);
+  assert.deepEqual(seeds,serial.allies.flatMap(x=>x.steps.flatMap(()=>[24000,58000,119000,150000,183000,213000])));
+  for (const fault of [q=>q.seed++,q=>q.result.native++,q=>q.result.n--,q=>q.result.hits.pop(),
+      q=>q.result.hits[0]=1025,q=>delete q.result.hits[0],q=>q.result=undefined]) {
+    const bad=async args=>{
+      const q=await raidBlock(args);
+      if (args.seed===213000) fault(q);
+      return q;
+    };
+    await assert.rejects(auditTen({...engine,raidBlock:bad},control,offers),/Invalid raid qualification block/);
+  }
+});
