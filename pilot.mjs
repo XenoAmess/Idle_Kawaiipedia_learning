@@ -17,7 +17,7 @@ import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
 import { RoundTracker, pollDelay } from './rounds.mjs';
-import { Dosing, recoverRotation } from './dosing.mjs';
+import { Dosing, negligibleAllies, recoverRotation } from './dosing.mjs';
 import { criticalRefill } from './elixir-flow.mjs';
 import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
@@ -631,7 +631,8 @@ async function run(expected,onReady,progress) {
                   if (policy.candidates!==target || policy.forecast!==damage) return;
                   if (sim.reserveRate) {
                     const {epoch,formation,progress,equipped}=s;
-                    dosing.rateReserve=reserve && {...reserve,epoch,formation,progress,equipped,at:now};
+                    dosing.rateReserve=reserve && {...reserve,epoch,formation,progress,equipped,at:now,
+                      negligible:negligibleAllies(dps,reserve.lead,damage/30)};
                     logEvent({event:'raid-rate-reserve',elapsed:Date.now()-now,found:!!reserve,
                       name:reserve?.name,rate:reserve?.rate,rank:reserve?.rank,prep:reserve?.prep});
                   }
@@ -735,6 +736,10 @@ async function run(expected,onReady,progress) {
             const training=policy.training?.plan.base===policy.forecast ? policy.training : undefined;
             const event = await dosing.attempt(api,s,now,()=>fs.existsSync(stop),hints,training);
             if (event) logEvent({...event,elapsed:Math.round(performance.now()-doseStarted)});
+            if (event?.event==='elixir-rate-recheck-skipped') {
+              journal.record(s,policy,null,false,now,outcomes,queue());
+              continue; // A pending equipment review may have finished during this tick.
+            }
             heldTraining=event?.event==='elixir-deferred' && event.item==='crit_rate_up' &&
               event.reason==='training window';
             if (heldTraining || (event?.event==='elixir-deferred' && event.item==='speed_up')) {

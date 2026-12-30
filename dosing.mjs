@@ -325,6 +325,18 @@ function reserveIssue(s,reserve,now) {
   if (!Number.isSafeInteger(reserve.rate) || reserve.rate<=0 || reserve.rate>2500) return 'amount';
 }
 
+// Check the raw contributors as well as the rounded total. A tiny
+// residual can otherwise disappear when subtracted from the carry.
+export function negligibleAllies(byUnit,lead,total) {
+  if (!(total>0 && Number.isFinite(total) && byUnit?.[lead]>=total*(1-1e-11) && byUnit[lead]<=total)) return false;
+  let others=0;
+  for (const [id,n] of Object.entries(byUnit)) {
+    if (!(Number.isFinite(n) && n>=0)) return false;
+    if (id!==lead) others+=n;
+  }
+  return others>0 && others<=total*1e-11;
+}
+
 export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,reserve) {
   const stock=s.items?.crit_rate_up;
   if (!s.rateCapped || !(stock>=12 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
@@ -532,13 +544,24 @@ export class Dosing {
     if (!backlog(s,this.saved,now)) return 120000;
     return this.saved.quickDoses>=this.burstLimit(s,now) ? 90000 : 50000;
   }
+  // One earlier live rejection and a newer matched raid quote are
+  // required. This can save one repeat comparison, never authorize a dose.
+  repeatReserve(s,now) {
+    const old=this.secondary,r=this.rateReserve,stock=s.items.crit_rate_up;
+    return !!(old?.candidate && r?.id===old.candidate && r.negligible && old.epoch===s.epoch &&
+      old.carry===s.rateCapped && s.surplusCarry===s.rateCapped && old.until===this.hold.crit_rate_up &&
+      r.at>old.at && now-old.at<300000 && !reserveIssue(s,r,now) &&
+      Number.isSafeInteger(stock) && stock>=48 && stock<=r.rate && this.rounds.length>=3 &&
+      this.rounds.slice(-3).every(q=>q.rateCapped===r.lead && negligibleAllies(q.byUnit,r.lead,q.damage)));
+  }
   due(s, now, lookahead = 0, skipSpeed = false, skipRate = false, trainingRate=false) {
     const elapsed=now-(this.saved.last ?? -Infinity);
     if (this.saved.pending || now < this.next || s.paused || s.focused ||
         s.mode !== 'normal' || s.view !== 'home' || s.phase !== 'result' ||
         s.invites.length || s.fever.running || s.fever.ready || s.skillActive) return;
     const eligible = item=>(!skipSpeed || item!=='speed_up') && (!skipRate || item!=='crit_rate_up') &&
-      s.items[item] > 0 && (!(now < this.hold[item]) || (trainingRate && item==='crit_rate_up')) &&
+      s.items[item] > 0 && (!(now < this.hold[item]) || (item==='crit_rate_up' &&
+        (trainingRate || (this.secondary?.extended && this.secondary.until===this.hold[item] && !this.repeatReserve(s,now))))) &&
       !(item==='crit_rate_up' && now<this.rateWaitUntil) && !(now<this.powerWaitUntil?.[item]);
     const interval=this.interval(s,now);
     if (interval<120000) {
@@ -835,6 +858,16 @@ export class Dosing {
       this.missingSpeedUntil=this.hold[item]=now+60000;
       return {event:'elixir-deferred',item,reason:'no current frame-confirmed speed nominee'};
     }
+    if (ready && item==='crit_rate_up' && !training && !this.qualification &&
+        held?.until<=now && !held.extended && this.repeatReserve(s,now)) {
+      const until=Math.min(now+90000,held.at+300000,this.rateReserve.at+300000);
+      if (until-now>=20000) {
+        this.hold[item]=until;
+        this.secondary={...held,until,extended:true};
+        return {event:'elixir-rate-recheck-skipped',item,stock:s.items[item],
+          name:this.rateReserve.name,age:now-held.at,delay:until-now};
+      }
+    }
     this.next = now + 12000;
     const prior=this.powerRetry;
     this.powerRetry=undefined;
@@ -877,6 +910,11 @@ export class Dosing {
         this.qualification.at+120000 : secondary==='preserving rate for twenty-member candidate' ?
           Math.min(now+180000,this.rateReserve.at+300000) : now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped,
+        ...(secondary==='preserving rate for twenty-member candidate' &&
+          [plan.share,plan.observedShare].every(v=>v>0 && v<1e-10) &&
+          Number.isFinite(comparison.baseline) && comparison.baseline>0 &&
+          [plan.gain,plan.expectedGain].every(n=>n>=0 && n<comparison.baseline*1e-10)
+          ? {candidate:this.rateReserve.id}:{}),
         ...(secondary.endsWith('-member qualification')?{stock:s.items.crit_rate_up}:{})};
       return {event:'elixir-deferred',item,reason:secondary,...(recheck?{
         reserveIssue:reserveIssue(s,this.rateReserve,now),stock:s.items[item],amount:plan.amount,

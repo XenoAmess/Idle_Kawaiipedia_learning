@@ -881,6 +881,49 @@ test('an unclaimed dose can be cancelled across a rebind without accepting late 
   }
 });
 
+test('skip only one redundant comparison with a renewed reserve and three carry-only settlements',async()=>{
+  const now=1000000,at=now-180000;
+  const input={...s,rateCapped:'a',surplusCarry:'a',raidBest:7,
+    items:{crit_rate_up:1100,attack_up:0,crit_mult_up:0,speed_up:0},
+    formation:'f',progress:'p',equipped:'e',ranks:{b:72}};
+  const make=()=>{
+    const d=ready();
+    d.rounds=d.rounds.map(q=>({...q,rateCapped:'a',byUnit:{a:100-1e-11,b:1e-11}}));
+    d.rateReserve={at:now-30000,epoch:input.epoch,lead:'a',id:'b',name:'B',rank:72,rate:2352,
+      formation:'f',progress:'p',equipped:'e',negligible:true};
+    d.hold.crit_rate_up=now;
+    d.secondary={at,until:now,epoch:input.epoch,carry:'a',candidate:'b'};
+    return d;
+  };
+  const d=make();
+  assert.equal(d.pick(input,now),'crit_rate_up');
+  const result=await d.attempt({canDose:true},input,now);
+  assert.equal(result.event,'elixir-rate-recheck-skipped');
+  assert.equal(result.delay,90000);
+  assert.equal(d.pick(input,now+1),undefined);
+  assert.equal(d.due(input,now+1,0,false,false,true),'crit_rate_up');
+  assert.equal(d.pick(input,now+90000),'crit_rate_up');
+  assert.equal(d.pick({...input,items:{...input.items,attack_up:50}},now+1),'attack_up');
+  assert.equal(d.saved.pending,undefined);
+  assert.equal(d.next,0);
+  assert.equal(d.secondary.at,at);
+  for (const edit of [d=>d.rateReserve.id='c',d=>d.rateReserve.negligible=false,
+    d=>d.rateReserve.at=at,d=>d.rateReserve.rate=1099,d=>d.rounds[0].byUnit.b=.001,
+    d=>d.rounds[0].byUnit.a=99,d=>d.rounds[1].rateCapped='z',d=>d.rounds.pop(),
+    d=>d.secondary.candidate=undefined,d=>d.rateReserve=undefined,
+    (d,s)=>s.ranks.b++,(d,s)=>s.surplusCarry=null,(d,s)=>s.equipped='other',
+    (d,s)=>s.items.crit_rate_up=2353,(d,s)=>s.raidBest=8]) {
+    const other=make(),copy=structuredClone(input);
+    edit(other,copy);
+    assert.equal(other.repeatReserve(copy,now),false,String(edit));
+    other.secondary=Object.assign(other.secondary,{extended:true,until:now+90000});
+    other.hold.crit_rate_up=now+90000;
+    assert.equal(other.due(copy,now+1),'crit_rate_up',String(edit));
+  }
+  const later=await d.attempt({canDose:true},input,now+90000);
+  assert.notEqual(later?.event,'elixir-rate-recheck-skipped');
+});
+
 test('a current twenty-member reserve lets one verified power pair precede a large chance stack',()=>{
   const now=1000000,at=now-58765;
   const stock={attack_up:52,crit_rate_up:701,crit_mult_up:50,speed_up:39};
