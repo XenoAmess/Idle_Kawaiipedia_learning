@@ -874,7 +874,7 @@ export class Dosing {
     const trace={};
     let comparison;
     const early=!accelerated && now-this.saved.last<120000;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared,false,trace); }
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared,false,trace,{state:s,at:now}); }
     catch (err) {
       // An expired quote has no pending mutation. A longer global cooldown
       // would waste safe openings for the other items.
@@ -958,6 +958,7 @@ export class Dosing {
     if (!item) return;
     if ([10,13,16,20].includes(training?.plan?.need) && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
     const s=await api.read();
+    const observed=Date.now();
     if (stopped() || s.focused || s.paused || s.phase!=='result' || s.mode!=='normal' || s.view!=='home' ||
         s.skillActive || s.fever.ready || s.fever.running || s.invites.length ||
         s.waiting?.some(([,sec])=>sec<=15) || s.progress!==study.progress ||
@@ -971,10 +972,10 @@ export class Dosing {
     try {
       identities=pairedIdentities(this.prepared,opening,first,s,item);
       const panels=api.elixirControl && api.elixirPanels;
-      // Pass eligibility, not a decision based on this earlier clock.
+      // The opening is eligible for reuse only while this poll is fresh.
       if (panels && api.previewPower && compactPairWindow(first,identities)) identities.compact=true;
       if (!powerWindow(s.resultLeft,identities?.compact ? 5.4 : panels ? 5.8 : 6)) return skip('short settlement');
-      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,identities,true,timing);
+      comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,identities,true,timing,{state:s,at:observed});
     } catch (err) { return skip(err.message.slice(0,120)); }
     const plan=selectRecipient(comparison.finalists || [],rounds);
     const review=comparison.finalists?.find(p=>p.id===first.id)?.batchReview;

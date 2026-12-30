@@ -217,8 +217,17 @@ function splitTrials(baseline,rounds,carry,stock) {
   return best;
 }
 
-export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false, timing={}) {
-  const first = await api.read();
+export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false, timing={}, opening) {
+  // Only the current poll (or the separate post-dose poll) can open a
+  // power comparison. Neither prices nor a pre-dose build cross a write.
+  const age=Date.now()-opening?.at;
+  const reuse=age>=0 && age<=50 && allowPower && expand && limit===3 &&
+    api.elixirControl && api.elixirPanels && api.previewPower &&
+    ['attack_up','crit_mult_up'].includes(item) && opening.state.phase==='result' &&
+    opening.state.items[item]>=24;
+  const first=reuse ? opening.state : await api.read();
+  if (reuse) timing.pollAge=age;
+  let finalPowerRead;
   const busy = s => s.paused || s.focused || s.skillActive || s.view !== 'home' || s.mode !== 'normal' || s.fever.running ||
     s.equipped !== first.equipped || s.epoch !== first.epoch || s.formation !== first.formation ||
     s.progress !== first.progress;
@@ -234,6 +243,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     return result;
   }
   async function panels(plan,detailed=false) {
+    finalPowerRead=undefined;
     if (!api.elixirPanels) {
       const screen=(await sample(8,plan)).damage;
       return {screen,damage:(await sample(40,plan)).damage};
@@ -270,7 +280,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // The amount is still chosen by doseTarget. Only the quotes overlap.
   const widePower=power && stock>192 && (secondPower || first.resultLeft>=8) && os.availableParallelism()>=20;
   const quartersPower=smallPower || widePower;
-  // A second CDP read can cross 5.8 s. Never silently lose the parallel
+  // A delayed opening can cross 5.8 s. Never silently lose the parallel
   // comparison and run serial panels on an already short clock.
   const shortPair=secondPower && prepared?.compact===true && !powerWindow(first.resultLeft,5.8);
   if (secondPower) {
@@ -623,6 +633,10 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     if (parallel) leader.batchReview.parallel={...parallel,midpoint:!!midpoint};
     if (live && !busy(live) && live.endTick===first.endTick && live.phase==='result' && powerWindow(live.resultLeft,required)) {
       leader.batchReview.started=true;
+      // A matched full curve can finish synchronously on this read.
+      // Any missing point calls panels(), invalidating the snapshot.
+      if (power && parallel?.status==='matched' && midpoint && full?.amount===amount)
+        finalPowerRead=live;
       const screen=[],gain=[];
       const step=compact ? 3 : Math.floor(amount/4);
       const middle=compact ? Math.floor(amount/2) : 2*step;
@@ -718,7 +732,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       }
     }
   }
-  const end = await api.read();
+  const end=finalPowerRead ?? await api.read();
+  if (finalPowerRead) leader.batchReview.parallel.reusedFinal=true;
   if (resultTick!=null && (end.phase!=='result' || end.endTick!==resultTick || !(end.resultLeft>=1.2)))
     throw new Error('Elixir settlement expired');
   if (busy(end) || end.items[item] !== first.items[item] || end.levels !== first.levels)

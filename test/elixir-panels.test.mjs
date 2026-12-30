@@ -336,6 +336,29 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.deepEqual(priced.sort(),fault?['a','d','e']:['a']);
       assert.deepEqual(order,['preview','control']);
     }
+    // Opening freshness, clock reversal, and fallback after a failed
+    // detached comparison must not skip a live safety check.
+    const priorPoll=api.read;
+    for (const [age,fault,expected] of [[0,false,1],[51,false,2],[-10000,false,2],[0,'full',2]]) {
+      s.resultLeft=9;full=true;drift=fault;
+      let reads=0;
+      api.read=async()=>{reads++;return {...s};};
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared,false,{},
+        {state:{...s},at:Date.now()-age});
+      const plan=selectRecipient(finalists,rounds);
+      assert.equal(plan.amount,50);
+      assert.equal(reads,expected);
+      assert.equal(plan.batchReview.parallel.pollAge!=null,age===0);
+      assert.equal(!!plan.batchReview.parallel.reusedFinal,!fault);
+    }
+    full=true;drift=false;
+    for (const patch of [{focused:true},{epoch:s.epoch+1},{levels:123456},{resultLeft:1.1},
+        {items:{...s.items,[item]:49}}]) {
+      api.read=async()=>({...s,...patch});
+      await assert.rejects(compareElixirs(api,item,3,rounds,true,[],true,0,prepared,false,{},
+        {state:{...s},at:Date.now()}),/Discard comparison|settlement expired/);
+    }
+    api.read=priorPoll;
     // A slow offline panel must not delay the eight-seed renderer check.
     // Releasing the worker from that check also detects serial deadlocks.
     const oldPreview=api.previewPower,oldSim=api.simulate;
@@ -413,6 +436,21 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.deepEqual(carry,[50]);
         assert.deepEqual(order,['preview','control']);
       }
+    }
+    // The separately observed post-dose state opens the second review.
+    // One new poll still verifies the exact same result after both trials.
+    {
+      let reads=0;
+      full=true;drift=false;priced=[];carry=[];order=[];
+      api.read=async()=>{reads++;return {...s,resultLeft:2.1};};
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,
+        {...prepared,compact:true},true,{},{state:{...s,resultLeft:5.5},at:Date.now()});
+      const best=selectRecipient(finalists,rounds);
+      assert.equal(best.amount,50);
+      assert.equal(best.batchReview.parallel.shortPair,true);
+      assert.equal(best.batchReview.parallel.reusedFinal,true);
+      assert.equal(reads,1);
+      assert.deepEqual(order,['preview','control']);
     }
     // The outer guard saw 5.95, the second read has crossed the cutoff.
     // A slow first panel must not fall back to serial simulations here.
