@@ -200,6 +200,7 @@ test('speed prefixes extend one native sequence per horizon and dose without rou
   await run(24,24,60);
   await run(8,23);
   await run(40,24);
+  assert.equal((await run(80,24)).damage,224*30+40);
   const last=await run(160,24);
   assert.equal(last.damage,224*30+80);
   assert.equal(last.dps.a,224);

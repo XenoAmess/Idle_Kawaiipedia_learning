@@ -647,3 +647,43 @@ test('after takeover a joint swap needs both fresh current and proposed gear com
     assert.equal(permitsRowReview(bad,s,pick,150010),false);
   }
 });
+
+test('large Q6 renewals retain all 80 samples per price with an independent live prefix',async()=>{
+  const trial={...record,until:1000000,change:{...change,quality:6}};
+  const s={...state(),phase:'battle',battleLeft:9.7,endTick:8100,worn:{x:{weapon:'b'}},
+    favoriteTimes:{x:60},gear:135,formation:'lineup',progress:'build',roster:282};
+  for(const mode of ['pass','below','focus','gear','drift','missing','overrun']) {
+    const end=structuredClone(s),requests=[],log=[];
+    const api={canWear:true,read:async()=>end,capture:async()=>({
+      world:{units:{x:{id:'x',favoriteSeconds:60}},equipment:{byUnit:{x:{equipped:{weapon:'b'}}}}},
+      pool:{x:[{slot:'weapon',instanceId:mode==='missing'?'lost':'a'},{instanceId:'other'}],y:[{}]}}),
+      simulate:async(_,n,a,b,seconds,gear)=>{
+        assert.equal(n,40);
+        assert.equal(gear,undefined);
+        return {epoch:4,damage:1200,units:[{id:'x',dps:40}]};
+      }};
+    const workers=async(snapshot,run)=>{
+      assert.deepEqual(snapshot.pool,{x:[{slot:'weapon',instanceId:'a'}]});
+      const rows=await run(async q=>{
+        requests.push(q);
+        assert.equal(q.samples,80);
+        assert.equal(q.gearPanel,true);
+        if(q.gearControl) return {damage:1200,control:{damage:1200,dps:{x:mode==='drift'?39:40}}};
+        if(q.gear) assert.deepEqual(q.gear,back);
+        return {damage:q.gear?(mode==='below'?1170:1000):1200};
+      });
+      if(mode==='focus') end.focused=true;
+      if(mode==='gear') end.gear++;
+      if(mode==='overrun') end.battleLeft=.9;
+      return rows;
+    };
+    const result=await reviewRetention(trial,api,s,900000,()=>false,()=>904000,0,workers,e=>log.push(e));
+    assert.equal(requests.length,mode==='missing'?0:4);
+    if(mode==='pass' || mode==='below'){
+      assert.equal(result.review.renew,mode==='pass');
+      assert.equal(result.review.parallel,true);
+      assert.equal(result.review.samples,80);
+      assert.equal(result.review.confirmed,false);
+    }else assert.equal(result,undefined);
+  }
+});

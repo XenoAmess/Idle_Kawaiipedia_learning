@@ -22,7 +22,7 @@ export function speedVariant(data,id,amount=1) {
 export function speedPrefixes(factory,data) {
   const series=new Map();
   return ({seconds,samples,speedId,amount})=>{
-    if (![10,30,60].includes(seconds) || ![8,24,40,160].includes(samples) ||
+    if (![10,30,60].includes(seconds) || ![8,24,40,80,160].includes(samples) ||
         (speedId==null ? amount!=null : typeof speedId!=='string' || !Number.isSafeInteger(amount)))
       throw new Error('Invalid speed prefix');
     const trial=speedId==null ? data : speedVariant(data,speedId,amount);
@@ -105,14 +105,14 @@ if (!isMainThread && workerData?.snapshot) {
       return;
     }
     if (options.gearControl) {
-      if (!options.gearPanel || options.seconds!==30 || options.samples!==160 ||
+      if (!options.gearPanel || options.seconds!==30 || ![80,160].includes(options.samples) ||
           options.gear || options.speedId || options.swaps || options.elements)
         throw Error('Invalid gear control');
       // Both prices are on the unmodified snapshot. A fresh series
       // preserves the complete native warm state across seeds 39/40.
       const series=speedPrefixes(engine.formationEstimator,data);
       const control=await series({seconds:30,samples:40});
-      const {damage}=await series({seconds:30,samples:160});
+      const {damage}=await series({seconds:30,samples:options.samples});
       parentPort.postMessage({damage,control});
       return;
     }

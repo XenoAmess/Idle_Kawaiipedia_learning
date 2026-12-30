@@ -354,8 +354,10 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
   const estimates=[];
   const samples=confirm || reprice || forRow ? 160 : 80;
   const margin=control ? 1.02 : reprice || forRow ? 1.01 : confirm ? retentionMargin(trial) : 1.02;
+  const minimumFor=seconds=>samples===80 && seconds===10 ? 1.05 : margin;
   if (!forRow && margin===1.01 && trial.review?.epoch!==first.epoch) return;
-  const parallel=samples===160 && api.capture && (workers || os.availableParallelism()>=16);
+  const parallel=api.capture && (workers || os.availableParallelism()>=16) &&
+    (samples===160 || (trial.change.quality===6 && first.roster>=250));
   if (settlement && !parallel) return;
   if (control && (!parallel || !api.previewRows)) return;
   if (!control && forRow && trial.rowControl?.pick===pick.time &&
@@ -397,10 +399,15 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
           return;
         }
         ({prices,replayMs,sameBattle}=prepared);
-      } else prices=await compareGear(source,change,live,workers,budget);
+      } else {
+        // The four prices need one alternative only. Do not clone every
+        // inventory into every worker during a short combat opening.
+        const pool={[unitId]:source.pool[unitId].filter(i=>i.instanceId===to)};
+        prices=await compareGear({...source,pool},change,live,workers,budget,samples);
+      }
       check(await api.read());
       for (const {seconds,before:current,after:prior} of prices)
-        estimates.push({seconds,current,prior,pass:current>=margin*prior});
+        estimates.push({seconds,current,prior,pass:current>=minimumFor(seconds)*prior});
     } catch (error) {
       const event={event:'gear-review-deferred',id:change.unitId,slot:change.slot,
         reason:error.message.slice(0,100),elapsed:Math.round(performance.now()-started)};
@@ -415,7 +422,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       log(event);
       return;
     }
-  } else for (const [seconds,minimum] of [[10,confirm || reprice || forRow ? margin : 1.05],[30,margin]]) {
+  } else for (const seconds of [10,30]) {
     const damage=[];
     for (const gear of [null,change]) {
       const result=await api.simulate([],samples,null,null,seconds,gear,first.favoriteTimes);
@@ -424,7 +431,7 @@ export async function reviewRetention(trial,api,first,now,stopped,clock=Date.now
       damage.push(result.damage);
     }
     const [current,prior]=damage;
-    estimates.push({seconds,current,prior,pass:current>=minimum*prior});
+    estimates.push({seconds,current,prior,pass:current>=minimumFor(seconds)*prior});
   }
   const at=clock();
   if (stopped() || !(at>=now)) return;

@@ -94,7 +94,7 @@ export function confirmsSix(estimates,evidence) {
 
 export async function priceGear(snapshot,change,control,workers,budgetMs,evidence) {
   const compact=strongSix(change,evidence);
-  const estimates=await compareGear(snapshot,change,control,workers,budgetMs,compact);
+  const estimates=await compareGear(snapshot,change,control,workers,budgetMs,compact?40:160);
   const pass=compact ? confirmsSix(estimates,evidence) : estimates.every(({before,after})=>after>=before*1.01);
   if (!pass) throw new Error('Insufficient current gear gain');
   return estimates;
@@ -114,8 +114,9 @@ async function timedPrice(deadline,run) {
 
 // Keep all seeds of each panel on one worker. The first 40 samples of
 // the full worn panel must independently match a fresh live forecast.
-async function gearPanels(send,change,compact=false) {
-  const samples=compact?40:160;
+async function gearPanels(send,change,samples=160) {
+  if (![40,80,160].includes(samples)) throw new Error('Invalid gear panel size');
+  const compact=samples===40;
   const reference=Promise.resolve(send({seconds:30,samples,gearPanel:true,...(!compact?{gearControl:true}:{})}));
   return Promise.all([
     ...[30,10].map(async seconds=>{
@@ -140,10 +141,10 @@ function checkedGear([long,short,reference],live) {
 
 // Retention compares the worn item to its exact prior alternative.
 // Keep negative and inconclusive gains so the old veto can expire.
-export async function compareGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000,compact=false) {
+export async function compareGear(snapshot,change,control,workers=withReplayWorkers,budgetMs=8000,samples=160) {
   const deadline=performance.now()+budgetMs;
   return workers(snapshot,send=>timedPrice(deadline,async()=>{
-    const [panels,live]=await Promise.all([gearPanels(send,change,compact),control()]);
+    const [panels,live]=await Promise.all([gearPanels(send,change,samples),control()]);
     return checkedGear(panels,live);
   }));
 }
