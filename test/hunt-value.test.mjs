@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {optimizeHunts,pityBonus,dropValues,feverMix,feverDraws,huntRolls,huntOdds,firstKitRate,firstKitValue,jewelRate,priceJewels,confirmedStar} from '../hunt-value.mjs';
+import {optimizeHunts,pityBonus,dropValues,feverMix,feverDraws,huntRolls,huntOdds,firstKitRate,firstKitValue,jewelRate,priceJewels,confirmedStar,priceStar} from '../hunt-value.mjs';
 
 test('truncated first-copy expectation includes natural drops exactly once',()=>{
   assert.equal(pityBonus(0,250),1/250);
@@ -240,6 +240,37 @@ test('a short support panel cannot make a confirmed gain into a large star penal
   assert.equal(confirmedStar(.015,-.001),0);
   assert.equal(confirmedStar(-.006,-.001),-.001);
   assert.equal(confirmedStar(.008,.01),.008);
+});
+
+test('a material short-panel error cannot displace a hunted star after a long reversal',async()=>{
+  const options={chosen:true,priority:true,global:.00066};
+  const calls=[];
+  const probe=async n=>{calls.push(n);return ({8:-.028606,40:-.005475,160:.000716})[n];};
+  assert.equal(await priceStar(.00057,probe,options),options.global);
+  assert.deepEqual(calls,[8,40,160]);
+  assert.equal(await priceStar(.02,n=>n===160?-.002:.004,options),0);
+  assert.equal(await priceStar(.02,n=>n===160?.001:.004,options),.001);
+  assert.equal(await priceStar(.02,n=>n===160?.0002:-.004,options),.0002);
+});
+
+test('two draws alone never impose a large penalty on a reserve or give it a personal bonus',async()=>{
+  const options={chosen:false,review:true,global:.00066};
+  const skip=()=>assert.fail('unexpected replay');
+  assert.equal(await priceStar(-.1,skip,{...options,review:false}),0);
+  assert.equal(await priceStar(.03,skip,options),options.global);
+  assert.equal(await priceStar(-.1,n=>({8:-.0245,40:-.00723,160:-.00662})[n],options),-.00662);
+  assert.equal(await priceStar(-.1,n=>({8:-.027,40:.00007})[n],options),0);
+  assert.equal(await priceStar(-.1,()=>.003,options),options.global);
+});
+
+test('small star changes keep the ordinary shortlist and priority budgets',async()=>{
+  for (const priority of [false,true]) {
+    const calls=[];
+    const gain=await priceStar(.001,n=>{calls.push(n);return n===8?.001:.0004;},
+      {chosen:true,priority,global:.0001});
+    assert.deepEqual(calls,priority?[8,40]:[8]);
+    assert.equal(gain,priority?.0004:.001);
+  }
 });
 
 test('learn FEVER encounter frequency from valid local settlements across extensions and build changes',()=>{

@@ -104,17 +104,49 @@ export function confirmedStar(short,long) {
   return short*long>0 ? Math.sign(short)*Math.min(Math.abs(short),Math.abs(long)) : 0;
 }
 
+// The native estimates share a prefix of draws. Agreement on 8 and 40
+// can still be driven by the same few battles. Resolve material outliers
+// on a longer panel before charging a penalty or crediting a large gain.
+const material=.003;
+export function resolvedStar({value,chosen,global},long) {
+  // A reversal earns no personal premium. If the longer panel supports
+  // a gain, count at most the known increase in shared attack.
+  const final=value<0 && long>0 ? Math.min(global,long) : confirmedStar(value,long);
+  return chosen ? final : Math.min(final,global);
+}
+
+export async function priceStar(first,probe,{chosen,priority,review,global},defer) {
+  if (!chosen && first>=-material) return Math.min(first,global);
+  if (!chosen && !review) return 0;
+  const short=await probe(8);
+  if (chosen && !priority && Math.abs(short)<=material) return short;
+  const value=confirmedStar(short,await probe(40));
+  if (Math.abs(value)>material) {
+    const job={value,chosen,global};
+    return defer ? defer(job) : resolvedStar(job,await probe(160));
+  }
+  return chosen ? value : Math.min(value,global);
+}
+
 // Marginal log team damage on private combat snapshots. Screen every
 // first or repeat star, including support traits with negligible own DPS.
-export async function measureValues(engine,m,p) {
+export async function longStarDamage(estimate,m,id) {
+  return (await replay(estimate,id==null?m:extra(m,id,'stars'),{samples:160})).damage;
+}
+
+export async function measureValues(engine,m,p,defer) {
   const base=new Map(),values={},tiers={};
   const measure=(snapshot,samples)=>replay(engine.estimate,snapshot,{samples});
   for (const n of [2,8,40]) base.set(n,await measure(m,n));
   if (!sameForecast(m.reference,base.get(8))) throw Error('Hunt replay mismatch');
-  const delta=async (v,n)=>Math.log((await measure(v,n)).damage/base.get(n).damage);
+  const delta=async (v,n)=>{
+    if (!base.has(n)) base.set(n,await measure(m,n));
+    return Math.log((await measure(v,n)).damage/base.get(n).damage);
+  };
   const confirmed=async v=>Math.min(await delta(v,8),await delta(v,40));
   const groups=Map.groupBy(p.listed.filter(u=>m.world.units[u.id]),u=>u.rare);
   for (const group of groups.values()) {
+    const attack=engine.sacraments.collectionBonuses(m.world).attack;
     const first=group[0].id;
     const relic=await confirmed(extra(m,first,'relics'));
     const sacrament=await confirmed(extra(m,first,'sacraments'));
@@ -140,19 +172,21 @@ export async function measureValues(engine,m,p) {
     const top=fn=>group.toSorted((a,b)=>fn(b.id)-fn(a.id)).slice(0,4).map(u=>u.id);
     const chosen=new Set([...top(id=>values[id].star),...top(id=>m.reference.dps[id]),
       ...group.filter(u=>p.hunted.includes(u.id) || u.id===p.star || values[u.id].upgrade).map(u=>u.id)]);
-    for (const {id} of group) if (!chosen.has(id)) {
-      // A two-sample outlier alone cannot earn a personal bonus.
+    // Bound extra reviews outside the shortlist. Do not debit a large
+    // unverified two-draw loss even if the review budget is exhausted.
+    const worst=new Set(group.filter(u=>!chosen.has(u.id) && values[u.id].star < -material)
+      .sort((a,b)=>values[a.id].star-values[b.id].star).slice(0,4).map(u=>u.id));
+    for (const {id} of group) {
       const count=m.world.stars.byUnit[id]?.count || 0;
       const global=engine.stars.starGlobalAttack;
-      const attack=engine.sacraments.collectionBonuses(m.world).attack;
-      const floor=Math.log1p((global(count+1)-global(count))/(1+attack));
-      values[id].star=Math.min(floor,values[id].star);
-    }
-    for (const id of chosen) {
-      const copy=extra(m,id,'stars');
-      const screen=await delta(copy,8);
-      values[id].star=Math.abs(screen)>.003 || p.hunted.includes(id) || p.star===id || values[id].upgrade ?
-        confirmedStar(screen,await delta(copy,40)) : screen;
+      const shared=Math.log1p((global(count+1)-global(count))/(1+attack));
+      const first=values[id].star;
+      let copy;
+      values[id].star=await priceStar(first,n=>delta(copy??=extra(m,id,'stars'),n),{
+        chosen:chosen.has(id),review:worst.has(id),global:shared,
+        priority:p.hunted.includes(id) || p.star===id || values[id].upgrade
+      },defer && (job=>defer({id,...job})));
+      if (!chosen.has(id)) continue;
       for (const kind of ['sticker','pin']) {
         let best=0;
         for (const b of p.boards) if (b[kind]>0) {

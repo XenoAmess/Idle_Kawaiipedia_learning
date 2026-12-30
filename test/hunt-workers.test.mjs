@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {huntPartitions,priceRoster} from '../hunt-workers.mjs';
+import {huntPartitions,priceRoster,pricePartitions} from '../hunt-workers.mjs';
 
 const listed=[43,49,61,74,48].flatMap((count,i)=>Array.from({length:count},(_,j)=>
   ({rare:i+1,id:i+'-'+j,tier:i===0?'c':null})));
@@ -35,6 +35,33 @@ test('discard all results on worker failure, missing or misplaced values or a cr
     assert.deepEqual(await priceRoster(null,m,p,32,broken,()=>all),{...all,workers:1,fallback:true});
     await assert.rejects(priceRoster(null,m,p,32,broken,()=>{throw Error('control')}),/control/);
   }
+});
+
+test('long star reviews share one control across rarities and stay with their owners',async()=>{
+  const calls=[];
+  const run=async task=>{
+    calls.push(task);
+    if (Array.isArray(task)) {
+      const [id]=task;
+      return {values:{[id]:{}},tiers:{},reviews:[{id,chosen:true,value:-.005,global:.00066}]};
+    }
+    return task.id===null?1000:task.id==='a'?1001:999;
+  };
+  const result=await pricePartitions([['a'],['b']],run);
+  assert.equal(result[0].values.a.star,.00066);
+  assert.equal(result[1].values.b.star,Math.log(.999));
+  assert.deepEqual(calls,[['a'],['b'],{id:null},{id:'a'},{id:'b'}]);
+  for (const id of [null,'a','b'])
+    await assert.rejects(pricePartitions([['a'],['b']],t=>t.id===id?NaN:run(t)),/Invalid star replay/);
+  await assert.rejects(pricePartitions([['a']],async()=>({values:{a:{}},tiers:{},reviews:[]})),/Missing star review/);
+});
+
+test('no long control for ordinary star quotes',async()=>{
+  const expected={values:{x:{star:.0001}},tiers:{}};
+  assert.deepEqual(await pricePartitions([[1]],async task=>{
+    assert.deepEqual(task,[1]);
+    return {...expected,reviews:[]};
+  }),[expected]);
 });
 
 test('serial hunt pricing yields between slices and still rejects an unmatched native control',async()=>{
