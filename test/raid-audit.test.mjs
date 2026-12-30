@@ -943,6 +943,26 @@ test('tier '+(11+stage)+' requires a new search and full reprice before a separa
     assert.equal(once(191).amount,96);
     assert.equal(once(1407,95).amount,96);
     assert.equal(once(1407,97),undefined);
+    const ninth=structuredClone(repeat),ready=structuredClone(copy);
+    const ally=ninth.plan.picks.find(x=>x.id==='h');
+    ally.best=9;
+    ally.steps=ally.steps.slice(-1);
+    ready.satellite.byUnit.h={best:9,equipped:9};
+    const stock={attack_up:0,crit_mult_up:0,crit_rate_up:1150,speed_up:39};
+    const late=(diff={},source=ninth,prior=96)=>detachedGuard(tenTrainingDose)(source,
+      {...s,items:stock,raidBest:7,fever:{charge:1715},waiting:[['later',91]],...diff},item,
+      5100,{crit_rate_up:{h:prior}},undefined,{...live,state:ready});
+    assert.equal(late().amount,192);
+    assert.equal(late().trainingCharge,1715);
+    assert.equal(late({fever:{charge:1649}}).trainingCharge,undefined);
+    assert.equal(late({fever:{charge:1650}}).amount,192);
+    assert.equal(late({fever:{charge:1719}}).amount,192);
+    assert.equal(late({},ninth,95),undefined);
+    assert.equal(late({},repeat),undefined);
+    for(const diff of [{resultLeft:5.9},{raidBest:6},{waiting:undefined},{waiting:[['soon',90]]},
+      {fever:{charge:1720}},{fever:{charge:1715,running:true}},{fever:{charge:1715,ready:true}},
+      {paused:true},{focused:true},...[{speed_up:40},{attack_up:1},{crit_mult_up:1},{crit_rate_up:191}]
+        .map(p=>({items:{...stock,...p}}))]) assert.equal(late(diff),undefined);
     copy.units.h.permanentItemUses.crit_rate_up+=192;
     assert.equal(once(),undefined);
     copy.units.h.permanentItemUses.crit_rate_up=96;

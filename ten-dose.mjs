@@ -93,7 +93,21 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
     if (!Number.isSafeInteger(available) || available<0 ||
         Math.ceil(Math.max(0,rate-available,requested-stock)/50)>=Math.ceil(requested/50)) return;
   }
-  if (!(s.fever?.charge<1650) || s.waiting?.some(([,sec])=>sec<=35)) {
+  const q=p.picks.find(t=>t[field]>0);
+  // A pure chance leg can span dozens of refills. Keep the first
+  // receipt small and accelerate only a freshly repriced repeat with
+  // zero misses across every primary and independent block.
+  const repeat=twenty && field==='rate' && stock>=192 && q.rate>96 && !q.attack && !q.mult &&
+    spent.crit_rate_up?.[q.id]>=96 && q.steps.every(t=>t.lower===1);
+  // A proven tier-nine repeat has no prerequisite or price simulation
+  // left to schedule. Reserve 80 seconds for three ordinary settlements
+  // and an additional safety margin before normal FEVER activation.
+  const late=repeat && q.best===9 && q.rate>=192 && s.raidBest===7 &&
+    s.items.attack_up===0 && s.items.crit_mult_up===0 && s.items.speed_up>=0 &&
+    s.items.speed_up<40 && Number.isSafeInteger(s.items.speed_up) && s.resultLeft>=6 &&
+    Number.isFinite(s.fever?.charge) && s.fever.charge>=1650 && s.fever.charge<1720 && Array.isArray(s.waiting) &&
+    s.waiting.every(([,sec])=>Number.isFinite(sec) && sec>90);
+  if (!(s.fever?.charge<1650 || late) || s.waiting?.some(([,sec])=>sec<=35)) {
     if (report && field==='rate' && Number.isFinite(s.fever?.charge)) report.reserveRate=true;
     return;
   }
@@ -125,13 +139,7 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
           !(t.steps.at(-1).native>=goal) || Math.round(price(state,copy,future))!==first.native) return;
     }
   }
-  const q=p.picks.find(t=>t[field]>0);
-  // A pure chance leg can span dozens of refills. Keep the first
-  // receipt small and accelerate only a freshly repriced repeat with
-  // zero misses across every primary and independent block.
-  const repeat=twenty && field==='rate' && stock>=192 && q.rate>96 && !q.attack && !q.mult &&
-    spent.crit_rate_up?.[q.id]>=96 && q.steps.every(t=>t.lower===1);
   const limit=field==='rate'?(repeat?192:96):50;
   return {id:q.id,name:q.name,item,amount:Math.min(limit,stock,q[field]),used:q.used[item],
-    training:true,party:p.need,conditionalGain:p.expected};
+    training:true,party:p.need,conditionalGain:p.expected,...(late?{trainingCharge:s.fever.charge}:{})};
 }
