@@ -933,6 +933,30 @@ test('tier '+(11+stage)+' requires a new search and full reprice before a separa
     const owner=n=>tenTrainingDose(partial,s,item,5100,{crit_rate_up:{h:n}});
     assert.equal(owner(2300).amount,96);
     assert.equal(owner(2301),undefined);
+    const repeat=structuredClone(proof),copy=structuredClone(state);
+    const h=repeat.plan.picks.find(t=>t.id==='h');
+    h.used.crit_rate_up=copy.units.h.permanentItemUses.crit_rate_up=96;
+    const once=(stock=1407,n=96,guard=tenTrainingDose)=>
+      guard(repeat,{...s,items:{crit_rate_up:stock}},item,5100,{crit_rate_up:{h:n}},undefined,{...live,state:copy});
+    assert.equal(once().amount,192);
+    assert.equal(once(192,96,detachedGuard(tenTrainingDose)).amount,192);
+    assert.equal(once(191).amount,96);
+    assert.equal(once(1407,95).amount,96);
+    assert.equal(once(1407,97),undefined);
+    copy.units.h.permanentItemUses.crit_rate_up+=192;
+    assert.equal(once(),undefined);
+    copy.units.h.permanentItemUses.crit_rate_up=96;
+    h.rate=repeat.plan.cost.rate=142;
+    assert.equal(once().amount,142);
+    h.mult=repeat.plan.cost.mult=5;
+    assert.equal(once().amount,96);
+    h.mult=repeat.plan.cost.mult=0;
+    const step=h.steps.at(-1);
+    step.holdout[7]=1023;
+    step.lower=1023/1024;
+    const p=repeat.plan;
+    p.expected=(p.base+step.lower*(p.upgraded-p.base))/p.alternative-1;
+    assert.equal(once().amount,96);
     assert.equal(tenTrainingPlan(snapshot,{...tenQuote,independent:.009}),undefined);
   }
   assert.deepEqual(trainingPlan(proof,s,item,5100,saved.raidSpend),request);

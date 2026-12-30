@@ -126,6 +126,12 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
     }
   }
   const q=p.picks.find(t=>t[field]>0);
-  return {id:q.id,name:q.name,item,amount:Math.min(field==='rate'?96:50,stock,q[field]),used:q.used[item],
+  // A pure chance leg can span dozens of refills. Keep the first
+  // receipt small and accelerate only a freshly repriced repeat with
+  // zero misses across every primary and independent block.
+  const repeat=twenty && field==='rate' && stock>=192 && q.rate>96 && !q.attack && !q.mult &&
+    spent.crit_rate_up?.[q.id]>=96 && q.steps.every(t=>t.lower===1);
+  const limit=field==='rate'?(repeat?192:96):50;
+  return {id:q.id,name:q.name,item,amount:Math.min(limit,stock,q[field]),used:q.used[item],
     training:true,party:p.need,conditionalGain:p.expected};
 }
