@@ -883,15 +883,14 @@ export class Dosing {
         rotation.some(k=>s.items[k]!==flow.stock[k])) return;
     const paired={item:first.item,amount:first.amount},timing={};
     const skip=(reason,review)=>({event:'elixir-pair-skipped',item,paired,reason,endTick:s.endTick,
-      resultLeft:s.resultLeft,...(review?{review}:{}),...(timing.preview?{timing}:{})});
+      resultLeft:s.resultLeft,...(review?{review}:{}),...(timing.opening!=null?{timing}:{})});
     let comparison,identities;
     try {
       identities=pairedIdentities(this.prepared,opening,first,s,item);
-      if (!powerWindow(s.resultLeft,api.elixirControl && api.elixirPanels ? 5.8 : 6)) {
-        if (!powerWindow(s.resultLeft,5.4) || !api.elixirControl || !api.elixirPanels ||
-            !api.previewPower || !compactPairWindow(first,identities)) return skip('short settlement');
-        identities.shortPair=true;
-      }
+      const panels=api.elixirControl && api.elixirPanels;
+      // Pass eligibility, not a decision based on this earlier clock.
+      if (panels && api.previewPower && compactPairWindow(first,identities)) identities.compact=true;
+      if (!powerWindow(s.resultLeft,identities?.compact ? 5.4 : panels ? 5.8 : 6)) return skip('short settlement');
       comparison=await compareElixirs(api,item,3,rounds,true,[],true,supplyRates(flow,now).items[item].rate,identities,true,timing);
     } catch (err) { return skip(err.message.slice(0,120)); }
     const plan=selectRecipient(comparison.finalists || [],rounds);
@@ -899,7 +898,7 @@ export class Dosing {
     if (stopped() || this.saved.study!==study || this.saved.pending) return skip('interrupted',review);
     if (!review?.ready || !review.rivalGain) return skip('no qualifying curve',review);
     if (!review.started) return skip('curve window closed',review);
-    if (identities?.shortPair && !review.parallel?.shortPair) return skip('unconfirmed short pair',review);
+    if (timing.shortPair && !review.parallel?.shortPair) return skip('unconfirmed short pair',review);
     if (plan?.id!==first.id) return skip('recipient changed',review);
     if (!(plan.amount>=24 && plan.share>=.98 && plan.gainPercent>0) || !confirmedPowerBatch(plan))
       return skip('unconfirmed second batch',review);

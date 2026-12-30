@@ -270,7 +270,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // The amount is still chosen by doseTarget. Only the quotes overlap.
   const widePower=power && stock>192 && (secondPower || first.resultLeft>=8) && os.availableParallelism()>=20;
   const quartersPower=smallPower || widePower;
-  const shortPair=secondPower && prepared?.shortPair===true;
+  // A second CDP read can cross 5.8 s. Never silently lose the parallel
+  // comparison and run serial panels on an already short clock.
+  const shortPair=secondPower && prepared?.compact===true && !powerWindow(first.resultLeft,5.8);
+  if (secondPower) {
+    timing.opening=first.resultLeft;
+    if (shortPair) timing.shortPair=true;
+    if (resultTick==null || (!shortPair && !powerWindow(first.resultLeft,api.elixirControl && api.elixirPanels ? 5.8 : 6)))
+      throw Error('short settlement');
+  }
   const pairedPower=power && api.elixirControl && api.previewPower && (smallPower || stock>=24) && (stock<=192 || widePower) &&
     resultTick!=null && (smallPower || secondPower || first.items[other]>=24 || largeOpening) && doseTarget(item,stock,supply)===stock &&
     rounds.length>=3 && powerWindow(first.resultLeft,shortPair?5.4:5.8);

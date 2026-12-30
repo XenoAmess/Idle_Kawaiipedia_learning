@@ -363,7 +363,7 @@ test('a dominant power batch still needs a live positive rival when the team tot
       let reads=0;
       full=true;drift=fault;priced=[];carry=[];order=[];
       api.read=async()=>({...s,resultLeft:reads++?left:opening});
-      const run=()=>compareElixirs(api,item,3,rounds,true,[],true,0,{...prepared,shortPair:true},true);
+      const run=()=>compareElixirs(api,item,3,rounds,true,[],true,0,{...prepared,compact:true},true);
       if (fault || opening<5.4) {
         await assert.rejects(run(),/Short pair/);
         assert.deepEqual(carry,fault?[50]:[]);
@@ -376,6 +376,25 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.deepEqual(carry,[50]);
         assert.deepEqual(order,['preview','control']);
       }
+    }
+    // The outer guard saw 5.95, the second read has crossed the cutoff.
+    // A slow first panel must not fall back to serial simulations here.
+    for (const [opening,compact] of [[5.75,false],[5.75,true],[5.8,true]]) {
+      let reads=0;
+      full=true;drift=false;priced=[];carry=[];order=[];
+      api.read=async()=>({...s,resultLeft:reads++?2.25:opening});
+      const timing={};
+      const run=()=>compareElixirs(api,item,3,rounds,true,[],true,0,{...prepared,compact},true,timing);
+      if (!compact) {
+        await assert.rejects(run(),/short settlement/);
+        assert.deepEqual(order,[]);
+      } else {
+        const {finalists}=await run();
+        assert.equal(selectRecipient(finalists,rounds).amount,50);
+        assert.equal(!!timing.shortPair,opening<5.8);
+        assert.deepEqual(order,['preview','control']);
+      }
+      assert.equal(timing.opening,opening);
     }
     // A verified speed receipt can leave both stacks untouched. Even at
     // the observed 2.7 s remaining, require both live checks to match.
