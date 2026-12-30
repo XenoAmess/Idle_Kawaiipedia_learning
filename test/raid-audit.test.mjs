@@ -538,15 +538,15 @@ test('a real ninth-tier attempt must pass on current stats independently of proj
   const only={...training,picks:training.picks.filter(p=>p.id==='h')};
   const old=engine.soloFight;
   engine.soloFight=(w,u,s,seed,opt)=>seed==='preparation:58002'?0:old(w,u,s,seed,opt);
-  assert.equal(tenPreparation(engine,snapshot,only),undefined);
+  assert.equal(await tenPreparation(engine,snapshot,only),undefined);
   engine.soloFight=old;
   const reach=engine.soloReach;
   engine.soloReach=(w,u,s)=>u.id==='h' && !u.permanentItemUses.crit_rate_up?80:reach(w,u,s);
-  assert.equal(tenPreparation(engine,snapshot,only),undefined);
+  assert.equal(await tenPreparation(engine,snapshot,only),undefined);
   engine.soloReach=reach;
   state.satellite.byUnit.h={best:9,equipped:9};
   assert.equal(trainingReady(battle,state,angel,price),false);
-  assert.equal(tenPreparation(engine,snapshot,only),undefined);
+  assert.equal(await tenPreparation(engine,snapshot,only),undefined);
   state.units.h.permanentItemUses.crit_rate_up=200;
   snapshot.stats.h.critRate+=4;
   const after=await reviewSolo(engine,{snapshot,watch:[],samples:40,training:true,targets});
@@ -1955,4 +1955,47 @@ test('a full failed twenty-member panel retires the stale route and bounds repea
   assert.equal(scout.observe(s,300999),undefined);
   assert.equal(scout.observe(s,301000),true);
   assert.equal(scout.targets,undefined);
+});
+
+test('a rate-only live review retains the raw preparation panels and skips only an identical carry replay',async()=>{
+  const {engine,snapshot,offers}=twentyFixture();
+  const original=engine.estimateDpsByUnit,calls=[];
+  engine.estimateDpsByUnit=(w,...args)=>{
+    calls.push(w.satellite.raid.best);
+    return original(w,...args);
+  };
+  const control=await tenControl(engine,snapshot);
+  const blocks=[];
+  const raidBlock=async({world,id,stats,goal,seed})=>{
+    blocks.push({id,goal,seed,rate:stats.critRate});
+    const result=qualificationScores(engine,world,world.units[id],stats,goal,seed,2048);
+    return {seed,result};
+  };
+  const rate=offers.map(({name})=>({name,rate:50,mult:0,attack:0,speed:0}));
+  const reference=await auditTen(engine,control,rate);
+  const targets=tenTargets(control,{...reference,offers:rate});
+  const data={snapshot,watch:[],samples:40,training:true,targets};
+  assert.ok(targets);
+  const serial=await reviewSolo(engine,data);
+  assert.ok(serial.training?.preparation);
+  calls.length=0;
+  const parallel=await reviewSolo({...engine,raidBlock},data);
+  assert.deepEqual(parallel,serial);
+  assert.deepEqual(calls,[7,8]);
+  const prep=blocks.slice(-6);
+  assert.deepEqual(prep.map(b=>b.seed),[24000,58000,119000,150000,183000,213000]);
+  assert.ok(prep.every(b=>b.id===serial.training.preparation.id && b.goal===90 && b.rate===20));
+  assert.ok(blocks.slice(0,-6).every(b=>b.rate===21));
+  calls.length=0;
+  await auditTen({...engine,raidBlock},control,offers);
+  assert.deepEqual(calls,[7,8]);
+  const stale=structuredClone(snapshot);
+  stale.reference.damage++;
+  await assert.rejects(reviewSolo({...engine,raidBlock},{...data,snapshot:stale}),/matched late raid/);
+  const invalid=async args=>{
+    const reply=await raidBlock(args);
+    if (args.stats.critRate===20 && args.seed===213000) reply.result.n--;
+    return reply;
+  };
+  await assert.rejects(reviewSolo({...engine,raidBlock:invalid},data),/Invalid raid qualification block/);
 });

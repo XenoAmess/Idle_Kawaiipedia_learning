@@ -1,6 +1,7 @@
 // Offline only. A projected seventh member never counts as a live qualification.
 import {lateParty,lateSize} from './raid-plan.mjs';
 import fs from 'node:fs';
+import {isDeepStrictEqual} from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -121,7 +122,7 @@ async function parallelStage(engine,s,id,goal) {
 
 // A projected ninth-tier clear may rely on thousands of future doses.
 // Test the current stats separately before proposing a real preparation.
-export function tenPreparation(engine,source,plan) {
+export async function tenPreparation(engine,source,plan) {
   if (!lateParty(plan) || source.world.satellite.raid?.best!==plan.won ||
       !plan.picks?.length || plan.lead!==source.rateCapped || plan.base!==source.reference?.damage ||
       !(plan.expected>=.01 && plan.expected<=plan.upgraded/plan.alternative-1)) return;
@@ -131,7 +132,11 @@ export function tenPreparation(engine,source,plan) {
     if (p.best>=9 || p.steps?.[0]?.tier!==9 || p.steps[1]?.tier!==10 ||
         !u || u.constellation!==p.rank || (entry?.best??0)!==p.best ||
         (entry?.equipped??0)!==p.best || engine.isAngelUnit(p.id)) continue;
-    const check=auditStage(engine,source,p.id,angels[8].total,false,plan.need===20);
+    // The current, untrained snapshot needs its own six panels. Share
+    // the existing pool, never the projected pass counts or stats.
+    const check=plan.need===20 && engine.raidBlock
+      ? await parallelStage(engine,source,p.id,angels[8].total)
+      : auditStage(engine,source,p.id,angels[8].total,false,plan.need===20);
     if (check?.lower===1 && check.native<angels[9].total)
       return {id:p.id,prep:{n:plan.need===20?12288:4096,hits:check.hits.concat(check.holdout??[]),native:check.native}};
   }
@@ -194,7 +199,13 @@ export async function auditTen(engine,control,offers,memo) {
   promote(engine,built,lead,won,need);
   add(carry,lead,{mult:cost.mult,speed:cost.speed,attack:cost.attack});
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
-  const alternative=(await measure(carry)).damage,upgraded=(await measure(built)).damage;
+  // tenControl just matched the entire native forecast. A rate-only
+  // bill gives the capped lead nothing, so its alternative can be that
+  // exact control. Keep every independent qualification and raid trial.
+  const identical=twenty && engine.raidBlock && !memo && !cost.mult && !cost.attack && !cost.speed &&
+    base===snapshot.reference?.damage && isDeepStrictEqual(snapshot,carry);
+  const alternative=identical ? base : (await measure(carry)).damage;
+  const upgraded=(await measure(built)).damage;
   const margin=miss=>(base+Math.max(0,1-miss)*(upgraded-base))/alternative-1;
   const expected=margin(loss);
   const panel=field=>margin(allies.flatMap(q=>q.steps).reduce((sum,t)=>sum+1-t[field],0));

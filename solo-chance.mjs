@@ -364,7 +364,7 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
     } else if (targets) {
       checked.tenQuote=await repriceTen(engine,snapshot,samples,targets);
       checked.training=tenTrainingPlan(snapshot,checked.tenQuote);
-      const prep=tenPreparation(engine,snapshot,checked.training);
+      const prep=await tenPreparation(engine,snapshot,checked.training);
       if (prep) checked.training.preparation=prep;
     }
     return checked;
