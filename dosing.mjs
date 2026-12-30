@@ -351,8 +351,14 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,
   // A stale qualification estimate does not make a negligible secondary
   // dose worthwhile. Recheck after the next forecast without treating
   // the old rank, loadout or amount as an active reservation.
-  if (issue && s.raidBest===7 && !s.focused && !s.paused && Number.isSafeInteger(stock) && stock>=48 &&
-      Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<2500 &&
+  // The last two well gates each add five members. Do not discard
+  // surplus as rounding-scale secondary gains after tier eighteen.
+  // This is a bounded scheduling hold, never a training price.
+  const lateWell=(s.raidBest===8 || s.raidBest===9) && s.well && s.stage20Pack===false &&
+    s.supply20===false && s.surplusCarry===s.rateCapped;
+  const keep=lateWell?5000:s.raidBest===7?2500:0;
+  if (issue && !s.focused && !s.paused && Number.isSafeInteger(stock) && stock>=48 &&
+      Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<keep &&
       [plan.share,plan.observedShare].every(v=>Number.isFinite(v) && v>=0 && v<1e-6) &&
       Number.isFinite(baseline) && baseline>0 &&
       [plan.gain,plan.expectedGain].every(v=>Number.isFinite(v) && v>=0 && v<baseline*1e-10))
@@ -959,7 +965,7 @@ export class Dosing {
       secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend,this.qualification,this.rateReserve);
     if (secondary) {
       const recheck=secondary==='recheck negligible secondary rate';
-      this.hold[item]=recheck ? now+90000 : secondary.endsWith('-member qualification') ?
+      this.hold[item]=recheck ? now+(s.raidBest>=8?300000:90000) : secondary.endsWith('-member qualification') ?
         this.qualification.at+120000 : secondary==='preserving rate for twenty-member candidate' ?
           Math.min(now+180000,this.rateReserve.at+300000) : now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped,
