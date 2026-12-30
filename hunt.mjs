@@ -56,6 +56,18 @@ const free=(s,limit=1750)=>s.collection?.huntIds && !s.paused && !s.focused && s
   s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<limit &&
   !s.fever.running && !nearRecruit(s);
 
+// An earned first copy can clear the shared guarantee during FEVER.
+// Carry just the next missing identity through the remaining FEVER rounds.
+// Never let an interruption or a different owner restore that intention.
+function validFeverFollow(follow,s,now) {
+  const c=s?.collection;
+  return !!(c && s.epoch===follow.epoch && !s.focused && !s.paused &&
+    s.mode==='normal' && s.view==='home' && !c.search && c.huntLimit===follow.ids.length &&
+    same(c.huntIds,follow.ids) && c.copies?.[follow.from.id]?.[follow.from.kind]>0 &&
+    c.copies?.[follow.goal.id]?.[follow.goal.kind]===0 &&
+    now>=follow.feverAt && now-follow.feverAt<300000);
+}
+
 function fullBoardSearch(boards,search,queue) {
   return ['sticker','pin'].includes(search?.kind) && Array.isArray(boards) && boards.length>0 &&
     boards.every(b=>b?.[search.kind]===0) && queue?.length===1 && queue[0]?.rate===0 &&
@@ -190,6 +202,7 @@ export class HuntController {
     return !!quote && now>=quote.at && now-quote.at<120000 && free(s) && quote.key===key(s);
   }
   observe(c,now=Date.now(),roster,s) {
+    if (this.follow?.feverAt!=null && !validFeverFollow(this.follow,s,now)) this.follow=undefined;
     if (!c?.huntIds || !c.copies || !Number.isSafeInteger(c.huntLimit) || c.huntLimit<1) return;
     const ids=c.huntIds,search=target(c),prev=this.saved,capacity=c.huntLimit;
     if (!prev) return this.record({ids,search,capacity,roster});
@@ -242,8 +255,11 @@ export class HuntController {
       c.copies[prev.search.id]?.[prev.search.kind]>0);
     this.close();
     // A first copy clears the one native guarantee. Keep just the next
-    // known missing choice for this settlement, never the expired prices.
-    if (earned && s && free(s,1790) && s.phase==='result' && s.resultLeft>=5 &&
+    // known missing choice, never the expired prices. FEVER can only
+    // nominate a choice for a future ordinary result.
+    const fever=s?.fever?.running===true && s.mode==='normal' && s.view==='home' &&
+      !s.focused && !s.paused && !s.invites?.length;
+    if (earned && s && (fever || free(s,1790)) && s.phase==='result' && s.resultLeft>=5 &&
         Number.isSafeInteger(s.endTick) && Number.isSafeInteger(s.epoch) &&
         !(prev.manualUntil>now) && ids.length===capacity && prev.capacity===capacity &&
         Array.isArray(prev.queue) && prev.queue.length>1 && prev.queue.length<=capacity &&
@@ -252,13 +268,25 @@ export class HuntController {
       const next=i<0 ? undefined : [...prev.queue.slice(i+1),...prev.queue.slice(0,i)]
         .find(x=>ids.includes(x.id) && c.copies[x.id]?.[x.kind]===0);
       if (next && Number.isSafeInteger(next.turns) && next.turns>0 && Number.isSafeInteger(next.turns*roundsPerTurn))
-        this.follow={from:goalOf(prev.search),goal:goalOf(next),turns:next.turns,epoch:s.epoch,endTick:s.endTick};
+        this.follow={from:goalOf(prev.search),goal:goalOf(next),turns:next.turns,epoch:s.epoch,
+          ...(fever?{feverAt:now,ids:[...ids]}:{endTick:s.endTick})};
     }
     this.next=earned?0:now+900000;
     this.record({ids,search,capacity,roster,next:this.next,manualUntil:this.next});
     return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
   async poll(api,s,now,log,stopped,formationBusy=false,advance) {
+    if (this.follow?.feverAt!=null) {
+      if (stopped() || !validFeverFollow(this.follow,s,now) || !Number.isSafeInteger(s.endTick) ||
+          (this.follow.endTick!=null && this.follow.endTick!==s.endTick)) this.follow=undefined;
+      else {
+        if (s.fever.running) return;
+        // Defer pricing by at most one ordinary opening. A missed
+        // settlement must never suppress the full review indefinitely.
+        this.follow.endTick=s.endTick;
+        if (s.phase==='battle') return;
+      }
+    }
     const follow=this.follow;
     if (follow && (s.paused || s.focused || follow.epoch!==s.epoch || follow.endTick!==s.endTick ||
         s.phase!=='result' || s.fever.ready || s.fever.running)) this.follow=undefined;

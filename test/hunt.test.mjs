@@ -951,3 +951,60 @@ test('late guarantee recovery rehearses an in-place switch and never permits a r
     assert.deepEqual(state.collectionSearch.progress,{'star:b':25});
   }
 });
+
+test('a FEVER first copy can nominate one missing guarantee for the next ordinary result only',async()=>{
+  for (const fault of ['ok','manual','pause','focus','epoch','view','expired','clock','owned',
+    'no proof','changed','capacity','missing tick','missed result','stop','late','invite','failed save']) {
+    const {s,c}=fixture();
+    c.huntIds=['a','b','c'];
+    c.search=null;
+    c.copies={a:{plate:0},b:{star:1},c:{pin:1}};
+    const queue=[{id:'a',kind:'plate',turns:4},{id:'b',kind:'star',turns:1},{id:'c',kind:'pin',turns:1}];
+    const h=new HuntController({ids:c.huntIds,capacity:3,queue,search:{id:'b',kind:'star'},
+      next:1800000,manualUntil:fault==='manual'?900000:0},()=>{});
+    s.fever.running=true;
+    h.observe(c,1000,3,s);
+    const events=[],calls=[];
+    const api={read:async()=>s,selectSearch:async req=>{
+      calls.push(req);
+      assert.equal(s.fever.running,false);
+      assert.equal(req.endTick,s.endTick);
+      assert.deepEqual(req.goal,{id:'a',kind:'plate'});
+      assert.deepEqual(req.next,['a','b','c']);
+      if(fault==='failed save') return null;
+      c.search=req.goal;
+      return {verified:true};
+    }};
+    const poll=now=>h.poll(api,s,now,e=>events.push(e),()=>fault==='stop',true);
+    await poll(1001);
+    s.endTick+=100;
+    h.observe(c,1500,3,{...s,paused:fault==='pause',focused:fault==='focus',view:fault==='view'?'gear':'home'});
+    await poll(2000);
+    assert.equal(calls.length,0);
+    s.fever.running=false;
+    s.phase='battle';
+    s.endTick+=100;
+    await poll(3000);
+    assert.equal(calls.length,0);
+    s.phase='result';
+    if(fault==='epoch') s.epoch++;
+    if(fault==='owned') c.copies.a.plate=1;
+    if(fault==='no proof') c.copies.b.star=0;
+    if(fault==='changed') c.search={id:'c',kind:'relic'};
+    if(fault==='capacity') c.huntLimit++;
+    if(fault==='missing tick') delete s.endTick;
+    if(fault==='missed result') s.endTick+=100;
+    if(fault==='late') s.resultLeft=4.9;
+    if(fault==='invite') s.invites=[5];
+    const at=fault==='expired'?301000:fault==='clock'?950:4000;
+    await poll(at);
+    await poll(at+1);
+    assert.equal(calls.length,Number(['ok','failed save'].includes(fault)),fault);
+    if(fault!=='ok') continue;
+    assert.equal(events[0].verified,true);
+    assert.equal(h.saved.remaining,24);
+    assert.equal(h.saved.next,0);
+    assert.equal(h.saved.queue,undefined);
+    assert.equal(h.follow,undefined);
+  }
+});
