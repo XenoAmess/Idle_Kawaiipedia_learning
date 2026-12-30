@@ -881,6 +881,36 @@ test('an unclaimed dose can be cancelled across a rebind without accepting late 
   }
 });
 
+test('a current twenty-member reserve lets one verified power pair precede a large chance stack',()=>{
+  const now=1000000,at=now-58765;
+  const stock={attack_up:52,crit_rate_up:701,crit_mult_up:50,speed_up:39};
+  const input={...s,rateCapped:'a',raidBest:7,items:stock,stage20Pack:true,smallCarrySpeed:8978,
+    fever:{charge:690},formation:'f',progress:'p',equipped:'e',ranks:{b:72}};
+  const make=()=>{
+    const d=ready();
+    d.rounds=d.rounds.map(r=>({...r,rateCapped:'a',byUnit:{a:99.99999997}}));
+    d.saved={last:now-150000,usedAt:{crit_rate_up:1,speed_up:2,attack_up:3,crit_mult_up:4},
+      flow:{epoch:input.epoch,since:1,last:at,stock:{...stock},changes:[
+        ...['attack_up','crit_mult_up','crit_rate_up'].map(item=>({at,item,count:50})),
+        {at,item:'speed_up',count:13}]}};
+    d.rateReserve={at:now-43000,epoch:input.epoch,lead:'a',id:'b',rank:72,rate:2448,
+      formation:'f',progress:'p',equipped:'e'};
+    return d;
+  };
+  const d=make();
+  assert.equal(d.pick(input,now),'attack_up');
+  assert.equal(d.due(input,now-9000,9000),'attack_up');
+  assert.equal(d.due(input,now,0,false,false,true),'crit_rate_up');
+  for (const edit of [d=>delete d.rateReserve,d=>d.rateReserve.rate=700,d=>d.rateReserve.at=now-300000,
+      d=>d.rateReserve.progress='new',d=>d.speedProof={},d=>d.rounds[1].byUnit.a=99.9998,
+      d=>d.saved.flow.changes[0].at--,d=>d.saved.flow.changes.push({at:at+1,item:'attack_up',count:-1}),
+      (d,s)=>s.raidBest++,(d,s)=>s.smallCarrySpeed=1,(d,s)=>s.ranks.b++]) {
+    const copy=structuredClone(input),other=make();
+    edit(other,copy);
+    assert.equal(other.pick(copy,now),'crit_rate_up',String(edit));
+  }
+});
+
 test('a saturated carry can price a fresh power pair while preserving an approved speed turn',()=>{
   const now=1000000,at=now-78000;
   const stock={crit_rate_up:104,attack_up:56,crit_mult_up:50,speed_up:39};

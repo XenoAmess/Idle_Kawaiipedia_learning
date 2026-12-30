@@ -47,22 +47,27 @@ function backlog(s,saved,now,collecting=false) {
 
 // Price the two primary stacks first when the current top damage dealer
 // can no longer use critical chance. Only one turn from the same verified
-// supply bundle may move. Never displace a speed review or a 192-stack.
-function freshPowerPair(order,s,saved,now,rounds,preview,speedReady,auditingSpeed) {
+// supply bundle may move. Large chance stacks require a matching
+// twenty-member reserve covering the entire stack and a dominant carry.
+function freshPowerPair(order,s,saved,now,rounds,preview,speedReady,auditingSpeed,reserve) {
   const [first,...rest]=order;
   // A pending full-stack frame audit cannot spend the intervening
   // speed turn. Never bypass a finished proof or a leading speed item.
   const speed=s.items.speed_up;
-  const pending=Number.isSafeInteger(speed) && speed>0 && speed===auditingSpeed;
+  const large=s.items[first]>=192;
+  const pending=Number.isSafeInteger(speed) && speed>0 && (speed===auditingSpeed ||
+    (large && speed===39 && pendingPack(s,saved,now)>now));
   const [a,b]=speedReady || (speed>26 && !pending) ? rest : rest.filter(k=>k!=='speed_up');
   const {flow}=saved,carry=s.rateCapped;
-  if (first!=='crit_rate_up' || !(s.items[first]>=24 && s.items[first]<192) ||
+  if (first!=='crit_rate_up' || !(s.items[first]>=24) ||
+      (large && (!currentReserve(s,reserve,now) || !Number.isSafeInteger(s.items[first]) ||
+        s.items[first]>reserve.rate)) ||
       !carry || !Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch || !flow.stock ||
       !Array.isArray(flow.changes) || !(now>=flow.last && now-flow.last<60000) ||
       ![a,b].every(k=>['attack_up','crit_mult_up'].includes(k) && s.items[k]>=24 && s.items[k]<=192) ||
       ![first,a,b].every(k=>s.items[k]===flow.stock[k]) ||
       rounds.length<(preview?2:3) || !rounds.slice(-3).every(r=>r.rateCapped===carry &&
-        Number.isFinite(r.damage) && r.damage>0 && r.byUnit?.[carry]>=r.damage*.9999 && r.byUnit[carry]<=r.damage))
+        Number.isFinite(r.damage) && r.damage>0 && r.byUnit?.[carry]>=r.damage*(large ? .999999 : .9999) && r.byUnit[carry]<=r.damage))
     return;
   const {changes}=flow;
   const bundle=changes.findLast(x=>x.item===first && x.count>=24 && now>=x.at && now-x.at<180000);
@@ -310,17 +315,22 @@ export function selectRecipient(finalists, rounds) {
 // Tiny team gains can survive all per-unit tests, even on a large lot.
 // Preserve stock that a recently verified late raid route could still
 // use. This guard can defer an ordinary dose only, never approve one.
+function currentReserve(s,reserve,now) {
+  return !!(s.raidBest===7 && !s.focused && !s.paused && s.rateCapped &&
+    reserve?.lead===s.rateCapped && reserve.id!==reserve.lead && s.epoch===reserve.epoch &&
+    now>=reserve.at && now-reserve.at<300000 &&
+    ['formation','progress','equipped'].every(k=>s[k] && s[k]===reserve[k]) &&
+    reserve.rank>0 && s.ranks?.[reserve.id]===reserve.rank &&
+    Number.isSafeInteger(reserve.rate) && reserve.rate>0 && reserve.rate<=2500);
+}
+
 export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,reserve) {
   const stock=s.items?.crit_rate_up;
   if (!s.rateCapped || !(stock>=12 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
   if (stock>=48 && plan.amount<=3) return 'waiting for measured secondary batch';
   // Only protect a measured individual opportunity from negligible
   // secondary spending. Stock above it and real team gains remain usable.
-  if (s.raidBest===7 && !s.focused && !s.paused && reserve?.lead===s.rateCapped && reserve.id!==reserve.lead &&
-      s.epoch===reserve.epoch && now>=reserve.at && now-reserve.at<300000 &&
-      ['formation','progress','equipped'].every(k=>s[k] && s[k]===reserve[k]) &&
-      reserve.rank>0 && s.ranks?.[reserve.id]===reserve.rank &&
-      Number.isSafeInteger(reserve.rate) && reserve.rate>0 && reserve.rate<=2500 &&
+  if (currentReserve(s,reserve,now) &&
       plan.expectedGain<baseline*1e-10 && Number.isSafeInteger(stock) && stock>=48 &&
       Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<reserve.rate)
     return 'preserving rate for twenty-member candidate';
@@ -524,7 +534,8 @@ export class Dosing {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       const order=rotation.filter(eligible).sort((a,b)=>
         (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
-      return freshPowerPair(order,s,this.saved,now,this.rounds,lookahead>0,this.speedProof,this.auditingSpeed) ??
+      return freshPowerPair(order,s,this.saved,now,this.rounds,lookahead>0,this.speedProof,this.auditingSpeed,
+        trainingRate?undefined:this.rateReserve) ??
         backlogHead(order,s,this.saved,now);
     }
     if (elapsed+lookahead<interval) {
