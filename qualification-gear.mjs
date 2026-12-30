@@ -5,31 +5,36 @@ import {gearTrials} from './gear-trial.mjs';
 // both solo prices again at the last possible instant.
 export function raidFitReady(change,proof,s,live) {
   const id=change?.unitId,r=proof?.rematch;
-  if (!id || change.slot!=='weapon' || !change.from || !change.to || change.to===change.from ||
-      s.worn?.[id]?.weapon!==change.from || r?.won!==6 || r.need!==16 || !r.lead || s.rateCapped!==r.lead ||
+  const twenty=r?.won===7 && r.need===20;
+  if (twenty && (!(r.independent>=r.expected && Number.isFinite(r.independent)) ||
+      !['unitId','slot','from','to'].every(k=>r.change?.[k]===change?.[k]))) return false;
+  if (!id || !(change.slot==='weapon' || (twenty && change.slot==='jewel')) ||
+      !change.from || !change.to || change.to===change.from ||
+      s.worn?.[id]?.[change.slot]!==change.from || (!twenty && (r?.won!==6 || r.need!==16)) ||
+      !r.lead || s.rateCapped!==r.lead ||
       !(r.lower>=963/1024 && r.lower<=1 && r.expected>=.01 && Number.isFinite(r.expected)) ||
       !(proof.original>0 && proof.predicted>=proof.original*1.01 && Number.isFinite(proof.predicted)) ||
       !Array.isArray(r.members) || !r.members.includes(r.lead) || !Array.isArray(r.checks) ||
-      r.checks.length<1 || r.checks.length>3 || r.checks.length+r.members.length!==16 ||
+      r.checks.length<1 || r.checks.length>(twenty?4:3) || r.checks.length+r.members.length!==r.need ||
       !r.checks.some(q=>q?.id===id && q.best===r.best) ||
       !r.checks.every(q=>q?.id && q.rank>0 && q.rank===s.ranks?.[q.id] &&
         Number.isInteger(q.best) && q.best>=0 && q.best<10 && q.favoriteSeconds>=0 &&
         q.favoriteSeconds===(s.favoriteTimes?.[q.id]??0)) ||
-      new Set([...r.members,...r.checks.map(q=>q.id)]).size!==16) return false;
+      new Set([...r.members,...r.checks.map(q=>q.id)]).size!==r.need) return false;
   if (!live) return true;
   const {state,angel,price,stats}=live,sat=state.satellite,owner=state.equipment?.byUnit?.[id];
-  if (!angel || !price || !stats || sat?.raid?.best!==6 || sat.byUnit[r.lead]?.equipped!==16 ||
-      !owner || owner.pending || owner.equipped.weapon!==change.from ||
+  if (!angel || !price || !stats || sat?.raid?.best!==r.won || sat.byUnit[r.lead]?.equipped!==10+r.won ||
+      !owner || owner.pending || owner.equipped[change.slot]!==change.from ||
       ![change.from,change.to].every(key=>owner.items.some(x=>x.instanceId===key && x.ownerUnitId===id &&
-        x.quality===6 && x.slot==='weapon' && !x.locked && !x.legacy && !x.reforge?.pending && !x.autoSalvage))) return false;
-  const next=angel(17),angels=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));
+        x.quality===6 && x.slot===change.slot && !x.locked && !x.legacy && !x.reforge?.pending && !x.autoSalvage))) return false;
+  const next=angel(11+r.won),angels=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));
   const members=Object.keys(sat.byUnit).filter(k=>!angels.has(k) && sat.byUnit[k].best===10 &&
     state.units[k]?.constellation>0).sort();
-  if (!next?.rematch || next.members!==16 || next.order!==17 || !(next.total>0) ||
+  if (!next?.rematch || next.members!==r.need || next.order!==11+r.won || !(next.total>0) ||
       angels.has(undefined) || angels.size!==10 || JSON.stringify(members)!==JSON.stringify(r.members) ||
       !r.checks.every(q=>!angels.has(q.id) && state.units[q.id]?.constellation===q.rank &&
         (sat.byUnit[q.id]?.best??0)===q.best && (sat.byUnit[q.id]?.equipped??0)===q.best)) return false;
-  const equipped={...owner.equipped,weapon:change.to},unit=state.units[id],base=stats(unit);
+  const equipped={...owner.equipped,[change.slot]:change.to},unit=state.units[id],base=stats(unit);
   const equipment={...state.equipment,byUnit:{...state.equipment.byUnit,[id]:{...owner,equipped}}};
   return Math.round(price(state,unit,base))===proof.original &&
     Math.round(price({...state,equipment},unit,base))===proof.predicted;
@@ -44,8 +49,9 @@ export function canFitWeapon(offer,s,now,trial,previous) {
     q?.accepted && q.samples===512 && first?.id===offer.id && first.native>=q.goal && offer.median>=q.goal &&
     first.clears?.length===2 && first.clears.every(n=>n===256) &&
     offer.clears?.length===2 && offer.clears.every(n=>n===1024);
-  return !!(c && c.unitId===offer.id && c.slot==='weapon' && c.from && c.to && c.to!==c.from &&
-    s.worn?.[offer.id]?.weapon===c.from && offer.before>0 && offer.after>=offer.before &&
+  const paired=offer?.rematch?.won===7;
+  return !!(c && c.unitId===offer.id && (c.slot==='weapon' || (paired && c.slot==='jewel')) &&
+    c.from && c.to && c.to!==c.from && s.worn?.[offer.id]?.[c.slot]===c.from && offer.before>0 && offer.after>=offer.before &&
     Number.isFinite(offer.after) && offer.personal>=.01 && Number.isFinite(offer.personal) &&
     reviewed &&
     s.phase==='result' && s.mode==='normal' && s.view==='home' && s.resultLeft>=7 &&
@@ -60,7 +66,7 @@ export function canFitWeapon(offer,s,now,trial,previous) {
     !gearTrials(trial).some(t=>t.status==='pending' || (t.status==='active' && t.change.unitId===c.unitId)) &&
     !previous?.pending && (!previous || now-previous.at>=3600000 ||
       (future && previous.verified && previous.fitted && now-previous.at>=60000 &&
-        !previous.fitted.includes(offer.id))));
+        !previous.fitted.includes(offer.id) && !previous.fitted.includes(JSON.stringify([offer.id,c.slot])))));
 }
 
 export async function fitWeapon(api,s,offer,now,trial,previous,persist,stopped) {
@@ -85,12 +91,15 @@ export async function fitWeapon(api,s,offer,now,trial,previous,persist,stopped) 
   const guard={epoch,formation,equipped,progress,levels,gear,endTick,reviewedSix:true,
     ...(offer.rematch ? {raid:{rematch:offer.rematch,original:offer.original,predicted:offer.predicted}} :
       {qualify:qualification.checks[0].native})};
-  const fitted=offer.rematch ? [...(previous?.fitted??[]),id] : undefined;
+  // One owner can improve both slots. Suppress repeats of the same
+  // slot, retaining the owner-wide cooldown for old weapon-only plans.
+  const key=offer.rematch?.won===7 ? JSON.stringify([id,change.slot]) : id;
+  const fitted=offer.rematch ? [...(previous?.fitted??[]),key] : undefined;
   const record={id,name,epoch,change,values,at:now,...(fitted?{fitted}:{})};
   persist({...record,pending:true});
   const worn=!stopped() && await api.wear(change,guard);
   const end=await api.read();
-  const verified=worn===true && end.epoch===epoch && end.worn?.[id]?.weapon===change.to &&
+  const verified=worn===true && end.epoch===epoch && end.worn?.[id]?.[change.slot]===change.to &&
     end.equipped!==equipped;
   // A lost or ambiguous reply leaves the hold on disk. Never repeat it.
   const result={...record,verified,pending:!verified && worn!==false};

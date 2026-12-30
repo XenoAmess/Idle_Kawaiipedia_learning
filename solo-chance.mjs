@@ -278,8 +278,11 @@ async function evaluateSolo(engine,snapshot,watch,samples,path) {
 // A targeted late raid price may include both tiers per remaining
 // ally plus a separate preparation. Give only this detached job a full
 // battle cycle. The live controls and power reservation never extend.
-export function soloReviewBudget({training,path,targets,snapshot,rateReview}) {
+export function soloReviewBudget({training,path,targets,snapshot,rateReview,reserveRate}) {
   if (rateReview) return 20000;
+  if (reserveRate && !path && !training && snapshot?.world?.satellite?.raid?.best===7 &&
+      snapshot.rateCapped && targets?.lead===snapshot.rateCapped && targets.won===7 &&
+      Array.isArray(targets.weapons) && targets.weapons.length>0 && targets.weapons.length<=4) return 45000;
   return training===true && !path && lateSize(snapshot?.world?.satellite?.raid?.best) &&
     snapshot.rateCapped && targets?.lead===snapshot.rateCapped &&
     Array.isArray(targets.owners) && targets.owners.length>=1 && targets.owners.length<=3
@@ -328,7 +331,12 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
   if (rateReview) return (await priceRateOnly(engine,snapshot,samples,rateReview))??{};
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
-  if (reserveRate && !path && !training) checked.reserve=reserveForTwenty(engine,snapshot);
+  if (reserveRate && !path && !training) {
+    checked.reserve=reserveForTwenty(engine,snapshot);
+    if (targets?.won===7 && targets.weapons)
+      checked.gear=await reviewWeapons(engine,snapshot,samples,targets);
+    return checked;
+  }
   // The nine-roll median can cross the last tier before both 20 Hz
   // groups do. Only a completed negative trial permits fallback. A stale
   // forecast or an incomplete member check must not authorize spending.

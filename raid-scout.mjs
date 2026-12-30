@@ -269,7 +269,7 @@ export class TenScout {
     if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||
         s.view!=='home' || !snapshot.rateCapped) return;
     const won=snapshot.world.satellite.raid?.best;
-    if (!lateSize(won)) return;
+    if (!lateSize(won) && !(won===7 && snapshot.pool && samples===24)) return;
     if ((this.won!==undefined && this.won!==won) || (this.targets && (this.targets.won??4)!==won))
       this.close();
     this.won=won;
@@ -277,7 +277,7 @@ export class TenScout {
       if (this.targets?.weapons) {
         // No dose reservation during an equipment review. A new tier,
         // paid stock or a change of carry invalidates the whole route.
-        if (won!==6 || this.lead!==snapshot.rateCapped ||
+        if ((won!==6 && won!==7) || this.lead!==snapshot.rateCapped ||
             Object.values(spent??{}).some(q=>Object.keys(q??{}).length)) {
           this.close();
           return;
@@ -319,7 +319,7 @@ export class TenScout {
     this.targets=undefined;
     this.started=now;
     this.lead=snapshot.rateCapped;
-    this.waitUntil=now+90000;
+    this.waitUntil=won===7?0:now+90000;
     this.log=log;
     let child;
     const fail=error=>{
@@ -335,7 +335,8 @@ export class TenScout {
     child.once('message',msg=>{
       if (child!==this.child) return;
       const at=Date.now();
-      if (msg.targets && (msg.targets.won??4)!==won) return fail('wrong rematch');
+      if (msg.targets && ((msg.targets.won??4)!==won || (won===7 && !msg.targets.weapons)))
+        return fail('wrong rematch');
       if (msg.error || at<now || at-now>=180000) return fail(msg.error || 'stale');
       this.child=undefined;
       this.targets=msg.targets;
@@ -354,13 +355,14 @@ export class TenScout {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   analysisChild(async ({snapshot,samples,spent})=>{
-    if (!lateSize(snapshot.world.satellite.raid.best)) throw Error('Need a supported late rematch');
+    const fitting=snapshot.world.satellite.raid.best===7 && snapshot.pool && samples===24;
+    if (!lateSize(snapshot.world.satellite.raid.best) && !fitting) throw Error('Need a supported late rematch');
     const native=await loadEstimator({solo:true});
     const engine={...native,estimateDpsByUnit:workerEstimator(native.estimateDpsByUnit)};
     const control=await tenControl(engine,snapshot,{samples});
     const {best,results,...counts}=await scoutRematch(engine,control,spent,control.won===6?4:6);
-    const targets=tenTargets(control,best) ?? weaponRoute(control,best);
-    return {targets,summary:{...counts,need:control.need,offers:best?.offers?.map(({weapon,...row})=>
-      weapon?{...row,change:'weapon'}:row),packs:best?.packs,expected:best?.expected}};
+    const targets=fitting ? weaponRoute(control,best) : tenTargets(control,best) ?? weaponRoute(control,best);
+    return {targets,summary:{...counts,need:control.need,offers:best?.offers?.map(({weapon,outfit,...row})=>
+      outfit?{...row,slots:outfit.map(c=>c.slot)}:weapon?{...row,change:'weapon'}:row),packs:best?.packs,expected:best?.expected}};
   });
 }

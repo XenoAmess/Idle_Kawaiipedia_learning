@@ -384,7 +384,7 @@ async function run(expected,onReady,progress) {
           const rowHold=formations.holdEquipment(s,trial,now);
           const holdGear=rowHold || hunts.holdGear(s,now) || !!(lastWeapon?.verified && lastWeapon.epoch===s.epoch &&
             now>=lastWeapon.at && now-lastWeapon.at<240000 && lastWeapon.at>policy.lastSolo &&
-            s.worn?.[lastWeapon.id]?.weapon===lastWeapon.change.to);
+            s.worn?.[lastWeapon.id]?.[lastWeapon.change.slot]===lastWeapon.change.to);
           const prepWindow=!advance && !batch && !speedReview.child && !gearReview && !placing &&
             !dosing.saved.study && !dosing.saved.pending && !dosing.pick(s,now) &&
             (dosing.rounds.length<=1 || (dosing.rounds.length===2 &&
@@ -603,11 +603,12 @@ async function run(expected,onReady,progress) {
                 // Publish to this forecast only. A replacement or invalidation
                 // detaches the array even if the worker finishes afterwards.
                 const won=snapshot.world.satellite?.raid?.best;
-                let partySize=sim.training && lateSize(won);
+                const fitting=sim.reserveRate && won===7;
+                let partySize=fitting ? 20 : sim.training && lateSize(won);
                 let targets=partySize ? tenScout.request(snapshot,samples,s,now,logEvent,
-                  dosing.saved.raidSpend?.[raidLedger(partySize)]) : undefined;
+                  dosing.saved.raidSpend?.[fitting?'twenty':raidLedger(partySize)]) : undefined;
                 if (partySize && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
-                if (!partySize || targets || watch?.length) soloOdds({
+                if (fitting || !partySize || targets || watch?.length) soloOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
                   targets,spent:dosing.saved.raidSpend?.seven,reserveRate:sim.reserveRate})
                   .then(async ({evaluated,qualification,training,gear,tenQuote,reserve})=>{

@@ -126,3 +126,52 @@ test('a verified fit holds the same owner, allows a separate teammate later and 
   assert.equal(result.verified,true);
   assert.deepEqual(saved.at(-1).fitted,['y','x']);
 });
+
+test('an independently repriced twenty-member jewel checks its exact slot, roster and receipt',async()=>{
+  const f=futureFit(),{offer,s,live,owner,api,end,saved}=f;
+  const r=offer.rematch;
+  Object.assign(r,{won:7,need:20,independent:.015,change:{...offer.change,slot:'jewel'}});
+  offer.change={...r.change};
+  const {state}=live;
+  for(const id of ['p14','p15']) {
+    r.members.push(id);
+    state.units[id]={constellation:5};
+    state.satellite.byUnit[id]={best:10};
+  }
+  r.members.sort();
+  for(const id of r.members) state.satellite.byUnit[id].equipped=17;
+  for(const id of ['z','w']) {
+    state.units[id]={constellation:6};
+    r.checks.push({id,rank:6,best:0,favoriteSeconds:0});
+    s.ranks[id]=6;
+  }
+  state.satellite.raid.best=7;
+  live.angel=n=>({order:n,rematch:n===18,members:20,total:1000,unitId:'angel'+n});
+  owner.equipped={weapon:'fixed',jewel:'old'};
+  for(const i of owner.items)i.slot='jewel';
+  s.worn.x={...owner.equipped};
+  end.worn.x={...owner.equipped};
+  live.price=w=>w.equipment.byUnit.x.equipped.jewel==='new'?200:100;
+  const guard=Function('return ('+raidFitReady.toString()+')')();
+  const check=(patch={})=>guard(offer.change,{...offer,rematch:{...r,...patch}},s,live);
+  assert.equal(check(),true);
+  for(const patch of [{change:{...r.change,to:'other'}},{change:{...r.change,slot:'weapon'}},
+    {need:16},{won:6},{independent:.013},{independent:undefined},{lower:.93},{checks:r.checks.slice(1)}])
+    assert.equal(check(patch),false);
+  owner.items[1].locked=true;
+  assert.equal(check(),false);
+  owner.items[1].locked=false;
+  const prev={at:4000,verified:true,fitted:[JSON.stringify(['x','weapon'])]};
+  assert.ok(canFitWeapon(offer,s,70000,null,prev));
+  assert.equal(canFitWeapon(offer,s,70000,null,{...prev,fitted:[JSON.stringify(['x','jewel'])]}),false);
+  api.wear=(change,proof)=>{
+    assert.equal(guard(change,proof.raid,s,live),true);
+    end.equipped='changed';
+    end.worn.x.jewel='new';
+    return true;
+  };
+  const out=await fitWeapon(api,s,offer,70000,null,prev,x=>saved.push(x),()=>false);
+  assert.equal(out.verified,true);
+  assert.equal(end.worn.x.weapon,'fixed');
+  assert.deepEqual(saved.at(-1).fitted,[...prev.fitted,JSON.stringify(['x','jewel'])]);
+});

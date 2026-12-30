@@ -5,7 +5,7 @@ import {permanentStats} from '../growth.mjs';
 import {tenTrainingPlan,tenTrainingDose} from '../ten-dose.mjs';
 import {Dosing} from '../dosing.mjs';
 import {trainingPlan,noteTraining} from '../training-dose.mjs';
-import {reviewSolo,missedTraining,rateContender} from '../solo-chance.mjs';
+import {reviewSolo,missedTraining,rateContender,soloReviewBudget} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
 import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
@@ -1631,7 +1631,9 @@ test('tier eighteen can discover two sequential Q6 changes without counting eith
     [['weapon',20,55],['jewel',55,120]]);
   assert.equal(result.best.base,result.best.fittings[1].after);
   assert.equal(tenTargets(c,result.best),undefined);
-  assert.equal(weaponRoute(c,result.best),undefined);
+  const targets=weaponRoute(c,result.best);
+  assert.equal(targets.won,7);
+  assert.equal(targets.weapons.filter(q=>q.outfit).length,1);
   assert.deepEqual(c.snapshot,prior);
   assert.deepEqual(snapshot,prior);
 });
@@ -1660,5 +1662,55 @@ test('skip a tier eighteen pair on a locked, ambiguous, pending or lower quality
     const c=await tenControl(engine,snapshot);
     change(c.snapshot);
     assert.equal((await run(c)).best,undefined);
+  }
+});
+
+test('a twenty-member scout reprices a proposed loadout only without blocking surplus or authorizing doses',async t=>{
+  let now=1000;
+  t.mock.method(Date,'now',()=>now);
+  const {snapshot,engine}=twentyGearFixture(),ctrl=await tenControl(engine,snapshot,{samples:24});
+  const result=await scoutRematch(engine,ctrl),targets=weaponRoute(ctrl,result.best);
+  const child=Object.assign(new EventEmitter(),{send(){},kill(){}});
+  const scout=new TenScout(()=>child);
+  const s={epoch:8,mode:'normal',view:'home',rateCapped:'a',items:{attack_up:50,crit_rate_up:500}};
+  const request=spent=>scout.request(snapshot,24,s,now,()=>{},spent);
+  scout.observe(s,now);
+  request();
+  assert.equal(scout.rateWait(s,now),0);
+  now=60000;
+  child.emit('message',{targets});
+  assert.equal(scout.observe(s,now),true);
+  assert.equal(request(),targets);
+  assert.equal(scout.powerWait(s,now),undefined);
+  assert.equal(remainingTen(snapshot,targets),undefined);
+  const data={snapshot,watch:[],samples:24,reserveRate:true,targets};
+  assert.equal(soloReviewBudget(data),45000);
+  assert.equal(soloReviewBudget({...data,targets:null}),15000);
+  const r=await reviewSolo(engine,data);
+  assert.equal(r.gear.name,'j');
+  assert.equal(r.gear.change.slot,'weapon');
+  assert.equal(r.gear.rematch.expected,result.best.expected);
+  assert.equal(r.training,undefined);
+  assert.equal(r.tenQuote,undefined);
+  assert.equal(request({crit_rate_up:{j:1}}),undefined);
+  assert.equal(scout.targets,undefined);
+});
+
+test('reject the whole proposed outfit if the second change, stage or cost no longer matches',async()=>{
+  const {snapshot,engine}=twentyGearFixture(),ctrl=await tenControl(engine,snapshot,{samples:24});
+  const result=await scoutRematch(engine,ctrl),targets=weaponRoute(ctrl,result.best);
+  for(const fault of ['slot','duplicate','missing','locked','ambiguous','manual','quality','old','price','owner']){
+    const s=structuredClone(snapshot),t=structuredClone(targets),row=t.weapons.find(q=>q.outfit);
+    if(fault==='slot') row.outfit[1].slot='other';
+    if(fault==='duplicate') row.outfit.push(row.outfit[0]);
+    if(fault==='missing') s.pool.j.pop();
+    if(fault==='locked') s.pool.j[1].locked=true;
+    if(fault==='ambiguous') s.pool.j.push(s.pool.j[1]);
+    if(fault==='manual') s.world.equipment.byUnit.j.equipped.jewel='other';
+    if(fault==='quality') s.pool.j[1].quality=5;
+    if(fault==='old') t.won=6;
+    if(fault==='price') row.rate=2501;
+    if(fault==='owner') row.outfit[1].unitId='h';
+    assert.equal(await reviewWeapons(engine,s,24,t),undefined,fault);
   }
 });

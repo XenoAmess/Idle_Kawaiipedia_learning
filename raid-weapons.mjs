@@ -4,8 +4,8 @@ import {changeGear,replay} from './replay.mjs';
 import {auditTen,shortlistAuditor,tenControl} from './raid-audit.mjs';
 import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen} from './raid-search.mjs';
 
-function safeWeapon(item,id) {
-  return item?.instanceId && item.ownerUnitId===id && item.slot==='weapon' && item.quality===6 &&
+function safeWeapon(item,id,slot='weapon') {
+  return item?.instanceId && item.ownerUnitId===id && item.slot===slot && item.quality===6 &&
     !item.locked && !item.legacy && !item.reforge?.pending && !item.autoSalvage;
 }
 
@@ -52,8 +52,7 @@ export function soloFittings(engine,control,u) {
   if (!(base>0 && Number.isFinite(base))) return [];
   function slots(slot) {
     const from=owner.equipped[slot];
-    const valid=item=>item?.instanceId && item.ownerUnitId===id && item.slot===slot &&
-      item.quality===6 && !item.locked && !item.legacy && !item.autoSalvage && !item.reforge?.pending;
+    const valid=item=>safeWeapon(item,id,slot);
     const current=owner.items.filter(item=>item.instanceId===from);
     if (current.length!==1 || !valid(current[0])) return [];
     return pool.filter(i=>valid(i) && i.instanceId!==from &&
@@ -195,19 +194,22 @@ export function scoutRematch(engine,control,spent,limit=6) {
 // A scout can outlive several battles. Retain only a proposed allocation,
 // then repeat the complete comparison on a fresh matched control.
 export function weaponRoute(control,result) {
-  if (control.won!==6 || control.need!==16 || !result?.passes || !result.fittings?.length ||
-      !result.offers?.some(x=>x.weapon) || result.offers.length!==control.missing) return;
+  const twenty=control.won===7 && control.need===20 && !control.projectedSeven;
+  if ((!twenty && (control.won!==6 || control.need!==16)) || !result?.passes || !result.fittings?.length ||
+      !result.offers?.some(x=>twenty?x.outfit?.length:x.weapon) || result.offers.length!==control.missing) return;
   const units=Object.values(control.snapshot.world.units);
   const owners=result.offers.map(({name})=>({id:units.find(u=>u.name===name && u.constellation>0)?.id}));
   if (!owners.every(x=>x.id)) return;
-  return {won:6,lead:control.lead,owners,weapons:result.offers};
+  return {won:control.won,lead:control.lead,owners,weapons:result.offers};
 }
 
 export async function reviewWeapons(engine,snapshot,samples,targets) {
   const offers=targets?.weapons,w=snapshot.world;
-  if (w.satellite.raid.best!==6 || targets?.won!==6 || snapshot.rateCapped!==targets.lead ||
-      !Array.isArray(offers) || !offers.length || offers.length>3 ||
-      !offers.some(x=>x.weapon) || targets.owners?.length!==offers.length || samples!==24) return;
+  const twenty=targets?.won===7;
+  if ((!twenty && targets?.won!==6) || w.satellite.raid.best!==targets.won || snapshot.rateCapped!==targets.lead ||
+      !Array.isArray(offers) || !offers.length || offers.length>(twenty?4:3) ||
+      !offers.some(x=>twenty?x?.outfit?.length:x?.weapon) || targets.owners?.length!==offers.length || samples!==24 ||
+      new Set(targets.owners.map(x=>x?.id)).size!==offers.length) return;
   const checks=[],cost={rate:0,attack:0,mult:0};
   for (const [i,row] of offers.entries()) {
     const id=targets.owners[i].id,u=w.units[id],owner=w.equipment?.byUnit[id];
@@ -216,24 +218,29 @@ export async function reviewWeapons(engine,snapshot,samples,targets) {
       if (!Number.isSafeInteger(row[key]) || row[key]<0) return;
       cost[key]+=row[key];
     }
-    const c=row.weapon;
-    if (c) {
+    if (twenty ? row.weapon || row.rate>2500 : row.outfit) return;
+    const changes=twenty ? row.outfit??[] : row.weapon?[row.weapon]:[];
+    if (!Array.isArray(changes) || changes.length>2 ||
+        new Set(changes.map(c=>c?.slot)).size!==changes.length) return;
+    for (const c of changes) {
+      if (!c || c.unitId!==id || !(c.slot==='weapon' || (twenty && c.slot==='jewel')) ||
+          !c.from || !c.to || c.from===c.to || owner?.equipped?.[c.slot]!==c.from || owner.pending) return;
+      const current=owner.items.filter(item=>item.instanceId===c.from);
       const matches=snapshot.pool?.[id]?.filter(item=>item.instanceId===c.to);
-      if (c.unitId!==id || c.slot!=='weapon' || !c.from || c.from===c.to ||
-          owner?.equipped.weapon!==c.from || owner.pending || matches?.length!==1 ||
-          !safeWeapon(owner.items.find(item=>item.instanceId===c.from),id) ||
-          !safeWeapon(matches[0],id)) return;
+      if (current.length!==1 || matches?.length!==1 || !safeWeapon(current[0],id,c.slot) ||
+          !safeWeapon(matches[0],id,c.slot)) return;
     }
     checks.push({id,rank:u.constellation,favoriteSeconds:u.favoriteSeconds,best:w.satellite.byUnit[id]?.best??0});
   }
-  if (cost.rate>4000 || cost.attack>300 || cost.mult>150) return;
+  if (cost.rate>(twenty?5000:4000) || cost.attack>300 || cost.mult>150) return;
   const control=await tenControl(engine,snapshot,{samples});
   if (control.missing!==offers.length) return;
   const audit=await weaponAudit(engine,control)(offers);
   const first=audit.fittings?.[0];
-  if (!audit.passes || !first || !(first.predicted>=first.original*1.01 && first.original>0)) return;
+  if (!audit.passes || !first || !audit.fittings.every(f=>f.original>0 && f.predicted>=f.original*1.01)) return;
   const id=first.change.unitId;
-  return {...first,id,rematch:{won:6,need:16,lead:control.lead,checks,expected:audit.expected,
+  return {...first,id,rematch:{won:control.won,need:control.need,lead:control.lead,checks,expected:audit.expected,
+    ...(twenty?{independent:audit.independent,change:first.change}:{}),
     members:[...engine.raidMemberIds(w.satellite)].sort(),best:w.satellite.byUnit[id]?.best??0,
     lower:Math.min(...audit.allies.flatMap(a=>a.steps.map(t=>t.lower)))}};
 }

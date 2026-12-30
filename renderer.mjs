@@ -1506,15 +1506,15 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (stable && (training || path?.route.kind==='qualify') && [3,4,5,6].includes(won) && lead &&
         rateRoom(state.units[lead.id],true)===0)
       snapshot.rateCapped=lead.id;
-    // Attach only in-bag Q6 weapons after the ordinary combat control
+    // Attach only in-bag Q6 gear after the ordinary combat control
     // matches. Unworn inventory does not enter the damage estimator.
-    if (stable && training && won===6 && snapshot.rateCapped) {
+    if (stable && ((training && won===6) || reserveRate) && snapshot.rateCapped) {
       snapshot.pool={};
       for (const id of Object.keys(snapshot.world.units)) {
-        const owner=state.equipment?.byUnit?.[id],from=owner?.equipped.weapon;
-        if (!from || owner.pending || state.satellite.byUnit[id]?.best===10) continue;
-        const pool=owner.items.filter(t=>t.quality===6 && t.slot==='weapon' &&
-          eligibleGear({unitId:id,slot:'weapon',from,to:t.instanceId}));
+        const owner=state.equipment?.byUnit?.[id];
+        if (!owner || owner.pending || state.satellite.byUnit[id]?.best===10) continue;
+        const pool=owner.items.filter(t=>t.quality===6 && (t.slot==='weapon' || (won===7 && t.slot==='jewel')) &&
+          eligibleGear({unitId:id,slot:t.slot,from:owner.equipped[t.slot],to:t.instanceId}));
         if (pool.length) snapshot.pool[id]=pool;
       }
     }
