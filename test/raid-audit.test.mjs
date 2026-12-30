@@ -2109,3 +2109,52 @@ test('free late well solos reprice each tier and require all twelve blocks witho
     await assert.rejects(get,/matched late/);
   }
 });
+
+test('late well gear competes with a viable worn route on the same clock, offline only',async()=>{
+  for (const [won,need] of [[8,25],[9,30]]) {
+    const f=twentyGearFixture(),{engine,snapshot}=f,w=snapshot.world;
+    const by=w.satellite.byUnit;
+    w.satellite.raid.best=won;
+    for (const id of Object.keys(w.units)) by[id]={best:10,equipped:10+won};
+    delete by.j;
+    for(let i=20;i<need;i++) {
+      const id='extra'+i;
+      w.units[id]={...structuredClone(w.units.h),id,name:id,position:i};
+      snapshot.stats[id]={...snapshot.stats.h};
+      by[id]={best:10,equipped:10+won};
+    }
+    const dps=(10000+300*(won-4))*1e6;
+    snapshot.reference={damage:(dps+10)*30,dps:{a:dps,j:10}};
+    w.itemInventory={crit_rate_up:0,attack_up:0,crit_mult_up:0};
+    engine.satelliteDefinition().angels.push({order:19,total:190,members:25,damage:.95,rematch:true},
+      {order:20,total:200,members:30,damage:1,rematch:true});
+    const qualify=engine.commitSatelliteResult,reach=engine.soloReach;
+    engine.soloReach=(world,u,stats)=>u.id==='j' && stats.critRate>=36?120:reach(world,u,stats);
+    engine.soloFight=(world,u,stats)=>engine.soloReach(world,u,stats);
+    engine.commitSatelliteResult=(world,...args)=>{
+      const r=qualify(world,...args);
+      if (r.qualified) r.equipped=10+won;
+      return r;
+    };
+    engine.raidStageLimit=n=>n===need?won+1:won;
+    engine.commitRaidResult=(world,ids,damage,at,limit)=>{
+      if(ids.length!==need || damage!==(11+won)*10 || limit!==won+1) return;
+      world.satellite.byUnit.a.equipped=11+won;
+      return world.satellite.raid={best:limit};
+    };
+    const prior=structuredClone(snapshot);
+    const c=await tenControl(engine,snapshot,{expansion:true});
+    const r=await scoutRematch(engine,c,{},3);
+    assert.ok(r.results.some(x=>x.passes && !x.fittings && x.cost.rate>0));
+    assert.equal(r.best.cost.rate,0);
+    assert.deepEqual(r.best.fittings.map(x=>x.change.slot),['weapon','jewel']);
+    assert.equal(r.timing.wellMinutes,0);
+    assert.equal(weaponRoute(c,r.best),undefined);
+    assert.equal(tenTargets(c,r.best),undefined);
+    assert.deepEqual(snapshot,prior);
+    f.dps[1]=9;
+    const kept=await scoutRematch(engine,c,{},3);
+    assert.ok(kept.best.passes && !kept.best.fittings && kept.best.cost.rate>0);
+    assert.deepEqual(snapshot,prior);
+  }
+});

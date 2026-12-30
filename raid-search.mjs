@@ -278,7 +278,7 @@ export function twentyExchange(control,best,spent,screen) {
   return selected?.offers;
 }
 
-export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
+export async function searchTen(engine,control,{limit=6,spent,onBlocked,compareOutfits}={}) {
   const started=Date.now();
   const {world:w}=control.snapshot,{angels}=engine.satelliteDefinition();
   const next=angels[10+control.won],old=angels[9+control.won];
@@ -332,15 +332,28 @@ export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
       if (accepted) best=proposal;
     }
   }
-  if (!best && onBlocked && (control.won===6 || tierEighteen(control)) && budget && !budget.required.size) {
+  // In the final two wells a feasible route can still be hours away.
+  // Keep the worn result in the race. A fitting must win on the same
+  // conservative gain per window, including the slowest missing stock.
+  const compare=expansionParty(control) && compareOutfits;
+  const fallback=!best && (control.won===6 || tierEighteen(control)) && onBlocked;
+  if ((compare || fallback) && budget && !budget.required.size) {
     // A failed coarse winner can still outrank every weapon candidate.
     // Exclude the individual doses disproved by the full frame trials.
     const failed=new Set(results.flatMap(r=>(r.allies??[])
       .filter(a=>a.steps.some(t=>t.lower<minimumTenClearRate))
       .map(a=>variant(r.offers.find(o=>o.name===a.name)))));
     const survivors=groups.map(g=>g.filter(o=>!failed.has(variant(o)))).filter(g=>g.length);
-    const weapon=await onBlocked(survivors);
-    if (weapon) return {...weapon,ordinaryTests:results.length};
+    const weapon=await (compare || fallback)(survivors);
+    if (weapon && fallback) return {...weapon,ordinaryTests:results.length};
+    if (weapon?.results?.length) {
+      results.push(...weapon.results);
+      for (const r of weapon.results) {
+        if (!r.passes || !r.fittings?.length) continue;
+        passed.push(r);
+        if (!best || value(r)>value(best)) best=r;
+      }
+    }
   }
   return {candidates:groups.length,screened:groups.reduce((n,g)=>n+g.length,0),
     ...(refined?{refined,coarseTiming:tenTiming(control,anchor)}:{}),

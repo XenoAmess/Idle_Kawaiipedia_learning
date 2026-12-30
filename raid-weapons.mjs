@@ -1,7 +1,7 @@
 // Pure planning. Compare an ordinary Q6 weapon before buying any new
 // qualifications. The scout must start over after every real change.
 import {changeGear,replay} from './replay.mjs';
-import {auditTen,shortlistAuditor,tenControl} from './raid-audit.mjs';
+import {auditTen,expansionParty,shortlistAuditor,tenControl} from './raid-audit.mjs';
 import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen} from './raid-search.mjs';
 
 function safeWeapon(item,id,slot='weapon') {
@@ -37,13 +37,14 @@ export function weaponRows(engine,control,u) {
 }
 
 
-// Tier eighteen has four open slots and an owner can need both pieces.
+// Late parties can have four or five vacancies. An owner can need both pieces.
 // Consider either order, but require each intermediate solo to improve.
 // This is an offline list only. The ordinary team comparison follows.
 export function soloFittings(engine,control,u) {
   const {snapshot:s}=control,{world:w}=s,id=u.id,entry=w.satellite.byUnit[id];
   const owner=w.equipment?.byUnit[id],stats=s.stats[id],pool=s.pool?.[id];
-  if (control.won!==7 || control.need!==20 || w.satellite.raid.best!==7 || !owner?.equipped ||
+  const twenty=control.won===7 && control.need===20 && w.satellite.raid.best===7;
+  if ((!twenty && !expansionParty(control)) || !owner?.equipped ||
       owner.pending || !Array.isArray(owner.items) || !Array.isArray(pool) || !stats || id===control.lead ||
       !(u.constellation>0) || engine.isAngelUnit(id) || (entry?.best??0)>=10 ||
       (entry?.best??0)!==(entry?.equipped??0)) return [];
@@ -77,10 +78,12 @@ export function soloFittings(engine,control,u) {
 // Rehearse only the best few loadouts for each owner. An attractive
 // single fight cannot excuse an ordinary regression on either step.
 // Keep the worn options in the ranking, including zero-cost allies.
-async function searchTwentyGear(engine,control,{spent,survivors,limit}) {
+async function searchPartyGear(engine,control,{spent,survivors,limit}) {
   if (!control.snapshot.pool || Object.values(spent??{}).some(ledger=>Object.keys(ledger??{}).length)) return;
   const {snapshot}=control,groups=survivors.map(group=>[...group]);
-  const {angels}=engine.satelliteDefinition(),gain=(angels[17].damage-angels[16].damage)/(1+angels[16].damage);
+  const {angels}=engine.satelliteDefinition(),previous=angels[9+control.won],next=angels[10+control.won];
+  if (!next?.rematch || next.members!==control.need || !(previous?.damage>0 && next.damage>previous.damage)) return;
+  const gain=(next.damage-previous.damage)/(1+previous.damage);
   const rank=rows=>rankTen(control,rows,gain,limit,spent,true);
   const compare=fittingComparison(engine,control);
   const units=Object.values(snapshot.world.units);
@@ -186,8 +189,11 @@ export async function searchWeapons(engine,control,{limit=6,spent,survivors}={})
 }
 
 export function scoutRematch(engine,control,spent,limit=6) {
+  const gear=survivors=>searchPartyGear(engine,control,{limit,spent,survivors});
+  if (expansionParty(control))
+    return searchTen(engine,control,{spent,limit,compareOutfits:gear});
   return searchTen(engine,control,{spent,limit,
-    onBlocked:survivors=>control.won===7 ? searchTwentyGear(engine,control,{limit,spent,survivors}) :
+    onBlocked:survivors=>control.won===7 ? gear(survivors) :
       searchWeapons(engine,control,{limit,spent,survivors})});
 }
 
