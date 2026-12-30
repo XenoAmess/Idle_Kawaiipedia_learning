@@ -310,10 +310,20 @@ export function selectRecipient(finalists, rounds) {
 // Tiny team gains can survive all per-unit tests, even on a large lot.
 // Preserve stock that a recently verified late raid route could still
 // use. This guard can defer an ordinary dose only, never approve one.
-export function secondaryDelay(s,plan,baseline,training,now,spent,qualification) {
+export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,reserve) {
   const stock=s.items?.crit_rate_up;
   if (!s.rateCapped || !(stock>=12 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
   if (stock>=48 && plan.amount<=3) return 'waiting for measured secondary batch';
+  // Only protect a measured individual opportunity from negligible
+  // secondary spending. Stock above it and real team gains remain usable.
+  if (s.raidBest===7 && !s.focused && !s.paused && reserve?.lead===s.rateCapped && reserve.id!==reserve.lead &&
+      s.epoch===reserve.epoch && now>=reserve.at && now-reserve.at<300000 &&
+      ['formation','progress','equipped'].every(k=>s[k] && s[k]===reserve[k]) &&
+      reserve.rank>0 && s.ranks?.[reserve.id]===reserve.rank &&
+      Number.isSafeInteger(reserve.rate) && reserve.rate>0 && reserve.rate<=2500 &&
+      plan.expectedGain<baseline*1e-10 && Number.isSafeInteger(stock) && stock>=48 &&
+      Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<reserve.rate)
+    return 'preserving rate for twenty-member candidate';
   const p=training?.plan;
   const trained=lateParty(p) && p.lead===s.rateCapped && training.epoch===s.epoch &&
     now>=training.at && now-training.at<120000 && p.expected>=.01;
@@ -830,10 +840,11 @@ export class Dosing {
       return {event:'elixir-deferred',item,reason:'early repeat not confirmed'};
     }
     const secondary=item==='crit_rate_up' &&
-      secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend,this.qualification);
+      secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend,this.qualification,this.rateReserve);
     if (secondary) {
       this.hold[item]=secondary.endsWith('-member qualification') ?
-        this.qualification.at+120000 : now+180000;
+        this.qualification.at+120000 : secondary==='preserving rate for twenty-member candidate' ?
+          Math.min(now+180000,this.rateReserve.at+300000) : now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped,
         ...(secondary.endsWith('-member qualification')?{stock:s.items.crit_rate_up}:{})};
       return {event:'elixir-deferred',item,reason:secondary};

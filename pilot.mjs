@@ -575,7 +575,7 @@ async function run(expected,onReady,progress) {
               forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
             const repriceTen=repriceOnly && sim?.training &&
               (!sim.snapshot || lateSize(sim.snapshot.world.satellite?.raid?.best));
-            if (repriceTen || (canReview && (watch?.length || reviewPath || sim?.training))) {
+            if (sim?.reserveRate || repriceTen || (canReview && (watch?.length || reviewPath || sim?.training))) {
               const {snapshot}=sim;
               if (!snapshot) {
                 const delay=soloSnapshotRetry(s);
@@ -595,9 +595,15 @@ async function run(expected,onReady,progress) {
                 if (partySize && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
                 if (!partySize || targets || watch?.length) soloOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
-                  targets,spent:dosing.saved.raidSpend?.seven})
-                  .then(async ({evaluated,qualification,training,gear,tenQuote})=>{
+                  targets,spent:dosing.saved.raidSpend?.seven,reserveRate:sim.reserveRate})
+                  .then(async ({evaluated,qualification,training,gear,tenQuote,reserve})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
+                  if (sim.reserveRate) {
+                    const {epoch,formation,progress,equipped}=s;
+                    dosing.rateReserve=reserve && {...reserve,epoch,formation,progress,equipped,at:now};
+                    logEvent({event:'raid-rate-reserve',elapsed:Date.now()-now,found:!!reserve,
+                      name:reserve?.name,rate:reserve?.rate,prep:reserve?.prep});
+                  }
                   const ledger=dosing.saved.raidSpend?.[raidLedger(lateSize(won))];
                   if (!partySize && missedTraining(snapshot,reviewPath,qualification,ledger)) {
                     partySize=lateSize(won);

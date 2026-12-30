@@ -1,6 +1,7 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {changeGear,loadEstimator,replay,sameForecast,workerEstimator} from './replay.mjs';
 import {lateSize} from './raid-plan.mjs';
+import {reserveForTwenty} from './raid-reserve.mjs';
 import {tenTrainingPlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
 import {reviewWeapons} from './raid-weapons.mjs';
@@ -323,10 +324,11 @@ export async function qualificationGear(engine,snapshot,path,samples) {
   }
 }
 
-export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets,rateReview}) {
+export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets,rateReview,reserveRate}) {
   if (rateReview) return (await priceRateOnly(engine,snapshot,samples,rateReview))??{};
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
+  if (reserveRate && !path && !training) checked.reserve=reserveForTwenty(engine,snapshot);
   // The nine-roll median can cross the last tier before both 20 Hz
   // groups do. Only a completed negative trial permits fallback. A stale
   // forecast or an incomplete member check must not authorize spending.

@@ -594,7 +594,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       endTick: Math.round((Math.round(state.damageClockSeconds * 60) + Math.round(state.battleTimer * 60))/6),
       soloClock: state.battlePhase==='result'?state.traitClockMs:undefined,
       battleLeft: state.battleTimer, skillActive: !!state.skillRun,
-      resultLeft: state.resultTimer, satelliteCount: Object.keys(state.satellite?.byUnit || {}).length,
+      resultLeft: state.resultTimer, raidBest:state.satellite?.raid?.best, satelliteCount: Object.keys(state.satellite?.byUnit || {}).length,
       solo: state.soloRun?.result && state.soloRun.raid ? {
         id:state.soloRun.unitId,raid:true,damage:Math.round(state.soloRun.result.totalDamage),
         before:state.soloRun.result.previousBest,best:state.satellite.raid?.best,
@@ -1475,7 +1475,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const trainingDue=scoutTen || (!path && (won===2 || won===3) &&
       (wornNine || candidates.some(c=>c.tier===9)));
     const training=assess && trainingDue;
-    const needsEvidence=assess && (watch.length || path?.route.kind==='qualify' || training);
+    const reserveRate=assess && !path && won===7 && lead && state.itemInventory?.crit_rate_up>=48 &&
+      state.satellite.byUnit?.[lead.id]?.equipped===17 && rateRoom(state.units[lead.id],true)===0;
+    const needsEvidence=assess && (watch.length || path?.route.kind==='qualify' || training || reserveRate);
     const snapshot=needsEvidence ? combatSnapshot() : null;
     const stable=snapshot && initial===JSON.stringify(snapshot);
     // Only report field categories. Do not export an inconsistent pair
@@ -1500,6 +1502,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       }
     }
     // A native qualification may still fail the independent frame trials.
+    if (stable && reserveRate) snapshot.rateCapped=lead.id;
     if (stable && (training || path?.route.kind==='qualify') && [3,4,5,6].includes(won) && lead &&
         rateRoom(state.units[lead.id],true)===0)
       snapshot.rateCapped=lead.id;
@@ -1523,7 +1526,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     return { damage:sim.damage, samples, candidates:candidates.sort((a,b) => b.gain-a.gain),
       ...(path?{path}:{}),...(watch.length?{watch}:{}),...(training?{training}:{}),
       ...(!assess && trainingDue?{trainingPending:true}:{}),
-      ...(drift?{drift}:{}),
+      ...(reserveRate?{reserveRate:true}:{}),...(drift?{drift}:{}),
       ...(stable ? {snapshot,dps:Object.fromEntries(sim.units.map(u=>[u.id,u.dps]))} : {}) };
   }
   return { snapshot, click, simulation, swap, forecast, dose, doseReceipt, combatSnapshot, powerInputs, carrySnapshot, sameClock, pin, projectPin, plate, recruits, wear };
