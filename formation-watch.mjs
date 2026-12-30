@@ -349,6 +349,14 @@ function majoritySweep(progress) {
     other.damages.length===other.total && 2*first.damages.length+other.total>=first.total;
 }
 
+// A finished medium group can reach the deadline during FEVER. Preserve
+// its offline work briefly, leaving all live review deadlines unchanged.
+function finishedMain(progress) {
+  const b=progress.checkpoint;
+  return progress.earlierOnly===false && validSweepBlock(b) && b.total>=8192 &&
+    b.total<32768 && b.damages.length===b.total;
+}
+
 // Large sweeps may take longer than the shortlist's lifetime.
 // Only its offline prices can survive longer, never an audit or a write.
 // coarseSweep revalidates the digest, plan signature and two prices.
@@ -357,8 +365,9 @@ function resumableSweep(progress,now) {
   if (!(age>=0 && age<=75*60000)) return false;
   if (age<=15*60000) return true;
   const first=progress.checkpoint;
-  if (!validSweepBlock(first) || first.total<32768 || first.damages.length<first.total/4) return false;
   const active=Number.isSafeInteger(progress.savedAt) && progress.savedAt<=now && now-progress.savedAt<=300000;
+  if (finishedMain(progress)) return active && age<=20*60000;
+  if (!validSweepBlock(first) || first.total<32768 || first.damages.length<first.total/4) return false;
   // The main search can enter the same expensive repairs without a
   // prior nomination. Allow one extra 15-minute window for an active
   // majority prefix. Recheck at dispatch after any battle wait.
@@ -672,7 +681,7 @@ export class FormationWatch {
     return !!(block && !gear.nominee && !gear.review && !gear.ready && !gear.child &&
       !this.queue && !this.candidate && !this.child && !this.pending &&
       this.layout===identity(s) && this.epoch===s.epoch && progress.roster===s.roster &&
-      block.total>=32768 && majoritySweep(progress) &&
+      (finishedMain(progress) || (block.total>=32768 && majoritySweep(progress))) &&
       resumableSweep(progress,now) && now>=this.next && free(s) && s.battleLeft>=7 &&
       !nearRecruit(s,40));
   }

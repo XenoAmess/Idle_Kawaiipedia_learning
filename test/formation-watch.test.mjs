@@ -1339,6 +1339,20 @@ test('keep a recently saved main repair sweep across the battle wait at minute 1
   for (const state of [{epoch:2},{roster:2},{formation:'changed'},{focused:true},{paused:true},
     {phase:'result'},{battleLeft:6},{fever:{running:true}}]) assert.equal(precedes(state),false);
   assert.equal(precedes({},{},progress.savedAt+300001),false);
+  // A completed 8,632-row group was only 34 s old at a 15m46s restart.
+  const complete={...checkpoint,total:8632,damages:Array(8632).fill(30)};
+  const at=50000+946315,medium={...progress,checkpoint:complete,savedAt:at-33683};
+  const fresh=restore(at,medium);
+  assert.equal(fresh.watch.beforeGearScan(fresh.s,at,{}),true);
+  assert.equal(fresh.watch.beforeGearScan(fresh.s,at,{nominee:{}}),false);
+  await fresh.poll(at);
+  assert.equal(fresh.sent[0].checkpoint,complete);
+  for(const patch of [{earlierOnly:true},{savedAt:at-300001},{savedAt:at+1},
+      {checkpoint:{...complete,digest:'bad'}},{checkpoint:{...complete,damages:Array(8192)}}])
+    assert.equal(restore(at,{...medium,...patch}).watch.sweep,undefined);
+  const stale=restore(at,medium);
+  await stale.poll(50000+1200001);
+  assert.equal(stale.sent[0].checkpoint,undefined);
   const small=restore(50000+899000,{...progress,checkpoint:{...checkpoint,damages:Array(1024)}});
   assert.equal(small.watch.beforeGearScan(small.s,50000+899000,{}),false);
   await waiting.poll(now);
