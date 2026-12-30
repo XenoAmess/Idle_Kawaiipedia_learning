@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Asterism,affordable,lightOnce,lightWindow,priceLight} from '../asterism.mjs';
+import {Asterism,affordable,lightOnce,lightWindow,priceLight,confirmPanels} from '../asterism.mjs';
 
 const row={id:'id',name:'unit',rare:4,level:999,lights:'',lit:0,mana:237740.36,size:9,cost:100000,complete:false};
 const guard={epoch:1,formation:'f',equipped:'e',progress:'p',favoriteTimes:{},levels:1234};
@@ -77,7 +77,7 @@ test('recheck current choice, identity, price, focus and tick immediately before
 
 function session(saved={}) {
   const q=live(),states=[],events=[];
-  const tracker=new Asterism(saved,v=>states.push(structuredClone(v)),async()=>({letter:'c',trials:[]}));
+  const tracker=new Asterism(saved,v=>states.push(structuredClone(v)),async()=>({letter:'c',trials:[]}),async()=>1);
   const api={
     read:async()=>structuredClone(q.s),
     capture:async()=>({world:q.state}),
@@ -113,7 +113,7 @@ test('price during observations, commit afterward, preserve a manual change acro
 });
 
 test('takeover discards an appraisal and a lost write reply blocks retries including after restart',async()=>{
-  for(const patch of [{paused:true},{epoch:3},{favoriteTimes:{id:90}},{equipped:'new'}]) {
+  for(const patch of [{paused:true},{epoch:3},{progress:'new'},{equipped:'new'}]) {
     const q=session();
     await q.poll(true);
     Object.assign(q.s,patch);
@@ -130,4 +130,31 @@ test('takeover discards an appraisal and a lost write reply blocks retries inclu
   const restart=session(pending);
   await restart.poll(true);
   assert.equal(restart.tracker.job,undefined);
+});
+
+test('new levels and favorite minutes require a same-settlement confirmation and a fresh exact guard',async()=>{
+  for (const mode of ['valid','runner','control','tick','time','manual','takeover']) {
+    const q=session();
+    await q.poll(true);
+    q.s.levels+=3;
+    q.s.favoriteTimes={u:60};
+    q.s.endTick++;
+    q.tracker.confirm=async(api,s,r,k)=>{
+      assert.equal(s.levels,q.s.levels);
+      if (mode==='tick') q.s.endTick++;
+      if (mode==='time') q.s.favoriteTimes.u++;
+      if (mode==='manual') q.s.summit[0].lights='s';
+      if (mode==='takeover') q.s.focused=true;
+      return confirmPanels(async p=>{
+        if (!p.light) return mode==='control'?{damage:30,dps:{id:2}}:reference;
+        return {damage:p.light.lights===(mode==='runner'?'h':'c')?60:45};
+      },r,k,reference);
+    };
+    await q.poll(false);
+    if(mode==='valid') assert.ok(q.events.at(-1).verified);
+    else {
+      assert.deepEqual(q.calls,[]);
+      assert.equal(q.states.length,0);
+    }
+  }
 });

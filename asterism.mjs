@@ -102,10 +102,50 @@ export async function quoteLight(snapshot,row,reference,signal) {
   });
 }
 
+// Ally levels and room time can advance at every settlement. Never
+// turn a previous winner into a purchase without a new, same-result
+// native control and four fresh comparisons on the current roster.
+export async function confirmLight(api,s,row,letter,stopped) {
+  const snapshot=await api.capture();
+  const unit=snapshot?.world?.units?.[row.id];
+  if (unit?.constellation!==999 || unit.rare!==row.rare || !snapshot.world.asterism?.units ||
+      (snapshot.world.asterism.units[row.id]?.lights??'')!==row.lights || stopped()) return;
+  const ref=await api.simulate([],8);
+  if (ref?.epoch!==s.epoch || !ref.units?.length || !(ref.damage>0) || stopped()) return;
+  const baseline={damage:ref.damage,dps:Object.fromEntries(ref.units.map(u=>[u.id,u.dps]))};
+  return withReplayWorkers(snapshot,async send=>{
+    let timer;
+    try {
+      return await Promise.race([
+        confirmPanels(send,row,letter,baseline),
+        new Promise(resolve=>{timer=setTimeout(resolve,3200);})
+      ]);
+    } finally { clearTimeout(timer); }
+  },{count:5,limit:5});
+}
+
+export async function confirmPanels(send,row,letter,baseline) {
+  const [control,...values]=await Promise.all(['',...paths].map(k=>send({
+    seconds:30,samples:8,gearPanel:true,
+    light:k?{id:row.id,lights:row.lights+k}:undefined
+  })));
+  if (!sameForecast(baseline,control)) return;
+  const gains=values.map(v=>v.damage/control.damage-1);
+  if (!gains.every(Number.isFinite)) return;
+  const i=paths.indexOf(letter);
+  if (i>=0 && gains[i]>1e-9 && gains.every((g,j)=>i===j || gains[i]-g>1e-9))
+    return gains[i];
+}
+
+function sameBuild(a,b) {
+  return ['epoch','formation','progress','equipped'].every(k=>a[k]!=null && a[k]===b[k]);
+}
+
 export class Asterism {
   next=0;
   retry=new Map();
-  constructor(saved,save,analyze=quoteLight) {
+  constructor(saved,save,analyze=quoteLight,confirm=confirmLight) {
+    this.confirm=confirm;
     this.saved=saved;
     this.save=save;
     this.analyze=analyze;
@@ -137,7 +177,7 @@ export class Asterism {
     if (job) {
       const {guard,row,at,quote}=job;
       const actual=s.summit?.find(u=>u.id===row.id);
-      if (now<at || now-at>75000 || !same(stamp(s),guard) || !same(actual,row) ||
+      if (now<at || now-at>75000 || !sameBuild(s,guard) || !same(actual,row) ||
           this.saved.units?.[row.id]?.manual || job.error || (quote && !quote.letter)) {
         this.close();
         const reason=job.error || (quote && !quote.letter?'no consistent improvement':'changed');
@@ -147,7 +187,16 @@ export class Asterism {
       }
       if (!quote || !maySpend || !lightWindow(s)) return;
       const {letter,trials}=quote;
-      const intent={row,letter,guard,at,tick:s.endTick};
+      if (s.resultLeft<8 || job.checked===s.endTick) return;
+      job.checked=s.endTick;
+      const gain=await this.confirm(api,s,row,letter,stopped);
+      const latest=await api.read();
+      if (!(gain>1e-9) || latest.endTick!==s.endTick || !lightWindow(latest) ||
+          !same(stamp(s),stamp(latest)) || !same(latest.summit?.find(q=>q.id===row.id),row) || stopped()) {
+        log({event:'asterism-deferred',name:row.name,reason:'settlement confirmation',gain});
+        return true;
+      }
+      const intent={row,letter,guard:stamp(latest),at,tick:s.endTick};
       const previous=this.saved;
       this.close();
       this.persist({...previous,pending:{id:row.id,prior:row.lights,letter,at,cost:row.cost}});
@@ -164,7 +213,7 @@ export class Asterism {
         receipt.balance===row.mana-row.cost && end?.lights===lights && end.mana===receipt.balance;
       if (verified) this.persist({units:{...previous.units,[row.id]:{lights,at:now}}});
       log({event:'asterism-lit',name:row.name,index:row.lit+1,cost:row.cost,letter,
-        balance:receipt?.balance,elapsed:now-at,saved:receipt?.saved,verified,trials});
+        balance:receipt?.balance,confirmedGain:gain,elapsed:Date.now()-at,saved:receipt?.saved,verified,trials});
       this.next=now+30000;
       return true;
     }
