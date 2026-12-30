@@ -550,3 +550,40 @@ test('fully qualified well rematches use only an early spare result and a fresh 
     assert.notEqual(get()?.action,'solo');
   }
 });
+
+test('a fresh final qualification can displace an unpriced secondary check after the third observation',()=>{
+  const members=Array.from({length:19},(_,i)=>'u'+i);
+  const route={kind:'qualify',won:7,need:20,leader:'u0',members,contenders:['T'],
+    gain:1/37,solo:4e17,hp:540e9};
+  const raid={route,id:'T',best:9,tier:10,predicted:640180302,epoch:2,at:300000,
+    qualification:{accepted:true,goal:633815530,samples:512,
+      checks:[{id:'T',native:640180302,clears:[256,256]}]},
+    inputs:[{id:'T',rank:80,favoriteSeconds:0}]};
+  const state={...s,epoch:2,raidBest:7,resultLeft:9,well:{},stage20Pack:false,supply20:false,
+    rateCapped:'u0',surplusCarry:'u0',items:{attack_up:14,crit_mult_up:73,crit_rate_up:2669,speed_up:35},
+    ranks:{T:80},favoriteTimes:{}};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[300,400,500]});
+  const rounds=Array(3).fill({damage:100,byUnit:{u0:100},rateCapped:'u0'});
+  const slot={rounds,item:'speed_up'};
+  const get=(patch={},opening=slot,ledger={},at=340000)=>
+    p.decide({...state,...patch},at,true,false,false,false,false,ledger,opening);
+  assert.equal(get().prediction.delayedCheck,'speed_up');
+  assert.ok(get({},{rounds,item:'crit_rate_up'}).prediction.afterStudy);
+  assert.equal(get({},{rounds}).action,'solo');
+  for (const change of [{items:{...state.items,speed_up:40}},{rateCapped:'x'},{surplusCarry:undefined},
+      {resultLeft:7.9},{fever:{charge:1500}},{ranks:{T:81}},{favoriteTimes:{T:60}},{paused:true}])
+    assert.notEqual(get(change)?.action,'solo');
+  for (const bad of [false,{rounds:rounds.slice(1)},{rounds:[...rounds,{}]},
+      {rounds,item:'attack_up'},{rounds,item:'crit_mult_up'}]) assert.notEqual(get({},bad)?.action,'solo');
+  for (const held of [{study:{}},{pending:{}}]) assert.notEqual(get({},slot,held)?.action,'solo');
+  assert.notEqual(get({},slot,{},360000)?.action,'solo');
+  p.training={};
+  assert.notEqual(get()?.action,'solo');
+  p.training=undefined;
+  route.gain=.021;
+  assert.notEqual(get()?.action,'solo');
+  route.gain=1/37;
+  p.raid={id:'u0',best:7,tier:8,epoch:2,at:300000,
+    route:{...route,kind:'rematch',share:1,contenders:undefined,members:[...members,'T']}};
+  assert.equal(get().prediction.afterStudy,true);
+});

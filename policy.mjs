@@ -91,6 +91,23 @@ export function wellRematchOpening(raid,s,now) {
     r.members.every(id=>typeof id==='string' && id));
 }
 
+// A clock or favorite refresh can finish after the second settlement.
+// Defer only an unpriced chance/short speed check, never power or a
+// verified speed batch. The post-dose study must already be complete.
+function finishAfterStudy(raid,s,now,saved,slot) {
+  const r=raid?.route;
+  if (!slot || !saved || saved.study || saved.pending || !r?.leader ||
+      r.leader!==s.rateCapped || s.surplusCarry!==r.leader ||
+      !Array.isArray(slot.rounds) || !qualifySupply(s,{saved,rounds:slot.rounds}) ||
+      !(s.resultLeft>=8 && s.phase==='result' && s.fever.charge<1500) ||
+      (slot.item!==undefined && slot.item!=='crit_rate_up' &&
+       !(slot.item==='speed_up' && s.items?.speed_up>0 && s.items.speed_up<=39))) return false;
+  if (wellRematchOpening(raid,s,now)) return true;
+  const value=qualificationValue(raid);
+  return r.contenders?.length===1 && value>=.012 && wellQualification(raid,s,value) &&
+    tenQualificationOpening(raid,s,now);
+}
+
 // A normal ten-second battle moves the four-second skill clock by
 // two seconds. Only the current safe phase can be used to start a fight.
 export function followsBlockedPhase(raid,clock) {
@@ -475,7 +492,7 @@ export class Policy {
     return {event:'menu-resumed',view:s.view,age:now-tag.at};
   }
 
-  decide(s, now, reserveDose = false, holdBuild = false, refill = false, holdGear = false, prepWindow = false, ledger) {
+  decide(s, now, reserveDose = false, holdBuild = false, refill = false, holdGear = false, prepWindow = false, ledger, finishSlot) {
     if (s.paused || s.focused || s.mode !== 'normal' || (this.job && this.job.epoch !== s.epoch)) {
       this.job = null;
       return;
@@ -594,9 +611,10 @@ export class Policy {
     const wellPrep=early && tenPrep && power[0]+power[1]>110 &&
       wellPreparation(s,raid,this.training,this.forecast,ledger,now);
     const wellQual=qualifier && !!ledger && wellQualification(raid,s,perFight);
+    const afterStudy=!refill && !this.training && !early && finishAfterStudy(raid,s,now,ledger,finishSlot);
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
-      (wellPrep || wellQual || wellRematch || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
-    if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
+      (wellPrep || wellQual || wellRematch || afterStudy || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
+    if (route && this.forecast && !holdBuild && (early || afterStudy || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         stockOk && raid.epoch===s.epoch && soloPhaseReady(raid,s.soloClock) &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
@@ -606,6 +624,7 @@ export class Policy {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRaid?
         {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:
+        afterStudy?{...raid,afterStudy:true,delayedCheck:finishSlot.item,...(perFight?{perFight}:{})}:
         early && (finish || tenPrep || qualifier || wellRematch)?{...raid,idleOpening:true,
           ...(wellPrep?{wellPrep:true}:{}),...(wellQual?{wellQual:true}:{}),
           ...(wellRematch?{wellRematch:true}:{}),...(perFight?{perFight}:{})}:raid,

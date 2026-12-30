@@ -462,12 +462,17 @@ async function run(expected,onReady,progress) {
           const holdGear=rowHold || hunts.holdGear(s,now) || !!(lastWeapon?.verified && lastWeapon.epoch===s.epoch &&
             now>=lastWeapon.at && now-lastWeapon.at<240000 && lastWeapon.at>policy.lastSolo &&
             s.worn?.[lastWeapon.id]?.[lastWeapon.change.slot]===lastWeapon.change.to);
-          const prepWindow=!advance && !batch && !speedReview.child && !gearReview && !placing &&
-            !dosing.saved.study && !dosing.saved.pending && !dosing.pick(s,now) &&
+          const spare=!advance && !batch && !speedReview.child && !gearReview && !placing &&
+            !dosing.saved.study && !dosing.saved.pending;
+          const finishSlot=spare && policy.raid && dosing.rounds.length>=3 && !holdBoard &&
+            !tenScout.child && !policy.training && !s.platePlan && !dosing.powerWaitUntil &&
+            !(dosing.rateWaitUntil>now) && !waitSupply && !refill &&
+            {rounds:dosing.rounds,item:dosing.pick(s,now)};
+          const prepWindow=spare && !dosing.pick(s,now) &&
             (dosing.rounds.length<=1 || (dosing.rounds.length===2 &&
               (followsBlockedPhase(policy.raid,s.soloClock) || tenQualificationOpening(policy.raid,s,now) ||
                wellRematchOpening(policy.raid,s,now))));
-          let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear,prepWindow,dosing.saved);
+          let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear,prepWindow,dosing.saved,finishSlot);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
             const adjusted=filterTrial(req,trial,s);
