@@ -216,13 +216,21 @@ export class StarFocus {
     const idle=!item || (['attack_up','crit_mult_up'].includes(item) && s.items?.[item]>0);
     const outside=idle && state.hunted===false && small('attack_up',3) && small('crit_mult_up',3);
     const rate=item==='crit_rate_up' && small('attack_up',0) && small('crit_mult_up',0);
-    if ((outside || rate) && !protectPower && s.raidBest===7 && s.resultLeft>=9 &&
+    // A well can leave both stacks above three for several cooldowns.
+    // Give an out-of-hunt incumbent one review after two intervals,
+    // without competing with large batches, speed or paid training.
+    const last=Math.max(state.changed??0,state.reviewed??0);
+    const wellGap=s.well && s.stage20Pack===false && s.supply20===false &&
+      state.hunted===false && Number.isSafeInteger(last) && last>0 && now-last>=1800000 &&
+      (idle || item==='crit_rate_up') && small('attack_up',96) && small('crit_mult_up',96) &&
+      small('speed_up',0);
+    if ((outside || rate || wellGap) && !protectPower && s.raidBest===7 && s.resultLeft>=9 &&
         s.fever.charge<1650 && small('speed_up',38) && Number.isSafeInteger(s.items.crit_rate_up) &&
         s.items.crit_rate_up>=192 && huntingStar(s.collection)===false && carry &&
         s.surplusCarry===carry && observedStars(rounds) &&
         rounds.slice(-3).every(r=>r.rateCapped===carry && r.byUnit[carry]>=r.damage*.999999 &&
           r.byUnit[carry]<=r.damage))
-      return rate?'outside-hunt-before-rate':'outside-hunt-gap';
+      return rate?'outside-hunt-before-rate':outside?'outside-hunt-gap':'outside-hunt-well';
     if (!item) return;
     const count=selectedCount(s.collection);
     if (state.capDue && Number.isSafeInteger(count) && count>=personalStarCap &&

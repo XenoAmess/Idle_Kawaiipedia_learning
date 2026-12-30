@@ -525,3 +525,28 @@ test('an out-of-hunt star can move to the best feasible search when the raw winn
   competitor.cases[3].odds=[.40,.16,.09,.35];
   assert.equal(pick(competitor),undefined);
 });
+
+test('a full well hunt can reprice a stranded star after two intervals, preserving priority work',()=>{
+  const {s,rounds}=spareBattle();
+  for (const r of rounds) r.rateCapped='a';
+  const items={attack_up:71,crit_mult_up:70,crit_rate_up:2528,speed_up:0};
+  const c={starId:'a',huntIds:['b','c','d'],huntLimit:3,search:{id:'b',kind:'relic'}};
+  Object.assign(s,{phase:'result',resultLeft:9.5,rateCapped:'a',surplusCarry:'a',raidBest:7,
+    well:{},stage20Pack:false,supply20:false,items,fever:{charge:800},collection:c});
+  const saved={expected:'a',changed:100,reviewed:500,hunted:false};
+  const check=(diff={},item='attack_up',protect=false,now=1800500,state=saved)=>
+    new StarFocus(state,()=>{}).opening({...s,...diff},now,rounds,item,undefined,protect);
+  for (const item of ['crit_rate_up','attack_up','crit_mult_up',null]) {
+    assert.equal(check({},item),'outside-hunt-well');
+    assert.equal(check({},item,true),undefined);
+    assert.equal(check({},item,false,1800499),undefined);
+    for (const patch of [{focused:true},{paused:true},{resultLeft:8.9},{well:null},
+        {stage20Pack:true},{supply20:true},{collection:{...c,huntLimit:4}},
+        {collection:{...c,huntIds:['a','b','c']}},{items:{...items,attack_up:97}},
+        {items:{...items,crit_mult_up:97}},{items:{...items,speed_up:1}}])
+      assert.equal(check(patch,item),undefined);
+  }
+  assert.equal(check({},'speed_up'),undefined);
+  for (const patch of [{manual:true},{pending:{}},{hunted:true}])
+    assert.equal(check({},'attack_up',false,1800500,{...saved,...patch}),undefined);
+});
