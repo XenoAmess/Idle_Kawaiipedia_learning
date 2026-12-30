@@ -34,12 +34,20 @@ function promote(engine,s,lead,won,need) {
       w.satellite.byUnit[lead].equipped!==11+won) throw Error('Raid projection failed');
 }
 
-export async function tenControl(engine,source,{samples=40,spent}={}) {
+// Explicit, detached preview only. The live training ledger and launch
+// guards still require a separately supported party in raid-plan.mjs.
+const expansionSize=won=>won===8?25:won===9?30:undefined;
+export function expansionParty(p) {
+  return !!(p?.expansion===true && !p.projectedSeven && p.need &&
+    expansionSize(p.won)===p.need && p.snapshot?.world?.satellite?.raid?.best===p.won);
+}
+
+export async function tenControl(engine,source,{samples=40,spent,expansion=false}={}) {
   const snapshot=structuredClone(source),lead=snapshot.rateCapped;
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const w=snapshot.world,won=w.satellite?.raid?.best;
-  const twenty=won===7;
-  if ((won!==3 && !lateSize(won)) || (twenty && engine.satelliteDefinition().angels[17]?.members!==20) || engine.satelliteDefinition().base!==10 ||
+  const twenty=won===7,extra=expansion===true && expansionSize(won);
+  if ((won!==3 && !lateSize(won) && !extra) || (twenty && engine.satelliteDefinition().angels[17]?.members!==20) || engine.satelliteDefinition().base!==10 ||
       !lead || !source.reference || !sameForecast(source.reference,await measure(snapshot)))
     throw Error('Need a matched late raid forecast and a capped carry');
   if (won===3) {
@@ -56,17 +64,17 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   }
   const members=engine.raidMemberIds(w.satellite);
   const base=won===3 ? await measure(snapshot) : source.reference;
-  const current=won===3?4:won,need=lateSize(current);
+  const current=won===3?4:won,need=extra || lateSize(current);
   const {angels}=engine.satelliteDefinition(),next=angels[10+current],old=angels[9+current];
   if (!next?.rematch || next.order!==11+current || next.members!==need || !(next.total>0) ||
-      !(old?.damage>0 && next.damage>old.damage) || members.length<need-(twenty?4:3) || members.length>=need ||
+      !(old?.damage>0 && next.damage>old.damage) || members.length<need-(extra?5:twenty?4:3) || members.length>=need ||
       new Set(members).size!==members.length || !members.includes(lead) ||
       w.satellite.byUnit[lead]?.equipped!==10+current || !(base.dps[lead]*30>=base.damage*.999999 && base.damage>0))
-    throw Error(current===4?'Need seven to nine members with a dominant carry wearing tier fourteen':
+    throw Error(extra?'Need one to five missing allies and the current rematch equipped':current===4?'Need seven to nine members with a dominant carry wearing tier fourteen':
       current===5?'Need ten to twelve members with a dominant carry wearing tier fifteen':
       twenty?'Need sixteen to nineteen members with a dominant carry wearing tier seventeen':
       'Need thirteen to fifteen members with a dominant carry wearing tier sixteen');
-  return {snapshot,base:base.damage,lead,won:current,need,missing:need-members.length,projectedSeven:won===3,samples};
+  return {snapshot,base:base.damage,lead,won:current,need,missing:need-members.length,projectedSeven:won===3,samples,...(extra?{expansion:true}:{})};
 }
 
 export const minimumTenClearRate=963/1024;
@@ -161,10 +169,12 @@ export async function auditTen(engine,control,offers,memo) {
   const {angels}=engine.satelliteDefinition();
   const cost={rate:0,mult:0,speed:0,attack:0},allies=[];
   let loss=0;
+  const extra=expansionParty(control);
   const twenty=won===7 && need===20 && !projectedSeven;
-  if (!lateParty(control) || (won===7 && !twenty) || w.satellite.raid.best!==won ||
+  const independent=extra || twenty;
+  if ((!extra && !lateParty(control)) || (won===7 && !twenty) || w.satellite.raid.best!==won ||
       angels[10+won]?.members!==need || w.satellite.byUnit[lead]?.equipped!==10+won ||
-      offers.length!==need-members.size || offers.length!==control.missing || !offers.length || offers.length>(twenty?4:3))
+      offers.length!==need-members.size || offers.length!==control.missing || !offers.length || offers.length>(extra?5:twenty?4:3))
     throw Error('Provide exactly the missing members for the current rematch');
   for (const offer of offers) {
     const owners=Object.values(w.units).filter(u=>u.constellation>0 && u.name===offer.name);
@@ -179,8 +189,8 @@ export async function auditTen(engine,control,offers,memo) {
     const qualify=async(n,at)=>{
       const key=memo && JSON.stringify([prefix,n]);
       const goal=angels[n-1].total;
-      const check=twenty && !memo && engine.raidBlock ? await parallelStage(engine,built,id,goal) :
-        memo?.get(key) ?? auditStage(engine,built,id,goal,!!memo,twenty);
+      const check=independent && !memo && engine.raidBlock ? await parallelStage(engine,built,id,goal) :
+        memo?.get(key) ?? auditStage(engine,built,id,goal,!!memo,independent);
       if (memo && check) memo.set(key,check);
       if (!check) return false;
       steps.push({tier:n,...check});
@@ -202,7 +212,7 @@ export async function auditTen(engine,control,offers,memo) {
   // tenControl just matched the entire native forecast. A rate-only
   // bill gives the capped lead nothing, so its alternative can be that
   // exact control. Keep every independent qualification and raid trial.
-  const identical=twenty && engine.raidBlock && !memo && !cost.mult && !cost.attack && !cost.speed &&
+  const identical=independent && engine.raidBlock && !memo && !cost.mult && !cost.attack && !cost.speed &&
     base===snapshot.reference?.damage && isDeepStrictEqual(snapshot,carry);
   const alternative=identical ? base : (await measure(carry)).damage;
   const upgraded=(await measure(built)).damage;
@@ -212,8 +222,8 @@ export async function auditTen(engine,control,offers,memo) {
   const passes=allies.every(q=>q.steps.every(t=>t.lower>=minimumTenClearRate)) &&
     alternative>=base && upgraded>base && expected>=.01;
   const packs=Math.max(Math.ceil(cost.rate/50),Math.ceil(cost.mult/50),Math.ceil(cost.speed/13),Math.ceil(cost.attack/50));
-  return {projectedSeven,cost,packs,allies,base,alternative,upgraded,expected,passes,
-    ...(twenty?{primary:panel('primary'),independent:panel('independent')}: {})};
+  return {projectedSeven,cost,...(extra?{expansion:true}:{packs}),allies,base,alternative,upgraded,expected,passes,
+    ...(independent?{primary:panel('primary'),independent:panel('independent')}: {})};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
@@ -222,7 +232,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const ledger=path.join(local,'doses.json');
   const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend?.seven:undefined;
   const engine=await loadEstimator({solo:true});
-  const control=await tenControl(engine,snapshot,{spent});
+  const control=await tenControl(engine,snapshot,{spent,expansion:true});
   const offers=process.argv.slice(2).map(value=>{
     const [name,rate,mult,speed,attack='0',...rest]=value.split(',');
     if (!name || !rate || !mult || !speed || !attack || rest.length) throw Error('Expected name,rate,mult,speed[,attack]');

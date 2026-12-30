@@ -1999,3 +1999,57 @@ test('a rate-only live review retains the raw preparation panels and skips only 
   };
   await assert.rejects(reviewSolo({...engine,raidBlock:invalid},data),/Invalid raid qualification block/);
 });
+
+test('five additional well allies are priced only on detached copies at both final gates',async()=>{
+  for (const [won,need] of [[8,25],[9,30]]) {
+    const {engine,snapshot}=twentyFixture(),w=snapshot.world;
+    w.satellite.raid.best=won;
+    for (const u of Object.values(w.units)) w.satellite.byUnit[u.id]={best:10,equipped:10+won};
+    const offers=[];
+    for(let i=20;i<need;i++) {
+      const id='added'+i;
+      w.units[id]={...structuredClone(w.units.h),id,name:id,position:i};
+      snapshot.stats[id]={...snapshot.stats.h};
+      if(i<need-5) w.satellite.byUnit[id]={best:10,equipped:10+won};
+      else offers.push({name:id,rate:800,attack:0,mult:0,speed:0,loss:0});
+    }
+    const dps=10000+300*(won-4);
+    snapshot.reference={damage:dps*30,dps:{a:dps}};
+    w.itemInventory={crit_rate_up:2493,attack_up:0,crit_mult_up:0};
+    engine.satelliteDefinition().angels.push({order:19,total:190,members:25,damage:.95,rematch:true},
+      {order:20,total:200,members:30,damage:1,rematch:true});
+    const qualify=engine.commitSatelliteResult;
+    engine.commitSatelliteResult=(world,...args)=>{
+      const result=qualify(world,...args);
+      if (result.qualified) result.equipped=10+won;
+      return result;
+    };
+    engine.raidStageLimit=n=>n===need?won+1:won;
+    engine.commitRaidResult=(world,ids,damage,at,limit)=>{
+      if(ids.length!==need || damage!==(11+won)*10 || limit!==won+1) return;
+      world.satellite.byUnit.a.equipped=11+won;
+      return world.satellite.raid={best:limit};
+    };
+    const prior=structuredClone(snapshot);
+    await assert.rejects(tenControl(engine,snapshot),/matched late/);
+    const c=await tenControl(engine,snapshot,{expansion:true});
+    assert.deepEqual([c.won,c.need,c.missing],[won,need,5]);
+    const list=rankTen(c,offers.map(o=>[o]),.025);
+    assert.equal(list.length,1);
+    const timing=tenTiming(c,list[0]);
+    assert.equal(timing.shortfall,1507);
+    assert.equal(timing.wellMinutes,Math.ceil(1507*1440/2775));
+    assert.equal(timing.refills,undefined);
+    const report=await auditTen(engine,c,list[0]);
+    assert.ok(report.passes && report.expansion && report.independent>=.01);
+    assert.ok(report.allies.every(q=>q.steps.every(t=>t.holdout.length===8 && t.hits.length===4)));
+    assert.equal(tenTrainingPlan(snapshot,{...report,won,need,offers}),undefined);
+    assert.deepEqual(snapshot,prior);
+    await assert.rejects(auditTen(engine,{...c,expansion:false},offers),/missing members/);
+    await assert.rejects(auditTen(engine,c,offers.slice(1)),/missing members/);
+    await assert.rejects(auditTen(engine,c,[...offers.slice(1),offers[1]]),/duplicate/);
+    const stage=engine.satelliteDefinition().angels[won+10];
+    stage.members--;
+    await assert.rejects(tenControl(engine,snapshot,{expansion:true}),/missing allies/);
+  }
+});

@@ -9,7 +9,7 @@ import {raidLedger} from './raid-plan.mjs';
 import {permanentStats} from './growth.mjs';
 import {loadEstimator} from './replay.mjs';
 import {qualificationScores} from './raid-training.mjs';
-import {tenControl,shortlistAuditor,minimumTenClearRate} from './raid-audit.mjs';
+import {tenControl,shortlistAuditor,minimumTenClearRate,expansionParty} from './raid-audit.mjs';
 
 function grid(limit,spacing,used=0) {
   // Align interior probes to cumulative consumption. Always include both
@@ -104,7 +104,7 @@ function tenBudget(control,spent={}) {
   const {snapshot,missing=3}=control,units=Object.values(snapshot.world.units);
   // The extra slot can save scarce power at the cost of surplus chance.
   // Rank by time to finish, not by exhausting the higher ceiling.
-  const remaining={crit_rate_up:tierEighteen(control)?5000:4000,attack_up:300,crit_mult_up:150},required=new Set();
+  const remaining={crit_rate_up:(tierEighteen(control) || expansionParty(control))?5000:4000,attack_up:300,crit_mult_up:150},required=new Set();
   for (const key of Object.keys(remaining)) {
     for (const [id,n] of Object.entries(spent[key]??{})) {
       if (!Number.isSafeInteger(n) || n<=0 || (remaining[key]-=n)<0) return;
@@ -125,7 +125,7 @@ function tenBudget(control,spent={}) {
 // at the live caps, allowing stock accumulation and dosing to overlap.
 export function tenTiming(control,offers) {
   const inventory=control.snapshot.world.itemInventory;
-  let packs=0,refills=0,doses=0;
+  let packs=0,refills=0,doses=0,shortfall=0;
   for (const [field,item,limit] of [['rate','crit_rate_up',96],['attack','attack_up',50],['mult','crit_mult_up',50]]) {
     let total=0;
     for (const offer of offers) {
@@ -136,8 +136,16 @@ export function tenTiming(control,offers) {
     // A projected seven-member promotion can spend this same inventory.
     const have=inventory?.[item];
     const stock=!control.projectedSeven && Number.isSafeInteger(have) && have>=0 ? have : 0;
+    shortfall=Math.max(shortfall,total-stock);
     packs=Math.max(packs,Math.ceil(total/50));
     refills=Math.max(refills,Math.ceil((total-stock)/50));
+  }
+  // Offline 40-seal reference scenario. All three items accrue at
+  // 2775/day in parallel. One dose study occupies about a minute.
+  // Unclaimed stock and random drops are omitted from the comparison.
+  if (expansionParty(control)) {
+    const wellMinutes=Math.ceil(shortfall*1440/2775);
+    return {doses,shortfall,wellMinutes,windows:Math.max(1,wellMinutes,doses)};
   }
   // A ranking proxy, not a promised arrival time. One ordinary training
   // observation takes three battles, a repeat stage-20 opening about nine.
@@ -152,7 +160,8 @@ export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false
   const shortlist=[],names=new Set();
   const byValue=(a,b)=>b.score-a.score || a.refills-b.refills;
   let leastRefills;
-  if (![1,2,3].includes(missing) && !(missing===4 && tierEighteen(control))) throw Error('Invalid missing count');
+  const extra=expansionParty(control);
+  if (![1,2,3].includes(missing) && !(missing===4 && tierEighteen(control)) && !(extra && [4,5].includes(missing))) throw Error('Invalid missing count');
   if (!(base.attack>0 && base.critMult>0 && gain>0) || !Number.isSafeInteger(limit) || limit<1)
     throw Error('Invalid search settings');
   const uses=unit.permanentItemUses;
@@ -171,7 +180,8 @@ export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false
     if (line.length===missing) {
       if (requireWeapon && !line.some(o=>o.weapon || o.outfit?.length)) return;
       for (const name of required) if (!names.has(name)) return;
-      const {windows,refills}=tenTiming(control,line);
+      const timing=tenTiming(control,line),windows=timing.windows;
+      const refills=timing.refills??timing.wellMinutes;
       const score=margin/windows;
       const offers=line.map(({name,rate,attack,mult,weapon,outfit})=>({name,rate,attack,mult,speed:0,
         ...(weapon?{weapon}:{}),...(outfit?{outfit}:{})}));
@@ -344,7 +354,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const ledger=path.join(local,'doses.json');
   const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend:undefined;
   const engine=await loadEstimator({solo:true});
-  const control=await tenControl(engine,source,{spent:spent?.seven});
+  const control=await tenControl(engine,source,{spent:spent?.seven,expansion:true});
   const {results,...summary}=await searchTen(engine,control,{spent:spent?.[raidLedger(control.need)]});
   console.log(JSON.stringify({...summary,alternatives:results.map(r=>({
     offers:r.offers,passes:r.passes,reason:r.reason,expected:r.expected,packs:r.packs
