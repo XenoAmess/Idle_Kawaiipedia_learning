@@ -415,9 +415,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         !Number.isSafeInteger(stock) || stock<4 || (speed && stock>192)) return;
     // A shrinking well queue can price a partial batch. Only the
     // quarter steps use target. The inventory must still equal stock.
-    if (target!==stock && !(stock>192 && Number.isSafeInteger(target) &&
-        target>=stock/2 && target<stock && target%12===0)) return;
-    const quarters=!speed && (stock<24 || stock>192);
+    if (target!==stock && !(!speed && Number.isSafeInteger(target) &&
+        target>=Math.max(48,stock/2) && target<stock && target%12===0)) return;
+    const quarters=!speed && (stock<24 || stock>192 || target<stock);
     if (quarters) {
       const step=Math.floor(target/4);
       const doses=[3,3,3,...[step,2*step].filter(n=>n!==3)];

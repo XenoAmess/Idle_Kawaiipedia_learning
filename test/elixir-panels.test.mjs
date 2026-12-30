@@ -566,8 +566,9 @@ test('a dominant power batch still needs a live positive rival when the team tot
     }
     // A day of well production falls out of the fast supply window.
     // Inventory stays constant while the proposed dose contracts.
-    for(const [rate,target] of [[186.4,2520],[0,1404]]) {
-      const stock=s.items[item]=2796;
+    for(const [stock,rate,target] of [[2796,186.4,2520],[2796,0,1404],
+      [192,0,96],[155,1.2,96],[149,0,84],[96,0,48],[60,0,48]]) {
+      s.items[item]=stock;
       const step=target/4;
       let original;
       for(const parallel of [false,true,'mismatch']) {

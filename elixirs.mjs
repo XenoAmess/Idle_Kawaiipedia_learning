@@ -280,11 +280,12 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const largeOpening=(stock>96 || (stock>=24 && currentScreen)) &&
     first.resultLeft>=8 && os.availableParallelism()>=20;
   const smallPower=power && !secondPower && stock<24 && first.resultLeft>=8 && os.availableParallelism()>=20;
-  // Above the compact-curve limit keep the original two quarter steps.
-  // The amount is still chosen by doseTarget. Only the quotes overlap.
-  const widePower=power && stock>192 && (secondPower || first.resultLeft>=8) && os.availableParallelism()>=20;
-  const quartersPower=smallPower || widePower;
+  // A partial dose always uses the original two quarter steps, even
+  // after the well queue shrinks below the full-stack compact limit.
   const target=power ? doseTarget(item,stock,supply) : 0;
+  const widePower=power && (stock>192 || (target>=48 && target<stock)) &&
+    (secondPower || first.resultLeft>=8) && os.availableParallelism()>=20;
+  const quartersPower=smallPower || widePower;
   // A delayed opening can cross 5.8 s. Never silently lose the parallel
   // comparison and run serial panels on an already short clock.
   const shortPair=secondPower && prepared?.compact===true && !powerWindow(first.resultLeft,5.8);
