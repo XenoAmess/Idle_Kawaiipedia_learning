@@ -152,7 +152,8 @@ export class Evidence {
               s.solo.best>=prediction.tier && s.solo.equipped===10+s.solo.best};
         } else change = { ...s.solo, forecast:prediction.predicted, targetTier:prediction.tier,
           improved:s.solo.equipped > s.solo.before,
-          ...(prediction.route?.kind==='train'?{prepared:s.solo.best>=prediction.tier && s.solo.equipped===s.solo.best}:
+          ...(prediction.route?.kind==='train' || (prediction.route?.kind==='free' && prediction.tier===9 && s.solo.best<10)
+            ? {prepared:s.solo.best>=prediction.tier && s.solo.equipped===s.solo.best}:
             prediction.route?{qualified:s.solo.qualified===true && s.solo.best===10 && s.solo.equipped===10+prediction.route.won}:{}) };
       }
       if (change) {

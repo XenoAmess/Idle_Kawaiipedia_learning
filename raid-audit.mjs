@@ -1,5 +1,5 @@
 // Offline only. A projected seventh member never counts as a live qualification.
-import {lateParty,lateSize} from './raid-plan.mjs';
+import {freeAdmissionReady,lateParty,lateSize} from './raid-plan.mjs';
 import fs from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import os from 'node:os';
@@ -34,8 +34,8 @@ function promote(engine,s,lead,won,need) {
       w.satellite.byUnit[lead].equipped!==11+won) throw Error('Raid projection failed');
 }
 
-// Explicit, detached preview only. The live training ledger and launch
-// guards still require a separately supported party in raid-plan.mjs.
+// Expansion controls also serve zero-cost qualification. Paid training
+// still needs a supported ledger and the full route in raid-plan.mjs.
 const expansionSize=won=>won===8?25:won===9?30:undefined;
 export function expansionParty(p) {
   return !!(p?.expansion===true && !p.projectedSeven && p.need &&
@@ -239,4 +239,49 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     return {name,rate:Number(rate),mult:Number(mult),speed:Number(speed),attack:Number(attack)};
   });
   console.log(JSON.stringify(await auditTen(engine,control,offers),null,2));
+}
+
+// Look beyond the ordinary DPS shortlist. Check one solo at a time
+// without projecting a single bottle, gear change or other ally.
+export async function freeAdmission(engine,source,samples) {
+  const {snapshot:s,lead:leader,won,need}=await tenControl(engine,source,{samples,expansion:true});
+  if (expansionSize(won)!==need) return;
+  const w=s.world,by=w.satellite.byUnit,members=[...engine.raidMemberIds(w.satellite)].sort();
+  const angel=n=>engine.satelliteDefinition().angels[n-1],old=angel(10+won),next=angel(11+won);
+  const share=source.reference.dps[leader]*30/source.reference.damage;
+  const route={kind:'free',leader,won,need,members,hp:next.total,share,
+    upside:share*(next.damage-old.damage)/(1+old.damage)};
+  const score=(id,world=w)=>Math.round(engine.soloReach(world,world.units[id],s.stats[id]));
+  if (!(route.upside>=.02 && score(leader)>=next.total*4)) return;
+  const nine=angel(9).total,cap=angel(10).total,options=[];
+  for (const [id,u] of Object.entries(w.units)) {
+    const best=by[id]?.best??0;
+    if (!u.name || !s.stats[id] || !(u.constellation>0) || engine.isAngelUnit(id) ||
+        best>=10 || (by[id]?.equipped??0)!==best) continue;
+    const predicted=score(id);
+    if (!(predicted>=nine)) continue;
+    const tier=predicted>=cap?10:9;
+    if (tier<=best) continue;
+    const target=tier===9 ? {...w,satellite:structuredClone(w.satellite)} : w;
+    if (tier===9 && engine.commitSatelliteResult(target,id,predicted,1)?.equipped!==9) continue;
+    const final=score(id,target);
+    if (final>=cap) options.push({id,name:u.name,best,rank:u.constellation,predicted,tier,final,target});
+  }
+  // Fail the final tier cheaply before checking a two-battle candidate.
+  const test=(snapshot,id,hp,min)=>{
+    const q=auditStage(engine,snapshot,id,hp,true,true);
+    if (!(q?.lower>=min)) return;
+    return {native:q.native,hits:[...q.hits,...q.holdout]};
+  };
+  for (const {target,final,...p} of options.sort((a,b)=>b.final-a.final).slice(0,3)) {
+    p.ten=test({...s,world:target},p.id,cap,minimumTenClearRate);
+    if (!p.ten || p.ten.native!==final) continue;
+    if (p.tier===9) p.prep=test(s,p.id,nine,1);
+    p.route=route;
+    if (!freeAdmissionReady(p,w,angel,score)) continue;
+    const copy={...target,satellite:structuredClone(target.satellite)};
+    const result=engine.commitSatelliteResult(copy,p.id,final,2);
+    if (result?.qualified && result.equipped===10+won &&
+        engine.raidMemberIds(copy.satellite).length===members.length+1) return p;
+  }
 }

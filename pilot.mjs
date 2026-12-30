@@ -469,7 +469,8 @@ async function run(expected,onReady,progress) {
             !(dosing.rateWaitUntil>now) && !waitSupply && !refill &&
             {rounds:dosing.rounds,item:dosing.pick(s,now)};
           const prepWindow=spare && !dosing.pick(s,now) &&
-            (dosing.rounds.length<=1 || (dosing.rounds.length===2 &&
+            (policy.raid?.route.kind==='free' ? !holdBoard && !waitSupply && !tenScout.child &&
+              !dosing.powerWaitUntil && !(dosing.rateWaitUntil>now) : dosing.rounds.length<=1 || (dosing.rounds.length===2 &&
               (followsBlockedPhase(policy.raid,s.soloClock) || tenQualificationOpening(policy.raid,s,now) ||
                wellRematchOpening(policy.raid,s,now))));
           let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear,prepWindow,dosing.saved,finishSlot);
@@ -617,7 +618,7 @@ async function run(expected,onReady,progress) {
             const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
             // The solo cooldown still applies to battles. A known late raid
             // route can reprice surplus immediately after a preparation.
-            const repriceOnly=!canReview && !s.invites.length &&
+            const repriceOnly=!canReview && !s.invites.length && s.raidBest<8 &&
               (!!tenScout.targets || ['ten','thirteen','sixteen','twenty'].some(k=>
                 Object.keys(dosing.saved.raidSpend?.[k]?.crit_rate_up??{}).length>0));
             const opening=(canReview || repriceOnly) && soloOpeningDelay(s);
@@ -680,7 +681,7 @@ async function run(expected,onReady,progress) {
               forecastAt=Math.min(forecastAt,Math.max(now+10000,reviewAt));
             const repriceTen=repriceOnly && sim?.training &&
               (!sim.snapshot || lateSize(sim.snapshot.world.satellite?.raid?.best));
-            if (sim?.reserveRate || repriceTen || (canReview && (watch?.length || reviewPath || sim?.training))) {
+            if (sim?.reserveRate || repriceTen || (canReview && (watch?.length || reviewPath || sim?.training || sim?.free))) {
               const {snapshot}=sim;
               if (!snapshot) {
                 const delay=soloSnapshotRetry(s);
@@ -700,10 +701,19 @@ async function run(expected,onReady,progress) {
                   dosing.saved.raidSpend?.[raidLedger(partySize)]) : undefined;
                 if (partySize && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
                 if (fitting || !partySize || targets || watch?.length) reviewOdds({
-                  snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
+                  snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,free:canReview && sim.free,
                   targets,spent:dosing.saved.raidSpend?.seven,reserveRate:sim.reserveRate})
-                  .then(async ({evaluated,qualification,training,gear,tenQuote,reserve})=>{
+                  .then(async ({evaluated,qualification,training,gear,tenQuote,reserve,admission})=>{
                   if (policy.candidates!==target || policy.forecast!==damage) return;
+                  if (canReview && sim.free) {
+                    logEvent({event:'free-admission',elapsed:Date.now()-now,accepted:!!admission,
+                      name:admission?.name,tier:admission?.tier,members:admission?.route.members.length,
+                      need:admission?.route.need,ten:admission?.ten.hits,prep:admission?.prep?.hits});
+                    if (admission) {
+                      policy.raid={...admission,epoch:s.epoch,at:now};
+                      forecastAt=Math.min(forecastAt,now+120000);
+                    }
+                  }
                   if (sim.reserveRate) {
                     const {epoch,formation,progress,equipped}=s;
                     dosing.rateReserve=reserve && {...reserve,epoch,formation,progress,equipped,at:now,

@@ -587,3 +587,35 @@ test('a fresh final qualification can displace an unpriced secondary check after
     route:{...route,kind:'rematch',share:1,contenders:undefined,members:[...members,'T']}};
   assert.equal(get().prediction.afterStudy,true);
 });
+
+test('free well preparation and final qualification use spare slots and separate cooldowns',()=>{
+  const state={...s,epoch:2,raidBest:8,resultLeft:9,well:{},stage20Pack:false,supply20:false,
+    rateCapped:'u0',ranks:{b:43},items:{attack_up:4,crit_mult_up:58}};
+  const route={kind:'free',won:8,need:25,leader:'u0',upside:.026,share:1};
+  const raid={id:'b',tier:9,best:0,rank:43,epoch:2,at:300000,route,
+    prep:{hits:Array(12).fill(1024)},ten:{hits:Array(12).fill(963)}};
+  const p=Object.assign(policy(),{raid,candidates:[],damage:[200,300,400]});
+  const get=(patch={},now=310000,ledger={},spare=true)=>
+    p.decide({...state,...patch},now,true,false,false,false,spare,ledger);
+  for (const patch of [{raidBest:9},{epoch:3},{rateCapped:'x'},{ranks:{b:44}},{resultLeft:6.9},
+    {fever:{charge:1650}},{waiting:[['a',21]]},{focused:true},{paused:true},{skillActive:true}])
+    assert.notEqual(get(patch)?.action,'solo');
+  for (const ledger of [{study:{}},{pending:{}}]) assert.notEqual(get({},310000,ledger)?.action,'solo');
+  assert.notEqual(get({},310000,{},false)?.action,'solo');
+  assert.notEqual(get({},420000)?.action,'solo');
+  raid.ten.hits[10]=962;
+  assert.notEqual(get()?.action,'solo');
+  raid.ten.hits[10]=963;
+  const q=get();
+  assert.equal(q.action,'solo');
+  p.done(state,q,true,310000);
+  assert.equal(p.soloAt['train/b'],310000);
+  assert.equal(p.soloAt.b,undefined);
+  p.forecast=1e8;
+  p.raid={...raid,at:540000,tier:10,prep:undefined,best:9};
+  assert.notEqual(get({},549999)?.action,'solo');
+  const second=get({},550000);
+  assert.equal(second.action,'solo');
+  p.done(state,second,true,550000);
+  assert.equal(p.soloAt.b,550000);
+});

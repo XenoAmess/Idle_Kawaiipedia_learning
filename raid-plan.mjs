@@ -111,3 +111,35 @@ export function soloPhaseReady(p,clock) {
     first.blocked.every(ms=>Number.isSafeInteger(ms) && ms>=0 && ms<4000 && ms%50===0) &&
     !first.blocked.includes(clock%4000);
 }
+
+// A late solo can fill one of five vacancies without buying a single
+// permanent stat. Recompute the roster and the price at the live click.
+// A projected second battle grants no permission to start it.
+export function freeAdmissionReady(p,state,angel,price) {
+  const r=p?.route,sat=state.satellite,won=sat?.raid?.best;
+  const need=won===8?25:won===9?30:0;
+  if (!need || r?.kind!=='free' || r.won!==won || r.need!==need ||
+      !sat.byUnit || !p.id || !Number.isSafeInteger(p.best) || p.best<0 || p.best>=p.tier ||
+      ![9,10].includes(p.tier) || !(p.rank>0) || state.units?.[p.id]?.constellation!==p.rank ||
+      !(r.share>=.999999 && r.share<=1.000001) || r.contenders || p.qualification) return false;
+  const next=angel(11+won),old=angel(10+won),cap=angel(10),nine=angel(9);
+  if (!next?.rematch || next.order!==11+won || next.members!==need || next.total!==r.hp ||
+      !(r.hp>0 && Number.isFinite(r.hp) && old?.damage>0 && next.damage>old.damage) ||
+      r.upside!==r.share*(next.damage-old.damage)/(1+old.damage) || !(r.upside>=.02 && Number.isFinite(r.upside)) ||
+      !(cap?.total>nine?.total && nine.total>0)) return false;
+  const angels=new Set(Array.from({length:10},(_,i)=>angel(i+1)?.unitId));
+  const members=Object.keys(sat.byUnit).filter(id=>!angels.has(id) && sat.byUnit[id]?.best===10 &&
+    state.units[id]?.constellation>0).sort();
+  const entry=sat.byUnit[p.id];
+  if (angels.size!==10 || angels.has(undefined) || angels.has(p.id) ||
+      members.length<need-5 || members.length>=need || JSON.stringify(members)!==JSON.stringify(r.members) ||
+      !members.includes(r.leader) || sat.byUnit[r.leader].equipped!==10+won ||
+      (entry?.best??0)!==p.best || (entry?.equipped??0)!==p.best) return false;
+  const passes=(q,min)=>Number.isSafeInteger(q?.native) && Array.isArray(q.hits) && q.hits.length===12 &&
+    Array.from(q.hits).every(n=>Number.isInteger(n) && n>=min && n<=1024);
+  if (!passes(p.ten,963) || p.ten.native<cap.total) return false;
+  if (p.tier===9 ? !passes(p.prep,1024) || p.prep.native!==p.predicted ||
+      p.predicted<nine.total || p.predicted>=cap.total : p.prep || p.ten.native!==p.predicted) return false;
+  const solo=price(r.leader);
+  return Number.isFinite(solo) && solo>=4*r.hp && Math.round(price(p.id))===p.predicted;
+}

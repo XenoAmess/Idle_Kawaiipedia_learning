@@ -573,6 +573,22 @@ export class Policy {
     // Rare, already-unlocked rematches can be worth several full refills.
     // Only displace an actually priced supply, never a pending dose or study.
     const rematch=route?.kind==='rematch',train=route?.kind==='train',review=this.review;
+    // A vacancy is progress towards a future rematch. Do not price it
+    // as current income or displace a due dose, study or quoted refill.
+    if (route?.kind==='free' && prepWindow && this.forecast && !holdBuild && !refill && ledger &&
+        !ledger.study && !ledger.pending && !this.training && !s.fever.running && s.fever.charge<1650 &&
+        s.resultLeft>=7 && !nearRecruit(s,45) && s.well && s.stage20Pack===false && s.supply20===false &&
+        raid.epoch===s.epoch && raid.rank>0 && s.ranks?.[raid.id]===raid.rank && route.leader===s.rateCapped &&
+        route.won===s.raidBest && ((route.won===8 && route.need===25) || (route.won===9 && route.need===30)) &&
+        route.upside>=.02 && route.share>=.999999 && raid.ten?.hits?.length===12 &&
+        raid.ten.hits.every(n=>n>=963 && n<=1024) && (raid.tier===10 || (raid.tier===9 &&
+          raid.prep?.hits?.length===12 && raid.prep.hits.every(n=>n===1024))) &&
+        now>=raid.at && now-raid.at<120000 && now-this.lastSolo>=240000 &&
+        now-(this.soloAt[raid.tier===9?'train/'+raid.id:raid.id]??-Infinity)>=3600000) {
+      const {formation,equipped,progress,levels,endTick}=s;
+      return {...act('solo',raid.id,2500),prediction:raid,
+        guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
+    }
     const pack=refill==='supply' && review?.bundleChecked && review.epoch===s.epoch &&
       review.endTick===s.endTick && review.levels===s.levels && now>=review.at && now-review.at<=10000 &&
       review.values?.[0];
@@ -614,7 +630,7 @@ export class Policy {
     const afterStudy=!refill && !this.training && !early && finishAfterStudy(raid,s,now,ledger,finishSlot);
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
       (wellPrep || wellQual || wellRematch || afterStudy || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
-    if (route && this.forecast && !holdBuild && (early || afterStudy || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
+    if (route && route.kind!=='free' && this.forecast && !holdBuild && (early || afterStudy || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         stockOk && raid.epoch===s.epoch && soloPhaseReady(raid,s.soloClock) &&
         now>=raid.at && now-raid.at<300000 && route.gain>=.002 &&
@@ -712,7 +728,8 @@ export class Policy {
     if (action === 'solo') {
       this.lastSolo = now;
       const kind=request.prediction?.route?.kind;
-      const key=kind==='rematch'?'raid/'+request.prediction.tier:kind==='train'?'train/'+value:value;
+      const prep=kind==='train' || (kind==='free' && request.prediction.tier===9);
+      const key=kind==='rematch'?'raid/'+request.prediction.tier:prep?'train/'+value:value;
       this.soloAt[key] = now;
       this.raid=undefined;
       this.forecast = null;

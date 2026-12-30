@@ -6,7 +6,7 @@ import {reserveForTwenty} from './raid-reserve.mjs';
 import {tenTrainingPlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
 import {reviewWeapons} from './raid-weapons.mjs';
-import {tenPreparation,tenControl,shortlistAuditor} from './raid-audit.mjs';
+import {freeAdmission,tenPreparation,tenControl,shortlistAuditor} from './raid-audit.mjs';
 import {permanentStats} from './growth.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
@@ -279,7 +279,8 @@ async function evaluateSolo(engine,snapshot,watch,samples,path) {
 // A targeted late raid price may include both tiers per remaining
 // ally plus a separate preparation. Give only this detached job a full
 // battle cycle. The live controls and power reservation never extend.
-export function soloReviewBudget({training,path,targets,snapshot,rateReview,reserveRate}) {
+export function soloReviewBudget({training,path,targets,snapshot,rateReview,reserveRate,free}) {
+  if (free && !path && !training && [8,9].includes(snapshot?.world?.satellite?.raid?.best)) return 45000;
   if (rateReview) return 20000;
   if ((reserveRate || training) && !path && snapshot?.world?.satellite?.raid?.best===7 &&
       snapshot.rateCapped && targets?.lead===snapshot.rateCapped && targets.won===7 &&
@@ -339,8 +340,12 @@ export async function qualificationGear(engine,snapshot,path,samples) {
   }
 }
 
-export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets,rateReview,reserveRate}) {
+export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets,rateReview,reserveRate,free}) {
   if (rateReview) return (await priceRateOnly(engine,snapshot,samples,rateReview))??{};
+  if (free && !training && !path && !reserveRate) {
+    const admission=await freeAdmission(engine,snapshot,samples);
+    return {admission,...(watch.length ? await evaluateSolo(engine,snapshot,watch,samples) : {evaluated:[]})};
+  }
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
   if (reserveRate && !path) {

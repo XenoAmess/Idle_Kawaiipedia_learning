@@ -240,6 +240,11 @@ test('training does not claim a qualification or spend the later qualifying cool
   e.expect(s,request,0);
   p.done(s,request,true,1000);
   const [result]=e.update({...s,solo:{id:'a',before:0,best:9,equipped:9}},22000);
+  const free={...request,prediction:{tier:9,route:{kind:'free',won:8}}};
+  e.expect(s,free,23000);
+  assert.equal(e.update({...s,solo:{id:'a',before:0,best:9,equipped:9}},44000)[0].prepared,true);
+  e.expect(s,free,45000);
+  assert.equal(e.update({...s,solo:{id:'a',qualified:true,before:0,best:10,equipped:18}},66000)[0].qualified,true);
   assert.equal(result.prepared,true);
   assert.equal(result.qualified,undefined);
   assert.equal(p.soloAt.a,undefined);

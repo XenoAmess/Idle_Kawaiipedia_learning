@@ -9,7 +9,7 @@ import {reviewSolo,missedTraining,rateContender,soloReviewBudget} from '../solo-
 import assert from 'node:assert/strict';
 import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
-import {trainingReady} from '../raid-plan.mjs';
+import {freeAdmissionReady,trainingReady} from '../raid-plan.mjs';
 import {trainingBattle,qualificationScores} from '../raid-training.mjs';
 import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming,twentyExchange} from '../raid-search.mjs';
 
@@ -2051,5 +2051,61 @@ test('five additional well allies are priced only on detached copies at both fin
     const stage=engine.satelliteDefinition().angels[won+10];
     stage.members--;
     await assert.rejects(tenControl(engine,snapshot,{expansion:true}),/missing allies/);
+  }
+});
+
+test('free late well solos reprice each tier and require all twelve blocks without dosing',async()=>{
+  for (const [won,need] of [[8,25],[9,30]]) {
+    const {engine,snapshot}=twentyFixture(),w=snapshot.world,by=w.satellite.byUnit;
+    w.satellite.raid.best=won;
+    for (const id of [...Object.keys(w.units),...'uvwxy'.slice(0,need-25)]) {
+      w.units[id]??={...structuredClone(w.units.h),id,name:id};
+      snapshot.stats[id]??={...snapshot.stats.h};
+      by[id]={best:10,equipped:10+won};
+    }
+    w.units.z={...structuredClone(w.units.h),id:'z',name:'z'};
+    snapshot.stats.z={...snapshot.stats.h};
+    const dps=10000+300*(won-4);
+    snapshot.reference={damage:dps*30,dps:{a:dps}};
+    const {angels}=engine.satelliteDefinition();
+    angels.push({order:19,total:190,members:25,damage:.95,rematch:true},
+      {order:20,total:200,members:30,damage:1,rematch:true});
+    angels.forEach((a,i)=>a.unitId='angel'+i);
+    const angel=n=>angels[n-1],quote=id=>engine.soloReach(w,w.units[id]);
+    const qualify=engine.commitSatelliteResult;
+    engine.commitSatelliteResult=(world,...args)=>{
+      const result=qualify(world,...args);
+      if (result.qualified) result.equipped=10+won;
+      return result;
+    };
+    const prior=structuredClone(snapshot);
+    const args={snapshot,watch:[],samples:24,free:true};
+    const get=async()=>(await reviewSolo(engine,args)).admission;
+    const p=await get();
+    assert.equal(p.tier,9);
+    assert.equal(p.id,'z');
+    assert.equal(p.route.members.length,need-5);
+    assert.equal(p.route.gain,undefined);
+    assert.deepEqual(snapshot,prior);
+    const valid=(q=p,price=quote)=>freeAdmissionReady(q,w,angel,price);
+    assert.ok(valid());
+    assert.equal(valid(p,id=>quote(id)+1),false);
+    assert.equal(valid(p,id=>id==='a'?400:quote(id)),false);
+    for (const f of [q=>q.ten.hits.pop(),q=>q.ten.hits[11]=962,q=>q.prep.hits[8]=1023,
+      q=>q.route.members.pop(),q=>q.rank++,q=>q.route.won++,q=>q.route.upside+=.01,q=>q.tier=10]) {
+      const q=structuredClone(p); f(q);assert.equal(valid(q),false);
+    }
+    by.z={best:9,equipped:0};
+    assert.ok(!valid() && !await get());
+    by.z.equipped=9;
+    assert.equal(valid(),false);
+    const ten=await get();
+    assert.equal(ten.tier,10);
+    assert.ok(!ten.prep && valid(ten));
+    const fight=engine.soloFight;
+    engine.soloFight=(w,u,s,seed,opt)=>Number(seed.split(':')[1])>=214000?0:fight(w,u,s,seed,opt);
+    assert.equal(await get(),undefined);
+    snapshot.reference.damage++;
+    await assert.rejects(get,/matched late/);
   }
 });
