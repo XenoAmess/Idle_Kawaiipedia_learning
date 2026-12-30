@@ -875,11 +875,13 @@ async function run(expected,onReady,progress) {
             performance.now()-started<350 && formations.auditOpening(s,now);
           const wantsSpeed=batchDue && !scout.child && !auditOpening;
           const yielding=wantsSpeed || speedReview.child || gearWatch.review || prePause;
-          const retry=!yielding && idle && api.canDose && !advance && !placing && !gearReview &&
-            formations.child && !formations.finished && !formations.jointConfirmation(s,now) &&
-            dosing.powerRetryWindow(s,now);
-          const available=formations.reserveSpeed(!!(yielding || retry),
-            retry ? event=>logEvent({...event,powerRetry:retry,endTick:s.endTick}) : logEvent,!!prePause);
+          const canYield=!yielding && idle && api.canDose && !advance && !placing && !gearReview &&
+            formations.child && !formations.finished && !formations.jointConfirmation(s,now);
+          const retry=canYield && dosing.powerRetryWindow(s,now);
+          const pair=canYield && !retry && dosing.powerPairWindow(s,now);
+          const available=formations.reserveSpeed(!!(yielding || retry || pair),
+            retry || pair ? event=>logEvent({...event,endTick:s.endTick,
+              ...(retry?{powerRetry:retry}:{powerPair:pair})}) : logEvent,!!prePause);
           if (wantsSpeed && available && !reviewed && performance.now()-started<350) {
             const launched=await speedReview.start(api,s,now,logEvent,speedRate,()=>fs.existsSync(stop),batch);
             if (launched && priority) {

@@ -1228,3 +1228,37 @@ test('a verified carry stack can settle before another surplus rate check in the
     assert.equal(e.beforeSurplusRate,submitted?953:undefined);
   }
 });
+
+test('only a current two-stack carry screen can borrow the battle tail from formation search',()=>{
+  const now=100000,items={attack_up:51,crit_mult_up:50};
+  const battle={...s,phase:'battle',items,battleLeft:2,roster:3,equipped:'eq',formation:'f',progress:'p'};
+  const screen=item=>({...battle,item,stock:items[item],ids:['a','b','c']});
+  const make=()=>{
+    const d=new Dosing();
+    d.rounds=Array.from({length:2},()=>({damage:100,byUnit:{a:99}}));
+    d.prepared={...screen('attack_up'),pair:screen('crit_mult_up')};
+    return d;
+  };
+  const d=make();
+  assert.equal(d.powerPairWindow(battle,now),'attack_up');
+  assert.equal(d.powerPairWindow({...battle,battleLeft:.05},now),'attack_up');
+  assert.equal(d.pick({...battle,phase:'result'},now),undefined);
+  assert.equal(d.saved.pending,undefined);
+  for (const patch of [{battleLeft:2.01},{battleLeft:0},{endTick:200},{epoch:1},{formation:'g'},
+    {phase:'result'},{paused:true},{focused:true},{mode:'challenge'},{invites:[1]},{waiting:[['c',15]]},
+    {fever:{running:true}},{skillActive:true},{progress:'q'},{equipped:'new'},{roster:4},
+    {items:{...items,crit_mult_up:51}},{items:{...items,attack_up:52}}])
+    assert.equal(d.powerPairWindow({...battle,...patch},now),undefined);
+  for (const change of [d=>delete d.prepared.pair,d=>d.prepared.pair.ids[0]='b',
+    d=>d.prepared.pair.endTick++,d=>d.prepared.ids.pop(),d=>d.rounds.pop(),
+    d=>d.rounds[0].byUnit.a=98,d=>d.hold.crit_mult_up=now+1,d=>d.saved.pending={},
+    d=>d.saved.last=now-40000,d=>d.saved.usedAt={attack_up:now-90000}]) {
+    const q=make();
+    change(q);
+    assert.equal(q.powerPairWindow(battle,now),undefined,String(change));
+  }
+  const speed={...battle,items:{...items,speed_up:52}};
+  assert.equal(d.powerPairWindow(speed,now),'attack_up');
+  d.speedProof={};
+  assert.equal(d.powerPairWindow(speed,now),undefined);
+});

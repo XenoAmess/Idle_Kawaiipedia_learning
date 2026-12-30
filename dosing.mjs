@@ -749,6 +749,23 @@ export class Dosing {
         this.pick({...s,phase:'result',resultLeft:10},now)!==r.item) return;
     return r.item;
   }
+  // Pause a background formation search only for the last ticks before
+  // two screened full stacks. The live settlement still owns both quotes.
+  powerPairWindow(s,now) {
+    const a=this.prepared,b=a?.pair,id=a?.ids?.[0];
+    if (!b || !id || s.phase!=='battle' || !(s.battleLeft>0 && s.battleLeft<=2) ||
+        this.rounds.length<2 || s.waiting?.some(([,left])=>left<=15) ||
+        !this.rounds.slice(-3).every(r=>r.damage>0 && r.byUnit?.[id]>=.99*r.damage) ||
+        !['attack_up','crit_mult_up'].every(k=>[a.item,b.item].includes(k) &&
+          !(now<this.hold[k]) && !(now<this.powerWaitUntil?.[k])) ||
+        ![a,b].every(r=>sameOpening(r,s) && r.stock===s.items[r.item] &&
+          Number.isSafeInteger(r.stock) && r.stock>=24 && r.stock<=192 &&
+          r.ids?.length===3 && r.ids[0]===id)) return;
+    const result={...s,phase:'result',resultLeft:10},ahead=Math.ceil(s.battleLeft*1000)+500;
+    const head=this.due(result,now,ahead);
+    if (head===a.item || (head==='speed_up' && !this.speedProof &&
+        this.due(result,now,ahead,true)===a.item)) return a.item;
+  }
   // A one-bottle speed preview can survive a refill. Give a complete
   // pair screened in this battle the same priority as the pack scheduler.
   // Only the order changes. Both doses still need live prices and receipts.
