@@ -23,7 +23,7 @@ import { protectStudy } from './dose-study.mjs';
 import { valueRewards,lostPower } from './rewards.mjs';
 import { TenScout } from './raid-scout.mjs';
 import { trainingBattle } from './raid-training.mjs';
-import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,retryFavoriteForecast,soloMisses,soloOdds,missedTraining,soloOpeningDelay,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,retryFavoriteForecast,soloMisses,soloOdds,missedTraining,rateContender,soloOpeningDelay,soloSnapshotRetry,worthSolo } from './solo-chance.mjs';
 import { HuntController } from './hunt.mjs';
 import { StarFocus } from './star-focus.mjs';
 import { PinController } from './collection.mjs';
@@ -651,6 +651,22 @@ async function run(expected,onReady,progress) {
                     if (accepted) target.push({...p,at:now,epoch:s.epoch,rank:s.ranks[p.id]});
                   }
                   target.sort((a,b)=>b.gain-a.gain);
+                  // Keep the accepted qualification live while independently
+                  // checking a rate-only use for otherwise reserved stock.
+                  if (rateContender(snapshot,reviewPath,qualification,ledger)) {
+                    const current=policy.raid;
+                    const quote=await soloOdds({snapshot,samples,rateReview:{path:reviewPath,qualification,ledger}});
+                    if (policy.candidates!==target || policy.forecast!==damage || policy.raid!==current) return;
+                    const plan=quote.training;
+                    logEvent({event:'raid-rate-review',elapsed:Date.now()-now,accepted:!!plan,
+                      cost:plan?.cost,expected:plan?.expected,name:plan?.picks[0]?.name,clears:quote.clears});
+                    forecastAt=Math.min(forecastAt,now+60000);
+                    if (plan) {
+                      const {epoch,formation,progress,equipped,collection}=s;
+                      policy.training={epoch,formation,progress,equipped,at:now,plan,
+                        revision:collection.revision,star:collection.starRevision};
+                    }
+                  }
                 }).catch(e=>{
                   if (policy.candidates===target && policy.forecast===damage) {
                     tenScout.reviewed(targets);

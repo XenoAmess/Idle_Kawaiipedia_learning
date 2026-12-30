@@ -4,7 +4,8 @@ import {lateSize} from './raid-plan.mjs';
 import {tenTrainingPlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
 import {reviewWeapons} from './raid-weapons.mjs';
-import {tenPreparation} from './raid-audit.mjs';
+import {tenPreparation,tenControl,shortlistAuditor} from './raid-audit.mjs';
+import {permanentStats} from './growth.mjs';
 import {compareTraining} from './raid-training.mjs';
 import {soloTrials} from './solo-audit.mjs';
 import {battleHz} from './battle-clock.mjs';
@@ -186,26 +187,71 @@ export function qualifyOdds(engine,snapshot,path) {
   return {goal,samples,seedStart,checks,accepted:checks.every(c=>c.clears.every(n=>n>=192))};
 }
 
-// A nine-roll native estimate can cross tier ten before the second
-// 256-fight block does. Only a completed rejection for a paid, unfinished
-// contender may wake the late scout. It still owes a fresh full audit.
-export function missedTraining(snapshot,path,qualification,spent) {
-  const r=path?.route,w=snapshot?.world,checks=qualification?.checks;
+// Only a complete panel for this exact late party can reopen a paid
+// route. No evaluation from this step authorizes a battle or a dose.
+function paidChecks(snapshot,path,q,ledger) {
+  const r=path?.route,w=snapshot?.world,checks=q?.checks;
   if (r?.kind!=='qualify' || path.tier!==10 || !lateSize(r.won) || lateSize(r.won)!==r.need ||
       w?.satellite?.raid?.best!==r.won || !snapshot.rateCapped || r.leader!==snapshot.rateCapped ||
-      qualification?.accepted!==false || qualification.samples!==512 || qualification.seedStart!==4096 ||
-      !Array.isArray(checks) || !checks.length || checks.length>3 ||
+      q?.samples!==512 || q.seedStart!==4096 || !Array.isArray(checks) || !checks.length || checks.length>3 ||
       !Array.isArray(r.members) || !Array.isArray(r.contenders) || checks.length!==r.contenders.length ||
-      checks.length+r.members?.length!==r.need || r.contenders[0]!==path.id ||
+      checks.length+r.members.length!==r.need || r.contenders[0]!==path.id ||
       new Set([...r.members,...r.contenders]).size!==r.need ||
       !checks.every((c,i)=>c?.id===r.contenders[i] && Array.isArray(c.clears) &&
-        c.clears.length===2 && c.clears.every(n=>Number.isInteger(n) && n>=0 && n<=256))) return false;
-  return checks.some(c=>c.clears.some(n=>n<192) &&
-    (w.satellite.byUnit[c.id]?.best??0)<10 &&
+        c.clears.length===2 && c.clears.every(n=>Number.isInteger(n) && n>=0 && n<=256))) return [];
+  return checks.filter(c=>(w.satellite.byUnit[c.id]?.best??0)<10 &&
     ['attack_up','crit_mult_up','crit_rate_up'].some(k=>{
-      const n=spent?.[k]?.[c.id];
+      const n=ledger?.[k]?.[c.id];
       return Number.isSafeInteger(n) && n>0 && w.units[c.id]?.permanentItemUses?.[k]>=n;
     }));
+}
+
+export function missedTraining(snapshot,path,qualification,spent) {
+  return qualification?.accepted===false && paidChecks(snapshot,path,qualification,spent)
+    .some(c=>c.clears.some(n=>n<192));
+}
+
+// An ally can pass the battle gate but still block the refill comparison.
+// Only price surplus chance for one paid bottleneck.
+export function rateContender(snapshot,path,q,spent) {
+  const stock=snapshot?.world?.itemInventory?.crit_rate_up;
+  if (q?.accepted!==true || !(q.goal>0) || !Number.isSafeInteger(stock) || stock<48) return;
+  const paid=paidChecks(snapshot,path,q,spent);
+  if (!paid.length || q.checks.some(c=>c.clears.some(n=>n<192))) return;
+  const weak=q.checks.filter(c=>Math.min(...c.clears)<231);
+  if (weak.length===1 && paid.includes(weak[0])) return weak[0].id;
+}
+
+export async function priceRateOnly(engine,snapshot,samples,{path,qualification,ledger}) {
+  const id=rateContender(snapshot,path,qualification,ledger);
+  if (!id) return;
+  const control=await tenControl(engine,snapshot,{samples});
+  const w=snapshot.world,u=w.units[id],ids=path.route.contenders;
+  const members=[...engine.raidMemberIds(w.satellite)].sort();
+  if (JSON.stringify(members)!==JSON.stringify(path.route.members) ||
+      ids.length!==control.missing || new Set([...members,...ids]).size!==control.need) return;
+  const paid=Object.values(ledger.crit_rate_up??{});
+  if (paid.some(n=>!Number.isSafeInteger(n) || n<=0)) return;
+  const limit=Math.min(400,4000-paid.reduce((sum,n)=>sum+n,0),
+    Math.floor((100-snapshot.stats[id].critRate)*50+1e-6));
+  const audit=shortlistAuditor(engine,control);
+  // Keep the unchanged allies first so only the weak ally needs new
+  // frame trials on each larger allocation. Stay on the cumulative grid.
+  const fixed=ids.filter(k=>k!==id).map(k=>({name:w.units[k].name,attack:0,rate:0,mult:0,speed:0}));
+  const used=u.permanentItemUses.crit_rate_up;
+  for(let rate=100-used%100;rate<=limit;rate+=100) {
+    const copy=structuredClone(snapshot),unit=copy.world.units[id];
+    unit.permanentItemUses.crit_rate_up+=rate;
+    Object.assign(copy.stats[id],permanentStats(unit));
+    const test=soloTrials(engine,copy,unit,{samples:512,seedStart:4096});
+    if (!test || test.native<qualification.goal || !test.clears.every(n=>n>=231)) continue;
+    const offers=[...fixed,{name:u.name,attack:0,rate,mult:0,speed:0}];
+    const trial=await audit(offers);
+    if (!trial.passes) continue;
+    const hp=engine.satelliteDefinition().angels[10+control.won].total;
+    const training=tenTrainingPlan(snapshot,{...trial,offers,hp,members,won:control.won,need:control.need});
+    if (training) return {training,clears:test.clears};
+  }
 }
 
 async function evaluateSolo(engine,snapshot,watch,samples,path) {
@@ -231,7 +277,8 @@ async function evaluateSolo(engine,snapshot,watch,samples,path) {
 // A targeted late raid price may include both tiers per remaining
 // ally plus a separate preparation. Give only this detached job a full
 // battle cycle. The live controls and power reservation never extend.
-export function soloReviewBudget({training,path,targets,snapshot}) {
+export function soloReviewBudget({training,path,targets,snapshot,rateReview}) {
+  if (rateReview) return 20000;
   return training===true && !path && lateSize(snapshot?.world?.satellite?.raid?.best) &&
     snapshot.rateCapped && targets?.lead===snapshot.rateCapped &&
     Array.isArray(targets.owners) && targets.owners.length>=1 && targets.owners.length<=3
@@ -276,7 +323,8 @@ export async function qualificationGear(engine,snapshot,path,samples) {
   }
 }
 
-export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets}) {
+export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets,rateReview}) {
+  if (rateReview) return (await priceRateOnly(engine,snapshot,samples,rateReview))??{};
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
   // The nine-roll median can cross the last tier before both 20 Hz

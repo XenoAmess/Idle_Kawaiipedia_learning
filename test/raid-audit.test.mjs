@@ -5,7 +5,7 @@ import {permanentStats} from '../growth.mjs';
 import {tenTrainingPlan,tenTrainingDose} from '../ten-dose.mjs';
 import {Dosing} from '../dosing.mjs';
 import {trainingPlan,noteTraining} from '../training-dose.mjs';
-import {reviewSolo,missedTraining} from '../solo-chance.mjs';
+import {reviewSolo,missedTraining,rateContender} from '../solo-chance.mjs';
 import assert from 'node:assert/strict';
 import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit.mjs';
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
@@ -1420,4 +1420,47 @@ test('an unfinished paid ally can resume training only after a complete negative
   assert.equal(priced.training.cost.attack,0);
   engine.soloFight=()=>0;
   assert.equal((await review()).training,undefined);
+});
+
+test('price only surplus rate on a paid borderline qualifier and stop when both halves are strong',async()=>{
+  const {engine,snapshot}=sixteenFixture(),w=snapshot.world;
+  const contenders=['h','i','j'],members=engine.raidMemberIds(w.satellite).sort();
+  const path={id:'h',tier:10,route:{kind:'qualify',won:6,need:16,leader:'a',members,contenders}};
+  const ledger={attack_up:{h:150}};
+  const qualification={accepted:true,samples:512,goal:100,seedStart:4096,
+    checks:contenders.map(id=>({id,clears:id==='h'?[227,216]:[256,256]}))};
+  const rateReview={path,qualification,ledger};
+  const eligible=()=>rateContender(snapshot,path,qualification,ledger);
+  const review=()=>reviewSolo(engine,{snapshot,samples:24,rateReview});
+  const unit=w.units.h;
+  w.itemInventory={crit_rate_up:158};
+  assert.equal(eligible(),undefined);
+  unit.permanentItemUses.attack_up=150;
+  Object.assign(snapshot.stats.h,permanentStats(unit));
+  const original=engine.estimateDpsByUnit;
+  engine.estimateDpsByUnit=(...args)=>new Map([['a',1000*original(...args).get('a')],['h',1]]);
+  snapshot.reference={damage:318000030,dps:{a:10600000,h:1}};
+  engine.satelliteProgress=d=>({defeated:d>=100?10:0});
+  engine.soloReach=(w,u)=>u.id==='a'?5000:120;
+  engine.soloFight=(w,u,stats,seed)=>u.id!=='h' || u.permanentItemUses.crit_rate_up>=
+    (seed.startsWith('preparation:')?300:200)?120:0;
+  assert.equal(eligible(),'h');
+  const before=structuredClone(snapshot);
+  const result=await review();
+  assert.deepEqual(result.training.cost,{rate:300,mult:0,attack:0,speed:0});
+  assert.deepEqual(result.clears,[256,256]);
+  assert.equal(result.training.picks[0].id,'h');
+  assert.deepEqual(snapshot,before);
+  qualification.checks[0].clears=[231,233];
+  assert.equal(eligible(),undefined);
+  qualification.checks[0].clears=[196,186];
+  assert.equal(eligible(),undefined);
+  qualification.checks[0].clears=[226,228];
+  qualification.checks[1].clears=[205,206];
+  assert.equal(eligible(),undefined);
+  qualification.checks[1].clears=[256,256];
+  ledger.crit_rate_up={a:3800};
+  assert.equal((await review()).training,undefined);
+  w.itemInventory.crit_rate_up=47;
+  assert.equal(eligible(),undefined);
 });
