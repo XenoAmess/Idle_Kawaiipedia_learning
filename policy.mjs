@@ -74,6 +74,23 @@ export function tenQualificationOpening(raid,s,now) {
       Number.isFinite(favoriteSeconds) && favoriteSeconds===(s.favoriteTimes[id]??0)));
 }
 
+// On the well build, power inventory can stay above six indefinitely.
+// A fully unlocked late rematch still needs a fresh native path. The
+// click re-derives its threshold, roster and leader reach from the game.
+export function wellRematchOpening(raid,s,now) {
+  const r=raid?.route;
+  if (r?.kind!=='rematch' || !s.well || s.stage20Pack!==false || s.supply20!==false ||
+      s.raidBest!==r.won || raid.best!==r.won || raid.tier!==r.won+1 ||
+      ![7,8,9].includes(r.won) || r.need!==20+5*(r.won-7) ||
+      raid.epoch!==s.epoch || !(now>=raid.at && now-raid.at<60000 && s.resultLeft>=7)) return false;
+  return !!(raid.id && raid.id===r.leader && r.leader===s.rateCapped &&
+    r.share>=.99 && r.share<=1.000001 && Number.isFinite(r.gain) && r.gain>=.02 &&
+    Number.isFinite(r.solo) && r.hp>0 && r.solo>=4*r.hp &&
+    Array.isArray(r.members) && r.members.length>=r.need && !r.contenders &&
+    new Set(r.members).size===r.members.length && r.members.includes(raid.id) &&
+    r.members.every(id=>typeof id==='string' && id));
+}
+
 // A normal ten-second battle moves the four-second skill clock by
 // two seconds. Only the current safe phase can be used to start a fight.
 export function followsBlockedPhase(raid,clock) {
@@ -569,14 +586,16 @@ export class Policy {
       raid.prep.hits?.length===(route.need===20?12:4) && raid.prep.hits.every(n=>n===1024);
     const qualifier=prepWindow && !refill && !ledger?.study && !ledger?.pending &&
       this.damage.length<=2 && tenQualificationOpening(raid,s,now);
-    const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) || qualifier ||
+    const wellRematch=prepWindow && !refill && !!ledger && !ledger.study && !ledger.pending &&
+      this.damage.length<=2 && wellRematchOpening(raid,s,now);
+    const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) || qualifier || wellRematch ||
       (route?.won===3 && route.need===7 && (prepared || finish) && (this.damage.length<=1 ||
         (this.damage.length===2 && finish && followsBlockedPhase(raid,s.soloClock)))));
     const wellPrep=early && tenPrep && power[0]+power[1]>110 &&
       wellPreparation(s,raid,this.training,this.forecast,ledger,now);
     const wellQual=qualifier && !!ledger && wellQualification(raid,s,perFight);
     const stockOk=power.every(n=>Number.isSafeInteger(n) && n>=0) &&
-      (wellPrep || wellQual || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
+      (wellPrep || wellQual || wellRematch || power[0]+power[1]<=(early?110:(rematch||train||perFight>0)?6:0));
     if (route && this.forecast && !holdBuild && (early || preferRaid || (!reserveDose && !refill)) && !s.skillActive &&
         !s.fever.running && s.fever.charge<1650 && s.resultLeft>=5 && !nearRecruit(s,45) &&
         stockOk && raid.epoch===s.epoch && soloPhaseReady(raid,s.soloClock) &&
@@ -587,7 +606,9 @@ export class Policy {
       const {formation,equipped,progress,levels,endTick}=s;
       return {...act('solo',raid.id,2500),prediction:preferRaid?
         {...raid,deferredPackGain:pack.gain,...(perFight?{perFight}:{})}:
-        early && (finish || tenPrep || qualifier)?{...raid,idleOpening:true,...(wellPrep?{wellPrep:true}:{}),...(wellQual?{wellQual:true}:{}),...(perFight?{perFight}:{})}:raid,
+        early && (finish || tenPrep || qualifier || wellRematch)?{...raid,idleOpening:true,
+          ...(wellPrep?{wellPrep:true}:{}),...(wellQual?{wellQual:true}:{}),
+          ...(wellRematch?{wellRematch:true}:{}),...(perFight?{perFight}:{})}:raid,
         guard:{formation,equipped,progress,levels,endTick,leader:route.leader}};
     }
     if (reserveDose && !refill) return;

@@ -514,3 +514,39 @@ test('a paid twenty-person route can use a spare well opening with every half ab
   route.gain=.022;
   assert.notEqual(get()?.action,'solo');
 });
+
+test('fully qualified well rematches use only an early spare result and a fresh complete party',()=>{
+  for (const [won,need] of [[7,20],[8,25],[9,30]]) {
+    const members=Array.from({length:need},(_,i)=>'u'+i);
+    const route={kind:'rematch',won,need,leader:'u0',members,share:.9999,
+      gain:.05/(1+.85+.05*(won-7)),hp:540e9,solo:3.7e18};
+    const raid={id:'u0',tier:won+1,best:won,epoch:2,at:300000,route};
+    const state={...s,epoch:2,raidBest:won,resultLeft:9,well:{},stage20Pack:false,supply20:false,
+      rateCapped:'u0',items:{attack_up:14,crit_mult_up:157}};
+    const p=Object.assign(policy(),{raid,candidates:[],damage:[300,400],lastSolo:300000});
+    const get=(patch={},now=315000,ledger={})=>p.decide({...state,...patch},now,true,false,false,false,true,ledger);
+    const q=get();
+    assert.equal(q.action,'solo');
+    assert.equal(q.guard.leader,'u0');
+    assert.ok(q.prediction.wellRematch && q.prediction.idleOpening);
+    for (const patch of [{raidBest:won-1},{epoch:3},{rateCapped:'u1'},{paused:true},{focused:true},
+        {well:undefined},{supply20:true},{stage20Pack:true},{fever:{charge:1650}},{resultLeft:6.99},
+        {items:{attack_up:NaN,crit_mult_up:157}},{skillActive:true}])
+      assert.notEqual(get(patch)?.action,'solo');
+    for (const patch of [{share:.98},{gain:.019},{solo:2e12},{need:need+1},{hp:0},
+        {members:members.slice(1)},{members:[...members.slice(1),'u1']},{members:[...members.slice(1),'X']},
+        {contenders:['X']},{leader:'u1'}]) {
+      p.raid={...raid,route:{...route,...patch}};
+      assert.notEqual(get()?.action,'solo');
+    }
+    p.raid=raid;
+    for (const args of [[true,false,false,true,{}],[false,'supply',false,true,{}],
+        [false,false,false,false,{}],[false,false,false,true,{study:{}}],
+        [false,false,false,true,{pending:{}}],[false,false,false,true,undefined]])
+      assert.notEqual(p.decide(state,315000,true,...args)?.action,'solo');
+    assert.notEqual(get({},314999)?.action,'solo');
+    assert.notEqual(get({},360000)?.action,'solo');
+    p.damage.push(500);
+    assert.notEqual(get()?.action,'solo');
+  }
+});

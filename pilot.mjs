@@ -14,7 +14,7 @@ import { bind } from './renderer.mjs';
 import { superviseConnection } from './connection.mjs';
 import { watchPilot,managedPilot,supervising,waitForMonitor } from './supervisor.mjs';
 import {lateSize,raidLedger,soloTrainingIds} from './raid-plan.mjs';
-import { Policy, rankRecruits, directChallenge, qualifySupply, followsBlockedPhase, tenQualificationOpening } from './policy.mjs';
+import { Policy, rankRecruits, directChallenge, qualifySupply, followsBlockedPhase, tenQualificationOpening, wellRematchOpening } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
 import { Evidence, battleReceipt } from './evidence.mjs';
@@ -465,7 +465,8 @@ async function run(expected,onReady,progress) {
           const prepWindow=!advance && !batch && !speedReview.child && !gearReview && !placing &&
             !dosing.saved.study && !dosing.saved.pending && !dosing.pick(s,now) &&
             (dosing.rounds.length<=1 || (dosing.rounds.length===2 &&
-              (followsBlockedPhase(policy.raid,s.soloClock) || tenQualificationOpening(policy.raid,s,now))));
+              (followsBlockedPhase(policy.raid,s.soloClock) || tenQualificationOpening(policy.raid,s,now) ||
+               wellRematchOpening(policy.raid,s,now))));
           let req = policy.decide(s, now, reserve,holdBuild,refill,holdGear,prepWindow,dosing.saved);
           if (req?.action==='challenge' && api.canStart) req=directChallenge(req,s);
           if (req?.action==='equip') {
