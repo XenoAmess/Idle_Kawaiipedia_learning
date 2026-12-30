@@ -1,4 +1,4 @@
-import {fitWeapon} from './qualification-gear.mjs';
+import {fitWeapon,staleRaidFit} from './qualification-gear.mjs';
 import {recordHealth} from './health.mjs';
 import {writeState} from './state-file.mjs';
 import {missingReceipt} from './elixir-audit.mjs';
@@ -347,9 +347,25 @@ async function run(expected,onReady,progress) {
               continue;
             }
           }
-          if (weaponOffer && policy.forecast===weaponOffer.before && !policy.job && !placing && !advance &&
-              !dosing.saved.pending && !dosing.saved.study && !batch && !gearReview && !speedReview.child &&
-              !zenith.child && !hunts.child && !gearWatch.child && !scout.child && performance.now()-started<300) {
+          const matchingFit=weaponOffer && policy.forecast===weaponOffer.before;
+          const driftFit=matchingFit && staleRaidFit(weaponOffer,s,now);
+          if (driftFit) {
+            logEvent({event:'qualification-gear-refresh',name:weaponOffer.name,...driftFit,age:now-weaponOffer.at});
+            weaponOffer=undefined;
+            forecastAt=0;
+          }
+          const fitWait=weaponOffer && matchingFit && Object.entries({
+            job:policy.job,placing,advance,pending:dosing.saved.pending,study:dosing.saved.study,
+            speed:batch || speedReview.child,gear:gearReview || gearWatch.child,
+            zenith:zenith.child,hunt:hunts.child,scout:scout.child,slow:performance.now()-started>=300
+          }).find(([,busy])=>busy)?.[0];
+          if (fitWait && weaponOffer.rematch && weaponOffer.waitTick!==s.endTick &&
+              !s.paused && !s.focused && s.mode==='normal' && s.phase==='result' && s.resultLeft>=7 &&
+              now-weaponOffer.at<=110000) {
+            weaponOffer.waitTick=s.endTick;
+            logEvent({event:'qualification-gear-wait',name:weaponOffer.name,reason:fitWait,age:now-weaponOffer.at});
+          }
+          if (weaponOffer && matchingFit && !fitWait) {
             const event=await fitWeapon(api,s,weaponOffer,now,trial,lastWeapon,saveWeapon,()=>fs.existsSync(stop));
             if (event) {
               logEvent(event);

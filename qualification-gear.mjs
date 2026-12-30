@@ -40,6 +40,24 @@ export function raidFitReady(change,proof,s,live) {
     Math.round(price({...state,equipment},unit,base))===proof.predicted;
 }
 
+// A standing favorite may earn a minute during the parallel review.
+// Withdraw the whole offer once, then rebuild from a new native control.
+// A build change or takeover already invalidates the ordinary forecast.
+export function staleRaidFit(offer,s,now) {
+  const r=offer?.rematch;
+  if (!r || !Array.isArray(r.checks) || !(now>=offer.at && now-offer.at<=110000) ||
+      s.paused || s.focused || s.view!=='home' || s.mode!=='normal' || s.fever?.running || s.fever?.ready ||
+      s.invites?.length || s.rateCapped!==r.lead ||
+      ['epoch','formation','equipped','progress'].some(k=>s[k]===undefined || s[k]!==offer[k])) return;
+  for (const q of r.checks) {
+    for (const [field,from,to] of [['rank',q.rank,s.ranks?.[q.id]],
+      ['favoriteSeconds',q.favoriteSeconds,s.favoriteTimes?.[q.id]]]) {
+      if (Number.isSafeInteger(from) && from>=0 && Number.isSafeInteger(to) && to>from)
+        return {field,from,to};
+    }
+  }
+}
+
 // A different Q6 weapon can qualify an ally without taking the
 // leader's speed stock. Charge the benefit only after a real solo.
 export function canFitWeapon(offer,s,now,trial,previous) {

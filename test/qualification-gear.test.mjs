@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canFitWeapon,fitWeapon,raidFitReady} from '../qualification-gear.mjs';
+import {canFitWeapon,fitWeapon,raidFitReady,staleRaidFit} from '../qualification-gear.mjs';
 
 function fixture() {
   const shared={formation:'f',progress:'p',equipped:'e',epoch:5,levels:20,ranks:{x:4,y:5}};
@@ -79,6 +79,20 @@ function futureFit() {
     angel:n=>({order:n,rematch:n===17,members:16,total:1000,unitId:'angel'+n})};
   return {...f,owner,live};
 }
+
+test('a later minute or rank on a different ally needs a fresh quote, never an adjusted receipt',()=>{
+  const {s,offer}=futureFit(),copy=structuredClone(offer);
+  const read=(patch={},now=30000)=>staleRaidFit(offer,{...s,favoriteTimes:{y:60},...patch},now);
+  assert.deepEqual(read(),{field:'favoriteSeconds',from:0,to:60});
+  assert.deepEqual(read({ranks:{...s.ranks,y:6}}),{field:'rank',from:5,to:6});
+  assert.equal(canFitWeapon(offer,{...s,favoriteTimes:{y:60}},30000),false);
+  for (const diff of [{focused:true},{paused:true},{epoch:6},{progress:'q'},{equipped:'other'},
+    {favoriteTimes:{a:60}},{favoriteTimes:{}},{invites:[{}]},{fever:{running:true}},{mode:'challenge'}])
+    assert.equal(read(diff),undefined);
+  assert.equal(read({},120000),undefined);
+  assert.equal(read({},0),undefined);
+  assert.deepEqual(offer,copy);
+});
 
 test('a future weapon must still improve solo reach on the same unmodified tier seventeen party',()=>{
   const {s,offer,owner,live}=futureFit(),copy=structuredClone(live.state);
