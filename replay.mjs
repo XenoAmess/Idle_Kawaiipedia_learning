@@ -32,13 +32,16 @@ export function soloFrameSource(source) {
 // to the accessor implementation. Do not scale currentSpeed itself:
 // other abilities read that value without a time step.
 export function frameSource(source) {
-  const step=/(\b(\w+)\.atkGauge\s*\+=\s*)(\2\.currentSpeed\s*\/\s*(?:1e3|1000));/g;
+  // Match both known native clocks. Keep the night multiplier on
+  // its original unit, after the frame step as in the live loop.
+  const step=/(\b(\w+)\.atkGauge\s*\+=\s*)(\2\.currentSpeed\s*\/\s*(?:1e3|1000))(\s*\*\s*\(\s*\2\.nightTempo\s*\|\|\s*1\s*\))?;/g;
   const sites=[...source.matchAll(step)];
   const owner=[...source.slice(0,sites[0]?.index).matchAll(/\bfunction\s*([\w$]*)\s*\(/g)].at(-1);
   if (sites.length!==1 || owner?.[1]!=='simulateCombatSecond' ||
       source.match(/\.atkGauge\s*\+=/g)?.length!==1)
     throw new Error('Unsupported offline gauge step');
-  return source.replace(step,'$1($3)/'+battleHz+';');
+  return source.replace(step,(_,init,id,speed,tempo)=>
+    init+'('+speed+')'+(tempo?'*(1/'+battleHz+')'+tempo:'/'+battleHz)+';');
 }
 
 // The live game links the entire asset roster, including unrecruited

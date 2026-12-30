@@ -68,6 +68,21 @@ test('a failed replay worker cancels the queue and closes every worker',async()=
   }
 });
 
+test('frame replay scales only elapsed speed, preserving night tempo and instant gauge grants',()=>{
+  const body='function simulateCombatSecond(u){u.atkGauge+=u.currentSpeed/1e3*(u.nightTempo||1);return u.currentSpeed}';
+  const advance=Function('return '+frameSource(body))();
+  for(const nightTempo of [undefined,0,1,1.35,2]) {
+    const u={atkGauge:.48,currentSpeed:2594.5,nightTempo};
+    assert.equal(advance(u),u.currentSpeed);
+    assert.equal(u.atkGauge,.48+u.currentSpeed/1000*.05*(nightTempo||1));
+    const prior=u.atkGauge;
+    u.atkGauge+=3;
+    assert.equal(u.atkGauge,prior+3);
+  }
+  for(const expr of ['v.nightTempo||1','u.nightDamage||1','u.nightTempo||2','u.nightTempo*2'])
+    assert.throws(()=>frameSource(body.replace('u.nightTempo||1',expr)),/Unsupported/);
+});
+
 test('the private frame engine changes one known gauge advance and refuses unknown shapes',()=>{
   const input='function simulateCombatSecond(actor){actor.atkGauge += actor.currentSpeed / 1000; return actor.currentSpeed}';
   const scaled=frameSource(input);
