@@ -752,6 +752,48 @@ test('full boards survive duplicate stock but protect first copies, layout and f
   assert.equal(revision,4);
 });
 
+test('a roster change waits out a short result and rechecks the quote at the next opening',async()=>{
+  for (const scenario of ['ok','changed','refused']) {
+    const {s,c,sim}=fixture(),logs=[];
+    const h=new HuntController(null,()=>{});
+    c.huntLimit=2;
+    h.observe(c,1,3);
+    const child=new EventEmitter();
+    child.send=()=>{};
+    h.spawn=()=>child;
+    Object.assign(s,{phase:'battle',battleLeft:8,formation:'old'});
+    let writes=0;
+    const api={read:async()=>s,capture:async()=>({}),simulate:async()=>sim,
+      selectSearch:async req=>{
+        writes++;
+        assert.equal(req.endTick,120);
+        if (scenario==='refused') return null;
+        c.huntIds=req.next;
+        c.search=req.goal;
+        return {verified:true};
+      },
+      encounters:async()=>({capacity:2,hunted:c.huntIds,search:c.search,listed:[]})};
+    const poll=now=>h.poll(api,s,now,e=>logs.push(e),()=>false);
+    await poll(100);
+    const current={ids:c.huntIds,score:1,queue:[]};
+    const goal={id:'c',kind:'star'},best={ids:['a','c'],score:2,search:goal,queue:[{...goal,turns:1}]};
+    child.emit('message',{reviews:Array(3).fill({current,best,required:2,capacity:2})});
+    child.emit('exit',0);
+    Object.assign(s,{phase:'result',resultLeft:3.25});
+    await poll(150);
+    assert.ok(h.ready);
+    assert.equal(writes,0);
+    s.endTick+=100;
+    s.resultLeft=9;
+    if (scenario==='changed') c.starRevision=2;
+    await poll(201);
+    assert.equal(h.ready,undefined);
+    assert.equal(writes,scenario==='changed'?0:1);
+    assert.deepEqual(h.saved.ids,scenario==='ok'?['a','c']:['a','b']);
+    if (scenario==='refused') assert.equal(logs.at(-1).resultLeft,9);
+  }
+});
+
 test('a working hunt lets a confirmed formation use a settlement, then discards the previous layout price',async()=>{
   const {s,c,sim}=fixture(),logs=[];
   const h=new HuntController(null,()=>{});

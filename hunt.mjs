@@ -374,7 +374,9 @@ export class HuntController {
       const roster=same(plan.next,state.ids);
       // A local schedule needs no UI time or game save. Consume a fresh
       // unchanged quote in battle so it cannot tie up a gear slot.
-      if (!roster && advance) return;
+      // Leave one second above the renderer's three-second floor for a
+      // roster save. Recheck the quote and new tick at the next opening.
+      if (!roster && (advance || !(s.resultLeft>=4))) return;
       if (!(roster && same(plan.goal,state.search)) && !canSwitch) return;
       log(await this.apply(api,s,now,plan));
       return true;
@@ -473,7 +475,7 @@ export class HuntController {
     if (result===null) {
       this.retryAt=now+15000;
       this.record(state);
-      return {event:'hunt-deferred',reason:'changed'};
+      return {event:'hunt-deferred',reason:'changed',resultLeft:s.resultLeft};
     }
     const last=(await api.read()).collection;
     const verified=result?.verified===true && same(next,last?.huntIds) && same(goal,target(last));
