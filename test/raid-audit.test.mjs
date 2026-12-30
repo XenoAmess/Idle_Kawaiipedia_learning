@@ -11,7 +11,7 @@ import {auditTen,shortlistAuditor,tenControl,tenPreparation} from '../raid-audit
 import {weaponRows,searchWeapons,weaponRoute,reviewWeapons,scoutRematch} from '../raid-weapons.mjs';
 import {trainingReady} from '../raid-plan.mjs';
 import {trainingBattle,qualificationScores} from '../raid-training.mjs';
-import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming} from '../raid-search.mjs';
+import {rankTen,screenAlly,searchTen,auditShortlist,tenTiming,twentyExchange} from '../raid-search.mjs';
 
 function fixture() {
   const ids=[...'abcdefghij'];
@@ -1646,6 +1646,38 @@ test('four-ally rankings charge extra packs and reserve already paid slots only 
   assert.deepEqual(paid(1401),[]);
   const f=sixteenFixture(),lower=await tenControl(f.engine,f.snapshot);
   assert.deepEqual(rankTen(lower,groups.slice(1),.027,1,{crit_rate_up:{a:701}}),[]);
+});
+
+test('only retry an uncertain twenty-member ally when modest extra multiplier saves real packs',async()=>{
+  const {engine,snapshot}=twentyFixture(),control=await tenControl(engine,snapshot);
+  control.snapshot.world.itemInventory={attack_up:0,crit_mult_up:0,crit_rate_up:1341};
+  const offers=[['h',150,180,0],['i',75,120,0],['j',2300,0,25],['t',2350,0,0]]
+    .map(([name,rate,attack,mult])=>({name,rate,attack,mult,speed:0}));
+  const best={passes:true,offers,cost:{mult:25,attack:300,rate:4875},allies:offers.map(({name})=>({
+    name,steps:[{lower:1},{lower:name==='j'?967/1024:1}] }))};
+  const prior=structuredClone(best);
+  const trade={...offers[2],rate:2100,mult:40,loss:1/32};
+  const run=(diff={},spent={},state=control,pick=best)=>twentyExchange(state,pick,spent,(u,o)=>{
+    assert.equal(u.name,'j');
+    assert.deepEqual(o,offers[2]);
+    return [{...trade,...diff}];
+  });
+  const changed=run();
+  assert.deepEqual(changed,offers.map((o,i)=>i===2?{...o,rate:2100,mult:40}:o));
+  assert.deepEqual([tenTiming(control,offers).refills,tenTiming(control,changed).refills],[71,67]);
+  assert.deepEqual(best,prior);
+  for(const diff of [{attack:10},{speed:1},{mult:46},{rate:2250},{rate:-1},{rate:1.5},
+      {loss:2/32},{loss:NaN},{name:'h'},{weapon:{}},{outfit:[]}]) assert.equal(run(diff),undefined);
+  assert.equal(run({},{},{...control,won:6}),undefined);
+  assert.equal(run({},{},{...control,need:16}),undefined);
+  assert.equal(run({},{},control,{...best,passes:false}),undefined);
+  assert.equal(run({},{crit_mult_up:{a:111}}),undefined);
+  assert.deepEqual(run({},{crit_mult_up:{a:110}}),changed);
+  control.snapshot.world.itemInventory.crit_rate_up=4800;
+  assert.equal(run(),undefined);
+  control.snapshot.world.itemInventory.crit_rate_up=1341;
+  best.allies[2].steps[1].lower=1;
+  assert.equal(run(),undefined);
 });
 
 test('the tier eighteen search prices all four owners before choosing on a detached snapshot',async()=>{

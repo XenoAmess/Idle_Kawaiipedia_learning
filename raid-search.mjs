@@ -231,7 +231,45 @@ export async function auditShortlist(groups,rank,audit) {
   return results;
 }
 
+// A 64-roll finalist can look perfect even though one independent
+// block barely clears. Try one rate-saving exchange on that same ally.
+// Existing receipts, party order and all other allocations stay fixed.
+export function twentyExchange(control,best,spent,screen) {
+  if (!tierEighteen(control) || !best?.passes || !best.offers?.length ||
+      !best.allies || best.allies.length!==best.offers.length) return;
+  const budget=tenBudget(control,spent);
+  const before=tenTiming(control,best.offers);
+  if (!budget || before.refills<4) return;
+  const ranked=best.offers.map((o,i)=>({o,i,ally:best.allies[i]}))
+    .filter(({o,ally})=>o.rate>=100 && o.mult>0 && !o.attack && !o.speed && !o.outfit && !o.weapon &&
+      ally?.name===o.name && ally.steps?.length)
+    .map(q=>({...q,lower:Math.min(...q.ally.steps.map(t=>t.lower))}))
+    .filter(q=>q.lower>=minimumTenClearRate && q.lower<1)
+    .sort((a,b)=>a.lower-b.lower);
+  const anchor=ranked[0];
+  if (!anchor) return;
+  const {o,i,lower}=anchor;
+  const owners=Object.values(control.snapshot.world.units).filter(u=>u.constellation>0 && u.name===o.name);
+  if (owners.length!==1) return;
+  let selected;
+  for (const row of screen(owners[0],o)) {
+    if (row.name!==o.name || row.attack!==0 || row.speed || row.weapon || row.outfit ||
+        !Number.isSafeInteger(row.rate) || row.rate<0 || row.rate>o.rate-100 ||
+        !Number.isSafeInteger(row.mult) || row.mult<=o.mult || row.mult-o.mult>20 ||
+        !(row.loss>=0 && row.loss<=1-lower) ||
+        best.cost.mult+row.mult-o.mult>budget.remaining.crit_mult_up) continue;
+    const offers=best.offers.map((p,j)=>j===i?{...p,rate:row.rate,mult:row.mult}:p);
+    const after=tenTiming(control,offers);
+    if (after.refills>before.refills-2 || after.windows>=before.windows) continue;
+    if (!selected || after.windows<selected.windows ||
+        (after.windows===selected.windows && row.mult<selected.mult))
+      selected={offers,windows:after.windows,mult:row.mult};
+  }
+  return selected?.offers;
+}
+
 export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
+  const started=Date.now();
   const {world:w}=control.snapshot,{angels}=engine.satelliteDefinition();
   const next=angels[10+control.won],old=angels[9+control.won];
   const gain=(next.damage-old.damage)/(1+old.damage);
@@ -267,10 +305,23 @@ export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
     const key=JSON.stringify(anchor);
     return [anchor,...choices.filter(c=>JSON.stringify(c)!==key)].slice(0,limit);
   };
-  const results=await auditShortlist(groups,shortlist,shortlistAuditor(engine,control));
+  const audit=shortlistAuditor(engine,control);
+  const results=await auditShortlist(groups,shortlist,audit);
   const passed=results.filter(r=>r.passes);
   const value=r=>r.expected/tenTiming(control,r.offers).windows;
-  const best=passed.toSorted((a,b)=>value(b)-value(a))[0];
+  let best=passed.toSorted((a,b)=>value(b)-value(a))[0],exchange;
+  if (best && limit>1 && tierEighteen(control) && Date.now()-started<130000) {
+    const offers=twentyExchange(control,best,spent,(owner,center)=>screenAlly(engine,control,owner,center));
+    if (offers && !results.some(r=>r.offers.every((o,i)=>variant(o)===variant(offers[i])))) {
+      const proposal={offers,...await audit(offers)};
+      results.push(proposal);
+      if (proposal.passes) passed.push(proposal);
+      const accepted=proposal.passes && proposal.expected>=best.expected &&
+        proposal.independent>=best.independent && proposal.primary>=best.primary;
+      exchange={accepted,before:tenTiming(control,best.offers).refills,after:tenTiming(control,offers).refills};
+      if (accepted) best=proposal;
+    }
+  }
   if (!best && onBlocked && (control.won===6 || tierEighteen(control)) && budget && !budget.required.size) {
     // A failed coarse winner can still outrank every weapon candidate.
     // Exclude the individual doses disproved by the full frame trials.
@@ -283,7 +334,7 @@ export async function searchTen(engine,control,{limit=6,spent,onBlocked}={}) {
   }
   return {candidates:groups.length,screened:groups.reduce((n,g)=>n+g.length,0),
     ...(refined?{refined,coarseTiming:tenTiming(control,anchor)}:{}),
-    ...(best?{timing:tenTiming(control,best.offers)}:{}),
+    ...(best?{timing:tenTiming(control,best.offers)}:{}),...(exchange?{exchange}:{}),
     tested:results.length,passed:passed.length,best,results};
 }
 
