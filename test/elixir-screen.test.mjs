@@ -329,3 +329,44 @@ test('a live two-bottle panel can skip five extra result screens only with a dom
     assert.equal(q.finalists.find(p=>p.id==='a').gain,200);
   }
 });
+
+test('a late-game pair can screen before a forecast without carrying any price into settlement',async t=>{
+  let clock=0;
+  t.mock.method(performance,'now',()=>clock);
+  const start={...s,battleLeft:9.5,raidBest:7,fever:{charge:1661},items:{attack_up:50,crit_mult_up:50}};
+  const setup=()=>{
+    const {api,d,calls}=fixture(),simulate=api.simulate;
+    d.rounds=Array.from({length:3},()=>({damage:100,rateCapped:'a',byUnit:{a:99}}));
+    api.state=start;
+    api.read=async()=>({...start,battleLeft:9.5-clock/1000});
+    api.simulate=async(...args)=>{clock+=424;return simulate(...args);};
+    api.previewPower=api.dose=assert.fail;
+    return {api,d,calls};
+  };
+  const {api,d,calls}=setup(),now=51000;
+  assert.ok(d.beforeForecast(start,now));
+  for(const patch of [{paused:true},{focused:true},{phase:'result'},{mode:'challenge'},{raidBest:6},
+    {battleLeft:8.99},{view:'gear'},{skillActive:true},{fever:{charge:1750}},
+    {items:{...start.items,attack_up:23}},{items:{...start.items,crit_mult_up:97}}])
+    assert.equal(d.beforeForecast({...start,...patch},now),false);
+  for(const edit of [d=>d.rounds.pop(),d=>d.rounds[1].rateCapped='b',d=>d.rounds[2].byUnit.a=98,
+    d=>d.saved.study={},d=>d.saved.pending={},d=>d.speedProof={},d=>d.hold.attack_up=52000,
+    d=>d.powerWaitUntil={crit_mult_up:52000}]) {
+    const {d}=setup();
+    edit(d);
+    assert.equal(d.beforeForecast(start,now),false);
+  }
+  const e=await d.prepare(api,start,now,()=>false);
+  assert.equal(e.pair.ready,true);
+  assert.equal(calls.length,12);
+  assert.equal(clock,5088);
+  assert.equal(d.beforeForecast(start,now),false);
+  assert.equal(d.prepared.pair.damage,undefined);
+  assert.equal(d.saved.pending,undefined);
+  const late=setup();
+  clock=2200;
+  const behind=await late.d.prepare(late.api,await late.api.read(),now,()=>false);
+  assert.equal(behind.ready,true);
+  assert.equal(behind.pair,undefined);
+  assert.equal(late.calls.length,6);
+});

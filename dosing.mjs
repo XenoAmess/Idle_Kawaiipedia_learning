@@ -675,6 +675,20 @@ export class Dosing {
     const item=this.due({...s,phase:'result'},now,ahead,true);
     return !!item && s.items[item]>=4;
   }
+  // Right after a supply challenge, a forecast can take the first
+  // two seconds of the only battle available for screening both stacks.
+  // The ordinary prepare guards and all settlement prices still apply.
+  beforeForecast(s,now) {
+    const lead=this.rounds.at(-1)?.rateCapped;
+    return !!(lead && this.rounds.length>=3 && s.phase==='battle' && s.battleLeft>=9 &&
+      s.raidBest===7 && !this.saved.study && !this.saved.pending && !this.speedProof &&
+      !s.focused && !s.paused && !s.skillActive && s.view==='home' && s.mode==='normal' &&
+      !s.fever?.ready && !s.fever?.running && s.fever?.charge<1750 &&
+      s.endTick!==this.screenTick && this.rounds.slice(-3).every(r=>r.rateCapped===lead &&
+        r.damage>0 && r.byUnit?.[lead]>=.99*r.damage && r.byUnit[lead]<=r.damage) &&
+      ['attack_up','crit_mult_up'].every(k=>Number.isSafeInteger(s.items[k]) &&
+        s.items[k]>=24 && s.items[k]<=96 && !(now<this.hold[k]) && !(now<this.powerWaitUntil?.[k])));
+  }
   async prepare(api,s,now,stopped,speedReady=false,policy) {
     if (s.phase!=='battle' || !(s.battleLeft>=7) || !api.canDose || this.rounds.length<2 ||
         !backlog(s,this.saved,now) || s.endTick===this.screenTick ||

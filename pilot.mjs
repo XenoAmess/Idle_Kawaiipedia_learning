@@ -542,6 +542,14 @@ async function run(expected,onReady,progress) {
             }
           } else if (!(reserve && dosing.pick(s,now)) && now >= forecastAt && !s.paused && !s.fever.running &&
                      s.mode === 'normal' && s.view === 'home' && !policy.job) {
+            if (!gearReview && !advance && !placing && !batch && !policy.raid?.route &&
+                api.previewPower && performance.now()-started<300 && dosing.beforeForecast(s,now)) {
+              const screen=await dosing.prepare(api,s,now,()=>fs.existsSync(stop),false,policy);
+              if (screen) {
+                logEvent({...screen,beforeForecast:true});
+                continue; // Forecast from the next live read, with its actual remaining time.
+              }
+            }
             const canReview=now-policy.lastSolo>=240000 && !s.invites.length;
             // The solo cooldown still applies to battles. A known late raid
             // route can reprice surplus immediately after a preparation.
