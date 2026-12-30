@@ -663,10 +663,10 @@ async function run(expected,onReady,progress) {
                       name:gear?.name,expected:gear?.rematch?.expected,lower:gear?.rematch?.lower});
                     if (!gear) forecastAt=Math.min(forecastAt,now+60000);
                   } else if (partySize && targets) {
-                    tenScout.reviewed(targets,tenQuote);
+                    const replan=tenScout.reviewed(targets,tenQuote);
                     logEvent({event:'raid-search-review',elapsed:Date.now()-now,accepted:!!tenQuote?.passes,
                       packs:tenQuote?.packs,expected:tenQuote?.expected,offers:tenQuote?.offers,reason:tenQuote?.reason,
-                      ...(targets.tryTrim?{trim:tenQuote?.trim??false}:{})});
+                      ...(replan?{replan}:{}),...(targets.tryTrim?{trim:tenQuote?.trim??false}:{})});
                   }
                   if ((!partySize && sim.training) || training) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,

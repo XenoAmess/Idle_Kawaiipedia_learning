@@ -1922,3 +1922,37 @@ test('cooperative reload keeps only confirmed cumulative goals for a fresh twent
       [s,321,5000,[{event:'maintenance',raidGoals:{...raidGoals,owners:[t.owners[0],t.owners[0]]}}]]])
     assert.equal(resume(...args).savedRoute,undefined);
 });
+
+test('a full failed twenty-member panel retires the stale route and bounds repeated searches',async()=>{
+  const {engine,snapshot,offers}=twentyFixture(),control=await tenControl(engine,snapshot);
+  const t=tenTargets(control,{...await auditTen(engine,control,offers),offers});
+  const s={mode:'normal',view:'home',epoch:6,raidBest:7,rateCapped:t.lead,items:{crit_rate_up:900}};
+  const q=await repriceTen(engine,snapshot,40,t),step=q.allies[0].steps.at(-1);
+  q.passes=false;
+  q.expected=-.001;
+  step.holdout[6]=453;
+  step.lower=453/1024;
+  const start=()=>Object.assign(new TenScout(),{targets:t,epoch:6,next:1300000,lead:t.lead,confirmed:t});
+  for(const edit of [v=>v.won=6,v=>v.need=16,v=>v.passes=true,v=>delete v.expected,
+    v=>v.allies[0].name='absent',v=>v.allies[0].steps.at(-1).holdout.pop(),
+    v=>v.allies[0].steps.at(-1).hits.pop(),v=>v.allies[0].steps.at(-1).lower=1,
+    v=>{const r=v.allies[0].steps.at(-1);r.holdout[6]=963;r.lower=963/1024}]) {
+    const other=structuredClone(q),worker=start();
+    edit(other);
+    assert.equal(worker.reviewed(t,other,1000),undefined);
+    assert.equal(worker.targets,t);
+    assert.equal(worker.next,1300000);
+  }
+  const scout=start();
+  assert.equal(scout.reviewed(structuredClone(t),q,1000),undefined);
+  assert.deepEqual(scout.reviewed(t,q,1000),{name:q.allies[0].name,tier:10,worst:453,delay:0});
+  assert.equal(scout.targets,undefined);
+  assert.equal(scout.handoff(s,123,2000),undefined);
+  assert.equal(scout.observe(s,2000),true);
+  assert.equal(scout.observe(s,3000),undefined);
+  scout.targets=t;
+  assert.equal(scout.reviewed(t,q,91000).delay,210000);
+  assert.equal(scout.observe(s,300999),undefined);
+  assert.equal(scout.observe(s,301000),true);
+  assert.equal(scout.targets,undefined);
+});

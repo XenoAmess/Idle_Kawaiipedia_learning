@@ -3,7 +3,7 @@ import {fork} from 'node:child_process';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {analysisChild} from './analysis-child.mjs';
-import {tenControl,auditTen} from './raid-audit.mjs';
+import {tenControl,auditTen,minimumTenClearRate} from './raid-audit.mjs';
 import {screenAlly,tenTiming} from './raid-search.mjs';
 import {scoutRematch,weaponRoute} from './raid-weapons.mjs';
 import {loadEstimator,workerEstimator} from './replay.mjs';
@@ -121,7 +121,7 @@ export class TenScout {
     this.targets=this.trimBase=this.confirmed=this.repricing=this.savedRoute=undefined;
     this.won=undefined;
     this.wake=false;
-    this.refreshedAt=this.collectionRefresh=undefined;
+    this.refreshedAt=this.collectionRefresh=this.failedAt=undefined;
     this.powerReview=this.powerWindow=undefined;
     this.waitUntil=0;
     this.next=0;
@@ -157,7 +157,7 @@ export class TenScout {
       this.close();
       this.next=now+60000;
       this.log({event:'raid-search-error',reason:'timeout'});
-    } else if (this.wake && s.mode==='normal' && s.view==='home' && !s.fever?.running) {
+    } else if (this.wake && (this.targets || now>=this.next) && s.mode==='normal' && s.view==='home' && !s.fever?.running) {
       this.wake=false;
       return true;
     }
@@ -281,8 +281,27 @@ export class TenScout {
         s.rateCapped===this.lead && now>=this.started && now<this.waitUntil) return this.waitUntil;
     return 0;
   }
-  reviewed(targets,quote) {
+  reviewed(targets,quote,now=Date.now()) {
     if (targets && targets===this.targets) {
+      // Growth can move the native forecast past tier ten, removing
+      // a planned tier-nine bonus. A complete failed seed panel is
+      // evidence to search again, never to lower the acceptance floor.
+      if (targets.won===7 && !targets.weapons && quote?.won===7 && quote.need===20 &&
+          quote.passes===false && !this.child && Number.isFinite(quote.expected)) {
+        for (const ally of quote.allies??[]) for (const step of ally.steps??[]) {
+          if (![9,10].includes(step.tier) || step.hits?.length!==4 || step.holdout?.length!==8 ||
+              !targets.owners?.some(o=>o.name===ally.name)) continue;
+          const hits=[...step.hits,...step.holdout],worst=Math.min(...hits);
+          if (!hits.every(n=>Number.isSafeInteger(n) && n>=0 && n<=1024) ||
+              step.lower!==worst/1024 || step.lower>=minimumTenClearRate) continue;
+          const delay=Math.max(0,(this.failedAt??-Infinity)+300000-now);
+          this.close();
+          this.failedAt=now;
+          this.next=delay ? now+delay : 0;
+          this.wake=true;
+          return {name:ally.name,tier:step.tier,worst,delay};
+        }
+      }
       if (this.repricing===targets) {
         if (!quote?.passes) {
           this.close();
