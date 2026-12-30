@@ -1312,6 +1312,18 @@ test('keep a recently saved main repair sweep across the battle wait at minute 1
     g.watch.resume(321,g.s,t,()=>{},k=>k==='row-progress'?data:undefined);
     return g;
   };
+  const waiting=restore(now);
+  const precedes=(state={},gear={},at=now)=>waiting.watch.beforeGearScan({...waiting.s,...state},at,gear);
+  assert.equal(precedes(),true);
+  for (const key of ['nominee','review','ready','child']) assert.equal(precedes({},{[key]:{}}),false);
+  for (const state of [{epoch:2},{roster:2},{formation:'changed'},{focused:true},{paused:true},
+    {phase:'result'},{battleLeft:6},{fever:{running:true}}]) assert.equal(precedes(state),false);
+  assert.equal(precedes({},{},progress.savedAt+300001),false);
+  const small=restore(50000+899000,{...progress,checkpoint:{...checkpoint,damages:Array(1024)}});
+  assert.equal(small.watch.beforeGearScan(small.s,50000+899000,{}),false);
+  await waiting.poll(now);
+  assert.equal(waiting.sent[0].checkpoint,checkpoint);
+  assert.equal(precedes(),false);
   const g=restore(50000+899000);
   await g.poll(now);
   assert.deepEqual(g.sent[0],{frozen,checkpoint});

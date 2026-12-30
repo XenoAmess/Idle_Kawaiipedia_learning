@@ -776,6 +776,7 @@ async function run(expected,onReady,progress) {
           // candidate must be able to use its own reserved settlement.
           if (idle && !reviewed && (!reserve || gearReview) && !dosing.saved.pending && !advance &&
               !scout.child && !speedReview.child && (!formations.child || gearWatch.nominee || gearReview) &&
+              !formations.beforeGearScan(s,now,gearWatch) &&
               !zenith.child && !batch && !holdGear && (!speedSlot.reserved || gearReview) && performance.now()-started<300) {
             try {
               reviewed=!!await gearWatch.poll(api,s,now,trial,r=>{saveTrial(r);trial=r;},

@@ -639,6 +639,18 @@ export class FormationWatch {
     } catch (e) { log({event:'row-deferred',reason:e.message.slice(0,100)}); }
     return true;
   }
+  // A new inventory sweep can occupy the entire five-minute window for
+  // resuming a large saved search. Let its original offline work start
+  // first. A gear nomination or a live confirmation still takes priority.
+  beforeGearScan(s,now,gear) {
+    const progress=this.sweep,block=progress?.checkpoint;
+    return !!(block && !gear.nominee && !gear.review && !gear.ready && !gear.child &&
+      !this.queue && !this.candidate && !this.child && !this.pending &&
+      this.layout===identity(s) && this.epoch===s.epoch && progress.roster===s.roster &&
+      block.total>=32768 && block.damages.length>=block.total/2 &&
+      resumableSweep(progress,now) && now>=this.next && free(s) && s.battleLeft>=7 &&
+      !nearRecruit(s,40));
+  }
   async poll(api,s,now,log,allow=true) {
     const layout=identity(s);
     // Late rosters stop changing size. New equipment or a Zenith raise
