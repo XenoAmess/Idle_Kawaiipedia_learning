@@ -661,3 +661,27 @@ test('two successive extra rolls never count as one direct replacement',()=>{
   assert.deepEqual(plan.ids,['1']);
   assert.deepEqual(plan.witnesses,['2']);
 });
+
+test('retain earned mana for Asterism at level 999 and on the promotion to 999',async()=>{
+  for (const level of [998,999]) {
+    const t=setup(),unit=t.state.units.a;
+    t.state.asterism={version:1,units:{},rise:[]};
+    unit.constellation=level;
+    unit.mana=level===998?150:236096.06000000006;
+    const before=unit.mana;
+    t.e.addMana=(u,m)=>{
+      u.mana+=m*1.5;
+      if (u.constellation<999 && u.mana>=200) {u.mana-=200;u.constellation++;}
+    };
+    assert.equal(await t.poll(),true);
+    assert.equal(unit.mana,before+240-(level===998?200:0));
+    assert.equal(unit.constellation,999);
+    assert.equal(t.events[0].verified,true);
+    assert.equal(t.journal.at(-1).pending,undefined);
+  }
+  const t=setup();
+  t.state.asterism={version:2};
+  t.state.units.a.constellation=999;
+  assert.equal(await t.poll(),false);
+  assert.deepEqual(t.calls,[]);
+});

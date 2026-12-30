@@ -179,7 +179,7 @@ export async function bagStep(state,e,req,planFor,allowed) {
   const preview=e.salvageEquipment(trial,id,ids);
   const freeAfter=e.equipmentFreeSpace(trial,id);
   const left=trial.byUnit[id],mana=preview.mana;
-  if (drop.size!==ids.length || preview.count!==ids.length || preview.crystals!==0 ||
+  if (drop.size!==ids.length || preview.count!==ids.length || preview.crystals!==0 || (preview.passed??0)!==0 ||
       !Number.isSafeInteger(mana) || mana<=0 || !same(preview.ids.toSorted(),ids.toSorted()) ||
       !same(e.getEquipmentItems(trial,id),expected) || witnesses.some(w=>!expected.some(i=>i.instanceId===w)) ||
       !same(left.sets,owner.sets) || !same(left.equipped,owner.equipped) ||
@@ -191,7 +191,12 @@ export async function bagStep(state,e,req,planFor,allowed) {
       !Number.isFinite(balance) || !(credit>0)) throw Error('Unexpected mana input');
   while (level<e.MAX_LEVEL && balance>=e.getManaRequirement(level))
     balance-=e.getManaRequirement(level++);
-  if (level===e.MAX_LEVEL) balance=e.getManaRequirement(level);
+  // With Asterism, depositMana keeps the entire balance at the
+  // summit, even when this credit reaches the cap for the first time.
+  if (level===e.MAX_LEVEL) {
+    if (state.asterism==null) balance=e.getManaRequirement(level);
+    else if (state.asterism.version!==1 || !Number.isFinite(balance)) return null;
+  }
   if (req.steady && level!==unit.constellation) return req.commit?null:{id,name,wouldLevel:true};
   const summary={id,name,count:ids.length,used,freeAfter,baseMana:mana,credit,level,
     highest:Math.max(...qualities),extraCount:plan.extraCount,q5:plan.q5,singleCount:plan.singleCount,suspended:owner.suspended};
