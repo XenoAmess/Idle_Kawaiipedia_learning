@@ -863,3 +863,35 @@ test('only retry cheap stale preparations inside the same review window with a f
     }
   }
 });
+
+test('only a matching bulk receipt can send a displaced renewable Q6 to a new audit',async()=>{
+  const {GearWatch,displacedGear}=await import('../gear-watch.mjs');
+  const {EventEmitter}=await import('node:events');
+  const now=Date.now(),pid=21,epoch=4;
+  const trial={status:'expired',until:now-200000,change:{name:'old',unitId:'x',slot:'weapon',quality:6,to:'b'},
+    review:{renew:true,samples:80,estimates:[10,30].map(seconds=>({seconds,current:1.2,prior:1,pass:true}))},
+    evidence:{eligible:true}};
+  const receipt={pid,epoch,time:new Date(now-5000).toISOString(),action:'equip',event:'outcome',
+    result:'observed',equipmentChanged:true,slots:[{id:'x',slot:'weapon',from:'b',to:'a'}]};
+  const s={epoch,formation:'f',progress:'p',equipped:'gear',view:'home',mode:'normal',phase:'battle',
+    battleLeft:9,fever:{charge:600},endTick:500,invites:[],nextSeal:40,worn:{x:{weapon:'a'}}};
+  const offer=(row=receipt,state=s,t=trial)=>displacedGear(t,state,pid,[row],now);
+  for(const patch of [{pid:25},{epoch:1},{slots:[]},{result:'pending'},{equipmentChanged:false},
+      {time:new Date(now-4000000).toISOString()},{slots:[...receipt.slots,...receipt.slots]}])
+    assert.equal(offer({...receipt,...patch}),undefined);
+  for(const patch of [{worn:{x:{weapon:'c'}}},{focused:true},{paused:true}])
+    assert.equal(offer(receipt,{...s,...patch}),undefined);
+  for(const patch of [{status:'active'},{review:null},{status:'pending'},{undo:true},{recovered:true}])
+    assert.equal(offer(receipt,s,{...trial,...patch}),undefined);
+  const src=sample(),sent=[],events=[];
+  src.world.equipment.byUnit.x.items.forEach(i=>i.quality=6);
+  src.pool.x[0].quality=6;
+  const watch=new GearWatch(()=>Object.assign(new EventEmitter(),{send:m=>sent.push(m)}));
+  watch.reconsider(trial,s,pid,[receipt],now,e=>events.push(e));
+  const api={canWear:true,read:async()=>s,capture:async()=>structuredClone(src),
+    simulate:async()=>({epoch,damage:1000,units:[{id:'x',dps:1}]}),wear:()=>assert.fail()};
+  await watch.poll(api,s,now,trial,()=>assert.fail(),e=>events.push(e),()=>false);
+  assert.deepEqual(sent[0]?.pick,{name:'X',unitId:'x',slot:'weapon',quality:6,from:'a',to:'b'});
+  assert.equal(watch.ready,undefined);
+  assert.equal(displacedGear(trial,s,pid,[receipt,...events],now),undefined);
+});

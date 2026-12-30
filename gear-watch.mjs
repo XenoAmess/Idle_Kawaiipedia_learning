@@ -51,7 +51,47 @@ export async function largeCarryPick(snapshot,workers=withReplayWorkers,rolling=
 const launch=()=>fork(import.meta.filename,[],{windowsHide:true,
   execArgv:['--experimental-vm-modules'],stdio:['ignore','ignore','ignore','ipc']});
 
+// An expired trial is never authority to wear an item. A recent,
+// observed bulk replacement can nominate its former Q6 for a new
+// full review, even across localization changes and worker reloads.
+export function displacedGear(trial,s,pid,history,now) {
+  if (!Number.isSafeInteger(pid) || pid<1 || !Number.isSafeInteger(s.epoch) ||
+      !s.formation || s.focused || s.paused || !Array.isArray(history)) return;
+  for (const t of gearTrials(trial)) {
+    const c=t.change,r=t.review;
+    if (t.status!=='expired' || t.undo || t.recovered || c?.quality!==6 || !c.to ||
+        !['weapon','jewel'].includes(c.slot) || r?.renew!==true || r.samples!==80 ||
+        !t.evidence?.eligible || !Number.isSafeInteger(t.until) ||
+        ![10,30].every((seconds,i)=>{
+          const q=r.estimates?.[i];
+          return q?.seconds===seconds && q.pass && q.prior>0 && Number.isFinite(q.current) &&
+            q.current>=1.05*q.prior;
+        })) continue;
+    const owner=c.unitId,slot=c.slot;
+    const receipt=history.findLast(e=>e.event==='outcome' && e.action==='equip' &&
+      Array.isArray(e.slots) && e.slots.some(x=>x.id===owner && x.slot===slot));
+    if (!receipt || receipt.result!=='observed' || receipt.equipmentChanged!==true ||
+        receipt.pid!==pid || receipt.epoch!==s.epoch) continue;
+    const at=Date.parse(receipt.time);
+    const match=receipt.slots.filter(x=>x.id===owner && x.slot===slot);
+    if (!(at>=t.until && now>=at && now-at<3600000 && at-t.until<86400000) ||
+        match.length!==1 || match[0].from!==c.to || !match[0].to || match[0].to===c.to ||
+        s.worn?.[owner]?.[slot]!==match[0].to || history.some(e=>e.event==='gear-confirm-start' &&
+          e.displaced===at && e.slot===slot && e.unitId===owner)) continue;
+    const pick={unitId:owner,slot,quality:6,from:match[0].to,to:c.to};
+    if (canPairGear(trial,s,now,pick)) return {pick,at:now,epoch:s.epoch,
+      formation:s.formation,checked:1,displaced:at};
+  }
+}
+
 export class GearWatch {
+  reconsider(trial,s,pid,history,now,log) {
+    if (this.nominee || this.child || this.review || this.ready) return;
+    const offer=displacedGear(trial,s,pid,history,now);
+    if (!offer) return;
+    this.nominee=offer;
+    log({event:'gear-reconsider',unitId:offer.pick.unitId,slot:offer.pick.slot,age:now-offer.displaced});
+  }
   next=0;
   constructor(spawn=launch,workers) { this.spawn=spawn; this.workers=workers; }
   close() {
@@ -161,6 +201,10 @@ export class GearWatch {
     if (!snapshot?.pool) return;
     // Only the item identity crosses the two stages. New inventory, level
     // and elixir totals are priced again, including every frame pair.
+    if (offer?.displaced) {
+      const name=snapshot.world.units[offer.pick.unitId]?.name;
+      offer.pick={...offer.pick,name};
+    }
     if (offer && !gearOptions(snapshot).some(c=>isDeepStrictEqual(c,offer.pick))) {
       this.nominee=undefined;
       log({event:'gear-discarded',reason:'candidate no longer available'});
@@ -180,6 +224,7 @@ export class GearWatch {
       this.review={at:now,epoch:s.epoch,formation:s.formation,equipped:s.equipped,progress:s.progress,offer,
         board:s.collection?.revision,stars:s.collection?.starRevision};
       log({event:'gear-confirm-start',name:offer.pick.name,slot:offer.pick.slot,
+        ...(offer.displaced?{unitId:offer.pick.unitId,displaced:offer.displaced}:{}),
         wait:Math.max(0,now-(offer.nominated??offer.at)),...(offer.retries?{retry:offer.retries}:{}),...(study?{observations:study.after.length}:{})});
     }
     child.once('message',msg=>{

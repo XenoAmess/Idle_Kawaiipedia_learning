@@ -122,6 +122,7 @@ async function run(expected,onReady,progress) {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
+        let checkDisplaced=true;
         tenScout.resume(initial,attachedPid,Date.now(),history);
         const lastHeld=new Map(),retentionRetries=new WeakMap(),rowPrices=new RowGearPrices();
         for (const t of gearTrials(trial)) {
@@ -197,6 +198,10 @@ async function run(expected,onReady,progress) {
               logEvent({event:'gear-release',reason:release,id:t.change.unitId,slot:t.change.slot});
             }
           }
+          if (checkDisplaced && !s.focused && !s.paused && s.view==='home') {
+            gearWatch.reconsider(trial,s,attachedPid,history,now,logEvent);
+            checkDisplaced=false;
+          }
           const resumed=policy.resumeMenu(s,now);
           if (resumed) logEvent(resumed);
           const publicState = publicStatus(s,policy.job);
@@ -239,6 +244,8 @@ async function run(expected,onReady,progress) {
           for (const outcome of outcomes) {
             logEvent(outcome);
             projection.settle(outcome);
+            if (outcome.action==='equip' && outcome.result==='observed')
+              gearWatch.reconsider(trial,s,attachedPid,[{...outcome,time:new Date(now).toISOString()}],now,logEvent);
             if (outcome.action === 'start' && outcome.result === 'observed') {
               policy.observeChallenge(outcome);
               if (outcome.won===false) {
@@ -339,6 +346,18 @@ async function run(expected,onReady,progress) {
               }
               continue; // Re-read stock and control even on a lost reply.
             }
+          }
+          // An expired trial can only nominate the precise item displaced
+          // by our own bulk operation. Reserve nothing until a fresh native
+          // control starts the usual independent gear review.
+          if (gearWatch.nominee?.displaced && !gearReview && !gearWatch.child &&
+              !advance && !policy.job && !placing && !batch && !speedReview.child &&
+              !dosing.saved.pending && !dosing.saved.study && !zenith.child && !scout.child &&
+              !formations.child && s.phase==='battle' && s.battleLeft>=7 && performance.now()-started<300) {
+            try {
+              if (await gearWatch.poll(api,s,now,trial,r=>{saveTrial(r);trial=r;},logEvent,()=>fs.existsSync(stop)))
+                continue;
+            } catch (error) { logEvent({event:'gear-scan-error',message:error.message.slice(0,120)}); }
           }
           // Two independent, high-margin support audits can justify using
           // one opening ahead of a routine refill. No unfinished study,
