@@ -114,6 +114,34 @@ test('a native one-row mean needs matching raw moments and each subset must be a
   assert.deepEqual(stable.result.omitted,[]);
 });
 
+test('only a repeated plain Q6 weapon pair with a reproduced native gain can be held',()=>{
+  const make=()=>{
+    const f=fixture();
+    for(const item of f.items) Object.assign(item,{quality:6,firstSpecial:false,extraSpecialEffects:[]});
+    f.pair.repeated=true;
+    f.row.gain=f.gains[0];
+    return f;
+  };
+  const held=make().run();
+  assert.deepEqual(held.omitted,['x']);
+  assert.equal(held.checks[0].quality,6);
+  const stable=make();
+  stable.gains[2]=.03;
+  assert.deepEqual(stable.run().omitted,[]);
+  for(const edit of [f=>delete f.pair.repeated,f=>f.items[1].quality=5,f=>f.items[0].signature=0,
+    f=>f.items[1].specialEffect='echo',f=>f.items[1].extraSpecialEffects.push('echo'),
+    f=>f.items[0].firstSpecial=true,f=>f.items[0].secondSpecialEffect='heavy',
+    f=>f.items[1].reforge={},f=>f.items[0].locked=true,f=>f.owner.pending={},
+    f=>f.items.push({...f.items[1]}),f=>f.row.ability=true,f=>f.row.gain=.011,
+    f=>f.row.losesOwn=true,f=>f.row.to='new',f=>f.request.bestUnits.push('x')]){
+    const f=make();
+    edit(f);
+    const r=f.run();
+    assert.deepEqual(r.checks,[]);
+    assert.deepEqual(r.omitted,[]);
+  }
+});
+
 test('only a repeated pair uses seven-sample blocks to detect hidden disagreement',()=>{
   for (const [blocks,hold] of [
     [[.06,-.004,.03,-.002],true],

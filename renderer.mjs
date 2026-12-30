@@ -1976,8 +1976,18 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
         checks.some(c=>c.id===id) || !ids.includes(id) ||
         ids.indexOf(id)!==ids.lastIndexOf(id) || id===request.omitOwner || id===request.omitPartner ||
         request.omitInactive?.includes(id) || !(unit?.constellation>0) || owner?.equipped?.[slot]!==from ||
-        ![from,to].every(key=>owner.items?.some(x=>x.instanceId===key && x.ownerUnitId===id &&
-          x.slot===slot && x.quality>=1 && x.quality<=5 && !x.legacy && !x.locked))) continue;
+        !Array.isArray(owner.items)) continue;
+    const pair=[from,to].map(key=>owner.items.filter(x=>x.instanceId===key));
+    if (pair.some(xs=>xs.length!==1)) continue;
+    const items=pair.flat();
+    if (items.some(x=>x.ownerUnitId!==id || x.slot!==slot || x.legacy || x.locked)) continue;
+    // Only a verified A-B-A cycle can nominate two ordinary Q6 weapons.
+    // Never apply the rule to a first reversal, a mixed pair or an ability.
+    const six=slot==='weapon' && !measured && change.repeated===true && !owner.pending &&
+      items.every(x=>x.quality===6 && x.signature==null && x.firstSpecial===false &&
+        x.specialEffect==null && x.secondSpecialEffect==null && Array.isArray(x.extraSpecialEffects) &&
+        !x.extraSpecialEffects.length && !x.reforge && !x.autoSalvage && x.legacyBonuses==null);
+    if (!six && !items.every(x=>x.quality>=1 && x.quality<=5)) continue;
     const row=screen?.rows?.find(x=>x.unitId===id && x.slot===slot && x.from===from && x.to===to);
     if (!row || row.losesOwn || (!measured && row.ability!==false) || !screen.chosen?.has(row) ||
         !screen.root?.contains(row.node) || row.node?.dataset?.unit!==id ||
@@ -2004,7 +2014,9 @@ export function checkedRecommendation(request,recent,screen,state,placeOf,outloo
     };
     const gains=[score(samples),score(samples.slice(0,14)),score(samples.slice(14))];
     if (!gains.every(Number.isFinite)) continue;
-    const check={id,name:unit.name,gains,hold:gains[1]*gains[2]<0,...(averaged?{moments:28}:{})};
+    if (six && (!(row.gain>0) || !Number.isFinite(row.gain) || Math.abs(row.gain-gains[0])>1e-9)) continue;
+    const check={id,name:unit.name,gains,hold:gains[1]*gains[2]<0,
+      ...(averaged?{moments:28}:{}),...(six?{quality:6}:{})};
     // After an observed A-B-A cycle the two halves can still hide
     // disagreement. Do not penalize one small dissenting block.
     if (change.repeated && !check.hold) {
