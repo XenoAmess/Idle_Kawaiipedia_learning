@@ -528,9 +528,9 @@ test('a dominant power batch still needs a live positive rival when the team tot
     }
     uses=1000;drift=false;full=false;
     delete s.items[other];
-    for (const stock of [...Array.from({length:20},(_,i)=>i+4),193,210,211,384]) {
+    for (const stock of [...Array.from({length:20},(_,i)=>i+4),193,210,211,384,2794,2796]) {
       s.items[item]=stock;
-      if (stock>192) uses=stock*50;
+      if (stock>192) uses=stock>=2794?27503:stock*50;
       const step=Math.floor(stock/4);
       const quote=async (parallel,second=false)=>{
         carry=[];priced=[];
@@ -559,7 +559,7 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.deepEqual(await quote(true,true),original);
         s.resultLeft=9;
       }
-      if (stock===10 || stock===210) {
+      if (stock===10 || stock===210 || stock===2796) {
         assert.deepEqual(await quote('mismatch'),original);
         assert.deepEqual(carry,[3,step,2*step,stock]);
       }

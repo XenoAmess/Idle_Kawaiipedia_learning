@@ -411,8 +411,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   let parallel,quarter,half,full;
   const cached=new Map();
   if (powerRivals && pairedPower && finalists.length===3) {
+    // Only a compact comparison substitutes the opening three for
+    // the first quarter. A wide trial verifies both quarter steps
+    // and still measures the entire proposed dose in the renderer.
     const carry=finalists.find(p=>p.amount===3 && baseline.units.some(u=>u.id===p.id &&
-      u.dps*30>=base*.99 && u.uses[item]>=48 && (stock<=96 || stock*50<=u.uses[item])) && rounds.every(r=>r.byUnit[p.id]>=r.damage*.99));
+      u.dps*30>=base*.99 && u.uses[item]>=48 && (quartersPower || stock<=96 || stock*50<=u.uses[item])) && rounds.every(r=>r.byUnit[p.id]>=r.damage*.99));
     if (carry) {
       const ids=[carry.id,...finalists.filter(p=>p!==carry).map(p=>p.id)];
       const order=early && prescreen && prepared.ids[0]===carry.id && ids.every(id=>prepared.ids.includes(id)) ?
