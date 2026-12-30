@@ -1,6 +1,6 @@
 # 实验交接
 
-10:46 运行 ee5b787。Soyoka 两槽均已实装并验证，下一轮查看 Ruka、Abyssaria 的复核。阵容进度 24,576 / 39,220，交接应避开有效换装与用药窗口。待核对 elixir-rate-recheck-skipped 是否有实际触发和恢复。
+10:49 运行 ee5b787，已确认 Soyoka 两槽、Ruka 武器。等待 Abyssaria 武器，新进度 33,792 / 39,220。交接前避开换装、补给和阵容复核，交接后核对 star-focus、raid-training、elixir-rate-recheck-skipped 和动态满位。
 
 ## 实时核对
 

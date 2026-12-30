@@ -311,6 +311,48 @@ test('use spare result time before capped critical quotes or during a confirmed 
   assert.equal(check(s,rounds,8000),undefined);
 });
 
+test('leaving a full dynamic hunt retires one review but respects real changes and manual control',()=>{
+  const saved=[],persist=r=>saved.push(r);
+  const worker=new StarFocus({expected:'a',changed:100,reviewed:600000},persist);
+  const c={starId:'a',huntLimit:3,huntIds:['a','b','c'],search:{id:'b',kind:'sacrament'}};
+  worker.observe(c);
+  assert.equal(saved.at(-1).hunted,true);
+  for (const patch of [{huntIds:['b','c']},{huntIds:['b','c','c']},{huntIds:['b','c','d'],search:null},
+      {huntIds:['a','c','b']},{huntLimit:4,huntIds:['a','b','c','d']}]) {
+    assert.equal(worker.observe({...c,...patch}),undefined);
+    assert.equal(worker.next,1500000);
+  }
+  const outside={...c,huntLimit:4,huntIds:['b','c','d','e']};
+  assert.equal(worker.observe(outside).event,'star-reprice');
+  assert.equal(worker.next,900100);
+  const h=new StarFocus(saved.at(-1),persist);
+  assert.equal(h.next,900100);
+  h.next=1400000;
+  assert.equal(h.observe({...outside,search:{id:'c',kind:'pin'}}),undefined);
+  assert.equal(h.next,1400000);
+  assert.equal(h.observe({...outside,starId:'b'}).event,'star-preserved');
+  assert.equal(saved.at(-1).manual,true);
+});
+
+test('a star outside the hunt can precede surplus chance only on a clean dominant opening',()=>{
+  const {worker,s,rounds}=spareBattle();
+  const items={attack_up:0,crit_mult_up:0,crit_rate_up:1291,speed_up:26};
+  Object.assign(s,{phase:'result',resultLeft:9.5,rateCapped:'a',surplusCarry:'a',raidBest:7,
+    items,fever:{charge:800},collection:{starId:'a',huntIds:['b','c','d'],huntLimit:3,
+      search:{id:'b',kind:'sacrament'}}});
+  for(const r of rounds) r.rateCapped='a';
+  const check=(diff={},rows=rounds,protect=false)=>worker.opening({...s,...diff},500,rows,'crit_rate_up',undefined,protect);
+  assert.equal(check(),'outside-hunt-before-rate');
+  assert.equal(check({},rounds,true),undefined);
+  assert.equal(check({},rounds.slice(1)),undefined);
+  for (const patch of [{raidBest:6},{surplusCarry:'b'},{paused:true},{focused:true},{resultLeft:8.9},
+    {fever:{charge:1650}},{collection:{...s.collection,huntIds:['b','c','a']}},
+    {collection:{...s.collection,huntLimit:4}},{items:{...items,attack_up:1}},
+    {items:{...items,speed_up:39}}]) assert.equal(check(patch),undefined);
+  rounds[0].byUnit={a:90,b:10};
+  assert.equal(check(),undefined);
+});
+
 test('a real cap crossing cancels the hold once, survives restart and requires a fresh review',async()=>{
   const f=trial(),c=f.s.collection;
   const saves=[],persist=x=>saves.push(x);

@@ -9,6 +9,21 @@ function trackCap(state,c) {
   return state.belowCap===belowCap ? state : {...state,belowCap};
 }
 
+// Only a complete live roster with a matching collectible can
+// invalidate an earlier review. Rotating the search within it cannot.
+function huntingStar(c) {
+  const ids=c?.huntIds;
+  if (!c?.starId || !Number.isSafeInteger(c.huntLimit) || c.huntLimit<=0 ||
+      !Array.isArray(ids) || ids.length!==c.huntLimit || !ids.every(Boolean) ||
+      new Set(ids).size!==ids.length || !ids.includes(c.search?.id) || !c.search.kind) return;
+  return ids.includes(c.starId);
+}
+
+function trackStar(state,c) {
+  const tracked=trackCap(state,c),hunted=huntingStar(c);
+  return hunted===undefined || tracked.hunted===hunted ? tracked : {...tracked,hunted};
+}
+
 // Compare opportunities to earn personal star bonuses. This is a
 // relative score, not a drop rate or an estimate of realized damage.
 // Avoid trading away progress on an ongoing collection search.
@@ -141,12 +156,21 @@ export class StarFocus {
     }
     // Persist the edge, including the time between observing it and the
     // next safe settlement. Extra copies cannot keep cancelling backoff.
-    const tracked=trackCap(state,c);
+    const tracked=trackStar(state,c);
     if (tracked===state) return;
     if (state.belowCap && !tracked.belowCap) {
       this.next=this.nextBattle=0;
       this.persist(this.saved={...tracked,capDue:true,capAt:Date.now()});
       return {event:'star-reprice',reason:'personal star cap reached',selected:c.star};
+    }
+    if (state.hunted && tracked.hunted===false && Number.isFinite(state.reviewed)) {
+      // A previous decision to keep the star was priced on the old
+      // boost. Preserve the cooldown for a real change across restarts.
+      const {reviewed,...withoutReview}=tracked;
+      this.next=tracked.capDue || !Number.isFinite(state.changed)?0:state.changed+900000;
+      this.nextBattle=0;
+      this.persist(this.saved=withoutReview);
+      return {event:'star-reprice',reason:'selection left full hunt',selected:c.star};
     }
     this.persist(this.saved=tracked);
   }
@@ -178,6 +202,12 @@ export class StarFocus {
           (s.items.attack_up===0)!==(s.items.crit_mult_up===0)) return 'star-cap-after-pack';
     }
     const carry=s.rateCapped;
+    if (item==='crit_rate_up' && !protectPower && s.raidBest===7 && s.resultLeft>=9 &&
+        s.fever.charge<1650 && small('attack_up',0) && small('crit_mult_up',0) &&
+        small('speed_up',38) && Number.isSafeInteger(s.items.crit_rate_up) && s.items.crit_rate_up>=192 &&
+        huntingStar(s.collection)===false && carry && s.surplusCarry===carry && observedStars(rounds) &&
+        rounds.slice(-3).every(r=>r.rateCapped===carry && r.byUnit[carry]>=r.damage*.999999 &&
+          r.byUnit[carry]<=r.damage)) return 'outside-hunt-before-rate';
     if (item==='crit_rate_up' && s.resultLeft>=9 && s.items?.crit_rate_up>=12 &&
         s.items.crit_rate_up<192 && s.items.attack_up===0 && s.items.crit_mult_up===0 &&
         carry && rounds.slice(-3).every(r=>r.rateCapped===carry && r.damage>0 &&
@@ -243,7 +273,7 @@ export class StarFocus {
     if (!plan) {
       const [winner,runner]=rankStars(profile,sims[1]);
       if (!winner) return;
-      this.persist(this.saved=trackCap({...state,reviewed:now,capDue:false},end.collection));
+      this.persist(this.saved=trackStar({...state,reviewed:now,capDue:false},end.collection));
       this.next=now+900000;
       return {event:'star-review',checked:profile.cases.length,selected:s.collection.star,
         ...(holdOnly?{holdOnly:true}:{}),
@@ -264,7 +294,7 @@ export class StarFocus {
     const verified=result?.verified===true && last.collection?.starId===pending.to;
     if (verified) {
       this.next=now+900000;
-      this.persist(this.saved=trackCap({expected:pending.to,changed:now},last.collection));
+      this.persist(this.saved=trackStar({expected:pending.to,changed:now},last.collection));
     }
     return {event:'star-focus',...plan,actual,verified};
   }
