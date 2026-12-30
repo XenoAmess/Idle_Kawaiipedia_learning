@@ -179,10 +179,15 @@ export class SpeedReview {
   sameSmallBoard(s,now) {
     const a=this.starting.collection,b=s.collection,low=this.lowGain;
     if (a?.revision===b?.revision) return true;
-    return low.weak && now-low.at<300000 && s.rateCapped===this.id && s.smallCarrySpeed===low.speed &&
-      Number.isSafeInteger(a?.revision) && b?.revision===a.revision+1 &&
-      Number.isSafeInteger(a.nextId) && a.nextId===b.nextId &&
-      Array.isArray(a.boards) && a.boards.length>0 && a.mounted && b.mounted &&
+    if (!low.weak || now-low.at>=300000 || s.rateCapped!==this.id || s.smallCarrySpeed!==low.speed ||
+        !Number.isSafeInteger(a?.revision) || !Number.isSafeInteger(b?.revision) || b.revision<=a.revision ||
+        !Array.isArray(a.boards) || !a.boards.length) return false;
+    // Several drops can advance inventory without changing any full
+    // board. Only extend the scheduling hint for a tiny rejected stack.
+    if (b.revision>a.revision+1 && !(low.amount<=13 && a.boards.every(board=>
+        board?.pin===0 && board.sticker===0 && Array.isArray(board.placed) && board.placed.length))) return false;
+    return Number.isSafeInteger(a.nextId) && a.nextId===b.nextId &&
+      a.mounted && b.mounted &&
       JSON.stringify(a.mounted)===JSON.stringify(b.mounted) && JSON.stringify(a.boards)===JSON.stringify(b.boards);
   }
   // A previous sub-1% screen can defer an identical small stack only.

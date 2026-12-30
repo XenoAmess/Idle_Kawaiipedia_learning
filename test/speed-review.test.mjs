@@ -516,6 +516,24 @@ test('only a very weak fast screen can defer rechecks across doses on an unchang
     assert.equal(x.r.eligible({...fresh,collection:{...fresh.collection,...diff}},x.due),true);
   for (const diff of [{items:{speed_up:26}},{rateCapped:'b'},{smallCarrySpeed:9346}])
     assert.equal(x.r.eligible({...fresh,...diff},x.due),true);
+  // Two unmounted drops between reviews of the same 13 bottles.
+  const full=await make(.001266,10273);
+  const start=full.r.starting.collection={...board,revision:74,
+    boards:[{...board.boards[0],pin:0,sticker:0}]};
+  const after={...full.state,collection:{...structuredClone(start),revision:76}};
+  assert.equal(full.r.eligible(after,full.due),false);
+  assert.equal(full.r.preparePause({...after,phase:'result',resultLeft:3},full.due),false);
+  assert.equal(full.r.eligible(after,full.due+180000),true);
+  assert.equal(full.r.refill({...after,supply20:true},full.due,{}),undefined);
+  assert.equal(full.r.current(after,full.due),undefined);
+  for (const diff of [{revision:73},{revision:76.5},{starRevision:9},{nextId:203},{mounted:{}},
+    {boards:[{...start.boards[0],placed:[{id:1,x:3}]}]}])
+    assert.equal(full.r.eligible({...after,collection:{...after.collection,...diff}},full.due),true);
+  for (const k of ['pin','sticker']) {
+    start.boards[0][k]=after.collection.boards[0][k]=1;
+    assert.equal(full.r.eligible(after,full.due),true);
+    start.boards[0][k]=after.collection.boards[0][k]=0;
+  }
   const n=events.length;
   for (const at of [due,due+1]) r.observe(state,at,e=>events.push(e));
   assert.deepEqual(events.slice(n),[{event:'speed-audit-small-hold',stock:13,remaining:180000}]);
