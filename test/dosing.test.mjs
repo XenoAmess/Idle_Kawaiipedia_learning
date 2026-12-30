@@ -1328,3 +1328,29 @@ test('a new well rematch must not release negligible secondary chance doses into
   for (const plan of [{gain:1e20},{expectedGain:1e20},{observedShare:.001},{share:.001}])
     assert.equal(check({},plan),undefined);
 });
+
+test('late well rate expiry yields three results even with two or zero other bottles',async()=>{
+  for(const raidBest of [7,8,9,10]) for(const attack_up of [2,0]) {
+    const d=ready(),state={...s,raidBest,well:{},stage20Pack:false,supply20:false,rateCapped:'a',
+      surplusCarry:'a',items:{crit_rate_up:2578,attack_up,crit_mult_up:0,speed_up:0}};
+    for(const endTick of [7300,7400]) {
+      let reads=0;
+      const q={...state,endTick},now=endTick===7300?201000:221000;
+      assert.equal(d.pick(q,now),'crit_rate_up');
+      const e=await d.attempt({...mock,read:async()=>reads++?{...q,resultLeft:1}:q,
+        simulate:async()=>null,dose:()=>assert.fail('expired')},q,now);
+      assert.equal(e.reason,'Elixir settlement expired');
+      assert.equal(e.rateDelay,endTick===7400 && [8,9].includes(raidBest)?70000:undefined);
+    }
+    if ([8,9].includes(raidBest)) {
+      for(const ms of [20000,40000,60000]) {
+        const item=d.pick(state,221000+ms);
+        if (attack_up) assert.equal(item,'attack_up');
+        else assert.ok(!item);
+      }
+      assert.equal(d.due(state,241000,0,false,false,true),'crit_rate_up');
+      assert.equal(d.pick(state,301000),'crit_rate_up');
+      assert.equal(d.saved.pending,undefined);
+    }
+  }
+});

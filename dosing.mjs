@@ -337,6 +337,11 @@ export function negligibleAllies(byUnit,lead,total) {
   return others>0 && others<=total*1e-11;
 }
 
+function lateWellCarry(s) {
+  return (s.raidBest===8 || s.raidBest===9) && s.well && s.stage20Pack===false &&
+    s.supply20===false && s.rateCapped && s.surplusCarry===s.rateCapped;
+}
+
 export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,reserve) {
   const stock=s.items?.crit_rate_up;
   if (!s.rateCapped || !(stock>=12 && plan?.share<.001 && plan.expectedGain<baseline*1e-6)) return;
@@ -354,8 +359,7 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,
   // The last two well gates each add five members. Do not discard
   // surplus as rounding-scale secondary gains after tier eighteen.
   // This is a bounded scheduling hold, never a training price.
-  const lateWell=(s.raidBest===8 || s.raidBest===9) && s.well && s.stage20Pack===false &&
-    s.supply20===false && s.surplusCarry===s.rateCapped;
+  const lateWell=lateWellCarry(s);
   const keep=lateWell?5000:s.raidBest===7?2500:0;
   if (issue && !s.focused && !s.paused && Number.isSafeInteger(stock) && stock>=48 &&
       Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<keep &&
@@ -925,11 +929,13 @@ export class Dosing {
         // A capped secondary quote can consume the entire result every
         // round. Give it one fresh retry, then leave the next three
         // settlements to other stacks. A new priced training plan can
-        // still use the existing secondaryTraining path.
+        // still use the existing secondaryTraining path. In the final
+        // well tiers even a two-bottle remainder or unpaid solo can
+        // be starved by consecutive full rate comparisons.
         let rateDelay;
         if (item==='crit_rate_up' && s.rateCapped && s.surplusCarry===s.rateCapped &&
             Number.isSafeInteger(stock) && stock>=48 && Number.isSafeInteger(tick) &&
-            (s.items.attack_up>=24 || s.items.crit_mult_up>=24)) {
+            (s.items.attack_up>=24 || s.items.crit_mult_up>=24 || lateWellCarry(s))) {
           const last=this.rateExpiry;
           if (last?.tick+100===tick && last.epoch===epoch && last.carry===s.rateCapped &&
               last.stock===stock && now>last.at && now-last.at<40000) {
