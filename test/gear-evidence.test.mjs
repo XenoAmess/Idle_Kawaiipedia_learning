@@ -750,6 +750,42 @@ test('row preparation runs four complete panels once and consumes the matching i
   await assert.rejects(cache.poll(s,change,[4],1001,()=>({...s.reference,dps:{x:2}}),jobs),/control mismatch/);
 });
 
+test('repeated level rewards leave the next settlement free for an exact row price',async()=>{
+  const s=sample(),cache=new RowGearPrices(),change={unitId:'x',to:'b'};
+  let jobs=0,controls=0;
+  const run=(now,settlement=false)=>cache.poll(s,change,[4],now,()=>{
+    controls++;return s.reference;
+  },(data,send)=>{jobs++;return workers(s,send);},8000,settlement);
+  const gain=(endTick,levels)=>cache.observe({endTick,levels,levelReward:{before:80,after:82}});
+  gain(10,32881);
+  assert.equal(cache.available('battle'),true);
+  gain(110,32883);
+  assert.equal(cache.available('battle'),false);
+  assert.equal(await run(1000),undefined);
+  assert.equal(jobs,0);
+  await run(11000,true);
+  await cache.pending;
+  cache.job.replayMs=9000;
+  s.world.units.x.favoriteSeconds=60;
+  assert.equal(await run(21000),undefined);
+  assert.equal(cache.available('battle'),false);
+  assert.equal(jobs,1);
+  assert.equal(controls,0);
+  assert.equal(cache.available('result'),true);
+  await run(31000,true);
+  assert.equal(cache.available('battle'),true);
+  const result=await run(41000);
+  assert.deepEqual(result.prices.map(p=>p.after),[1020,1020]);
+  assert.equal(jobs,2);
+  assert.equal(controls,1);
+  assert.equal(cache.available('battle'),false);
+  cache.observe({endTick:210,levels:32883});
+  assert.equal(cache.available('battle'),true);
+  await run(51000);
+  await cache.pending;
+  assert.equal(jobs,3);
+});
+
 test('stale or changed row inputs must start over before any live comparison',async()=>{
   for(const mutate of [s=>s.world.units.x.favoriteSeconds=60,s=>s.world.units.x.position=9,
       s=>s.world.units.x.element='fire',s=>s.stats={x:{attack:5}},s=>s.world.equipment.byUnit.x.items[0].quality++,

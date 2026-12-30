@@ -297,6 +297,7 @@ async function run(expected,onReady,progress) {
             logEvent(sample);
           }
           if (sample?.event === 'round') {
+            rowPrices.observe(sample);
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
             if (study?.reason==='complete' && performance.now()-started<300 && handoff(study)) return;

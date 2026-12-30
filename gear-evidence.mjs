@@ -152,8 +152,18 @@ export async function compareGear(snapshot,change,control,workers=withReplayWork
 // One read-only job per connection. A later battle must independently
 // reproduce the complete replay inputs before it can use the panels.
 export class RowGearPrices {
+  observe(round) {
+    // When consecutive rewards raise levels, a battle snapshot will be
+    // obsolete before the next opening. Keep that worker free for payout.
+    const last=this.lastRound;
+    this.afterRewards=!!last && round.endTick>last.tick && round.levels>last.levels &&
+      last.leveled && round.levelReward?.after>round.levelReward?.before;
+    this.lastRound={tick:round.endTick,levels:round.levels,
+      leveled:round.levelReward?.after>round.levelReward?.before};
+  }
   available(phase) {
-    return !this.pending || (phase==='battle' && this.job?.settlement===true);
+    if (phase==='battle' && this.job?.settlement) return true;
+    return !this.pending && !(phase==='battle' && this.afterRewards && !this.job);
   }
   async poll(snapshot,change,scope,now,control,workers=withReplayWorkers,budgetMs=8000,settlement=false) {
     const deadline=performance.now()+budgetMs;
@@ -197,6 +207,12 @@ export class RowGearPrices {
         if (error.message==='Equipment review timed out') throw Error('Same-battle gear comparison timed out');
         throw error;
       }
+    }
+    if (!settlement && this.afterRewards) {
+      // The complete input failed to match and a fresh same-battle
+      // comparison did not fit. Do not occupy the following settlement.
+      this.job=undefined;
+      return;
     }
     const job=this.job={key,request,at:now,settlement};
     this.pending=(async()=>{
