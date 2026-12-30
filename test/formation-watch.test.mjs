@@ -22,6 +22,30 @@ function trial() {
   return {s,sim,child,sent,saved,maps,logs,watch,poll,complete,api};
 }
 
+test('maintenance keeps the original swap deadline through takeover without bringing back candidates',async()=>{
+  const start=2_000_000,until=start+1_800_000;
+  const receipt={event:'row-applied',time:new Date(start+5000).toISOString(),verified:true};
+  const restore=(history,now=start+600000,focus=false)=>{
+    const f=trial();
+    f.watch.resume(321,{...f.s,focused:focus},now,()=>{},()=>undefined,history);
+    return f;
+  };
+  const saved={...receipt,cooldownUntil:until};
+  const f=restore([saved,{event:'row-deferred'}],start+600000,true);
+  assert.equal(f.watch.cooldown,until);
+  assert.equal(f.watch.candidate,undefined);
+  f.watch.close();
+  await f.poll(start+700000);
+  assert.equal(f.sent.length,1);
+  assert.equal(f.watch.cooldown,until);
+  assert.equal(restore([receipt]).watch.cooldown,until+5000);
+  assert.equal(restore([saved],until-1).watch.cooldown,until);
+  assert.equal(restore([saved],until).watch.cooldown,undefined);
+  assert.equal(restore([{...saved,cooldownUntil:until+60000}]).watch.cooldown,until+5000);
+  for(const change of [{event:'row-deferred'},{verified:false},{time:'bad'},{time:new Date(until).toISOString()}])
+    assert.equal(restore([{...saved,...change}]).watch.cooldown,undefined);
+});
+
 test('refresh once per formation and publish matching offline evidence only',async()=>{
   const f=trial();
   await f.poll();

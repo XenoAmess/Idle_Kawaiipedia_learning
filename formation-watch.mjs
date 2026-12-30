@@ -19,6 +19,7 @@ import {ReplayGate,withReplayWorkers} from './replay-worker.mjs';
 import {auditCandidates,auditShortlist,auditRowGroup,hasFrameSignal,confirmationPlans} from './row-audit.mjs';
 import {writeFormationMap} from './formation-map.mjs';
 
+const swapInterval=30*60*1000;
 const line=u=>Math.floor(u.position/5);
 const arrangement=p=>JSON.stringify([Object.entries(p.positions).sort(),Object.entries(p.elements).sort()]);
 // A newly filled active row can sit between a gap and a new partial
@@ -413,6 +414,15 @@ export class FormationWatch {
   // A finished shortlist takes a fresh live control for every audit.
   resume(pid,s,now,log,read=readLocal,history=[]) {
     this.pid=pid;
+    // A takeover prevents resuming work but must not erase the last
+    // verified write. Older receipts only have the completion clock.
+    const last=history.findLast(e=>e.event==='row-applied' && e.verified===true);
+    const at=Date.parse(last?.time);
+    if (at<=now && now-at<swapInterval) {
+      const saved=last.cooldownUntil;
+      const until=Number.isSafeInteger(saved) && saved>=at && saved<=at+swapInterval ? saved : at+swapInterval;
+      if (until>now) this.cooldown=Math.max(this.cooldown??0,until);
+    }
     if (!Number.isSafeInteger(pid) || pid<1 || this.child || this.queue || s.focused || s.paused) return;
     try {
       const report=read('row-review');
@@ -703,8 +713,8 @@ export class FormationWatch {
     this.nomination=undefined;
     try {
       const result=await autoRows(api,s,record,now,stopped);
-      if (result) log(result);
-      if (result?.verified) this.cooldown=now+1800000;
+      if (result?.verified) this.cooldown=now+swapInterval;
+      if (result) log(result.verified ? {...result,cooldownUntil:this.cooldown} : result);
     } catch (e) { log({event:'row-deferred',reason:e.message.slice(0,100)}); }
     return true;
   }
