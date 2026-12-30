@@ -886,7 +886,7 @@ async function run(expected,onReady,progress) {
           const canYield=!yielding && idle && api.canDose && !advance && !placing && !gearReview &&
             formations.child && !formations.finished && !formations.jointConfirmation(s,now);
           const retry=canYield && dosing.powerRetryWindow(s,now);
-          const pair=canYield && !retry && dosing.powerPairWindow(s,now);
+          const pair=canYield && !retry && dosing.powerPairWindow(s,now,formations.hold && nextDose);
           const available=formations.reserveSpeed(!!(yielding || retry || pair),
             retry || pair ? event=>logEvent({...event,endTick:s.endTick,
               ...(retry?{powerRetry:retry}:{powerPair:pair})}) : logEvent,!!prePause);

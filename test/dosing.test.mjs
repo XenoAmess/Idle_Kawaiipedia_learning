@@ -1262,3 +1262,26 @@ test('only a current two-stack carry screen can borrow the battle tail from form
   d.speedProof={};
   assert.equal(d.powerPairWindow(speed,now),undefined);
 });
+
+test('a deferred speed nomination keeps a matching pair pause through the first live poll only',async()=>{
+  const now=100000,d=new Dosing({usedAt:{speed_up:1,attack_up:2,crit_mult_up:3}});
+  const items={speed_up:29,attack_up:53,crit_mult_up:53};
+  const current={...s,resultLeft:9.6,items,formation:'f',equipped:'e',progress:'p',roster:3};
+  d.rounds=Array.from({length:3},()=>({damage:100,byUnit:{a:99}}));
+  const quote=item=>({...current,item,stock:items[item],ids:['a','b','c']});
+  d.prepared={...quote('attack_up'),pair:quote('crit_mult_up')};
+  assert.equal(d.powerPairWindow({...current,phase:'battle',battleLeft:.4},now),'attack_up');
+  assert.equal(d.powerPairWindow(current,now,'attack_up'),undefined);
+  const result=await d.attempt({canDose:true,dose:assert.fail},current,now);
+  assert.equal(result.reason,'no current frame-confirmed speed nominee');
+  const next=d.pick(current,now);
+  assert.equal(next,'attack_up');
+  assert.equal(d.powerPairWindow(current,now,next),next);
+  for(const absent of [undefined,0,'crit_mult_up','speed_up'])
+    assert.equal(d.powerPairWindow(current,now,absent),undefined);
+  for(const change of [{focused:true},{paused:true},{endTick:101},{resultLeft:7.99},{resultLeft:10.1},
+    {progress:'q'},{items:{...items,attack_up:54}}])
+    assert.equal(d.powerPairWindow({...current,...change},now,next),undefined);
+  d.saved.study={};
+  assert.equal(d.powerPairWindow(current,now,next),undefined);
+});

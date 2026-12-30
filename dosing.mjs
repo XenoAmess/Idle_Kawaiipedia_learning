@@ -765,9 +765,13 @@ export class Dosing {
   }
   // Pause a background formation search only for the last ticks before
   // two screened full stacks. The live settlement still owns both quotes.
-  powerPairWindow(s,now) {
+  powerPairWindow(s,now,fallback) {
     const a=this.prepared,b=a?.pair,id=a?.ids?.[0];
-    if (!b || !id || s.phase!=='battle' || !(s.battleLeft>0 && s.battleLeft<=2) ||
+    // A missing speed nomination can take the first poll. Keep the
+    // existing pause across that read only if the live pick still agrees.
+    const opening=s.phase==='result' && s.resultLeft>=8 && s.resultLeft<=10 && fallback &&
+      fallback===a?.item && !this.saved.study && !this.saved.pending;
+    if (!b || !id || !(opening || (s.phase==='battle' && s.battleLeft>0 && s.battleLeft<=2)) ||
         this.rounds.length<2 || s.waiting?.some(([,left])=>left<=15) ||
         !this.rounds.slice(-3).every(r=>r.damage>0 && r.byUnit?.[id]>=.99*r.damage) ||
         !['attack_up','crit_mult_up'].every(k=>[a.item,b.item].includes(k) &&
@@ -775,6 +779,7 @@ export class Dosing {
         ![a,b].every(r=>sameOpening(r,s) && r.stock===s.items[r.item] &&
           Number.isSafeInteger(r.stock) && r.stock>=24 && r.stock<=192 &&
           r.ids?.length===3 && r.ids[0]===id)) return;
+    if (opening) return this.pick(s,now)===fallback ? fallback : undefined;
     const result={...s,phase:'result',resultLeft:10},ahead=Math.ceil(s.battleLeft*1000)+500;
     const head=this.due(result,now,ahead);
     if (head===a.item || (head==='speed_up' && !this.speedProof &&
