@@ -1,7 +1,7 @@
-// Late rematches share a three-ally budget. Keep receipts and goals
+// Rematches add three or four allies. Keep receipts and goals
 // tied to one completed tier, including during partial qualifications.
-const sizes=new Map([[4,10],[5,13],[6,16]]);
-const ledgers=new Map([[7,'seven'],[10,'ten'],[13,'thirteen'],[16,'sixteen']]);
+const sizes=new Map([[4,10],[5,13],[6,16],[7,20]]);
+const ledgers=new Map([[7,'seven'],[10,'ten'],[13,'thirteen'],[16,'sixteen'],[20,'twenty']]);
 export const lateSize=won=>sizes.get(won);
 export const raidLedger=need=>ledgers.get(need);
 export function lateParty(p) {
@@ -12,8 +12,8 @@ export function lateParty(p) {
 // order, then also examine ninth-tier owners and the current training
 // candidates, including those that can skip straight to tier ten.
 export function soloRoster(ranked,sat,training) {
-  const targets=training?.won===sat?.raid?.best && [4,5,6].includes(training?.won) &&
-    Array.isArray(training.ids) && training.ids.length<=3 ? new Set(training.ids) : new Set();
+  const targets=training?.won===sat?.raid?.best && [4,5,6,7].includes(training?.won) &&
+    Array.isArray(training.ids) && training.ids.length<=(training.won===7?4:3) ? new Set(training.ids) : new Set();
   return ranked.filter(({id},i)=>{
     if (i<24) return true;
     const entry=sat?.byUnit?.[id],best=entry?.best??0;
@@ -61,7 +61,7 @@ export function raidPath(state,angel,lead,options,reach) {
 // estimate. Never project an elixir into the fight being launched.
 export function trainingReady(p,state,angel,price) {
   const r=p?.route,q=p?.prep,sat=state.satellite;
-  const need=r?.won===2?5:r?.won===3?7:r?.won===4?10:r?.won===5?13:r?.won===6?16:0,blocks=need>=10?4:2;
+  const need=r?.won===2?5:r?.won===3?7:r?.won===4?10:r?.won===5?13:r?.won===6?16:r?.won===7?20:0,blocks=need===20?12:need>=10?4:2;
   if (r?.kind!=='train' || p.tier!==9 || !(p.best>=0 && p.best<9) ||
       !need || sat?.raid?.best!==r.won || r.need!==need || !(r.gain>=.01) ||
       !Number.isFinite(r.gain) || q?.native!==p.predicted ||
@@ -76,7 +76,7 @@ export function trainingReady(p,state,angel,price) {
     state.units[id]?.constellation>0).sort();
   const entry=sat.byUnit[p.id];
   return !angels.has(p.id) && !angels.has(undefined) && angels.size===10 &&
-    ids.length>=need-(need>=10?3:2) && ids.length<need && JSON.stringify(ids)===JSON.stringify(r.members) &&
+    ids.length>=need-(need===20?4:need>=10?3:2) && ids.length<need && JSON.stringify(ids)===JSON.stringify(r.members) &&
     ids.includes(r.leader) && sat.byUnit[r.leader].equipped===10+r.won &&
     (entry?.best??0)===p.best && (entry?.equipped??0)===p.best &&
     price(r.leader)>=4*r.hp && Math.round(price(p.id))===p.predicted &&

@@ -1,6 +1,6 @@
 # 实验交接
 
-10:26 运行 6b5ffa1。准备交接第 18 阶仅装备复核。核对 raid-search、raid-weapon-review、qualification-gear-fit 事件，个人和团队收益分开记录；继续观察 39 速度补给。尚无第 18 阶装备实扣或训练。
+10:35 运行 01ecc40。第 18 阶训练已完成离线全链路验证，尚未部署。下一步跟踪换装窗口和摆件时长失效，核对 qualification-gear-fit、raid-training 和实际药量回执。收集 3/3，继续保留所有装备保护条件。
 
 ## 实时核对
 

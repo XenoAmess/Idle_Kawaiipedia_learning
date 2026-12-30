@@ -226,7 +226,7 @@ export function trainingBattle(plan,epoch,at) {
     const prep=preparation?.prep,gain=plan.upgraded/plan.alternative-1;
     if (!pick || pick.best>=9 || pick.steps?.[0]?.tier!==9 ||
         !(expected>=.01 && expected<=gain && Number.isFinite(gain)) ||
-        prep?.n!==4096 || prep.hits?.length!==4 || !prep.hits.every(n=>n===1024)) return;
+        prep?.n!==(need===20?12288:4096) || prep.hits?.length!==(need===20?12:4) || !prep.hits.every(n=>n===1024)) return;
     const {id,name,best,rank}=pick;
     return {id,name,best,rank,prep,tier:9,predicted:prep.native,epoch,at,
       route:{kind:'train',leader,hp,won,need,members,gain,expected}};

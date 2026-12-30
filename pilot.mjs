@@ -526,7 +526,7 @@ async function run(expected,onReady,progress) {
             // The solo cooldown still applies to battles. A known late raid
             // route can reprice surplus immediately after a preparation.
             const repriceOnly=!canReview && !s.invites.length &&
-              (!!tenScout.targets || ['ten','thirteen','sixteen'].some(k=>
+              (!!tenScout.targets || ['ten','thirteen','sixteen','twenty'].some(k=>
                 Object.keys(dosing.saved.raidSpend?.[k]?.crit_rate_up??{}).length>0));
             const opening=(canReview || repriceOnly) && soloOpeningDelay(s);
             if (opening) {
@@ -606,7 +606,7 @@ async function run(expected,onReady,progress) {
                 const fitting=sim.reserveRate && won===7;
                 let partySize=fitting ? 20 : sim.training && lateSize(won);
                 let targets=partySize ? tenScout.request(snapshot,samples,s,now,logEvent,
-                  dosing.saved.raidSpend?.[fitting?'twenty':raidLedger(partySize)]) : undefined;
+                  dosing.saved.raidSpend?.[raidLedger(partySize)]) : undefined;
                 if (partySize && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
                 if (fitting || !partySize || targets || watch?.length) soloOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
@@ -651,7 +651,7 @@ async function run(expected,onReady,progress) {
                     logEvent({event:'raid-training',elapsed:Date.now()-now,accepted:!!training,
                       ...(reviewPath?{reason:'qualification-odds'}:{}),...training});
                     policy.raid=trainingBattle(training,s.epoch,now);
-                    if (training && (!policy.raid || [10,13,16].includes(training.need))) {
+                    if (training && (!policy.raid || [10,13,16,20].includes(training.need))) {
                       forecastAt=Math.min(forecastAt,now+110000);
                       const {epoch,formation,progress,equipped,collection}=s;
                       policy.training={epoch,formation,progress,equipped,at:now,plan:training,

@@ -49,14 +49,14 @@ export function qualificationValue(raid) {
 // Never compete with a quoted refill or bypass the live qualification.
 export function tenQualificationOpening(raid,s,now) {
   const r=raid?.route,value=qualificationValue(raid);
-  // Even perfect tier 16/17 routes cannot earn .8% per fight across
-  // three qualifications and a rematch. Require the same total as a
-  // two-ally route and zero misses, only in an otherwise idle opening.
-  const trio=r?.contenders?.length===3 && value*4>=.008*3 &&
+  // Even a perfect three- or four-ally route may miss .8% per fight.
+  // Require the full two-ally margin and zero misses in an idle opening.
+  const n=r?.contenders?.length;
+  const perfect=(n===3 || (n===4 && r.won===7 && r.need===20)) && value*(n+1)>=.008*3 &&
     raid.qualification.checks.every(q=>q.clears.every(n=>n===256));
   return !!(r?.kind==='qualify' && lateParty(r) && r.solo>=4*r.hp &&
     now>=raid.at && now-raid.at<60000 && raid.epoch===s.epoch &&
-    (value>=.008 || trio) && r.members.includes(r.leader) &&
+    (value>=.008 || perfect) && r.members.includes(r.leader) &&
     Array.isArray(raid.inputs) && raid.inputs.length===r.contenders.length &&
     raid.inputs.every(({id,rank,favoriteSeconds},i)=>id===r.contenders[i] &&
       Number.isSafeInteger(rank) && rank>0 && rank===s.ranks?.[id] && s.favoriteTimes &&
@@ -533,11 +533,11 @@ export class Policy {
         route.members.includes(raid.id)));
     const tenPrep=train && lateParty(route) && route.hp>0 &&
       route.expected>=.01 && route.expected<=route.gain && now-raid.at<120000 &&
-      route.members?.length>=route.need-3 && route.members.length<route.need && route.members.includes(route.leader) &&
+      route.members?.length>=route.need-(route.need===20?4:3) && route.members.length<route.need && route.members.includes(route.leader) &&
       new Set(route.members).size===route.members.length && !route.members.includes(raid.id) &&
       raid.tier===9 && raid.best<9 && raid.rank>0 && s.ranks?.[raid.id]===raid.rank &&
-      raid.prep?.native===raid.predicted && raid.prep?.n===4096 &&
-      raid.prep.hits?.length===4 && raid.prep.hits.every(n=>n===1024);
+      raid.prep?.native===raid.predicted && raid.prep?.n===(route.need===20?12288:4096) &&
+      raid.prep.hits?.length===(route.need===20?12:4) && raid.prep.hits.every(n=>n===1024);
     const qualifier=prepWindow && !refill && this.damage.length<=2 && tenQualificationOpening(raid,s,now);
     const early=prepWindow && !refill && ((tenPrep && this.damage.length<=1) || qualifier ||
       (route?.won===3 && route.need===7 && (prepared || finish) && (this.damage.length<=1 ||

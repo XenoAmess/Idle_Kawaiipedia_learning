@@ -881,13 +881,13 @@ test('reject mixed tier, leader, party size and stale native qualification in a 
   await assert.rejects(tenControl(engine,snapshot),/ten to twelve/);
 });
 
-for (const [make,stage,party,ledger] of [[thirteenFixture,5,13,'thirteen'],[sixteenFixture,6,16,'sixteen']])
-test('tier '+(11+stage)+' requires a new search and four-block reprice before a separate dose receipt',async()=>{
+for (const [make,stage,party,ledger] of [[thirteenFixture,5,13,'thirteen'],[sixteenFixture,6,16,'sixteen'],[twentyFixture,7,20,'twenty']])
+test('tier '+(11+stage)+' requires a new search and full reprice before a separate dose receipt',async()=>{
   const {engine,snapshot}=make(),state=snapshot.world;
   const angel=n=>({...engine.satelliteDefinition().angels[n-1],unitId:'angel'+n});
   const price=id=>engine.soloReach(state,state.units[id],snapshot.stats[id]);
   const control=await tenControl(engine,snapshot);
-  const offers=['h','i','j'].map(name=>({name,rate:name==='h'?200:0,mult:0,attack:0,speed:0}));
+  const offers=(party===20?['h','i','j','t']:['h','i','j']).map(name=>({name,rate:name==='h'?200:0,mult:0,attack:0,speed:0}));
   const targets=tenTargets(control,{...await auditTen(engine,control,offers),offers});
   assert.equal(targets.won,stage);
   for(const won of [undefined,4,stage===5?6:5])
@@ -910,7 +910,7 @@ test('tier '+(11+stage)+' requires a new search and four-block reprice before a 
   const proof={...common,at:5000,revision:1,star:2,plan},item='crit_rate_up';
   const live={state,stats:permanentStats,price:engine.soloReach,angel};
   const run=(p=proof,v=s)=>tenTrainingDose(p,v,item,5100,{},undefined,live);
-  const previous=party===13?'ten':'thirteen';
+  const previous=party===13?'ten':party===16?'thirteen':'sixteen';
   const request=run(),saved={raidSpend:{[previous]:{crit_rate_up:{a:4000}}}};
   // Both guards are evaluated inside the renderer without module imports.
   const detachedGuard=fn=>Function('return ('+fn.toString()+')')();
@@ -918,6 +918,23 @@ test('tier '+(11+stage)+' requires a new search and four-block reprice before a 
   assert.deepEqual(detachedGuard(tenTrainingDose)(proof,s,item,5100,{},undefined,live),request);
   assert.equal(request.party,party);
   assert.equal(request.amount,96);
+  if (party===20) {
+    assert.equal(battle.prep.n,12288);
+    for (const mutate of [q=>q.holdout.pop(),q=>q.holdout[7]=962,q=>q.lower=.95,q=>delete q.holdout]) {
+      const altered=structuredClone(proof);
+      mutate(altered.plan.picks.at(-1).steps[0]);
+      assert.equal(run(altered),undefined);
+    }
+    const budget=n=>tenTrainingDose(proof,s,item,5100,{crit_rate_up:{a:n}},undefined,live);
+    assert.equal(budget(4800).amount,96);
+    assert.equal(budget(4801),undefined);
+    const partial=structuredClone(proof);
+    partial.plan.picks.find(t=>t.id==='h').used.crit_rate_up=2301;
+    const owner=n=>tenTrainingDose(partial,s,item,5100,{crit_rate_up:{h:n}});
+    assert.equal(owner(2300).amount,96);
+    assert.equal(owner(2301),undefined);
+    assert.equal(tenTrainingPlan(snapshot,{...tenQuote,independent:.009}),undefined);
+  }
   assert.deepEqual(trainingPlan(proof,s,item,5100,saved.raidSpend),request);
   noteTraining(saved,request);
   assert.deepEqual(saved.raidSpend[ledger],{crit_rate_up:{h:96}});
@@ -1589,6 +1606,11 @@ test('four-ally rankings charge extra packs and reserve already paid slots only 
   assert.equal(rank()[0][0].rate,1150);
   groups[0][1].rate=1700;
   assert.equal(rank()[0][0].rate,1100); // Six more doses even with full stock.
+  const reduced=groups.map(([o],i)=>[{...o,rate:i?500:1100,loss:0}]);
+  control.snapshot.world.units.h.permanentItemUses.crit_rate_up=1401;
+  const paid=n=>rankTen(control,reduced,.027,1,{crit_rate_up:{h:n}});
+  assert.equal(paid(1400).length,1);
+  assert.deepEqual(paid(1401),[]);
   const f=sixteenFixture(),lower=await tenControl(f.engine,f.snapshot);
   assert.deepEqual(rankTen(lower,groups.slice(1),.027,1,{crit_rate_up:{a:701}}),[]);
 });

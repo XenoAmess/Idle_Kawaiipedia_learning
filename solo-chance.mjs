@@ -194,7 +194,7 @@ function paidChecks(snapshot,path,q,ledger) {
   const r=path?.route,w=snapshot?.world,checks=q?.checks;
   if (r?.kind!=='qualify' || path.tier!==10 || !lateSize(r.won) || lateSize(r.won)!==r.need ||
       w?.satellite?.raid?.best!==r.won || !snapshot.rateCapped || r.leader!==snapshot.rateCapped ||
-      q?.samples!==512 || q.seedStart!==4096 || !Array.isArray(checks) || !checks.length || checks.length>3 ||
+      q?.samples!==512 || q.seedStart!==4096 || !Array.isArray(checks) || !checks.length || checks.length>(r.won===7?4:3) ||
       !Array.isArray(r.members) || !Array.isArray(r.contenders) || checks.length!==r.contenders.length ||
       checks.length+r.members.length!==r.need || r.contenders[0]!==path.id ||
       new Set([...r.members,...r.contenders]).size!==r.need ||
@@ -280,9 +280,9 @@ async function evaluateSolo(engine,snapshot,watch,samples,path) {
 // battle cycle. The live controls and power reservation never extend.
 export function soloReviewBudget({training,path,targets,snapshot,rateReview,reserveRate}) {
   if (rateReview) return 20000;
-  if (reserveRate && !path && !training && snapshot?.world?.satellite?.raid?.best===7 &&
+  if ((reserveRate || training) && !path && snapshot?.world?.satellite?.raid?.best===7 &&
       snapshot.rateCapped && targets?.lead===snapshot.rateCapped && targets.won===7 &&
-      Array.isArray(targets.weapons) && targets.weapons.length>0 && targets.weapons.length<=4) return 45000;
+      Array.isArray(targets.owners) && targets.owners.length>0 && targets.owners.length<=4) return 45000;
   return training===true && !path && lateSize(snapshot?.world?.satellite?.raid?.best) &&
     snapshot.rateCapped && targets?.lead===snapshot.rateCapped &&
     Array.isArray(targets.owners) && targets.owners.length>=1 && targets.owners.length<=3
@@ -331,11 +331,13 @@ export async function reviewSolo(engine,{snapshot,watch,samples,path,training,sp
   if (rateReview) return (await priceRateOnly(engine,snapshot,samples,rateReview))??{};
   const checked=training && !watch.length && !path ? {evaluated:[]} :
     await evaluateSolo(engine,snapshot,watch,samples,path);
-  if (reserveRate && !path && !training) {
+  if (reserveRate && !path) {
     checked.reserve=reserveForTwenty(engine,snapshot);
-    if (targets?.won===7 && targets.weapons)
-      checked.gear=await reviewWeapons(engine,snapshot,samples,targets);
-    return checked;
+    if (!training) {
+      if (targets?.won===7 && targets.weapons)
+        checked.gear=await reviewWeapons(engine,snapshot,samples,targets);
+      return checked;
+    }
   }
   // The nine-roll median can cross the last tier before both 20 Hz
   // groups do. Only a completed negative trial permits fallback. A stale

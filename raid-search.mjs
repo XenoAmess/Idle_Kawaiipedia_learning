@@ -160,6 +160,8 @@ export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false
   const budget=tenBudget(control,spent);
   if (!budget) return [];
   const {remaining,required}=budget;
+  const paid=tierEighteen(control) && new Map(Object.values(snapshot.world.units)
+    .filter(u=>u.constellation>0).map(u=>[u.name,spent.crit_rate_up?.[u.id]??0]));
   const line=[];
   function visit(from,rate,attack,mult,loss) {
     if (rate>remaining.crit_rate_up || attack>remaining.attack_up || mult>remaining.crit_mult_up) return;
@@ -184,7 +186,7 @@ export function rankTen(control,groups,gain,limit=6,spent={},requireWeapon=false
     }
     for(let i=from;i<=groups.length-(missing-line.length);i++) {
       for(const row of groups[i]) {
-        if (names.has(row.name)) continue;
+        if (names.has(row.name) || (paid && row.rate+(paid.get(row.name)??0)>2500)) continue;
         names.add(row.name);
         line.push(row);
         visit(i+1,rate+row.rate,attack+row.attack,mult+row.mult,loss+row.loss);
@@ -292,7 +294,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const spent=fs.existsSync(ledger)?JSON.parse(fs.readFileSync(ledger,'utf8')).raidSpend:undefined;
   const engine=await loadEstimator({solo:true});
   const control=await tenControl(engine,source,{spent:spent?.seven});
-  const {results,...summary}=await searchTen(engine,control,{spent:spent?.[control.need===20?'twenty':raidLedger(control.need)]});
+  const {results,...summary}=await searchTen(engine,control,{spent:spent?.[raidLedger(control.need)]});
   console.log(JSON.stringify({...summary,alternatives:results.map(r=>({
     offers:r.offers,passes:r.passes,reason:r.reason,expected:r.expected,packs:r.packs
   }))},null,2));

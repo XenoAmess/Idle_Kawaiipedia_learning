@@ -70,7 +70,7 @@ export function verifiedTraining(proof,s,now,item,report) {
 }
 
 export function trainingPlan(proof,s,item,now,spent={},report) {
-  if ([10,13,16].includes(proof?.plan?.need))
+  if ([10,13,16,20].includes(proof?.plan?.need))
     return tenTrainingDose(proof,s,item,now,spent[raidLedger(proof.plan.need)],report);
   const timing={};
   if (!verifiedTraining(proof,s,now,item,timing)) {

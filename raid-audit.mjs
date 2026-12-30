@@ -37,10 +37,8 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   const snapshot=structuredClone(source),lead=snapshot.rateCapped;
   const measure=s=>replay(engine.estimateDpsByUnit,s,{samples,seconds:30});
   const w=snapshot.world,won=w.satellite?.raid?.best;
-  // Tier eighteen is offline-only. Keep the live training allowlist
-  // independent until a four-ally route also passes a fresh holdout.
-  const twenty=won===7 && engine.satelliteDefinition().angels[17]?.members===20;
-  if ((won!==3 && !lateSize(won) && !twenty) || engine.satelliteDefinition().base!==10 ||
+  const twenty=won===7;
+  if ((won!==3 && !lateSize(won)) || (twenty && engine.satelliteDefinition().angels[17]?.members!==20) || engine.satelliteDefinition().base!==10 ||
       !lead || !source.reference || !sameForecast(source.reference,await measure(snapshot)))
     throw Error('Need a matched late raid forecast and a capped carry');
   if (won===3) {
@@ -57,7 +55,7 @@ export async function tenControl(engine,source,{samples=40,spent}={}) {
   }
   const members=engine.raidMemberIds(w.satellite);
   const base=won===3 ? await measure(snapshot) : source.reference;
-  const current=won===3?4:won,need=twenty?20:lateSize(current);
+  const current=won===3?4:won,need=lateSize(current);
   const {angels}=engine.satelliteDefinition(),next=angels[10+current],old=angels[9+current];
   if (!next?.rematch || next.order!==11+current || next.members!==need || !(next.total>0) ||
       !(old?.damage>0 && next.damage>old.damage) || members.length<need-(twenty?4:3) || members.length>=need ||
@@ -109,9 +107,9 @@ export function tenPreparation(engine,source,plan) {
     if (p.best>=9 || p.steps?.[0]?.tier!==9 || p.steps[1]?.tier!==10 ||
         !u || u.constellation!==p.rank || (entry?.best??0)!==p.best ||
         (entry?.equipped??0)!==p.best || engine.isAngelUnit(p.id)) continue;
-    const check=auditStage(engine,source,p.id,angels[8].total);
+    const check=auditStage(engine,source,p.id,angels[8].total,false,plan.need===20);
     if (check?.lower===1 && check.native<angels[9].total)
-      return {id:p.id,prep:{n:4096,hits:check.hits,native:check.native}};
+      return {id:p.id,prep:{n:plan.need===20?12288:4096,hits:check.hits.concat(check.holdout??[]),native:check.native}};
   }
 }
 
@@ -135,7 +133,7 @@ export async function auditTen(engine,control,offers,memo) {
   const cost={rate:0,mult:0,speed:0,attack:0},allies=[];
   let loss=0;
   const twenty=won===7 && need===20 && !projectedSeven;
-  if ((!lateParty(control) && !twenty) || w.satellite.raid.best!==won ||
+  if (!lateParty(control) || (won===7 && !twenty) || w.satellite.raid.best!==won ||
       angels[10+won]?.members!==need || w.satellite.byUnit[lead]?.equipped!==10+won ||
       offers.length!==need-members.size || offers.length!==control.missing || !offers.length || offers.length>(twenty?4:3))
     throw Error('Provide exactly the missing members for the current rematch');

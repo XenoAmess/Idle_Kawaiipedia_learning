@@ -356,13 +356,13 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,
     q.epoch===s.epoch && now>=q.at && now-q.at<120000 &&
     ['formation','progress','equipped'].every(k=>s[k] && q[k]===s[k]) &&
     Number.isFinite(r.gain) && r.gain>=.01 && r.hp>0 && Number.isFinite(r.solo) && r.solo>=4*r.hp &&
-    Array.isArray(r.members) && r.members.length>=r.need-3 && r.members.length<r.need && r.members.includes(r.leader) &&
+    Array.isArray(r.members) && r.members.length>=r.need-(r.need===20?4:3) && r.members.length<r.need && r.members.includes(r.leader) &&
     Array.isArray(r.contenders) && r.contenders.length===r.need-r.members.length &&
     r.contenders[0]===q.id && new Set([...r.members,...r.contenders]).size===r.need;
   if ((!trained && !qualifying) || !Number.isSafeInteger(plan.amount) ||
       !Number.isSafeInteger(stock) || plan.amount>stock) return;
   const ledger=raidLedger((trained?p:r).need);
-  let remaining=4000;
+  let remaining=ledger==='twenty'?5000:4000;
   for (const n of Object.values(spent?.[ledger]?.crit_rate_up??{})) {
     if (!Number.isSafeInteger(n) || n<=0) return;
     remaining-=n;
@@ -757,7 +757,7 @@ export class Dosing {
     // The ordinary rotation can lead with surplus chance or the wrong
     // half of a refill. Prefer a fully priced pack-saving dose while the
     // control still matches. Never use an early repeat or a speed turn.
-    if (!assist && ready && !timing.reserveRate && [10,13,16].includes(training?.plan?.need) &&
+    if (!assist && ready && !timing.reserveRate && [10,13,16,20].includes(training?.plan?.need) &&
         item!=='speed_up' && now-(this.saved.last??-Infinity)>=this.interval(s,now)) {
       for (const key of ['attack_up','crit_mult_up']) {
         if (key===item || now<this.hold[key] || now<this.powerWaitUntil?.[key]) continue;
@@ -918,7 +918,7 @@ export class Dosing {
     const item=['attack_up','crit_mult_up'].filter(k=>k!==first.item && flow.stock[k]>=24 &&
       !(now<this.hold[k]) && !(now<this.powerWaitUntil?.[k])).sort((a,b)=>flow.stock[b]-flow.stock[a])[0];
     if (!item) return;
-    if ([10,13,16].includes(training?.plan?.need) && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
+    if ([10,13,16,20].includes(training?.plan?.need) && trainingPlan(training,opening,item,now,this.saved.raidSpend)) return;
     const s=await api.read();
     if (stopped() || s.focused || s.paused || s.phase!=='result' || s.mode!=='normal' || s.view!=='home' ||
         s.skillActive || s.fever.ready || s.fever.running || s.invites.length ||
@@ -966,7 +966,7 @@ export class Dosing {
       return {event:'elixir-deferred',item,endTick,reason:'stopped before submission'};
     }
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
-      ...(training?{proof:training}:{}),...([10,13,16].includes(plan.party)?
+      ...(training?{proof:training}:{}),...([10,13,16,20].includes(plan.party)?
         {tenSpent:this.saved.raidSpend?.[raidLedger(plan.party)]}:{}),
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),

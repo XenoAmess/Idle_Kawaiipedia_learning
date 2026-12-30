@@ -407,17 +407,18 @@ test('a favorite-only loss may re-enter the scheduler once with enough time for 
     assert.ok(!retryFavoriteForecast({...s,battleLeft:9},minute,elapsed));
 });
 
-test('three late allies can take an idle result only with perfect checks and a full route margin',()=>{
-  for (const [won,need] of [[5,13],[6,16]]) {
-    const ids=['P','J','A'],members=Array.from({length:need-3},(_,i)=>'u'+i);
+test('late allies can take an idle result only with perfect checks and a full route margin',()=>{
+  for (const [won,need] of [[5,13],[6,16],[7,20]]) {
+    const ids=won===7?['P','J','A','T']:['P','J','A'];
+    const members=Array.from({length:need-ids.length},(_,i)=>'u'+i);
     const route={kind:'qualify',won,need,gain:.05/(1.5+won*.05),leader:'u0',members,
       contenders:ids,solo:4e17,hp:180e9};
-    const checks=ids.map((id,i)=>({id,native:658373377-i*10000000,clears:[256,256]}));
+    const checks=ids.map((id,i)=>({id,native:658373377-i*7000000,clears:[256,256]}));
     const raid={route,id:'P',best:9,tier:10,predicted:checks[0].native,epoch:80,at:300000,
       inputs:ids.map(id=>({id,rank:80,favoriteSeconds:0})),
       qualification:{accepted:true,goal:633815530,samples:512,checks}};
     const p=Object.assign(policy(),{raid,candidates:[],damage:[300,400]});
-    const state={...s,epoch:80,resultLeft:9,ranks:{P:80,J:80,A:80},favoriteTimes:{},
+    const state={...s,epoch:80,resultLeft:9,ranks:{P:80,J:80,A:80,T:80},favoriteTimes:{},
       items:{attack_up:38,crit_mult_up:32}};
     const get=(diff={},now=320000)=>p.decide({...state,...diff},now,true,false,false,false,true);
     assert.equal(get().action,'solo');
@@ -428,9 +429,9 @@ test('three late allies can take an idle result only with perfect checks and a f
       assert.notEqual(get(patch)?.action,'solo');
     for (const [hold,refill,window] of [[true,false,true],[false,'supply',true],[false,false,false]])
       assert.notEqual(p.decide(state,310000,true,hold,refill,false,window)?.action,'solo');
-    checks[2].clears[1]--;
+    checks.at(-1).clears[1]--;
     assert.notEqual(get()?.action,'solo');
-    checks[2].clears[1]++;
+    checks.at(-1).clears[1]++;
     route.gain=.02399;
     assert.notEqual(get()?.action,'solo');
   }

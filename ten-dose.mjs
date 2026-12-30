@@ -11,6 +11,9 @@ export function tenTrainingPlan(snapshot,quote) {
       quote.base!==snapshot.reference?.damage || !Number.isSafeInteger(quote.cost?.rate) || quote.cost.rate<0 ||
       quote.cost.speed!==0 || !Array.isArray(quote.offers) ||
       quote.offers.length!==quote.allies?.length) return;
+  if (need===20 && (!(quote.primary>=.01 && quote.independent>=.01 && quote.expected>=.01) ||
+      !Array.isArray(quote.members) || !quote.members.includes(lead) || !(quote.hp>0) ||
+      quote.offers.length+quote.members.length!==need)) return;
   const picks=[];
   for(const [i,offer] of quote.offers.entries()) {
     const owners=Object.values(w.units).filter(u=>u.name===offer.name && u.constellation>0);
@@ -31,7 +34,8 @@ export function tenTrainingPlan(snapshot,quote) {
 // Shared by the local planner and the live renderer. Keep self-contained.
 export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   const p=proof?.plan;
-  if (!p || !((p.won===4 && p.need===10) || (p.won===5 && p.need===13) ||
+  const twenty=p?.won===7 && p.need===20;
+  if (!p || !(twenty || (p.won===4 && p.need===10) || (p.won===5 && p.need===13) ||
       (p.won===6 && p.need===16)) || !['crit_rate_up','attack_up','crit_mult_up'].includes(item) || !s ||
       s.paused || s.focused || s.mode!=='normal' || s.view!=='home' || s.phase!=='result' ||
       s.skillActive || !(s.resultLeft>=4) || s.fever?.running || s.fever?.ready || s.invites?.length ||
@@ -41,7 +45,7 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
       !(p.rank>0 && s.ranks?.[p.lead]===p.rank) || s.rateCapped!==p.lead ||
       !(p.base>0 && p.alternative>=p.base && p.upgraded>p.alternative && Number.isFinite(p.upgraded)) ||
       !(p.hp>0) || !Array.isArray(p.members) || !p.members.includes(p.lead) ||
-      !Array.isArray(p.picks) || p.picks.length<1 || p.picks.length>3 ||
+      !Array.isArray(p.picks) || p.picks.length<1 || p.picks.length>(twenty?4:3) ||
       p.picks.length+p.members.length!==p.need || new Set([...p.members,...p.picks.map(t=>t?.id)]).size!==p.need) return;
   const stock=s.items?.[item];
   if (!Number.isSafeInteger(stock) || stock<1) return;
@@ -57,8 +61,13 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
       if (step?.tier!==11-q.steps.length+i || step.tier<=q.best ||
           !Number.isFinite(step.native) || !(step.native>0) || !Array.isArray(step.hits) ||
           step.hits.length!==4 || !step.hits.every(n=>Number.isInteger(n)&&n>=963&&n<=1024)) return;
-      loss+=1-Math.min(...step.hits)/1024;
+      if (twenty && (!Array.isArray(step.holdout) || step.holdout.length!==8 ||
+          !step.holdout.every(n=>Number.isInteger(n) && n>=963 && n<=1024))) return;
+      const worst=Math.min(...step.hits,...(twenty?step.holdout:[]))/1024;
+      if (twenty && step.lower!==worst) return;
+      loss+=1-worst;
     }
+    if (twenty && q.rate+(spent.crit_rate_up?.[q.id]??0)>2500) return;
     attack+=q.attack;
     mult+=q.mult;
     rate+=q.rate;
@@ -70,7 +79,7 @@ export function tenTrainingDose(proof,s,item,now,spent={},report,live) {
   const field={crit_rate_up:'rate',attack_up:'attack',crit_mult_up:'mult'}[item];
   const requested=p.cost[field];
   if (!(requested>0)) return;
-  for (const [key,need,limit] of [['crit_rate_up',rate,4000],['attack_up',attack,300],['crit_mult_up',mult,150]]) {
+  for (const [key,need,limit] of [['crit_rate_up',rate,twenty?5000:4000],['attack_up',attack,300],['crit_mult_up',mult,150]]) {
     let total=need;
     for (const [id,n] of Object.entries(spent[key]??{})) {
       const q=p.picks.find(t=>t.id===id);
