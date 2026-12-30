@@ -1153,3 +1153,35 @@ test('preserve a small secondary stack only against current unfilled training de
   assert.equal(run(proof.plan,{...plan,share:.002}),undefined);
   assert.equal(run(proof.plan,plan,121000),undefined);
 });
+
+test('a verified carry stack can settle before another surplus rate check in the twenty-member phase',async()=>{
+  const now=Date.now();
+  const team={...s,epoch:3,collection:{revision:2,starRevision:3},positions:{a:1},worn:{a:{}},
+    raidBest:7,supply20Extra:true,formation:'1:water',rateCapped:'a',surplusCarry:'a',contributions:{a:100},
+    items:{attack_up:0,crit_mult_up:0,crit_rate_up:953,speed_up:52}};
+  const h={samples:160,wins:159,gain:.0063,standardError:.0001,halves:[.0062,.0064]};
+  const proof={id:'a',boardRevision:2,starRevision:3,speed:8000,used:1900,position:1,amount:52,
+    formation:team.formation,epoch:3,worn:{},captured:now-68000,subPercent:true,
+    native:{10:.0063,30:.0063,60:.0063},blocks:[300,460].map(seedStart=>({seedStart,firstTen:h,full:h}))};
+  for(const [change,expected] of [[{},'verified'],[{live:10},'priced'],
+    [{items:{crit_rate_up:47}}],[{items:{crit_rate_up:2501}}],[{items:{crit_mult_up:1}}],
+    [{state:{raidBest:6}}],[{state:{supply20Extra:false}}],[{state:{surplusCarry:'b'}}],
+    [{state:{waiting:[['b',30]]}}],[{speedAge:179999}],[{share:99.999}],
+    [{hint:{amount:51}}],[{hint:{boardRevision:1}}],[{hint:{captured:now-120000}}]]) {
+    const d=new Dosing(),row={...team,...change.state,items:{...team.items,...change.items}};
+    d.record({...row,contributions:{a:change.share??100}},{event:'round',damage:100});
+    for(let i=0;i<2;i++) d.record(row,{event:'round',damage:100});
+    d.saved={last:now-114000,usedAt:{speed_up:now-(change.speedAge??1200000),crit_rate_up:now-1500000,crit_mult_up:now-114000}};
+    assert.equal(d.pick(row,now),'crit_rate_up');
+    let priced=false,submitted=false;
+    const api={canDose:true,read:async()=>row,simulate:async(_,n,p)=>{
+      if(p?.item==='speed_up') priced=true;
+      return {epoch:3,damage:3000+(p?(change.live??20):0),units:[{...unit,dps:100,pos:1,
+        uses:{speed_up:1900,crit_rate_up:10},base:{speed:8000,critRate:25,critMult:3}}]};
+    },dose:async p=>{submitted=p.item==='speed_up';return {verified:true};}};
+    const e=await d.attempt(api,row,now,()=>false,[{...proof,...change.hint}]);
+    assert.equal(priced,!!expected,JSON.stringify(change));
+    assert.equal(submitted,expected==='verified');
+    assert.equal(e.beforeSurplusRate,submitted?953:undefined);
+  }
+});

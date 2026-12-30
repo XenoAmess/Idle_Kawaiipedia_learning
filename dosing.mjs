@@ -801,13 +801,21 @@ export class Dosing {
     // speed stack. Do not spend this turn pricing the same negligible
     // chance stock again. Training and the normal interval still win.
     const held=this.secondary;
-    const afterRate=regular && ready && item==='crit_rate_up' && held?.stock>=48 &&
+    const exhausted=ready && item==='crit_rate_up' && s.rateCapped && s.surplusCarry===s.rateCapped &&
+      s.items.attack_up===0 && s.items.crit_mult_up===0 && this.due(s,now,0,false,true)==='speed_up';
+    // A live full-stack proof is perishable. On the twenty-member path
+    // even one small ordinary rate spend can throw away its settlement.
+    // This changes the comparison order only, after all training checks.
+    const twenty=exhausted && s.raidBest===7 && s.supply20Extra && s.items.crit_rate_up>=48 &&
+      Number.isSafeInteger(s.items.crit_rate_up) && s.items.crit_rate_up<=2500 &&
+      now-lastSpeed>=180000 && this.rounds.slice(-3).every(r=>r.rateCapped===s.rateCapped &&
+        Number.isFinite(r.damage) && r.damage>0 && r.byUnit?.[s.rateCapped]>=r.damage*.999999 && r.byUnit[s.rateCapped]<=r.damage);
+    const expired=regular && exhausted && held?.stock>=48 &&
       held.stock===s.items.crit_rate_up && held.epoch===s.epoch && held.carry===s.rateCapped &&
-      s.rateCapped && s.surplusCarry===s.rateCapped && this.hold.crit_rate_up===held.until &&
-      now>=held.until && now-held.at<=180000 && !(this.saved.last>=held.at) &&
-      s.items.attack_up===0 && s.items.crit_mult_up===0 && this.due(s,now,0,false,true)==='speed_up' &&
+      this.hold.crit_rate_up===held.until && now>=held.until && now-held.at<=180000 && !(this.saved.last>=held.at);
+    const afterRate=(expired || twenty) &&
       speedHints.find(h=>h.blocks && h.id===s.rateCapped && h.amount===s.items.speed_up &&
-        h.amount>=39 && h.captured>held.at && now-h.captured<120000);
+        h.amount>=39 && (twenty || h.captured>held.at) && now-h.captured<120000);
     if (afterRate) {
       item='speed_up';
       speedHints=[afterRate];
@@ -881,7 +889,8 @@ export class Dosing {
     }
     const result=await this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated,stopped});
     if (afterRate && result.verified) {
-      result.afterRateHold=held.stock;
+      if (twenty) result.beforeSurplusRate=s.items.crit_rate_up;
+      else result.afterRateHold=held.stock;
       delete this.secondary;
     }
     if (finalSpeed) result.finalSpeed=true;
