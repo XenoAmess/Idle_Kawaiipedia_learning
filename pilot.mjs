@@ -616,7 +616,7 @@ async function run(expected,onReady,progress) {
                     const {epoch,formation,progress,equipped}=s;
                     dosing.rateReserve=reserve && {...reserve,epoch,formation,progress,equipped,at:now};
                     logEvent({event:'raid-rate-reserve',elapsed:Date.now()-now,found:!!reserve,
-                      name:reserve?.name,rate:reserve?.rate,prep:reserve?.prep});
+                      name:reserve?.name,rate:reserve?.rate,rank:reserve?.rank,prep:reserve?.prep});
                   }
                   const ledger=dosing.saved.raidSpend?.[raidLedger(lateSize(won))];
                   if (!partySize && missedTraining(snapshot,reviewPath,qualification,ledger)) {

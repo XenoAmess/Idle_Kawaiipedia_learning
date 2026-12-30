@@ -60,7 +60,7 @@ function freshPowerPair(order,s,saved,now,rounds,preview,speedReady,auditingSpee
   const [a,b]=speedReady || (speed>26 && !pending) ? rest : rest.filter(k=>k!=='speed_up');
   const {flow}=saved,carry=s.rateCapped;
   if (first!=='crit_rate_up' || !(s.items[first]>=24) ||
-      (large && (!currentReserve(s,reserve,now) || !Number.isSafeInteger(s.items[first]) ||
+      (large && (reserveIssue(s,reserve,now) || !Number.isSafeInteger(s.items[first]) ||
         s.items[first]>reserve.rate)) ||
       !carry || !Number.isSafeInteger(s.epoch) || flow?.epoch!==s.epoch || !flow.stock ||
       !Array.isArray(flow.changes) || !(now>=flow.last && now-flow.last<60000) ||
@@ -315,13 +315,14 @@ export function selectRecipient(finalists, rounds) {
 // Tiny team gains can survive all per-unit tests, even on a large lot.
 // Preserve stock that a recently verified late raid route could still
 // use. This guard can defer an ordinary dose only, never approve one.
-function currentReserve(s,reserve,now) {
-  return !!(s.raidBest===7 && !s.focused && !s.paused && s.rateCapped &&
-    reserve?.lead===s.rateCapped && reserve.id!==reserve.lead && s.epoch===reserve.epoch &&
-    now>=reserve.at && now-reserve.at<300000 &&
-    ['formation','progress','equipped'].every(k=>s[k] && s[k]===reserve[k]) &&
-    reserve.rank>0 && s.ranks?.[reserve.id]===reserve.rank &&
-    Number.isSafeInteger(reserve.rate) && reserve.rate>0 && reserve.rate<=2500);
+function reserveIssue(s,reserve,now) {
+  if (!reserve) return 'missing';
+  if (s.raidBest!==7 || s.focused || s.paused || s.epoch!==reserve.epoch) return 'control';
+  if (!s.rateCapped || reserve.lead!==s.rateCapped || reserve.id===reserve.lead) return 'carry';
+  if (!(now>=reserve.at && now-reserve.at<300000)) return 'age';
+  for (const k of ['formation','progress','equipped']) if (!s[k] || s[k]!==reserve[k]) return k;
+  if (!(reserve.rank>0 && s.ranks?.[reserve.id]===reserve.rank)) return 'rank';
+  if (!Number.isSafeInteger(reserve.rate) || reserve.rate<=0 || reserve.rate>2500) return 'amount';
 }
 
 export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,reserve) {
@@ -330,10 +331,20 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,
   if (stock>=48 && plan.amount<=3) return 'waiting for measured secondary batch';
   // Only protect a measured individual opportunity from negligible
   // secondary spending. Stock above it and real team gains remain usable.
-  if (currentReserve(s,reserve,now) &&
+  const issue=reserveIssue(s,reserve,now);
+  if (!issue &&
       plan.expectedGain<baseline*1e-10 && Number.isSafeInteger(stock) && stock>=48 &&
       Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<reserve.rate)
     return 'preserving rate for twenty-member candidate';
+  // A stale qualification estimate does not make a negligible secondary
+  // dose worthwhile. Recheck after the next forecast without treating
+  // the old rank, loadout or amount as an active reservation.
+  if (issue && s.raidBest===7 && !s.focused && !s.paused && Number.isSafeInteger(stock) && stock>=48 &&
+      Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<2500 &&
+      [plan.share,plan.observedShare].every(v=>Number.isFinite(v) && v>=0 && v<1e-6) &&
+      Number.isFinite(baseline) && baseline>0 &&
+      [plan.gain,plan.expectedGain].every(v=>Number.isFinite(v) && v>=0 && v<baseline*1e-10))
+    return 'recheck negligible secondary rate';
   const p=training?.plan;
   const trained=lateParty(p) && p.lead===s.rateCapped && training.epoch===s.epoch &&
     now>=training.at && now-training.at<120000 && p.expected>=.01;
@@ -853,12 +864,15 @@ export class Dosing {
     const secondary=item==='crit_rate_up' &&
       secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend,this.qualification,this.rateReserve);
     if (secondary) {
-      this.hold[item]=secondary.endsWith('-member qualification') ?
+      const recheck=secondary==='recheck negligible secondary rate';
+      this.hold[item]=recheck ? now+90000 : secondary.endsWith('-member qualification') ?
         this.qualification.at+120000 : secondary==='preserving rate for twenty-member candidate' ?
           Math.min(now+180000,this.rateReserve.at+300000) : now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped,
         ...(secondary.endsWith('-member qualification')?{stock:s.items.crit_rate_up}:{})};
-      return {event:'elixir-deferred',item,reason:secondary};
+      return {event:'elixir-deferred',item,reason:secondary,...(recheck?{
+        reserveIssue:reserveIssue(s,this.rateReserve,now),stock:s.items[item],amount:plan.amount,
+        expectedShare:plan.expectedGain/comparison.baseline,observedShare:plan.observedShare}: {})};
     }
     const rejection={reason:'insufficient evidence'};
     if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan,rejection))) {

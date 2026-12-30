@@ -67,3 +67,26 @@ test('defer only a negligible secondary batch dipping into a live measured reser
   assert.equal(run({},reserve,{...plan,expectedGain:2e19}),undefined);
   assert.equal(run({},null),undefined);
 });
+
+test('a missing or stale reserve cannot turn measured noise into a 192-bottle spend',()=>{
+  const s={epoch:80,raidBest:7,rateCapped:'carry',formation:'f',progress:'p',equipped:'e',
+    ranks:{candidate:76},items:{crit_rate_up:953}};
+  const r={at:1000,epoch:80,lead:'carry',id:'candidate',rank:75,rate:2400,
+    formation:'f',progress:'p',equipped:'e'};
+  const plan={amount:192,share:2.329e-14,observedShare:2.717e-14,gain:2.055e14,expectedGain:2.081e14};
+  const run=(state={},dose={},quote=r,at=40000)=>secondaryDelay({...s,...state},{...plan,...dose},
+    1.836e29,undefined,at,{},undefined,quote);
+  const reason='recheck negligible secondary rate';
+  assert.equal(run(),reason);
+  assert.equal(run({},{},null),reason);
+  const current={...r,rank:76,rate:2352};
+  assert.equal(run({},{},current),'preserving rate for twenty-member candidate');
+  assert.equal(run({},{},current,301000),reason);
+  for (const state of [{formation:'new'},{progress:'new'},{equipped:'new'}])
+    assert.equal(run(state,{},current),reason);
+  for (const state of [{raidBest:8},{focused:true},{paused:true},{items:{crit_rate_up:2692}}])
+    assert.equal(run(state),undefined);
+  assert.equal(run({items:{crit_rate_up:2544}},{},current),undefined);
+  for (const dose of [{observedShare:.01},{share:.01},{gain:2e19},{expectedGain:2e19}])
+    assert.equal(run({},dose),undefined);
+});
