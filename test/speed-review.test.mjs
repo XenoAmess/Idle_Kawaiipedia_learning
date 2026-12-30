@@ -776,7 +776,7 @@ test('a changed collection alone can retire the delay on a 39-bottle refill but 
   }
 });
 
-test('unchanged well speed below 0.4% can yield a repeat, never a refill or a dose',async()=>{
+test('unchanged weak well speed can yield a repeat, never a refill or a dose',async()=>{
   const make=async(gain=.003449,speed=10151,amount=35,patch={})=>{
     const {api,start,review,child}=fixture();
     const state={...s,ranks:{a:999},rateCapped:'a',smallCarrySpeed:speed,items:{speed_up:amount},
@@ -799,7 +799,20 @@ test('unchanged well speed below 0.4% can yield a repeat, never a refill or a do
       {equipped:'new'},{rateCapped:'b'},{smallCarrySpeed:10152},{ranks:{a:900}},
       {collection:{...s.collection,starRevision:4}}])
     assert.equal(r.eligible({...state,...diff},now),true);
-  for (const args of [[.00401],[.003449,8749],[.003449,10151,40],[.003449,10151,35,{well:null}]]) {
+  const late={raidBest:8,surplusCarry:'a'};
+  const replay=await make(.004604,10214,47,late);
+  const after={...replay.state,progress:'new dose'};
+  assert.equal(replay.r.eligible(after,replay.now),false);
+  assert.equal(replay.r.eligible(after,replay.now+179999),false);
+  assert.equal(replay.r.eligible(after,replay.now+180000),true);
+  assert.equal(replay.r.current(after,replay.now),undefined);
+  assert.equal(replay.r.refill(after,replay.now,{}),undefined);
+  for(const diff of [{raidBest:9},{surplusCarry:undefined},{items:{speed_up:48}},{smallCarrySpeed:10215},
+    {equipped:'new'},{formation:'new'},{epoch:9},{collection:{...s.collection,starRevision:9}}])
+    assert.equal(replay.r.eligible({...after,...diff},replay.now),true);
+  for (const args of [[.004751,10214,47,late],[.00460,9869,47,late],
+    [.00460,10214,47,{raidBest:8}],[.00460,10214,47,{...late,raidBest:7}],
+    [.00401],[.003449,8749],[.003449,10151,40],[.003449,10151,35,{well:null}]]) {
     const x=await make(...args);
     assert.equal(x.r.eligible(x.state,x.now),true);
   }

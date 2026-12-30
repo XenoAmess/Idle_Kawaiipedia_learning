@@ -190,6 +190,7 @@ export class SpeedReview {
   repeatedSmall(s,now) {
     const low=this.lowGain,a=this.starting;
     const well=low?.wellOnly && s.well && s.stage20Pack===false && s.supply20===false &&
+      (low.amount<=39 || (low.wellTier===s.raidBest && [8,9,10].includes(s.raidBest) && s.surplusCarry===this.id)) &&
       s.rateCapped===this.id && s.smallCarrySpeed===low.speed;
     return low && a && (low.amount<=13 || well) && low.amount===s.items.speed_up &&
       now>=low.at && now-low.at<(well?300000:600000) && this.next===low.at+120000 &&
@@ -329,12 +330,18 @@ export class SpeedReview {
         // This hint cannot create a refill quote or authorize spending.
         // Larger well drops can also be far below the 1% threshold.
         // Revisit in five minutes at most, or on any new inventory.
-        const well=amount>13 && amount<=39 && s.well && s.stage20Pack===false &&
-          s.supply20===false && speed>=250*amount && gain<=.004;
+        // Later wells can accumulate more than 39 while still missing
+        // even the 0.5% marginal screen. Require headroom both on base
+        // speed and the measured gain. A restock invalidates this hint.
+        const late=amount>39 && [8,9,10].includes(s.raidBest) && s.surplusCarry===carry.id &&
+          speed>=210*amount && gain<=.00475;
+        const well=s.well && s.stage20Pack===false && s.supply20===false &&
+          (late || (amount>13 && amount<=39 && speed>=250*amount && gain<=.004));
         if ((well || (amount<=13 && speed>=400*amount && gain<=.0025)) &&
             s.rateCapped===carry.id && s.smallCarrySpeed===speed && Number.isFinite(speed) && gain>0 &&
             msg.blocks.every(b=>b.failed==='fast-below-1pct' && b.gain===gain)) {
           if (well) this.lowGain.wellOnly=true;
+          if (late) this.lowGain.wellTier=s.raidBest;
           this.lowGain.weak=true;
           this.lowGain.speed=speed;
         }

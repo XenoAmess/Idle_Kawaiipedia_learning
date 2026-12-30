@@ -589,7 +589,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     // Only speed audit scheduling uses this hint. Spending and refill
     // proofs still compare the full build and run their own checks.
     const smallCarrySpeed=rateCapped && damageOf(rateCapped)>=total*.999999 &&
-      state.itemInventory?.speed_up>=2 && state.itemInventory.speed_up<=39
+      state.itemInventory?.speed_up>=2 && (state.itemInventory.speed_up<=39 ||
+        (well && [8,9,10].includes(state.satellite?.raid?.best)))
       ? getBaseStats(state.units[rateCapped]).speed : undefined;
     const surplus=supplyTable && state.itemInventory.crit_rate_up>6;
     // A remainder of 1–6 rate bottles can push a small power stack
