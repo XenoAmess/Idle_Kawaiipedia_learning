@@ -1561,6 +1561,39 @@ test('audit the four missing members at tier eighteen on independent panels with
   await assert.rejects(tenControl(engine,snapshot),/sixteen to nineteen/);
 });
 
+test('tier eighteen screening stops a failed step and still finds every failing ally',async()=>{
+  const {engine,snapshot,offers}=twentyFixture(),control=await tenControl(engine,snapshot);
+  const fight=engine.soloFight;
+  const starts=[24000,58000,119000,150000,183000,213000];
+  let rolls=0,misses=62;
+  engine.soloFight=(w,u,s,seed,opt)=>{
+    const i=Number(seed.split(':')[1]);
+    const start=starts[['h','i','j','t'].indexOf(u.id)];
+    rolls++;
+    return i>=start && i<start+misses ? 0 : fight(w,u,s,seed,opt);
+  };
+  const short=await shortlistAuditor(engine,control)(offers);
+  assert.equal(short.passes,false);
+  assert.equal(short.reason,'qualification rate');
+  assert.deepEqual(short.allies.map(a=>a.name),['h','i','j','t']);
+  for(const [i,a] of short.allies.entries()) {
+    for(const step of a.steps) {
+      assert.equal(step.lower,962/1024);
+      assert.equal(step.hits.length+(step.holdout?.length??0),2*(i+1));
+    }
+  }
+  const reduced=rolls;
+  rolls=0;
+  const audit=await auditTen(engine,control,offers);
+  assert.equal(audit.passes,false);
+  assert.ok(rolls>reduced);
+  assert.ok(audit.allies.every(a=>a.steps.every(t=>t.hits.length+t.holdout.length===12)));
+  misses=0;
+  const full=await auditTen(engine,control,offers);
+  assert.equal(full.passes,true);
+  assert.deepEqual(await shortlistAuditor(engine,control)(offers),full);
+});
+
 test('a lucky shortlist cannot mask one failed independent panel, including a prerequisite',async()=>{
   const {snapshot,engine,offers}=twentyFixture(),control=await tenControl(engine,snapshot);
   const fight=engine.soloFight;

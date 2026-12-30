@@ -82,7 +82,7 @@ function auditStage(engine,s,id,goal,screen=false,twenty=false) {
   if (first.native!==second?.native) return;
   const hits=[...first.hits,...second.hits];
   const primary=Math.min(...hits)/1024;
-  if (!twenty) return {native:first.native,hits,lower:primary};
+  if (!twenty || (screen && primary<minimumTenClearRate)) return {native:first.native,hits,lower:primary};
   // The search ranks many allocations on the first two panels. Never
   // let a lucky ranking spend the same rolls again as confirmation.
   const holdout=[];
@@ -90,6 +90,9 @@ function auditStage(engine,s,id,goal,screen=false,twenty=false) {
     const extra=run(seed);
     if (extra?.native!==first.native) return;
     holdout.push(...extra.hits);
+    // Only prune a rejected step. Finish pricing the other allies so
+    // the shortlist can exclude every failed allocation when reranking.
+    if (screen && Math.min(...extra.hits)/1024<minimumTenClearRate) break;
   }
   const independent=Math.min(...holdout)/1024;
   return {native:first.native,hits,holdout,primary,independent,lower:Math.min(primary,independent)};
@@ -149,7 +152,7 @@ export async function auditTen(engine,control,offers,memo) {
     if (memo) prefix.push([id,offer.attack??0,offer.rate??0,offer.mult??0,offer.speed??0]);
     const qualify=(n,at)=>{
       const key=memo && JSON.stringify([prefix,n]);
-      const check=memo?.get(key) ?? auditStage(engine,built,id,angels[n-1].total,!!memo && !twenty,twenty);
+      const check=memo?.get(key) ?? auditStage(engine,built,id,angels[n-1].total,!!memo,twenty);
       if (memo && check) memo.set(key,check);
       if (!check) return false;
       steps.push({tier:n,...check});
