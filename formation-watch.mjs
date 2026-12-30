@@ -330,6 +330,25 @@ export function canPriceSwap(s,pick,study) {
   return s.phase==='battle' && s.battleLeft>=8 && s.endTick>study.lastTick;
 }
 
+function validSweepBlock(b) {
+  return Number.isSafeInteger(b?.total) && b.total>=1024 &&
+    Array.isArray(b.damages) && b.damages.length>=1024 && b.damages.length<=b.total &&
+    (b.damages.length%1024===0 || b.damages.length===b.total) &&
+    [b.signature,b.digest].every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key));
+}
+
+// The shorter repair group often finishes before the large one starts.
+// Credit a single completed group only, never a duplicate or partial list.
+function majoritySweep(progress) {
+  const first=progress.checkpoint;
+  if (first.damages.length>=first.total/2) return true;
+  if (progress.earlierOnly!==false || first.damages.length<first.total/4 ||
+      !validSweepBlock(first) || !Array.isArray(first.additional) || first.additional.length!==1) return false;
+  const [other]=first.additional;
+  return validSweepBlock(other) && other.signature!==first.signature && other.total<first.total &&
+    other.damages.length===other.total && 2*first.damages.length+other.total>=first.total;
+}
+
 // Large sweeps may take longer than the shortlist's lifetime.
 // Only its offline prices can survive longer, never an audit or a write.
 // coarseSweep revalidates the digest, plan signature and two prices.
@@ -337,23 +356,19 @@ function resumableSweep(progress,now) {
   const age=now-Date.parse(progress.time);
   if (!(age>=0 && age<=75*60000)) return false;
   if (age<=15*60000) return true;
-  const block=b=>Number.isSafeInteger(b?.total) && b.total>=1024 &&
-    Array.isArray(b.damages) && b.damages.length>=1024 && b.damages.length<=b.total &&
-    (b.damages.length%1024===0 || b.damages.length===b.total) &&
-    [b.signature,b.digest].every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key));
   const first=progress.checkpoint;
-  if (!block(first) || first.total<32768 || first.damages.length<first.total/4) return false;
+  if (!validSweepBlock(first) || first.total<32768 || first.damages.length<first.total/4) return false;
   const active=Number.isSafeInteger(progress.savedAt) && progress.savedAt<=now && now-progress.savedAt<=300000;
   // The main search can enter the same expensive repairs without a
   // prior nomination. Allow one extra 15-minute window for an active
   // majority prefix. Recheck at dispatch after any battle wait.
   if (progress.earlierOnly===false) {
-    if (!active || first.damages.length<first.total/2) return false;
-    if (age<=30*60000) return true;
+    if (!active) return false;
+    if (age<=30*60000) return majoritySweep(progress);
     // A completed sibling and a two-thirds main prefix can span multiple
     // maintenance stops. Only the original offline search gets 45 minutes.
     return age<=45*60000 && first.damages.length*3>=first.total*2 &&
-      Array.isArray(first.additional) && first.additional.some(b=>block(b) &&
+      Array.isArray(first.additional) && first.additional.some(b=>validSweepBlock(b) &&
         b.signature!==first.signature && b.damages.length===b.total);
   }
   if (progress.earlierOnly!==true) return false;
@@ -361,7 +376,7 @@ function resumableSweep(progress,now) {
   // Only an active second large sweep may extend recovery beyond 45
   // minutes. Never refresh the original snapshot's absolute deadline.
   return active && first.damages.length===first.total && Array.isArray(first.additional) &&
-    first.additional.some(b=>block(b) && b.signature!==first.signature && b.total>=8192);
+    first.additional.some(b=>validSweepBlock(b) && b.signature!==first.signature && b.total>=8192);
 }
 
 // Observe stable, unattended rounds only. A shortlist has no write path
@@ -647,7 +662,7 @@ export class FormationWatch {
     return !!(block && !gear.nominee && !gear.review && !gear.ready && !gear.child &&
       !this.queue && !this.candidate && !this.child && !this.pending &&
       this.layout===identity(s) && this.epoch===s.epoch && progress.roster===s.roster &&
-      block.total>=32768 && block.damages.length>=block.total/2 &&
+      block.total>=32768 && majoritySweep(progress) &&
       resumableSweep(progress,now) && now>=this.next && free(s) && s.battleLeft>=7 &&
       !nearRecruit(s,40));
   }

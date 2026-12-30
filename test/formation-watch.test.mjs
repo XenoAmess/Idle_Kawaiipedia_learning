@@ -1363,6 +1363,22 @@ test('a late main sweep needs a complete sibling and active two-thirds checkpoin
       {...progress,savedAt,checkpoint:{...checkpoint,...patch}}:undefined);
     return g;
   };
+  // At the earlier restart 18432 + 4370 of 43590 prices were complete.
+  const restart=start+20*60000,partial={damages:Array(18432).fill(30)};
+  const combined=restore(restart,partial);
+  assert.equal(combined.watch.beforeGearScan(combined.s,restart,{}),true);
+  await combined.poll(restart+200000);
+  assert.deepEqual(combined.sent[0],{frozen,checkpoint:{...checkpoint,...partial}});
+  assert.equal(combined.watch.candidate,undefined);
+  for (const patch of [{damages:Array(16384)},{additional:[]},{additional:[sibling,sibling]},
+      {additional:[{...sibling,signature:checkpoint.signature}]},{additional:[{...sibling,digest:'bad'}]},
+      {additional:[{...sibling,damages:Array(4096)}]}])
+    assert.equal(restore(restart,{...partial,...patch}).watch.sweep,undefined);
+  assert.equal(restore(restart,partial,restart-300001).watch.sweep,undefined);
+  const boundary=start+30*60000,cutoff=restore(boundary,partial);
+  assert.ok(cutoff.watch.sweep);
+  await cutoff.poll(boundary+1);
+  assert.equal(cutoff.sent[0].checkpoint,undefined);
   const g=restore(now);
   await g.poll(now+1);
   assert.deepEqual(g.sent[0],{frozen,checkpoint});
