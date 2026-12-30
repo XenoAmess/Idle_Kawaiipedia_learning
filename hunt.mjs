@@ -70,6 +70,19 @@ function validFeverFollow(follow,s,now) {
     now>=follow.feverAt && now-follow.feverAt<300000);
 }
 
+// A passive first copy can arrive one FEVER fight before the active
+// owner also finishes. Keep only one still-missing identity and turn
+// count. No price, scheduled rotation or write survives the first drop.
+function successor(queue,from,c) {
+  if (!Array.isArray(queue) || queue.length<2 || queue.length>c.huntLimit ||
+      new Set(queue.map(x=>x.id)).size!==queue.length) return;
+  const i=selected(queue,from);
+  const next=i<0 ? undefined : [...queue.slice(i+1),...queue.slice(0,i)]
+    .find(x=>c.huntIds.includes(x.id) && c.copies[x.id]?.[x.kind]===0);
+  if (next && Number.isSafeInteger(next.turns) && next.turns>0 && Number.isSafeInteger(next.turns*roundsPerTurn))
+    return {goal:goalOf(next),turns:next.turns};
+}
+
 function fullBoardSearch(boards,search,queue) {
   return ['sticker','pin'].includes(search?.kind) && Array.isArray(boards) && boards.length>0 &&
     boards.every(b=>b?.[search.kind]===0) && queue?.length===1 && queue[0]?.rate===0 &&
@@ -210,7 +223,7 @@ export class HuntController {
   }
   close() {
     this.child?.kill();
-    this.child=this.ready=this.pricing=this.follow=undefined;
+    this.child=this.ready=this.pricing=this.follow=this.spare=undefined;
   }
   spawn() {
     return fork(import.meta.filename,[],{windowsHide:true,
@@ -233,6 +246,13 @@ export class HuntController {
   }
   observe(c,now=Date.now(),roster,s) {
     if (this.follow?.feverAt!=null && !validFeverFollow(this.follow,s,now)) this.follow=undefined;
+    const fever=s?.fever?.running===true && s.mode==='normal' && s.view==='home' &&
+      !s.focused && !s.paused && !s.invites?.length;
+    const spare=this.spare;
+    if (spare && (!fever || spare.epoch!==s.epoch || now<spare.at || now-spare.at>=300000 ||
+        c?.huntLimit!==spare.ids.length || !same(c.huntIds,spare.ids) ||
+        !same(this.saved?.search,spare.from) || c.copies?.[spare.goal.id]?.[spare.goal.kind]!==0))
+      this.spare=undefined;
     if (!c?.huntIds || !c.copies || !Number.isSafeInteger(c.huntLimit) || c.huntLimit<1) return;
     const ids=c.huntIds,search=target(c),prev=this.saved,capacity=c.huntLimit;
     if (!prev) return this.record({ids,search,capacity,roster});
@@ -266,6 +286,11 @@ export class HuntController {
           this.close();
           this.next=0;
           const retained=search && !c.copies[search.id]?.[search.kind] ? clock : {};
+          if (fever && Number.isSafeInteger(s.epoch) && ids.length===capacity && !(prev.manualUntil>now) &&
+              search && c.copies[search.id]?.[search.kind]===0) {
+            const next=successor(prev.queue,search,c);
+            if (next) this.spare={...next,at:now,from:goalOf(search),ids:[...ids],epoch:s.epoch};
+          }
           this.record({ids,search,capacity,roster,next:0,...retained});
           return {event:'hunt-reprice',reason:'queued item acquired',...retained};
         }
@@ -283,23 +308,17 @@ export class HuntController {
     }
     const earned=!!(same(ids,prev.ids) && prev.search && !search &&
       c.copies[prev.search.id]?.[prev.search.kind]>0);
+    const fallback=this.spare;
     this.close();
     // A first copy clears the one native guarantee. Keep just the next
     // known missing choice, never the expired prices. FEVER can only
     // nominate a choice for a future ordinary result.
-    const fever=s?.fever?.running===true && s.mode==='normal' && s.view==='home' &&
-      !s.focused && !s.paused && !s.invites?.length;
     if (earned && s && (fever || free(s,1790)) && s.phase==='result' && s.resultLeft>=5 &&
         Number.isSafeInteger(s.endTick) && Number.isSafeInteger(s.epoch) &&
-        !(prev.manualUntil>now) && ids.length===capacity && prev.capacity===capacity &&
-        Array.isArray(prev.queue) && prev.queue.length>1 && prev.queue.length<=capacity &&
-        new Set(prev.queue.map(x=>x.id)).size===prev.queue.length) {
-      const i=selected(prev.queue,prev.search);
-      const next=i<0 ? undefined : [...prev.queue.slice(i+1),...prev.queue.slice(0,i)]
-        .find(x=>ids.includes(x.id) && c.copies[x.id]?.[x.kind]===0);
-      if (next && Number.isSafeInteger(next.turns) && next.turns>0 && Number.isSafeInteger(next.turns*roundsPerTurn))
-        this.follow={from:goalOf(prev.search),goal:goalOf(next),turns:next.turns,epoch:s.epoch,
-          ...(fever?{feverAt:now,ids:[...ids]}:{endTick:s.endTick})};
+        !(prev.manualUntil>now) && ids.length===capacity && prev.capacity===capacity) {
+      const next=successor(prev.queue,prev.search,c) ?? fallback;
+      if (next) this.follow={from:goalOf(prev.search),goal:next.goal,turns:next.turns,epoch:s.epoch,
+        ...(fever?{feverAt:fallback?.at??now,ids:[...ids]}:{endTick:s.endTick})};
     }
     this.next=earned?0:now+900000;
     this.record({ids,search,capacity,roster,next:this.next,manualUntil:this.next});

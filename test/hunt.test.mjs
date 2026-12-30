@@ -1019,6 +1019,60 @@ test('late guarantee recovery rehearses an in-place switch and never permits a r
   }
 });
 
+test('two first copies in one FEVER retain only the one missing handoff until a safe result',async()=>{
+  for (const fault of ['ok','active remains','manual','changed','focus','expired','owned','outside','restart','late']) {
+    const {s,c}=fixture();
+    c.huntIds=['a','b','c'];
+    c.copies={a:{plate:0},b:{star:0},c:{pin:1}};
+    s.fever.running=true;
+    const queue=[{id:'b',kind:'star',turns:4},{id:'c',kind:'pin',turns:1},{id:'a',kind:'plate',turns:1}];
+    let h=new HuntController({ids:c.huntIds,capacity:3,queue,remaining:13,search:{id:'b',kind:'star'},
+      next:0,manualUntil:fault==='manual'?900000:0},()=>{});
+    const first=h.observe(c,1000,3,s);
+    assert.equal(first.reason,'queued item acquired');
+    assert.equal(h.saved.queue,undefined);
+    assert.equal(h.saved.remaining,13);
+    assert.equal(h.saved.next,0);
+    if (fault==='restart') h=new HuntController(h.saved,()=>{});
+    if (fault==='focus') h.observe(c,1500,3,{...s,focused:true});
+    if (fault==='outside') s.fever.running=false;
+    if (fault==='owned') c.copies.a.plate=1;
+    if (fault==='changed') s.epoch++;
+    if (fault!=='active remains') {
+      c.copies.b.star=1;
+      c.search=null;
+    }
+    s.endTick+=100;
+    const at=fault==='expired'?301000:41000;
+    h.observe(c,at,3,s);
+    const calls=[];
+    const api={read:()=>s,selectSearch:req=>{
+      assert.equal(s.fever.running,false);
+      calls.push(req);
+      c.search=req.goal;
+      return {verified:true};
+    }};
+    const poll=now=>h.poll(api,s,now,()=>{},()=>false,true);
+    if (s.fever.running) await poll(at+1);
+    assert.equal(calls.length,0);
+    s.fever.running=false;
+    s.phase='battle';
+    s.endTick+=100;
+    s.battleLeft=0;
+    await poll(at+500);
+    s.phase='result';
+    await poll(fault==='late'?301000:at+1000);
+    assert.equal(calls.length,fault==='ok'?1:0,fault);
+    if (fault==='ok') {
+      assert.deepEqual(calls[0].goal,{id:'a',kind:'plate'});
+      assert.deepEqual(calls[0].earned,{id:'b',kind:'star'});
+      assert.equal(h.saved.remaining,6);
+      assert.equal(h.saved.next,0);
+      assert.equal(h.saved.queue,undefined);
+    }
+  }
+});
+
 test('a FEVER first copy can nominate one missing guarantee for the next ordinary result only',async()=>{
   for (const fault of ['ok','manual','pause','focus','epoch','view','expired','clock','owned',
     'no proof','changed','capacity','missing tick','missed result','stop','late','invite','failed save']) {
