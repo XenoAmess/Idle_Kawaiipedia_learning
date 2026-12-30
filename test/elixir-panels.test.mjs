@@ -602,6 +602,35 @@ test('a dominant power batch still needs a live positive rival when the team tot
         assert.deepEqual(carry,[3,step,2*step,stock]);
       }
     }
+    // A slow detached quote may overlap the live full-dose check.
+    // Only exact matches may reuse that result at the two-second fence.
+    for (const [left,drift,stock] of [[2.1,false,22],[2.1,true,22],[1.95,false,14]]) {
+      const original=api.read;
+      s.items[item]=stock;
+      s.resultLeft=9.65;
+      let reads=0;
+      api.read=async()=>({...s,resultLeft:reads++?left:9.65});
+      carry=[];priced=[];
+      api.previewPower=async(_,plans,n,trace)=>{
+        assert.equal(trace.overlapFull,true);
+        const panels=plans.map(p=>price(p,true));
+        if (drift) panels[0].counters[40][2][1]++;
+        await new Promise(resolve=>setTimeout(resolve,12));
+        return {panels,elapsed:12};
+      };
+      const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,{...prepared,stock});
+      const review=finalists.find(x=>x.id==='a').batchReview;
+      assert.ok(Number.isFinite(review.parallel.fullOverlap));
+      assert.equal(review.parallel.status,drift?'mismatch':'matched');
+      assert.equal(review.started,!drift && left>=2);
+      if (review.started) {
+        assert.equal(selectRecipient(finalists,rounds).amount,stock);
+        assert.deepEqual(carry,[3,stock]);
+        assert.equal(review.parallel.reusedFinal,true);
+      } else assert.equal(review.parallel.reusedFinal,undefined);
+      api.read=original;
+    }
+    s.resultLeft=9;
     // A day of well production falls out of the fast supply window.
     // Inventory stays constant while the proposed dose contracts.
     for(const [stock,rate,target] of [[2796,186.4,2520],[2796,0,1404],

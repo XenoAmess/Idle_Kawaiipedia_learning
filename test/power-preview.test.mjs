@@ -188,3 +188,14 @@ test('validate full rate control and three same-size challengers against the set
     assert.equal(await quote(input,bad),undefined);
   }
 });
+
+test('only overlapping small curves may use the extra worker time with a bounded write margin',()=>{
+  for (const n of [4,11,14,18,22,23]) {
+    const k=Math.floor(n/4)===3?4:5;
+    assert.equal(powerBudget(9.75,9.5,n,k,true),6200);
+    assert.equal(powerBudget(9.75,7.1,n,k,true),4400);
+    assert.equal(powerBudget(9.75,6,n,k,true),3300);
+    for (const [a,b,c] of [[8.99,8.5,k],[9,5.9,k],[9,9,9-k],[9,undefined,k]])
+      assert.equal(powerBudget(a,b,n,c,true),powerBudget(a,b,n,c));
+  }
+});

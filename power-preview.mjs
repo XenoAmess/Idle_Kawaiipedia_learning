@@ -31,8 +31,14 @@ if (!isMainThread && workerData?.power) {
 
 // Long openings can absorb a slow first panel. Reserve more than the
 // midpoint gate for the independent live check, final reads and write.
-export function powerBudget(first,remaining,stock,count) {
+export function powerBudget(first,remaining,stock,count,overlap=false) {
   const left=Math.min(first,remaining);
+  // With a long first opening we can run the last independent live
+  // panel during the workers' tail. Leave 2.7s for validation and write.
+  if (overlap && Number.isFinite(first) && first>=9 && Number.isFinite(remaining) && left>=6 &&
+      Number.isSafeInteger(stock) && stock>=4 && stock<24 &&
+      count===(Math.floor(stock/4)===3?4:5))
+    return Math.min(6200,Math.floor(left*1000)-2700);
   if (!Number.isFinite(left) || left<8) return 3000;
   // The small curve also prices three rivals and two quarter steps
   // (one when the first step is already the three-bottle panel). It
@@ -143,7 +149,7 @@ export async function previewPower(capture,first,plans,stock,run=parallelPanels,
     const input=await capture({epoch,endTick,favoriteTimes,plans,stock,target});
     if (!input?.snapshot || input.variants?.length!==plans.length || ![4,5].includes(plans.length) ||
         !plans.every((p,i)=>['id','item','amount'].every(k=>p[k]===input.variants[i][k]))) return;
-    const budget=powerBudget(first.resultLeft,input.remaining,stock,plans.length);
+    const budget=powerBudget(first.resultLeft,input.remaining,stock,plans.length,trace.overlapFull===true);
     trace.capture=Math.round(performance.now()-tick);
     trace.budget=budget;
     const panels=await run(input.snapshot,input.variants,budget,first,trace);

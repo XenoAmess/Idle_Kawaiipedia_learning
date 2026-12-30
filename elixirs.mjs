@@ -315,7 +315,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const step=Math.floor(target/4);
       const doses=quartersPower ? [step,2*step].filter(n=>n!==3) :
         [Math.floor(stock/2),...(fullCheck?[stock]:[])];
-      timing.preview={};
+      timing.preview=smallPower && first.resultLeft>=9?{overlapFull:true}:{};
       return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
         ...doses.map(amount=>({id:ids[0],item,amount}))],stock,timing.preview,target);
     } catch { return; }
@@ -449,7 +449,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       // Run only one renderer trial at a time. If the detached workers
       // are still busy after the first full dose trial, use their tail
       // for the independent small-dose check. Both matches remain mandatory.
-      let finished,small;
+      let finished,small,completeDose;
       const local=order && (early ?? preview(order)).then(result=>{
         finished=performance.now();
         return result;
@@ -457,6 +457,13 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const [copy,actual]=await Promise.all([local,panels(check,true).then(async result=>{
         const at=performance.now();
         timing.live=Math.round(at-begin);
+        // Short stacks still require an independent live full dose.
+        // Start it as soon as the live three-bottle panel completes,
+        // but discard it unless the worker comparison matches exactly.
+        if (order && smallPower && first.resultLeft>=9 && finished===undefined) {
+          completeDose=await panels({...carry,amount:stock});
+          timing.fullOverlap=Math.round((finished??performance.now())-at);
+        }
         if (checkFull && !secondPower && first.items[other]>=24 && finished===undefined) {
           small=await sample(8,carry);
           timing.overlap=Math.round((finished??performance.now())-at);
@@ -470,6 +477,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         elapsed:copy?.elapsed,early:!!early,checked:check.amount,...timing,
         ...(screened && prepared.afterSpeed?{afterSpeed:true}:{})};
       if (match) {
+        if (completeDose) full={id:carry.id,amount:stock,result:completeDose};
         if (checkFull) {
           full={id:carry.id,amount:stock,result:actual};
           cached.set(carry.id,copy.panels[0]);
@@ -655,8 +663,9 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const midpoint=pricedSteps || (compact && half?.id===leader.id && half.amount===Math.floor(amount/2));
     // With all three points measured, a second full-stack check only
     // needs time for the guards. Keep the independent final 1.2s gate.
-    const complete=secondPower && midpoint && full?.id===leader.id && full.amount===amount &&
-      parallel?.early && parallel.status==='matched';
+    const complete=midpoint && full?.id===leader.id && full.amount===amount &&
+      parallel?.status==='matched' && ((secondPower && parallel.early) ||
+        (smallPower && Number.isFinite(parallel.fullOverlap)));
     if (shortPair && !complete) throw Error('Incomplete short pair curve');
     const required=complete ? 2 : midpoint ? 3 : timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
       sameCost ? 3.6 : 4.2;
