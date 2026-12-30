@@ -879,3 +879,75 @@ test('a passive first copy retires only the old queue and preserves time spent o
     assert.equal(saved.remaining,6);
   }
 });
+
+test('an earned guarantee can hand off once in the same settlement before FEVER while repricing stays due',async()=>{
+  for (const fault of ['ok','manual','focus','paused','tick','epoch','short','ready','late','owned','changed','stop']) {
+    const {s,c}=fixture();
+    const queue=[{id:'a',kind:'plate',turns:4},{id:'b',kind:'star',turns:1},{id:'c',kind:'pin',turns:1}];
+    c.huntIds=['a','b','c'];
+    c.copies={a:{plate:0},b:{star:1},c:{pin:1}};
+    const h=new HuntController({ids:c.huntIds,capacity:3,queue,search:{id:'b',kind:'star'},
+      next:1800000,manualUntil:fault==='manual'?99999:0},()=>{});
+    s.fever.charge=1778;
+    c.search=null;
+    if (fault==='focus') s.focused=true;
+    h.observe(c,1000,3,s);
+    s.focused=false;
+    if (fault==='tick') s.endTick++;
+    if (fault==='epoch') s.epoch++;
+    if (fault==='short') s.resultLeft=4.95;
+    if (fault==='ready') s.fever.ready=true;
+    if (fault==='late') s.fever.charge=1790;
+    if (fault==='paused') s.paused=true;
+    if (fault==='owned') c.copies.a.plate=1;
+    if (fault==='changed') c.search={id:'c',kind:'relic'};
+    const events=[],calls=[];
+    const api={read:async()=>s,selectSearch:async req=>{
+      calls.push(req);
+      assert.deepEqual(req.next,c.huntIds);
+      assert.deepEqual(req.earned,{id:'b',kind:'star'});
+      assert.deepEqual(req.goal,{id:'a',kind:'plate'});
+      c.search=req.goal;
+      return {verified:true};
+    }};
+    for(let i=0;i<2;i++) await h.poll(api,s,1001+i,e=>events.push(e),()=>fault==='stop',true);
+    assert.equal(calls.length,Number(fault==='ok'),fault);
+    if (fault!=='ok') continue;
+    assert.equal(events[0].verified,true);
+    assert.equal(h.saved.next,0);
+    assert.equal(h.saved.recheck,true);
+    assert.equal(h.saved.queue,undefined);
+    assert.equal(h.saved.pending,undefined);
+    assert.equal(h.saved.remaining,24);
+    h.observe(c,2000,3,{...s,endTick:s.endTick+100});
+    assert.equal(h.saved.remaining,23);
+  }
+});
+
+test('late guarantee recovery rehearses an in-place switch and never permits a roster change',async()=>{
+  for (const fault of ['ok','swap','late','short','unearned','owned','manual','missing','no proof','other']) {
+    const {s,c,state,req}=fixture();
+    c.huntLimit=2;
+    c.search=state.collectionSearch.target=null;
+    c.copies={a:{plate:0},b:{star:1}};
+    s.fever.charge=fault==='late'?1790:1778;
+    const order={...req,action:'optimize',id:'a',search:null,capacity:2,next:req.ids,
+      earned:{id:'b',kind:'star'},goal:{id:'a',kind:'plate'}};
+    if (fault==='swap') order.next=['a','c'];
+    if (fault==='short') s.resultLeft=4.99;
+    if (fault==='unearned') c.copies.b.star=0;
+    if (fault==='owned') c.copies.a.plate=1;
+    if (fault==='manual') state.collectionSearch.target={unitId:'a',kind:'pin'};
+    if (fault==='no proof') delete order.earned;
+    if (fault==='other') order.earned.id='c';
+    const calls=[];
+    const set=(w,id,kind)=>{calls.push(w===state?'actual':'copy');w.collectionSearch.target={unitId:id,kind};return true};
+    const result=await manageHunt.call({snapshot:()=>s},state,(...a)=>set(state,...a),()=>{},
+      async()=>{calls.push('save')},order,()=>2,()=>fault==='missing'?[]:['plate'],
+      w=>[w.equipment.targetUnitId,...w.equipment.extraTargetUnitIds],()=>true,assert.fail,set,assert.fail);
+    assert.deepEqual(calls,fault==='ok'?['copy','actual','save']:[],fault);
+    if (fault==='ok') assert.equal(result.verified,true);
+    else assert.equal(result,null);
+    assert.deepEqual(state.collectionSearch.progress,{'star:b':25});
+  }
+});

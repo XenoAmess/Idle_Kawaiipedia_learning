@@ -52,8 +52,8 @@ function boardQuote({boards,mounted,free,revision}) {
 const key=s=>JSON.stringify([s.epoch,s.formation,s.equipped,s.roster,s.zenith?.raised,
   s.collection.huntIds,s.collection.huntLimit,s.collection.starId,s.collection.starRevision,
   boardQuote(s.collection),s.collection.q6Jewels,target(s.collection)]);
-const free=s=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='normal' &&
-  s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<1750 &&
+const free=(s,limit=1750)=>s.collection?.huntIds && !s.paused && !s.focused && s.mode==='normal' &&
+  s.view==='home' && !s.skillActive && !s.fever.ready && s.fever.charge<limit &&
   !s.fever.running && !nearRecruit(s);
 
 function fullBoardSearch(boards,search,queue) {
@@ -168,7 +168,7 @@ export class HuntController {
   }
   close() {
     this.child?.kill();
-    this.child=this.ready=this.pricing=undefined;
+    this.child=this.ready=this.pricing=this.follow=undefined;
   }
   spawn() {
     return fork(import.meta.filename,[],{windowsHide:true,
@@ -241,12 +241,28 @@ export class HuntController {
     const earned=!!(same(ids,prev.ids) && prev.search && !search &&
       c.copies[prev.search.id]?.[prev.search.kind]>0);
     this.close();
+    // A first copy clears the one native guarantee. Keep just the next
+    // known missing choice for this settlement, never the expired prices.
+    if (earned && s && free(s,1790) && s.phase==='result' && s.resultLeft>=5 &&
+        Number.isSafeInteger(s.endTick) && Number.isSafeInteger(s.epoch) &&
+        !(prev.manualUntil>now) && ids.length===capacity && prev.capacity===capacity &&
+        Array.isArray(prev.queue) && prev.queue.length>1 && prev.queue.length<=capacity &&
+        new Set(prev.queue.map(x=>x.id)).size===prev.queue.length) {
+      const i=selected(prev.queue,prev.search);
+      const next=i<0 ? undefined : [...prev.queue.slice(i+1),...prev.queue.slice(0,i)]
+        .find(x=>ids.includes(x.id) && c.copies[x.id]?.[x.kind]===0);
+      if (next && Number.isSafeInteger(next.turns) && next.turns>0 && Number.isSafeInteger(next.turns*roundsPerTurn))
+        this.follow={from:goalOf(prev.search),goal:goalOf(next),turns:next.turns,epoch:s.epoch,endTick:s.endTick};
+    }
     this.next=earned?0:now+900000;
     this.record({ids,search,capacity,roster,next:this.next,manualUntil:this.next});
     return {event:'hunt-observed',ids,search,earned,next:this.next};
   }
   async poll(api,s,now,log,stopped,formationBusy=false,advance) {
-    if (!this.saved || this.saved.pending || !free(s) || stopped() ||
+    const follow=this.follow;
+    if (follow && (s.paused || s.focused || follow.epoch!==s.epoch || follow.endTick!==s.endTick ||
+        s.phase!=='result' || s.fever.ready || s.fever.running)) this.follow=undefined;
+    if (!this.saved || this.saved.pending || !free(s,this.follow?1790:1750) || stopped() ||
         !Number.isSafeInteger(s.collection.huntLimit) || this.saved.capacity!==s.collection.huntLimit) return;
     const state=this.saved;
     if (!same(state.ids,s.collection.huntIds) || !same(state.search,target(s.collection))) return;
@@ -254,6 +270,16 @@ export class HuntController {
     // roster may change. A launchable result always goes to the seal.
     const canSwitch=s.phase==='result' && s.resultLeft>=3 &&
       (!advance || (advance.missing>0 && s.resultLeft>=5));
+    if (this.follow) {
+      this.follow=undefined;
+      if (canSwitch && s.resultLeft>=5 && !state.search && !s.invites?.length && !(state.manualUntil>now) &&
+          state.ids.length===state.capacity && state.ids.includes(follow.goal.id) &&
+          s.collection.copies?.[follow.goal.id]?.[follow.goal.kind]===0) {
+        log(await this.apply(api,s,now,{next:state.ids,goal:follow.goal,earned:follow.from,turns:follow.turns}));
+        return true;
+      }
+      if (!free(s)) return;
+    }
     // A full repricing can take several settlements. Rotate the one
     // native guarantee on time, unless a fresh proposal is already ready.
     // Stop the old child first so a late reply cannot undo this rotation.
@@ -356,8 +382,8 @@ export class HuntController {
   async apply(api,s,now,plan) {
     const {next,goal,queue,rotate}=plan,c=s.collection,state=this.saved;
     this.ready=undefined;
-    const recheck=rotate?state.recheck:!!plan.recheck;
-    const nextReview=rotate?state.next:now+(recheck?180000:1800000);
+    const recheck=rotate?state.recheck:!!(plan.recheck || plan.earned);
+    const nextReview=plan.earned?0:rotate?state.next:now+(recheck?180000:1800000);
     const active=queue?.find(x=>x.id===goal?.id && x.kind===goal?.kind);
     const updated={ids:next,search:goal,next:nextReview,recheck,capacity:c.huntLimit,roster:s.roster ?? state.roster,
       pricedRoster:rotate?state.pricedRoster:(s.roster ?? state.roster),
@@ -365,6 +391,7 @@ export class HuntController {
       starQuote:rotate?state.starQuote:starQuote(c),
       q6Pursuit:rotate?state.q6Pursuit:(plan.q6Pursuit ?? []),
       ...(queue?{requiredSearches:queue.length}:{}),
+      ...(plan.earned?{remaining:roundsPerTurn*plan.turns,lastTick:s.endTick}:{}),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
     if (active && same(goal,state.search) &&
         Number.isSafeInteger(state.remaining) && state.remaining>=0)
@@ -378,6 +405,7 @@ export class HuntController {
     this.record({...state,pending:{next,goal,now}});
     const result=await api.selectSearch({action:'optimize',id:next[0],next,goal,choices:queue?.map(goalOf),q6Pursuit:updated.q6Pursuit,
       ids:state.ids,search:c.search,star:c.starId,capacity:c.huntLimit,epoch:s.epoch,endTick:s.endTick,
+      ...(plan.earned?{earned:plan.earned}:{}),
       boardRevision:c.revision,starRevision:c.starRevision});
     if (result===null) {
       this.retryAt=now+15000;
@@ -392,6 +420,7 @@ export class HuntController {
       this.record(rotate ? updated : {...updated,starQuote:starQuote(last)});
     }
     return {event:'hunt-selected',previous:c.hunt,targets:last?.hunt,search:last?.search,rotate,queue,
+      ...(plan.earned?{earned:plan.earned}:{}),
       verified,slots:next.length,capacity:c.huntLimit};
   }
 }

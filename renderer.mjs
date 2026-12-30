@@ -1702,9 +1702,17 @@ export async function manageHunt(state,setHunt,onChange,save,req,limit,available
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const raw=()=>[state.equipment.targetUnitId,...(state.equipment.extraTargetUnitIds || [])].filter(Boolean);
   const unit=state.units[id],target=state.collectionSearch?.target;
+  // Near FEVER only replace an earned guarantee inside an unchanged full
+  // roster. The same native eligibility, rehearsal and save checks follow.
+  const {earned}=req;
+  if (earned && (action!=='optimize' || !Array.isArray(ids) || ids.length!==capacity ||
+      !same(req.next,ids) || search!==null || target!==null || !req.goal ||
+      req.goal.id===earned.id || !ids.includes(earned.id) || !(s.resultLeft>=5) ||
+      !(s.collection?.copies?.[earned.id]?.[earned.kind]>0) ||
+      s.collection?.copies?.[req.goal.id]?.[req.goal.kind]!==0)) return null;
   if (!id || !Array.isArray(ids) || new Set(ids).size!==ids.length || s.epoch!==epoch ||
       s.endTick!==endTick || s.focused || s.paused || s.skillActive || s.fever.running || s.fever.ready ||
-      s.fever.charge>=1750 || s.view!=='home' || s.mode!=='normal' || s.phase!=='result' ||
+      !(s.fever.charge<(earned?1790:1750)) || s.view!=='home' || s.mode!=='normal' || s.phase!=='result' ||
       !(s.resultLeft>=3) || s.invites.length || s.waiting?.some(([,n])=>n<=40) ||
       !same(ids,raw()) || !same(ids,targets(state)) || capacity!==limit(state) ||
       !same(search,s.collection?.search) || (target && !ids.includes(target.unitId)) ||
