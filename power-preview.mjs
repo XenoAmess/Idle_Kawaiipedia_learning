@@ -181,7 +181,11 @@ export async function previewSpeed(capture,first,plan,run=parallelPanels) {
         ['attack','critRate','critMult'].some(k=>trial.base[k]!==base[k])) return;
     const variants=[60,30,10].flatMap(seconds=>[base,trial.base].map(stats=>({
       id:plan.id,base:stats,seconds,samples:seconds===30?40:24})));
-    const panels=await run(input.snapshot,variants);
+    // All six series overlap the live pair. Reserve time for final reads
+    // and mutation on the shorter of the two observed settlement clocks.
+    const left=Math.min(first.resultLeft,input.remaining);
+    const budget=Number.isFinite(left) && left>=8 ? Math.min(6400,Math.floor(left*1000)-2600) : 3000;
+    const panels=await run(input.snapshot,variants,budget);
     if (panels?.length!==6 || !panels.every((p,i)=>validPrice(p,roster,variants[i].seconds,variants[i].samples) &&
         p.counters[8].every(([id])=>Object.hasOwn(input.snapshot.stats,id)) &&
         p.counters[variants[i].samples].every(([id])=>Object.hasOwn(input.snapshot.stats,id)))) return;

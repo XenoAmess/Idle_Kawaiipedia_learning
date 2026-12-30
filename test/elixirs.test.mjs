@@ -222,6 +222,8 @@ test('speed horizons need exact live prefix and full counters for both variants,
   const p=await price();
   assert.deepEqual(p.horizons,{10:.02,60:.01});
   assert.equal(p.speedPreview.matched,true);
+  s.items.attack_up=0;
+  assert.equal((await price()).speedPreview.matched,true);
   assert.equal(calls,0);
   for (change of [p=>p.before.counters[8][0][1]++,p=>p.after.counters[40][2][1]++,
     p=>p.seconds[10].pop(),()=>{throw Error('timeout');}]) {

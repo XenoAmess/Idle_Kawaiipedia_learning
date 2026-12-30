@@ -69,6 +69,14 @@ test('a full speed preview runs six native series and rejects incomplete or inco
   const result=await previewSpeed(capture,first,plan,run);
   assert.deepEqual(result.seconds,{10:[1050,1310],60:[6300,7860]});
   assert.equal(result.after.damage,3930);
+  for (const [resultLeft,remaining,expected] of [[9.8,9.5,6400],[8.2,9,5600],[9,8,5400],
+    [9,7.9,3000],[7,9,3000],[9,undefined,3000]]) {
+    let budget;
+    const trial=await previewSpeed(async()=>({...await capture(),remaining}),{...first,resultLeft},plan,
+      (s,v,ms)=>{budget=ms;return run(s,v);});
+    assert.equal(budget,expected);
+    assert.deepEqual(trial.seconds,result.seconds);
+  }
   assert.equal(snapshot.stats.a.speed,100);
   for(const change of [p=>p.pop(),p=>p[0].damage++,p=>p[4].counters[24][0][0]='missing',
     p=>p[5].counters[8][2][1]=NaN])

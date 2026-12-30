@@ -328,18 +328,18 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     } catch { return; }
   };
   const early=screened ? preview(prepared.ids) : undefined;
-  // Run the two extra speed horizons alongside the live panels only
-  // when a second power dose could fit. Recheck both sides at 8 and 40.
+  // A full speed stack can exhaust a settlement even on its own.
+  // Overlap both extra horizons and recheck both sides at 8 and 40.
   const hint=item==='speed_up' && hints?.length===1 && hints[0];
   const speed=hint?.blocks && hint.amount===stock && stock>=20 && stock<=192 &&
-    resultTick!=null && first.resultLeft>=8 && (first.items.attack_up>=24 || first.items.crit_mult_up>=24) &&
+    resultTick!=null && first.resultLeft>=8 &&
     rounds.length>=3 && rounds.slice(-3).every(r=>r.damage>0 && r.byUnit?.[hint.id]>=r.damage*.98) &&
     api.previewSpeed && api.elixirControl && api.elixirPanels && os.availableParallelism()>=20;
   const trial=speed ? Promise.resolve().then(()=>api.previewSpeed(first,{id:hint.id,item,amount:stock}))
     .catch(()=>undefined) : undefined;
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
     control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power || speed));
-    if (power || split) timing.control=Math.round(performance.now()-begin);
+    if (power || split || speed) timing.control=Math.round(performance.now()-begin);
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
         ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
         !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
@@ -768,6 +768,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const matched=result && samePanels(result.before,control,first.roster) &&
       samePanels(result.after,speedPanel,first.roster) && [10,60].every(t=>
         result.seconds?.[t]?.length===2 && result.seconds[t].every(n=>Number.isInteger(n) && n>0));
+    if (speedPanel && positive.length===1)
+      timing.speedPreview=matched?'matched':result?'mismatch':'unavailable';
     for (const seconds of [10,60]) {
       if (!positive.length) break;
       const window=matched && result.seconds[seconds];
