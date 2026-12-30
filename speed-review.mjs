@@ -173,6 +173,18 @@ export class SpeedReview {
         this.current(s,now,saved.usedAt?.speed_up)) return;
     return low.refill;
   }
+  // An unmounted drop can advance the board revision even though
+  // combat uses exactly the same pieces. This exception can only
+  // postpone a rejected small review, never validate a refill or dose.
+  sameSmallBoard(s,now) {
+    const a=this.starting.collection,b=s.collection,low=this.lowGain;
+    if (a?.revision===b?.revision) return true;
+    return low.weak && now-low.at<300000 && s.rateCapped===this.id && s.smallCarrySpeed===low.speed &&
+      Number.isSafeInteger(a?.revision) && b?.revision===a.revision+1 &&
+      Number.isSafeInteger(a.nextId) && a.nextId===b.nextId &&
+      Array.isArray(a.boards) && a.boards.length>0 && a.mounted && b.mounted &&
+      JSON.stringify(a.mounted)===JSON.stringify(b.mounted) && JSON.stringify(a.boards)===JSON.stringify(b.boards);
+  }
   // A previous sub-1% screen can defer an identical small stack only.
   // Never turn a rejected quote into a proof, or delay a larger refill.
   repeatedSmall(s,now) {
@@ -181,7 +193,7 @@ export class SpeedReview {
       now>=low.at && now-low.at<600000 && this.next===low.at+120000 &&
       Number.isSafeInteger(a.ranks?.[this.id]) && s.ranks?.[this.id]===a.ranks[this.id] &&
       ['epoch','formation','equipped'].every(k=>a[k]===s[k]) &&
-      a.collection?.revision===s.collection?.revision && a.collection?.starRevision===s.collection?.starRevision &&
+      a.collection?.starRevision===s.collection?.starRevision && this.sameSmallBoard(s,now) &&
       (a.progress===s.progress || (low.weak && now-low.at<300000 && s.rateCapped===this.id &&
         s.smallCarrySpeed===low.speed));
   }

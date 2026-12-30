@@ -503,6 +503,19 @@ test('only a very weak fast screen can defer rechecks across doses on an unchang
     {smallCarrySpeed:5201},{smallCarrySpeed:undefined},{rateCapped:'b'},{ranks:{a:901}},
     {collection:{...s.collection,revision:3}},{collection:{...s.collection,starRevision:4}}])
     assert.equal(r.eligible({...state,...diff},due),true);
+  const board={...s.collection,nextId:202,boards:[{board:1,placed:[{id:1,x:2}]}],mounted:{'pin/a':1}};
+  const x=await make(.00139,9345);
+  x.r.starting.collection=board;
+  const fresh={...x.state,collection:{...structuredClone(board),revision:3}};
+  assert.equal(x.r.eligible(fresh,x.due),false);
+  assert.equal(x.r.eligible(fresh,x.due+180000),true);
+  assert.equal(x.r.refill({...fresh,supply20:true},x.due,{}),undefined);
+  assert.equal(x.r.current(fresh,x.due),undefined);
+  for (const diff of [{revision:4},{revision:1},{nextId:203},{starRevision:4},{mounted:{}},
+    {boards:[{board:1,placed:[{id:1,x:3}]}]}])
+    assert.equal(x.r.eligible({...fresh,collection:{...fresh.collection,...diff}},x.due),true);
+  for (const diff of [{items:{speed_up:26}},{rateCapped:'b'},{smallCarrySpeed:9346}])
+    assert.equal(x.r.eligible({...fresh,...diff},x.due),true);
   const n=events.length;
   for (const at of [due,due+1]) r.observe(state,at,e=>events.push(e));
   assert.deepEqual(events.slice(n),[{event:'speed-audit-small-hold',stock:13,remaining:180000}]);
