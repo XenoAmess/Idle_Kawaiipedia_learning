@@ -127,16 +127,20 @@ export class SpeedReview {
           saved.study?.epoch===s.epoch && saved.study.after?.length===1 &&
           s.endTick===saved.study.lastTick+100 && s.progress && s.progress===saved.study.progress &&
           a?.progress && a.progress!==s.progress;
-        // Gear and other progression can invalidate a refill even when
-        // there was no dose study. Recompute once from a fresh snapshot
-        // when the seal is due. Never reinstate the old quote.
+        // A new collectible can retire a refill without changing equipped
+        // gear or levels. Only advance the next review, never restore the
+        // stale proof. Require a forward revision on the same control.
+        const revisions=['revision','starRevision'];
+        const collectionChanged=revisions.every(k=>Number.isSafeInteger(a?.collection?.[k]) &&
+          Number.isSafeInteger(s.collection?.[k]) && s.collection[k]>=a.collection[k]) &&
+          revisions.some(k=>s.collection[k]>a.collection[k]);
         const changed=!saved.study && a?.epoch===s.epoch && a.formation===s.formation &&
           now-lastSeal>=180000 && now-low.at>=30000 && s.progress && s.equipped &&
-          a.progress && a.equipped && (a.progress!==s.progress || a.equipped!==s.equipped) &&
+          a.progress && a.equipped && (a.progress!==s.progress || a.equipped!==s.equipped || collectionChanged) &&
           !(saved.usedAt?.speed_up>=this.started) && !this.current(s,now,saved.usedAt?.speed_up);
         if (!duringStudy && !changed) return;
         log({event:'speed-audit-refresh',stock,remaining:this.next-now,
-          ...(duringStudy?{item:saved.recent.item}:{reason:'stale refill'})});
+          ...(duringStudy?{item:saved.recent.item}:{reason:collectionChanged?'collection revision':'stale refill'})});
         this.refreshHint=this.repeatHint;
         this.next=now;
         this.lowGain=undefined;

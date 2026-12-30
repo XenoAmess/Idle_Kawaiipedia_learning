@@ -737,3 +737,28 @@ test('a weak speed stack can wait for the unspent part of a recent stage 20 pack
     const f=make(); edit(f); assert.equal(run(f).wait,false);
   }
 });
+
+test('a changed collection alone can retire the delay on a 39-bottle refill but never validate it',()=>{
+  const at=1_000_000,now=at+35000;
+  const before={...s,collection:{revision:1210,starRevision:681},supply20Extra:true,
+    surplusCarry:'a',rateCapped:'a',items:{attack_up:0,crit_mult_up:0,speed_up:39,crit_rate_up:919}};
+  for(const [revision,starRevision,expected] of [[1212,681,true],[1210,682,true],[1213,682,true],
+    [1210,681,false],[1211,680,false],[1209,682,false],[undefined,682,false],[1213,null,false]]) {
+    const state={...before,collection:{revision,starRevision}},r=new SpeedReview(),events=[];
+    r.started=at-4502;
+    r.starting=before;
+    r.next=at+120000;
+    r.lowGain={at,epoch:s.epoch,amount:39,refill:{id:'a',amount:39,captured:r.started,gain:.0043}};
+    assert.ok(r.refill(before,now,{}));
+    for (const t of [now-5001,now,now+1]) r.observe(state,t,e=>events.push(e),{},at-300000);
+    assert.equal(events.length,Number(expected));
+    assert.equal(r.next,expected?now:at+120000);
+    if(expected) {
+      assert.equal(events[0].reason,'collection revision');
+      assert.equal(events[0].remaining,85000);
+      assert.equal(r.refill(state,now,{}),undefined);
+      assert.equal(r.current(state,now),undefined);
+      assert.equal(r.eligible(state,now),true);
+    }
+  }
+});
