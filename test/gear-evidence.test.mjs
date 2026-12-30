@@ -65,7 +65,7 @@ test('only the same build and control epoch within the fifteen minute review win
   for(const mutate of [
     w=>w.stars.byUnit.x={count:1}, w=>w.units.x.position++,
     w=>w.units.x.permanentItemUses.attack_up=1,w=>w.equipment.byUnit.x.equipped.weapon='c',
-    w=>w.pinboard.placed.push({}),w=>w.achievements.earned.v=true
+    w=>w.pinboard.placed.push({}),w=>w.achievements.earned.v=true,w=>w.asterism={units:{x:{lights:'c'}}}
   ]){
     const other=structuredClone(s);
     mutate(other.world);

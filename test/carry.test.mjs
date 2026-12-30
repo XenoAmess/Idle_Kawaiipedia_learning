@@ -81,6 +81,12 @@ test('frame warmup resets attack progress per sample and only counts measured da
     return 1;
   }};
   assert.deepEqual(projectCombat(burst,{snapshot},params).results,[200,200,200]);
+  const lit={...snapshot,world:{...snapshot.world,asterism:{units:{a:{lights:'c'}}}}};
+  assert.throws(()=>projectCombat(burst,{snapshot:lit},params),/constellation rules/);
+  const supported={...burst,asterismBonuses:(world,u)=>({critMult:world.asterism.units[u.id].lights==='c'?2:1}),
+    simulateFrame:([u])=>u.lightBonuses.critMult};
+  assert.deepEqual(projectCombat(supported,{snapshot:lit},params).results,[400,400,400]);
+  assert.equal(snapshot.world.units.a.lightBonuses,undefined);
   const seeds=[],indices=[],checks=[];
   const later=projectCombat({...engine,checkpoint:()=>checks.push(indices.length),
     seededRandom:s=>seeds.push(s),comparisonDice:(_,i)=>indices.push(i)},

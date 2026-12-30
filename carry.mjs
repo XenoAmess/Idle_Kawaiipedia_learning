@@ -161,7 +161,10 @@ export function projectCombat(engine,data,{seconds=10,samples=24,carry=true,meas
   const bonuses=new Map(rows);
   const relicBonuses=engine.collectionBonuses(world);
   const achievementBonuses=engine.achievementBonuses(world.achievements);
+  if (Object.keys(world.asterism?.units??{}).length && !engine.asterismBonuses)
+    throw new Error('Missing constellation rules for lit units');
   const template=roster.map(u=>({...u,relicBonuses,achievementBonuses,
+    lightBonuses:engine.asterismBonuses?.(world,u),
     starMultiplier:engine.starStatMultiplier(world.stars,u.id),
     pinBonuses:engine.pinUnitBonuses(world.pinboard,u.id),
     satelliteDamage:engine.satelliteDamageMultiplier(world.satellite,u.id),

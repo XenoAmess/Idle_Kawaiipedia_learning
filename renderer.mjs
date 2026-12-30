@@ -176,7 +176,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const row=solo?{}:u.rowElementBonus?.multipliers || {};
     const at=n=>calculateStats(getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,
       crit_rate_up:used+n}}),u.equipmentCombat || {},{},row,[],
-      solo?{}:u.relicBonuses,u.starMultiplier,solo?{}:u.achievementBonuses,u.pinBonuses);
+      solo?{}:u.relicBonuses,u.starMultiplier,solo?{}:u.achievementBonuses,u.pinBonuses,u.lightBonuses);
     const current=capOnly && at(0);
     if (capOnly && current.critRate!==100) return;
     const top=at(maximum);
@@ -205,7 +205,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const expectation = stats => {
       const {critRate,critMult} = calculateStats(stats,u.equipmentCombat || {},{},
         u.rowElementBonus?.multipliers || {},u.activeBuffs || [],u.relicBonuses,
-        u.starMultiplier,u.achievementBonuses,u.pinBonuses);
+        u.starMultiplier,u.achievementBonuses,u.pinBonuses,u.lightBonuses);
       return 1 + critRate * (critMult-1) / 100;
     };
     const delta = expectation(changed)/expectation(base) - 1;
@@ -276,7 +276,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const board=state.pinboard;
     const mounted=Array.isArray(board?.placed) ?
       JSON.stringify(board.placed.map(p=>[p.id,p.board,p.unitId,p.kind || 'pin'])) : board?.revision;
-    return [Object.keys(state.zenith?.units||{}).join(','),prior.relic??state.relics?.revision,prior.star??state.stars?.revision,mounted,
+    const lights=state.asterism?.units;
+    return [...(lights && Object.keys(lights).length?[JSON.stringify(lights)]:[]),Object.keys(state.zenith?.units||{}).join(','),prior.relic??state.relics?.revision,prior.star??state.stars?.revision,mounted,
       prior.sacrament??state.sacraments?.revision,Object.keys(earned).filter(id=>earned[id] && id!==prior.milestone).sort().join(','),...owned.map(u=>
       [u.id,state.satellite?.byUnit?.[u.id]?.equipped || 0,
         ...Object.values(u.permanentItemUses || {})].join('/'))].join('|');
@@ -399,8 +400,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         }));
       }
     }
-    const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory} = source;
+    const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory,asterism} = source;
     return { rows,stats,pool,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
+      ...(asterism?.units?{asterism:{units:asterism.units}}:{}),
       achievements:{earned:achievements.earned},room:{lamps:source.room.lamps},itemInventory} };
   }
   // Snapshot a single settlement for separate native power trials.

@@ -16,6 +16,7 @@ function build(snapshot) {
   return {units:Object.values(w.units).map(u=>[u.id,u.position,u.element,u.baseAttack??null,u.trait?.value??null,u.permanentItemUses,
     w.equipment.byUnit[u.id]?.equipped??null,w.stars.byUnit[u.id]?.count??0,
     w.satellite.byUnit[u.id]?.equipped??0]),board:w.pinboard.placed,
+    ...(w.asterism?.units?{asterism:w.asterism.units}:{}),
     relics:w.relics.revision,sacraments:w.sacraments.revision,
     milestones:Object.keys(w.achievements.earned||{}).filter(k=>w.achievements.earned[k]).sort()};
 }

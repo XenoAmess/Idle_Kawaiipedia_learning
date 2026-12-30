@@ -80,6 +80,8 @@ export async function loadEstimator({combat=false,solo=false,recruit=false,frame
           'collectionBonuses,achievementBonuses,starStatMultiplier,pinUnitBonuses,satelliteDamageMultiplier,'+
           'getEquipmentModifiers,resetEquipmentSpecials};'+
           "\nexport {getEquipmentAbilityProfile,abilityReachTokens,equipmentTargetPositions} from './equipment-combat.js';";
+        if ((combat || solo) && a.get(id).includes('asterismBonuses('))
+          extra+='\nexport {asterismBonuses};';
         if (collection) extra+="\nexport {FEVER} from './fever.js';";
         if (recruit) extra+='\nexport {formationEstimator};';
         if (solo) extra+="\nexport {soloReach,soloFight} from './satellite-all.js';"+
