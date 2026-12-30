@@ -135,6 +135,21 @@ test('only a live reload may take the idle tail of an already recorded result',a
   }
 });
 
+test('only a newly finished three-round study can offer an early recorded result to a reload',()=>{
+  const s={phase:'result',mode:'normal',view:'home',resultLeft:9.7,endTick:500,fever:{},invites:[],items:{attack_up:45}};
+  const report={event:'elixir-study',reason:'complete',endTick:200,after:{count:3}};
+  const ready=(patch={},status={},speed=false,dosing={saved:{}})=>
+    maintenanceWindow({...s,...status},null,dosing,speed,500,undefined,0,{...report,...patch});
+  assert.ok(ready());
+  for(const patch of [{endTick:100},{after:{count:2}},{reason:'build'},{event:'round'}])
+    assert.equal(ready(patch),false);
+  for(const status of [{endTick:600},{resultLeft:10.01},{focused:true},{paused:true},{invites:[1]}])
+    assert.equal(ready({},status),false);
+  assert.equal(ready({},{},true),false);
+  assert.equal(ready({},{},false,{saved:{study:{}}}),false);
+  assert.equal(ready({},{},false,{saved:{attackStreak:1},followup:{tick:600}}),false);
+});
+
 test('a handoff after a dose cannot discard the current first-clear window',()=>{
   const now=1000000;
   const p=new Policy();

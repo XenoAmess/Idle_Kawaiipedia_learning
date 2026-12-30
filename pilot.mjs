@@ -222,12 +222,14 @@ async function run(expected,onReady,progress) {
           const gearReview=gearWatch.protect(s,now,logEvent);
           dosing.speedProof=batch;
           dosing.auditingSpeed=speedReview.child ? speedReview.amount : undefined;
-          if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch || gearReview),rounds.lastEnd,policy,now) &&
-              acceptMaintenance(local,now,s.phase==='result',formations.finishingAudit(s,now))) {
+          const handoff=study=>{
+            if (evidence.pending.length || !maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch || gearReview),
+                rounds.lastEnd,policy,now,study) || !acceptMaintenance(local,now,s.phase==='result',formations.finishingAudit(s,now))) return false;
             logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft,
-              raidGoals:tenScout.handoff(s,attachedPid,now)});
-            return;
-          }
+              ...(study?{afterStudy:true}:{}),raidGoals:tenScout.handoff(s,attachedPid,now)});
+            return true;
+          };
+          if (handoff()) return;
           const state = publicState.paused ? 'paused' : s.mode;
           const marker = state + '/' + publicState.reason;
           if (marker !== lastState || now - lastLog > 60000) {
@@ -293,6 +295,7 @@ async function run(expected,onReady,progress) {
           if (sample?.event === 'round') {
             policy.damage.push(sample.damage);
             if (policy.damage.length > 18) policy.damage.shift();
+            if (study?.reason==='complete' && performance.now()-started<300 && handoff(study)) return;
           }
           if (!qualifySupply(s,dosing)) publicState.supply20=s.supply20=s.supply20Extra=false;
           const refillProof=speedReview.refill(s,now,dosing.saved);

@@ -21,11 +21,16 @@ export function running(directory) {
 
 // Maintenance is cooperative. The active loop acknowledges a request only at
 // a safe observation boundary, before deciding on any more actions.
-export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd,policy,now) {
+export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd,policy,now,study) {
   // A recorded, idle result can cover most of the next worker's startup.
   // Check the next battle's tick before surrendering an early follow-up.
+  // The third post-dose round is recorded before the next transaction
+  // starts. An explicit reload may use that boundary even if the same
+  // item is already due again and would consume the whole result.
+  const completed=study?.event==='elixir-study' && study.reason==='complete' &&
+    study.after?.count===3 && Number.isSafeInteger(study.endTick) && study.endTick+300===lastEnd;
   const tail=s.phase==='result' && Number.isSafeInteger(lastEnd) && s.endTick===lastEnd &&
-    s.resultLeft>=2 && s.resultLeft<=5.5;
+    s.resultLeft>=2 && s.resultLeft<=(completed?10:5.5);
   const opening=s.phase==='battle' && s.battleLeft>=9;
   // A live speed audit and an unspent proposal are owned by this process.
   // Explicit stop and game closure do not use the maintenance path.
