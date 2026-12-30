@@ -1574,6 +1574,34 @@ test('Q6 inbox candidate is simulated as worn on a private copy and needs a live
   assert.equal(owner.equipped.jewel,'b');
 });
 
+test('remainder variants must spend the entire small stack on three distinct private copies',t=>{
+  const {state,lock}=setup(t);
+  const units=Object.fromEntries(['a','b','c'].map((id,i)=>[id,{id,position:i+1,constellation:1,
+    permanentItemUses:{attack_up:50,crit_mult_up:20}}]));
+  Object.assign(state,{units,battlePhase:'result',damageClockSeconds:20,battleTimer:0,resultTimer:8.65,
+    room:{},achievements:{},fever:{},equipment:{byUnit:{}},itemInventory:{attack_up:2,crit_mult_up:3},
+    challengeProgress:{stages:{}}});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,
+    u=>({...u.permanentItemUses}),()=>new Map());
+  lock.idleAt=0;
+  const {epoch,endTick}=api.snapshot();
+  for (const [item,stock] of Object.entries(state.itemInventory)) {
+    const plans=['a','b','c'].map(id=>({id,item,amount:stock}));
+    const input={epoch,endTick,favoriteTimes:{},plans,stock};
+    assert.deepEqual(api.powerInputs(input).variants.map(p=>p.base[item]),
+      Array(3).fill(units.a.permanentItemUses[item]+stock));
+    for (const patch of [{id:'b'},{id:'x'},{amount:1},{item:'speed_up'}])
+      assert.equal(api.powerInputs({...input,plans:[{...plans[0],...patch},...plans.slice(1)]}),undefined);
+    for (const patch of [{target:1},{stock:1},{epoch:epoch+1},{endTick:endTick+100}])
+      assert.equal(api.powerInputs({...input,...patch}),undefined);
+    state.itemInventory[item]++;
+    assert.equal(api.powerInputs(input),undefined);
+    state.itemInventory[item]--;
+  }
+  for (const u of Object.values(units))
+    assert.deepEqual(u.permanentItemUses,{attack_up:50,crit_mult_up:20});
+});
+
 test('price the original quarters above 192 only for the exact power stock and three distinct finalists',t=>{
   const {state,lock}=setup(t);
   const units=Object.fromEntries(['a','b','c'].map((id,i)=>[id,{id,position:i+1,constellation:1,

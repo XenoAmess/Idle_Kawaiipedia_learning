@@ -198,18 +198,35 @@ export async function previewSpeed(capture,first,plan,run=parallelPanels) {
 // Keep one complete 40-seed run per worker. The first variant is an
 // unmodified control, independent of the three equal-size rate trials.
 export async function previewRate(capture,first,plans,stock,run=parallelPanels) {
-  const {epoch,endTick,favoriteTimes,roster}=first;
-  if (run===parallelPanels && os.availableParallelism()<16) return;
   if (plans?.length!==3 || ![48,96,192].includes(plans[0]?.amount) ||
       !Number.isSafeInteger(stock) || stock<plans[0].amount ||
       !plans.every(p=>p?.item==='crit_rate_up' && p.amount===plans[0].amount) ||
       new Set(plans.map(p=>p.id)).size!==3) return;
+  return equalPanels(capture,first,plans,stock,run,4000);
+}
+
+// No dose expansion for a remainder. Keep the live control and live
+// recipient, and quote exactly the same two or three bottles on all rivals.
+export async function previewRemainder(capture,first,plans,stock,run=parallelPanels) {
+  const item=plans?.[0]?.item;
+  if (![2,3].includes(stock) || !(first.resultLeft>=8) || plans?.length!==3 ||
+      !['attack_up','crit_mult_up'].includes(item) || new Set(plans.map(p=>p?.id)).size!==3 ||
+      !plans.every(p=>p?.id && p.item===item && p.amount===stock)) return;
+  // Use the shorter live clock and keep at least 1.8 s for the last
+  // inventory/foreground checks and write. The full 40 draws are mandatory.
+  const limit=Math.min(7800,Math.floor(first.resultLeft*1000)-1800);
+  return equalPanels(capture,first,plans,stock,run,limit);
+}
+
+async function equalPanels(capture,first,plans,stock,run,limit) {
+  const {epoch,endTick,favoriteTimes,roster}=first;
+  if (run===parallelPanels && os.availableParallelism()<16) return;
   try {
     const input=await capture({epoch,endTick,favoriteTimes,plans,stock});
     if (!input?.snapshot || input.variants?.length!==3 || !(input.remaining>=4) ||
         !plans.every((p,i)=>input.snapshot.stats[p.id] && input.variants[i]?.base &&
           ['id','item','amount'].every(k=>p[k]===input.variants[i][k]))) return;
-    const budget=Math.min(4000,Math.floor(input.remaining*1000)-1800);
+    const budget=Math.min(limit,Math.floor(input.remaining*1000)-1800);
     const panels=await run(input.snapshot,[{},...input.variants],budget);
     if (panels?.length!==4 || !panels.every(p=>validPrice(p,roster) &&
         [8,40].every(n=>p.counters[n].every(([id])=>Object.hasOwn(input.snapshot.stats,id))))) return;

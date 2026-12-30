@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import os from 'node:os';
-import {powerBudget,powerSeries,powerSession,previewPower,previewRate,previewSpeed,samePanels} from '../power-preview.mjs';
+import {powerBudget,powerSeries,powerSession,previewPower,previewRate,previewRemainder,previewSpeed,samePanels} from '../power-preview.mjs';
 
 test('keep a full native power trajectory per worker and validate every counter',async()=>{
   const snapshot={world:{units:{a:{id:'a',position:1},b:{id:'b',position:2},c:{id:'c',position:3}}},
@@ -168,6 +168,35 @@ test('reserve five seconds for the final small dose after a slow quarter-step qu
   assert.equal(quote,undefined);
   assert.equal(trace.timeout,true);
   assert.equal(trace.valid,undefined);
+});
+
+test('price a remainder on one control and three owners with identical dose and item',async()=>{
+  for (const item of ['attack_up','crit_mult_up']) for (const stock of [2,3]) {
+    const plans=['a','b','c'].map(id=>({id,item,amount:stock}));
+    const variants=plans.map(p=>({...p,base:{}}));
+    const first={roster:3,epoch:1,endTick:2,resultLeft:9};
+    const panel={screen:90,damage:90,counters:{}};
+    for (const n of [8,40]) panel.counters[n]=plans.map(p=>[p.id,30*n]);
+    const snapshot={stats:{a:{},b:{},c:{}}};
+    const prices=[panel,panel,panel,panel];
+    const quote=(rows=plans,s=first,n=stock,left=8,expected=6200)=>previewRemainder(async input=>{
+      assert.deepEqual(input.plans,plans);
+      assert.equal(input.stock,stock);
+      return {snapshot,variants,remaining:left};
+    },s,rows,n,async(m,v,budget)=>{
+      assert.equal(budget,expected);
+      assert.equal(m,snapshot);
+      assert.deepEqual(v,[{},...variants]);
+      return prices;
+    });
+    assert.deepEqual(await quote(),prices);
+    assert.deepEqual(await quote(plans,{...first,resultLeft:9.9},stock,9.75,7800),prices);
+    assert.deepEqual(await quote(plans,first,stock,9.3,7200),prices);
+    assert.equal(await quote(plans,{...first,resultLeft:7.99}),undefined);
+    for (const n of [1,4]) assert.equal(await quote(plans,first,n),undefined);
+    for (const patch of [{amount:1},{item:'crit_rate_up'},{id:'a'}])
+      assert.equal(await quote([plans[0],{...plans[1],...patch},plans[2]]),undefined);
+  }
 });
 
 test('validate full rate control and three same-size challengers against the settlement',async()=>{

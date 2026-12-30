@@ -415,13 +415,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       [48,96,192].includes(plans[0]?.amount) && stock>=plans[0].amount &&
       plans.every(p=>p?.item==='crit_rate_up' && p.amount===plans[0].amount) &&
       new Set(plans.map(p=>p.id)).size===3;
-    if (!Array.isArray(plans) || (!rate && !speed && ![4,5].includes(plans.length)) || !favoriteTimes ||
-        !Number.isSafeInteger(stock) || stock<4 || (speed && stock>192)) return;
+    const remainder=Array.isArray(plans) && plans.length===3 && target===stock && [2,3].includes(stock) &&
+      ['attack_up','crit_mult_up'].includes(plans[0]?.item) &&
+      plans.every(p=>p?.id && p.item===plans[0].item && p.amount===stock) &&
+      new Set(plans.map(p=>p.id)).size===3;
+    if (!Array.isArray(plans) || (!rate && !speed && !remainder && ![4,5].includes(plans.length)) ||
+        !favoriteTimes || !Number.isSafeInteger(stock) || (!remainder && stock<4) || (speed && stock>192)) return;
     // A shrinking well queue can price a partial batch. Only the
     // quarter steps use target. The inventory must still equal stock.
     if (target!==stock && !(!speed && Number.isSafeInteger(target) &&
         target>=Math.max(48,stock/2) && target<stock && target%12===0)) return;
-    const quarters=!speed && !rate && (stock<24 || stock>192 || target<stock);
+    const quarters=!remainder && !speed && !rate && (stock<24 || stock>192 || target<stock);
     if (quarters) {
       const step=Math.floor(target/4);
       const doses=[3,3,3,...[step,2*step].filter(n=>n!==3)];
@@ -2470,6 +2474,10 @@ export async function bind(cdp) {
     previewRate: factory?.objectId ? async (first,plans,stock)=>{
       const {previewRate}=await import('./power-preview.mjs');
       return previewRate(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock);
+    } : undefined,
+    previewRemainder: factory?.objectId ? async (first,plans,stock)=>{
+      const {previewRemainder}=await import('./power-preview.mjs');
+      return previewRemainder(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock);
     } : undefined,
     previewSpeed: factory?.objectId ? async (first,plan)=>{
       const {previewSpeed}=await import('./power-preview.mjs');

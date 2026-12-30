@@ -282,7 +282,10 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const other=item==='attack_up'?'crit_mult_up':'attack_up';
   // A missed pair can leave one large stack. With a current shortlist
   // it can start the full parallel comparison alongside the live control.
-  const currentScreen=power && prepared?.item===item && prepared.stock===stock &&
+  const smallRemainder=allowPower && limit===3 && [2,3].includes(stock) && resultTick!=null &&
+    ['attack_up','crit_mult_up'].includes(item) && !secondPower && api.previewRemainder &&
+    api.elixirControl && api.elixirPanels && first.resultLeft>=8 && rounds.length>=3;
+  const currentScreen=(power || smallRemainder) && prepared?.item===item && prepared.stock===stock &&
     prepared.ids?.length===3 && sameOpening(prepared,first) &&
     rounds.every(r=>r.damage>0 && r.byUnit[prepared.ids[0]]>=r.damage*.99);
   const largeOpening=(stock>96 || (stock>=24 && currentScreen)) &&
@@ -328,6 +331,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     } catch { return; }
   };
   const early=screened ? preview(prepared.ids) : undefined;
+  // A remainder has no intermediate doses. Reprice all three exact
+  // amounts and an unmodified control during the two live panels.
+  const remainder=smallRemainder && currentScreen && new Set(prepared.ids).size===3 ?
+    Promise.resolve().then(()=>api.previewRemainder(first,
+      prepared.ids.map(id=>({id,item,amount:stock})),stock)).catch(()=>undefined) : undefined;
   // A full speed stack can exhaust a settlement even on its own.
   // Overlap both extra horizons and recheck both sides at 8 and 40.
   const hint=item==='speed_up' && hints?.length===1 && hints[0];
@@ -338,8 +346,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const trial=speed ? Promise.resolve().then(()=>api.previewSpeed(first,{id:hint.id,item,amount:stock}))
     .catch(()=>undefined) : undefined;
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
-    control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power || speed));
-    if (power || split || speed) timing.control=Math.round(performance.now()-begin);
+    control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power || speed || remainder));
+    if (power || split || speed || remainder) timing.control=Math.round(performance.now()-begin);
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
         ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
         !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
@@ -441,6 +449,28 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   // trial. Shorter openings still check the complete small dose first.
   let parallel,quarter,half,full;
   const cached=new Map();
+  if (remainder && prescreen && finalists.length===3 && control.units.length===first.roster &&
+      finalists.every(p=>p.amount===stock && prepared.ids.includes(p.id))) {
+    const id=prepared.ids[0],plan=finalists.find(p=>p.id===id);
+    if (plan && control.units.some(u=>u.id===id && u.dps*30>=base*.99)) {
+      const recipient=await panels(plan,true),copy=await remainder;
+      cached.set(id,recipient);
+      timing.remainder='unavailable';
+      if (copy) {
+        if (copy.length!==4 || !samePanels(control,copy[0],first.roster) ||
+            !samePanels(recipient,copy[1],first.roster)) throw Error('Remainder replay mismatch');
+        // The selection weight is in [0.8,1.2]. Only shortcut when no
+        // weighted rival can win. Otherwise price both rivals live too.
+        const rival=Math.max(0,...copy.slice(2).map(r=>gainOver(r.damage,base)));
+        const decisive=gainOver(recipient.screen,start.damage)>0 && gainOver(recipient.damage,base)>2*rival;
+        timing.remainder=decisive?'matched':'close';
+        if (decisive) {
+          for (const i of [1,2]) cached.set(prepared.ids[i],copy[i+1]);
+          prescreen.remainder='matched';
+        }
+      }
+    }
+  }
   if (powerRivals && pairedPower && finalists.length===3) {
     // Only a compact comparison substitutes the opening three for
     // the first quarter. A wide trial verifies both quarter steps

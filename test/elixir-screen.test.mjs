@@ -330,6 +330,50 @@ test('a live two-bottle panel can skip five extra result screens only with a dom
   }
 });
 
+test('a remainder reuses rival panels only after both live series match and the carry wins decisively',async()=>{
+  for (const item of ['attack_up','crit_mult_up']) for (const stock of [2,3]) {
+    const {api,d}=fixture();
+    const items={[item]:stock};
+    api.state={...s,items};
+    const ids=await screenPower(api,api.state,item,()=>false);
+    api.state={...result,items};
+    d.record(api.state,{event:'round',damage:100});
+    const panel=(id,gain=id==='a'?200:id?2:0)=>{
+      const counters={};
+      for (const n of [8,40]) counters[n]=units.map(u=>[u.id,(u.dps*30+(u.id===id?gain:0))*n]);
+      return {epoch:2,damage:30000+gain,screen:30000+gain,counters};
+    };
+    let live=[],mode;
+    api.elixirControl=async()=>({...panel(),units,prefixDps:units.map(u=>u.dps)});
+    api.elixirPanels=async p=>{live.push(p.id);return panel(p.id);};
+    api.previewRemainder=async(_s,plans,n)=>{
+      assert.equal(n,stock);
+      assert.deepEqual(plans,ids.ids.map(id=>({id,item,amount:stock})));
+      if (mode==='offline') throw Error('worker stopped');
+      const prices=[panel(),...plans.map(p=>panel(p.id))];
+      if (mode==='close') prices[2]=panel(plans[1].id,100);
+      if (mode==='bad control') prices[0].counters[8][0][1]++;
+      if (mode==='bad carry') prices[1].counters[40][3][1]++;
+      return prices;
+    };
+    const compare=()=>compareElixirs(api,item,3,d.rounds,true,undefined,true,0,ids);
+    const fast=await compare();
+    assert.equal(fast.prescreen.remainder,'matched');
+    assert.deepEqual(live,['a']);
+    for (mode of ['close','offline']) {
+      live=[];
+      const full=await compare();
+      assert.deepEqual(full.finalists,fast.finalists);
+      assert.equal(full.prescreen.remainder,undefined);
+      assert.equal(live.length,3);
+    }
+    for (mode of ['bad control','bad carry']) await assert.rejects(compare(),/Remainder replay mismatch/);
+    mode=undefined;
+    api.read=async()=>({...api.state,resultLeft:1});
+    await assert.rejects(compare(),/Elixir settlement expired/);
+  }
+});
+
 test('a late-game pair can screen before a forecast without carrying any price into settlement',async t=>{
   let clock=0;
   t.mock.method(performance,'now',()=>clock);
