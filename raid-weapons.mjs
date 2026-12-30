@@ -1,7 +1,7 @@
 // Pure planning. Compare an ordinary Q6 weapon before buying any new
 // qualifications. The scout must start over after every real change.
 import {changeGear,replay} from './replay.mjs';
-import {auditTen,expansionParty,shortlistAuditor,tenControl} from './raid-audit.mjs';
+import {auditTen,expansionParty,shortlistAuditor,tenControl,trimFinalChance} from './raid-audit.mjs';
 import {screenAlly,rankTen,tenTiming,auditShortlist,searchTen} from './raid-search.mjs';
 
 function safeWeapon(item,id,slot='weapon') {
@@ -188,10 +188,28 @@ export async function searchWeapons(engine,control,{limit=6,spent,survivors}={})
   return {candidates:candidates.length,tested:results.length,passed:passed.length,best,results};
 }
 
-export function scoutRematch(engine,control,spent,limit=6) {
+export async function scoutRematch(engine,control,spent,limit=6) {
   const gear=survivors=>searchPartyGear(engine,control,{limit,spent,survivors});
-  if (expansionParty(control))
-    return searchTen(engine,control,{spent,limit,compareOutfits:gear});
+  if (expansionParty(control)) {
+    const result=await searchTen(engine,control,{spent,limit,compareOutfits:gear});
+    const trim=trimFinalChance(engine,control,result.best);
+    if (!trim) return result;
+    const {offers,...saving}=trim;
+    const audit=result.best.fittings?.length ? await weaponAudit(engine,control)(offers) :
+      await auditTen(engine,control,offers);
+    result.results.push({offers,...audit});
+    result.tested++;
+    if (!audit.passes) return result;
+    result.passed++;
+    const timing=tenTiming(control,offers);
+    if (audit.expected>=result.best.expected && timing.windows<=result.timing.windows &&
+        audit.allies.find(q=>q.name===trim.name)?.steps[0]?.lower===1) {
+      result.best=result.results.at(-1);
+      result.timing=timing;
+      result.saving=saving;
+    }
+    return result;
+  }
   return searchTen(engine,control,{spent,limit,
     onBlocked:survivors=>control.won===7 ? gear(survivors) :
       searchWeapons(engine,control,{limit,spent,survivors})});

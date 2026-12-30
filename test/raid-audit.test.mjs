@@ -2156,5 +2156,23 @@ test('late well gear competes with a viable worn route on the same clock, offlin
     const kept=await scoutRematch(engine,c,{},3);
     assert.ok(kept.best.passes && !kept.best.fittings && kept.best.cost.rate>0);
     assert.deepEqual(snapshot,prior);
+    // A direct ninth-tier owner needs 144 bottles. A single unseen
+    // loss must retain the original offer even when the ordinary audit passes.
+    by.j={best:9,equipped:9};
+    snapshot.pool.j=[];
+    engine.soloReach=(world,u,stats)=>u.id==='j'?(stats.critRate>=22.88?120:95):reach(world,u,stats);
+    const direct=await tenControl(engine,snapshot,{expansion:true});
+    const tuned=await scoutRematch(engine,direct,{},3);
+    assert.deepEqual(tuned.saving,{name:'j',before:200,after:144});
+    assert.equal(tuned.best.cost.rate,144);
+    assert.equal(tuned.timing.wellMinutes,75);
+    const fight=engine.soloFight;
+    for (const bad of ['preparation:470000','preparation:213000']) {
+      engine.soloFight=(world,u,stats,seed)=>seed===bad && stats.critRate<24?0:fight(world,u,stats);
+      const failed=await scoutRematch(engine,direct,{},3);
+      assert.equal(failed.saving,undefined);
+      assert.equal(failed.best.cost.rate,200);
+    }
+    assert.equal(snapshot.world.units.j.permanentItemUses.crit_rate_up,0);
   }
 });

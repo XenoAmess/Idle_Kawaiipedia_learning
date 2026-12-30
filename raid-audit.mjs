@@ -285,3 +285,34 @@ export async function freeAdmission(engine,source,samples) {
         engine.raidMemberIds(copy.satellite).length===members.length+1) return p;
   }
 }
+
+// Refine a single direct tier-ten chance leg on a fresh seed panel.
+// Only a fully successful smaller dose earns a complete party reprice.
+// This does not assume monotone combat rolls or authorize a live dose.
+export function trimFinalChance(engine,control,report) {
+  if (!expansionParty(control) || !report?.passes || !report.expansion ||
+      report.offers?.length!==control.missing || report.allies?.length!==control.missing) return;
+  const {snapshot:s}=control,goal=engine.satelliteDefinition().angels[9].total;
+  for (const [i,offer] of report.offers.entries()) {
+    const {name,rate}=offer,ally=report.allies[i],steps=ally?.steps;
+    if (offer.attack || offer.mult || offer.speed || offer.weapon || offer.outfit ||
+        !Number.isSafeInteger(rate) || rate<=24 || rate>2500 || name!==ally?.name ||
+        steps?.length!==1 || steps[0]?.tier!==10 || steps[0].lower!==1) continue;
+    const owners=Object.values(s.world.units).filter(u=>u.name===name && u.constellation>0);
+    if (owners.length!==1) continue;
+    const id=owners[0].id,entry=s.world.satellite.byUnit[id];
+    if (entry?.equipped!==9 || entry.best!==9 || engine.isAngelUnit(id)) continue;
+    // Stay inside the final coarse interval. At most four smaller
+    // multiples of 24, including the usual 96-bottle receipt boundary.
+    const first=Math.max(24,24*Math.ceil((rate-96)/24));
+    for (let n=first;n<rate;n+=24) {
+      const trial=structuredClone(s);
+      add(trial,id,{rate:n});
+      if (![271000,310000,350000,400000,430000,470000].every(seed=>{
+        const q=qualificationScores(engine,trial.world,trial.world.units[id],trial.stats[id],goal,seed,2048,1024);
+        return q?.hits.every(k=>k===1024);
+      })) continue;
+      return {name,before:rate,after:n,offers:report.offers.map((o,j)=>i===j?{...o,rate:n}:o)};
+    }
+  }
+}
