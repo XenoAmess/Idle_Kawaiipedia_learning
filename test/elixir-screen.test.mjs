@@ -371,13 +371,17 @@ test('a late-game pair can screen before a forecast without carrying any price i
   assert.equal(late.calls.length,6);
 });
 
-test('reserve the last four seconds but finish isolated medium well shortlists before settlement',async t=>{
+test('reserve the last four seconds but finish tiny and medium well shortlists before settlement',async t=>{
   let elapsed=0;
   t.mock.method(performance,'now',()=>elapsed);
   for (const [diff,delay,budget] of [[{},537,3600],[{battleLeft:7},600,3000],
       [{battleLeft:7},601,3000],[{battleLeft:6.99},537,1550],[{stage20Pack:true},537,2400],
       [{well:null},537,2400],[{items:{attack_up:24,crit_mult_up:95}},537,3200],
-      [{items:{attack_up:0,crit_mult_up:97}},537,2400]]) {
+      [{items:{attack_up:0,crit_mult_up:97}},537,2400],
+      [{items:{attack_up:0,crit_mult_up:2}},630,3600],
+      [{items:{attack_up:1,crit_mult_up:3},battleLeft:7},600,3000],
+      [{items:{attack_up:0,crit_mult_up:2},battleLeft:6.99},630,1550],
+      [{items:{attack_up:25,crit_mult_up:2}},630,2400]]) {
     const {api,calls}=fixture(),simulate=api.simulate;
     const state={...s,well:{},stage20Pack:false,supply20:false,items:{attack_up:14,crit_mult_up:95},...diff};
     api.state=state;
