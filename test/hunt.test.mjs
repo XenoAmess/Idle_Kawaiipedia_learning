@@ -1008,3 +1008,54 @@ test('a FEVER first copy can nominate one missing guarantee for the next ordinar
     assert.equal(h.follow,undefined);
   }
 });
+
+test('one inactive room slot can improve below 3% without trading away another owner or their guarantee',()=>{
+  const ids=['a','b','c'],next=['a','b','d'],search={id:'a',kind:'sacrament'};
+  const option=id=>({id,kind:id==='c'?'cd':'sacrament',turns:id==='b'?4:1,wins:1,rate:id==='c'?0:.00001});
+  const team=list=>({ids:list,queue:['b','a',list[2]].map(option),score:list===ids?1:1.009,
+    search:{id:'b',kind:'sacrament'},targets:list.map(id=>({id,chance:.16,yield:id==='d'?.21:.2}))});
+  const r={current:team(ids),best:team(next),required:3,requiredSearches:3,capacity:3};
+  const state={ids,queue:r.current.queue,search,remaining:2};
+  const reviews=[r,r,r];
+  assert.deepEqual(huntPlan(reviews,ids,search),{next,goal:search});
+  assert.deepEqual(searchPlan(reviews,state),{next,goal:search,queue:r.best.queue});
+  assert.equal(huntPlan(reviews,ids,{id:'c',kind:'cd'}),undefined);
+  for(const fail of [
+    x=>x.current.queue[2].wins=7,x=>x.current.queue[2].rate=.000001,
+    x=>x.current.queue[2].kind='relic',x=>x.best.queue[2].rate=0,
+    x=>x.best.queue[2].kind='lamp',x=>x.best.queue[0].turns=1,
+    x=>x.best.queue[1].kind='relic',x=>x.best.targets[0].chance=.15,
+    x=>x.best.targets[1].yield=.19,x=>x.best.targets[2].chance=.17,
+    x=>x.best.targets[2].yield=.2,x=>delete x.best.targets,
+    x=>x.best.score=1.005,x=>x.best.score=1.005001
+  ]){
+    const bad=structuredClone(r);
+    fail(bad);
+    assert.equal(huntPlan([r,r,bad],ids,search),undefined);
+  }
+});
+
+test('review an old room rotation once when idle, keeping the current owner and remaining wins',async()=>{
+  const {s,c}=fixture();
+  c.huntIds=['a','b','c'];
+  c.copies={a:{plate:0},b:{star:0},c:{cd:0}};
+  const queue=[{id:'b',kind:'star',turns:4,rate:.01},{id:'a',kind:'plate',turns:1,rate:0,wins:30},
+    {id:'c',kind:'cd',turns:1,rate:0,wins:3}];
+  const state={ids:c.huntIds,queue,roster:3,capacity:3,next:400000,pricedRoster:3,remaining:4,
+    lastTick:s.endTick,search:{id:'b',kind:'star'}};
+  const h=new HuntController(state,()=>{});
+  assert.equal(h.observe(c,1000,3,s).reason,'review inactive room search');
+  assert.equal(h.saved.remaining,4);
+  assert.equal(h.next,0);
+  assert.equal(h.observe(c,1001,3,s),undefined);
+  const plan={next:state.ids,queue,goal:state.search};
+  await h.apply({},s,2000,plan);
+  assert.equal(h.saved.remaining,4);
+  assert.equal(h.saved.roomChecked,true);
+  const restored=new HuntController(h.saved,()=>{});
+  assert.equal(restored.observe(c,3000,3,s),undefined);
+  assert.ok(restored.next>3000);
+  const manual=new HuntController({...state,manualUntil:30000},()=>{});
+  assert.equal(manual.observe(c,1000,3,s),undefined);
+  assert.equal(manual.next,state.next);
+});

@@ -34,6 +34,8 @@ const poolChange=(prev,s,roster=s?.roster)=>{
       return Number.isSafeInteger(n) && n>=personalStarCap;
     })) return 'personal star cap reached';
   }
+  if (!prev.roomChecked && prev.queue.length===prev.capacity && prev.search &&
+      prev.queue.some(x=>x.id!==prev.search.id && roomEntry(x))) return 'review inactive room search';
   const owned=c?.q6Jewels;
   if (Array.isArray(owned) && (!prev.q6Pursuit || prev.q6Pursuit.some(id=>owned.includes(id))))
     return 'jewel inventory changed';
@@ -74,6 +76,31 @@ function fullBoardSearch(boards,search,queue) {
     same(goalOf(queue[0]),search);
 }
 
+// Room objects lack a direct damage quote, but a useful rotation must
+// not be replaced on that fact alone. Keep the current guarantee and
+// check both retained odds and value on every damage panel.
+const roomEntry=x=>['cd','lamp','plate'].includes(x?.kind) && x.rate===0 &&
+  x.turns===1 && Number.isSafeInteger(x.wins) && x.wins>=0 && x.wins<=roundsPerTurn;
+function improvesRoomSlot({current,best},retained,search) {
+  const old=current.queue.find(x=>!retained.includes(x.id));
+  const added=best.queue.find(x=>!retained.includes(x.id));
+  if (!roomEntry(old) || !['star','sacrament','relic'].includes(added?.kind) ||
+      !(Number.isFinite(added.rate) && added.rate>0 && added.turns===1) ||
+      !Array.isArray(current.targets) || !Array.isArray(best.targets) ||
+      selected(best.queue,search)<0 || selected(current.queue,search)<0 ||
+      !(current.score>0 && best.score-added.rate>current.score*1.005)) return false;
+  const before=id=>current.targets.find(x=>x.id===id);
+  const after=id=>best.targets.find(x=>x.id===id);
+  const sameOdds=(a,b)=>Number.isFinite(a?.chance) && a.chance>0 && a.chance<=1 &&
+    a.chance===b?.chance && Number.isFinite(a.yield) && Number.isFinite(b.yield);
+  const a=before(old.id),b=after(added.id);
+  return sameOdds(a,b) && b.yield-added.rate>a.yield && retained.every(id=>{
+    const q=current.queue.find(x=>x.id===id),r=best.queue.find(x=>x.id===id);
+    return q && r && q.kind===r.kind && q.turns===r.turns &&
+      sameOdds(before(id),after(id)) && after(id).yield>=before(id).yield;
+  });
+}
+
 // Filling unlocked slots takes priority over score thresholds. Use the
 // central damage estimate for a vacancy. Protect working rotations from
 // churn, but a spent queue has no active guarantee to interrupt.
@@ -112,11 +139,14 @@ export function huntPlan(reviews,ids,search,boards) {
         Number.isFinite(queue[0].rate) && queue[0].rate>0 &&
         r.best.score-queue[0].rate>=r.current.score;
     });
-  const threshold=(same(ids,next) && !search) || exhausted || blocked ? 1 : 1.03;
+  const upgrade=requiredSearches===required && ids.length===required && !incomplete &&
+    retained.length===required-1 && retained.includes(search?.id) &&
+    reviews.every(r=>improvesRoomSlot(r,retained,search));
+  const threshold=(same(ids,next) && !search) || exhausted || blocked || upgrade ? 1 : 1.03;
   if (same(ids,next) && same(goal,search)) return;
   if (ids.length===required && !incomplete && !reviews.every(r=>same(r.best.ids,best.ids) &&
       same(r.best.search,best.search) && r.current.score>=0 && r.best.score>r.current.score*threshold)) return;
-  return {next,goal};
+  return {next,goal:upgrade?search:goal};
 }
 
 // A roster may be retained by the replacement threshold. Its own
@@ -129,7 +159,7 @@ export function searchPlan(reviews,state,boards) {
   const queue=(change?best:current).queue;
   if (reviews[1].requiredSearches!==undefined && queue?.length!==reviews[1].requiredSearches) return;
   if (!queue?.length) return change;
-  const keep=sameQueue(queue,state.queue) && selected(queue,state.search)>=0;
+  const keep=(sameQueue(queue,state.queue) || same(change?.goal,state.search)) && selected(queue,state.search)>=0;
   const goal=keep?state.search:goalOf(queue[0]);
   return {next,goal,queue};
 }
@@ -418,7 +448,7 @@ export class HuntController {
       emptyPairs:rotate?state.emptyPairs:emptyPairs(s),
       starQuote:rotate?state.starQuote:starQuote(c),
       q6Pursuit:rotate?state.q6Pursuit:(plan.q6Pursuit ?? []),
-      ...(queue?{requiredSearches:queue.length}:{}),
+      ...(queue?{requiredSearches:queue.length,roomChecked:rotate?state.roomChecked:true}:{}),
       ...(plan.earned?{remaining:roundsPerTurn*plan.turns,lastTick:s.endTick}:{}),
       ...(active?{queue,remaining:roundsPerTurn*active.turns,lastTick:s.endTick}:{})};
     if (active && same(goal,state.search) &&
