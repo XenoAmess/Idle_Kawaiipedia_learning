@@ -166,9 +166,13 @@ test('only a matching reload can wait through a second supply cycle',async t=>{
     }
     waiting=requestMaintenance(dir,true);
     assert.equal(acceptMaintenance(dir,now+360000),false);
+    assert.equal(acceptMaintenance(dir,now+178000,true,true),false);
+    assert.equal(acceptMaintenance(dir,now+269999,false,true),false);
+    assert.equal(fs.existsSync(file+'.accepted'),false);
     now+=232000;
     // Let the caller recheck the lock after its previous timeout.
     await new Promise(resolve=>setTimeout(resolve,320));
+    assert.equal(acceptMaintenance(dir,now+38000,true,true),true);
     assert.equal(acceptMaintenance(dir,now,true),true);
     assert.ok(running(dir));
   });

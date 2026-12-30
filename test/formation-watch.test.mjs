@@ -382,6 +382,26 @@ async function queueAudit() {
   return {...f,second,source,answer};
 }
 
+test('a running row audit can hold a reload until publication but never past the bounded grace',async()=>{
+  const f=await queueAudit();
+  const holds=(now,diff)=>f.watch.finishingAudit({...f.s,...diff},now);
+  assert.equal(holds(70000),false);
+  await f.poll(70000);
+  assert.equal(holds(69999),false);
+  assert.equal(holds(124000),true);
+  assert.equal(holds(220000),false);
+  for(const diff of [{focused:true},{paused:true},{epoch:2},{formation:'other'}])
+    assert.equal(holds(124000,diff),false);
+  f.second.emit('message',f.answer());
+  f.second.emit('exit',0);
+  assert.equal(holds(140000),true);
+  await f.poll(140000);
+  assert.equal(holds(140001),false);
+  const other=trial();
+  await other.poll();
+  assert.equal(other.watch.finishingAudit(other.s,60000),false);
+});
+
 test('take a new unattended snapshot for frame comparisons and publish only matching results',async()=>{
   const f=await queueAudit();
   assert.equal(f.sent.length,1);

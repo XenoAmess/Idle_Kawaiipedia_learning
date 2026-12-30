@@ -213,7 +213,7 @@ async function run(expected,onReady,progress) {
           dosing.speedProof=batch;
           dosing.auditingSpeed=speedReview.child ? speedReview.amount : undefined;
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch || gearReview),rounds.lastEnd,policy,now) &&
-              acceptMaintenance(local,now,s.phase==='result')) {
+              acceptMaintenance(local,now,s.phase==='result',formations.finishingAudit(s,now))) {
             logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});
             return;
           }

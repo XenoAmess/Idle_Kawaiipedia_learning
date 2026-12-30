@@ -478,6 +478,15 @@ export class FormationWatch {
     this.waitingSince??=now;
     return now-this.waitingSince<25000;
   }
+  // A long sweep can outlive the nomination recovery window before
+  // the first live audit even starts. Give an active audit time to
+  // publish its result. No price or authorization survives a reload.
+  finishingAudit(s,now) {
+    const age=now-this.auditStarted;
+    return !!(age>=0 && age<150000 && !s.focused && !s.paused &&
+      this.epoch===s.epoch && this.layout===identity(s) &&
+      ((this.child && !this.finished) || this.audited));
+  }
   // Let a high-gain joint audit take one opening from a succession of
   // speed reservations. Never preempt a running audit. The usual gate
   // pauses this child for speed again on the next battle.
@@ -566,6 +575,7 @@ export class FormationWatch {
     this.candidate=undefined;
     this.nomination=undefined;
     this.auditPriority=undefined;
+    this.auditStarted=undefined;
     this.confirming=undefined;
     this.complete=undefined;
     this.earlierOnly=false;
@@ -832,6 +842,7 @@ export class FormationWatch {
       this.queue=undefined;
       this.confirming=queue?.confirmations?.find(strongSwap);
       this.confirmationStarted=this.confirming?now:undefined;
+      this.auditStarted=queue?now:undefined;
       if (queue) {
         const plans=confirmationPlans(queue.results,queue.confirmations);
         const spreadWarmup=!!queue.confirmations?.length;

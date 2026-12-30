@@ -44,13 +44,17 @@ export function maintenanceWindow(s,job,dosing,speedPending=false,lastEnd,policy
 // reload with a caller waiting for the longer interval can use it.
 const maintenanceLifetime=reload=>reload?360000:180000;
 
-export function acceptMaintenance(directory,now=Date.now(),tail=false) {
+export function acceptMaintenance(directory,now=Date.now(),tail=false,finishingAudit=false) {
   const file=path.join(directory,'maintenance');
   if (!fs.existsSync(file) || fs.existsSync(path.join(directory,'stop'))) return false;
   const token=owner(file);
   const [pid,caller,at,reload,requested]=token?.split(' ').map(Number) || [];
   if (tail && reload!==1) return false;
-  const lifetime=maintenanceLifetime(reload===1 && requested===maintenanceLifetime(true));
+  const extended=reload===1 && requested===maintenanceLifetime(true);
+  const lifetime=maintenanceLifetime(extended);
+  // Keep the final 90 seconds for finding a safe result or battle start.
+  // Explicit stops and short maintenance requests never wait for audits.
+  if (extended && finishingAudit && now-at<lifetime-90000) return false;
   if (pid!==process.pid || !(now>=at && now-at<lifetime) || !Number.isSafeInteger(caller) || caller<1) return false;
   try { process.kill(caller,0); } catch { return false; }
   fs.writeFileSync(file+'.accepted',token);
