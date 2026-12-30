@@ -105,3 +105,21 @@ test('a live child stalled after its first read is replaced by one worker on the
   assert.equal(events.find(e=>e.event==='worker-stalled').checks,13);
   assert.equal(events.filter(e=>e.event==='worker-lost').length,1);
 });
+
+test('a legacy review can finish after the old five-second handoff limit but a live monitor still blocks reload',async t=>{
+  const {dir}=make(t,[]);
+  const watch=path.join(dir,'watch'),file=path.join(watch,'worker.pid');
+  fs.mkdirSync(watch);
+  fs.writeFileSync(file,String(process.pid));
+  let elapsed=0;
+  await waitForMonitor(dir,async ms=>{
+    elapsed+=ms;
+    if (elapsed>=5803) fs.rmSync(file);
+  });
+  assert.equal(elapsed,5900);
+  fs.writeFileSync(file,String(process.pid));
+  elapsed=0;
+  await assert.rejects(waitForMonitor(dir,async ms=>{elapsed+=ms;}),/Supervisor still running/);
+  assert.equal(elapsed,60000);
+  assert.ok(supervising(dir));
+});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../policy.mjs';
 import { soloPhaseReady } from '../raid-plan.mjs';
 import { Evidence } from '../evidence.mjs';
-import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,qualifyOdds,retryFavoriteForecast,retryQualified,soloMisses,soloOpeningDelay,soloSnapshotRetry,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
+import { nextSoloForecast,qualificationInputs,staleQualification,qualificationMiss,qualifyOdds,retryFavoriteForecast,retryQualified,soloMisses,soloOpeningDelay,soloSnapshotRetry,soloOdds,soloReviewBudget,worthSolo } from '../solo-chance.mjs';
 
 const s = {view:'home',mode:'normal',gear:3,invites:[],phase:'result',resultLeft:4,fever:{charge:500}};
 const candidate = {id:'A',best:6,tier:7,gain:0.02,predicted:5500000};
@@ -435,4 +435,14 @@ test('late allies can take an idle result only with perfect checks and a full ro
     route.gain=.02399;
     assert.notEqual(get()?.action,'solo');
   }
+});
+
+test('connection shutdown cancels a running replay and forbids another review on the same connection',async()=>{
+  const controller=new AbortController();
+  const {signal}=controller;
+  const review=soloOdds({},signal);
+  controller.abort();
+  await assert.rejects(review,{name:'AbortError'});
+  // The non-cloneable field would fail if a worker were started.
+  await assert.rejects(soloOdds({bad:()=>{}},signal),{name:'AbortError'});
 });

@@ -289,11 +289,14 @@ export function soloReviewBudget({training,path,targets,snapshot,rateReview,rese
     ? 20000 : 15000;
 }
 
-export async function soloOdds(data) {
+export async function soloOdds(data,signal) {
+  signal?.throwIfAborted();
   const worker=new Worker(import.meta.filename,{workerData:{...data,soloReview:true},execArgv:['--experimental-vm-modules']});
-  let timer;
+  let timer,cancel,result;
   try {
-    return await new Promise((resolve,reject)=>{
+    result=await new Promise((resolve,reject)=>{
+      cancel=()=>reject(signal.reason);
+      signal?.addEventListener('abort',cancel,{once:true});
       timer=setTimeout(()=>reject(new Error('Solo replay timed out')),soloReviewBudget(data));
       worker.once('message',resolve);
       worker.once('error',reject);
@@ -301,8 +304,11 @@ export async function soloOdds(data) {
     });
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort',cancel);
     await worker.terminate();
   }
+  signal?.throwIfAborted();
+  return result;
 }
 
 // Before committing scarce stock, check compatible inventory on the

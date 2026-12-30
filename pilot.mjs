@@ -106,6 +106,8 @@ async function run(expected,onReady,progress) {
       const formations=new FormationWatch();
       const gearWatch=new GearWatch();
       const tenScout=new TenScout();
+      const reviews=new AbortController();
+      const reviewOdds=data=>soloOdds(data,reviews.signal);
       const zfile=file('zenith.json');
       const zenith=new Zenith(fs.existsSync(zfile)?JSON.parse(fs.readFileSync(zfile,'utf8')):null,
         state=>writeState(zfile,state,{flush:true}));
@@ -624,7 +626,7 @@ async function run(expected,onReady,progress) {
                 let targets=partySize ? tenScout.request(snapshot,samples,s,now,logEvent,
                   dosing.saved.raidSpend?.[raidLedger(partySize)]) : undefined;
                 if (partySize && tenScout.child) forecastAt=Math.min(forecastAt,now+70000);
-                if (fitting || !partySize || targets || watch?.length) soloOdds({
+                if (fitting || !partySize || targets || watch?.length) reviewOdds({
                   snapshot,samples,watch:watch??[],path:reviewPath,training:sim.training,
                   targets,spent:dosing.saved.raidSpend?.seven,reserveRate:sim.reserveRate})
                   .then(async ({evaluated,qualification,training,gear,tenQuote,reserve})=>{
@@ -642,7 +644,7 @@ async function run(expected,onReady,progress) {
                     targets=tenScout.request(snapshot,samples,s,now,logEvent,ledger);
                     forecastAt=Math.min(forecastAt,now+60000);
                     if (targets && !targets.weapons) {
-                      ({training,tenQuote}=await soloOdds({snapshot,samples,watch:[],targets,training:true}));
+                      ({training,tenQuote}=await reviewOdds({snapshot,samples,watch:[],targets,training:true}));
                       if (policy.candidates!==target || policy.forecast!==damage) return;
                     }
                   }
@@ -693,7 +695,7 @@ async function run(expected,onReady,progress) {
                   // checking a rate-only use for otherwise reserved stock.
                   if (rateContender(snapshot,reviewPath,qualification,ledger)) {
                     const current=policy.raid;
-                    const quote=await soloOdds({snapshot,samples,rateReview:{path:reviewPath,qualification,ledger}});
+                    const quote=await reviewOdds({snapshot,samples,rateReview:{path:reviewPath,qualification,ledger}});
                     if (policy.candidates!==target || policy.forecast!==damage || policy.raid!==current) return;
                     const plan=quote.training;
                     logEvent({event:'raid-rate-review',elapsed:Date.now()-now,accepted:!!plan,
@@ -706,6 +708,7 @@ async function run(expected,onReady,progress) {
                     }
                   }
                 }).catch(e=>{
+                  if (reviews.signal.aborted) return;
                   if (policy.candidates===target && policy.forecast===damage) {
                     tenScout.reviewed(targets);
                     forecastAt=Math.min(forecastAt,now+60000);
@@ -907,6 +910,7 @@ async function run(expected,onReady,progress) {
           else await sleep(delay);
         }
       } finally {
+        reviews.abort();
         policy.job = null;
         speedReview.close();
         scout.close();

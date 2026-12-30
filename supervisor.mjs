@@ -82,7 +82,9 @@ export async function managedPilot(dir,profile,run) {
 }
 
 // Wait until a cooperative handoff has also released the monitor lock.
-export async function waitForMonitor(dir) {
-  for (let n=0;n<50 && supervising(dir);n++) await sleep(100);
+// Previous workers can release the game lock while finishing a 45s
+// replay. Never start the replacement while that monitor owns its lock.
+export async function waitForMonitor(dir,delay=sleep) {
+  for (let n=0;n<600 && supervising(dir);n++) await delay(100);
   if (supervising(dir)) throw new Error('Supervisor still running');
 }
