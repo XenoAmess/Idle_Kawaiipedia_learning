@@ -477,3 +477,27 @@ test('a delayed cap review can use a single leftover pack while protecting train
     ...[{attack_up:57},{crit_mult_up:1},{speed_up:52},{crit_rate_up:96}]
       .map(x=>({items:{...items,...x}}))]) assert.equal(check(diff),undefined);
 });
+
+test('an idle reservation or tiny unprotected remainder can review a star outside a full hunt',()=>{
+  const {s,rounds}=spareBattle();
+  const items={attack_up:0,crit_mult_up:2,crit_rate_up:1100,speed_up:26};
+  const c={starId:'a',huntIds:['b','c','d'],huntLimit:3,search:{id:'b',kind:'sacrament'}};
+  Object.assign(s,{phase:'result',resultLeft:9.5,rateCapped:'a',surplusCarry:'a',raidBest:7,
+    items,fever:{charge:800},collection:c});
+  for(const r of rounds) r.rateCapped='a';
+  const focus=new StarFocus({expected:'a',changed:100,hunted:false},()=>{});
+  const check=(item,diff={},protect=false,now=900100)=>focus.opening({...s,...diff},now,rounds,item,undefined,protect);
+  for (const item of [undefined,'crit_mult_up']) {
+    assert.equal(check(item),'outside-hunt-gap');
+    assert.equal(check(item,{},true),undefined);
+    assert.equal(check(item,{},false,900099),undefined);
+    for (const patch of [{focused:true},{paused:true},{resultLeft:8.9},{rateCapped:'b'},
+        {collection:{...c,huntLimit:4}},{collection:{...c,huntIds:['a','b','c']}},
+        ...[{speed_up:39},{attack_up:4},{crit_mult_up:4},{crit_rate_up:191}].map(q=>({items:{...items,...q}}))])
+      assert.equal(check(item,patch),undefined);
+  }
+  assert.equal(check('speed_up'),undefined);
+  assert.equal(check('attack_up'),undefined);
+  focus.observe({...c,starId:'b'});
+  assert.equal(check(),undefined);
+});

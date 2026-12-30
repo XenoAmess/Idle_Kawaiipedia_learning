@@ -179,15 +179,29 @@ export class StarFocus {
   opening(s,now,rounds,item,waitMs,protectPower=false) {
     const state=this.saved;
     if (!state?.expected || state.manual || state.pending || state.expected!==s.collection?.starId ||
-        now<this.next || !ready(s) || !(rounds?.length>=3) || !item) return;
+        now<this.next || !ready(s) || !(rounds?.length>=3)) return;
     if (waitMs!==undefined) {
-      if (Number.isFinite(waitMs) && waitMs>=4000 && s.resultLeft>=7.5) return 'supply-wait';
+      if (item && Number.isFinite(waitMs) && waitMs>=4000 && s.resultLeft>=7.5) return 'supply-wait';
       return;
     }
     // At the personal cap three fresh rounds can otherwise be consumed
     // by a new dose every time. Changing the star resets those rounds.
     // Yield only small leftovers, once per crossing, at a fresh settlement.
     const small=(key,limit)=>Number.isSafeInteger(s.items?.[key]) && s.items[key]>=0 && s.items[key]<=limit;
+    const carry=s.rateCapped;
+    // Reservation for a future dose can also hide an idle settlement.
+    // A small unpriced remainder must not strand an out-of-roster star.
+    const idle=!item || (['attack_up','crit_mult_up'].includes(item) && s.items?.[item]>0);
+    const outside=idle && state.hunted===false && small('attack_up',3) && small('crit_mult_up',3);
+    const rate=item==='crit_rate_up' && small('attack_up',0) && small('crit_mult_up',0);
+    if ((outside || rate) && !protectPower && s.raidBest===7 && s.resultLeft>=9 &&
+        s.fever.charge<1650 && small('speed_up',38) && Number.isSafeInteger(s.items.crit_rate_up) &&
+        s.items.crit_rate_up>=192 && huntingStar(s.collection)===false && carry &&
+        s.surplusCarry===carry && observedStars(rounds) &&
+        rounds.slice(-3).every(r=>r.rateCapped===carry && r.byUnit[carry]>=r.damage*.999999 &&
+          r.byUnit[carry]<=r.damage))
+      return rate?'outside-hunt-before-rate':'outside-hunt-gap';
+    if (!item) return;
     const count=selectedCount(s.collection);
     if (state.capDue && Number.isSafeInteger(count) && count>=personalStarCap &&
         small('crit_rate_up',95) && small('speed_up',51) && observedStars(rounds)) {
@@ -201,13 +215,6 @@ export class StarFocus {
           s.resultLeft>=9 && s.fever.charge<1400 && small('attack_up',56) && small('crit_mult_up',56) &&
           (s.items.attack_up===0)!==(s.items.crit_mult_up===0)) return 'star-cap-after-pack';
     }
-    const carry=s.rateCapped;
-    if (item==='crit_rate_up' && !protectPower && s.raidBest===7 && s.resultLeft>=9 &&
-        s.fever.charge<1650 && small('attack_up',0) && small('crit_mult_up',0) &&
-        small('speed_up',38) && Number.isSafeInteger(s.items.crit_rate_up) && s.items.crit_rate_up>=192 &&
-        huntingStar(s.collection)===false && carry && s.surplusCarry===carry && observedStars(rounds) &&
-        rounds.slice(-3).every(r=>r.rateCapped===carry && r.byUnit[carry]>=r.damage*.999999 &&
-          r.byUnit[carry]<=r.damage)) return 'outside-hunt-before-rate';
     if (item==='crit_rate_up' && s.resultLeft>=9 && s.items?.crit_rate_up>=12 &&
         s.items.crit_rate_up<192 && s.items.attack_up===0 && s.items.crit_mult_up===0 &&
         carry && rounds.slice(-3).every(r=>r.rateCapped===carry && r.damage>0 &&
