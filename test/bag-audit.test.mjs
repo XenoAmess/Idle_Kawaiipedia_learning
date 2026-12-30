@@ -588,3 +588,76 @@ test('only urgent tracked bags get a late pre-fever window, checked again on com
     assert.equal(t.calls.filter(c=>c==='live').length,fault?0:1);
   }
 });
+
+function extraPair(effect=false) {
+  const t=specialBag(),[b,a]=t.list;
+  for (const item of t.list.slice(2)) item.baseType='other-'+item.instanceId;
+  b.affixes=[{stat:'speed',value:3},{stat:'attack',value:1}];
+  a.affixes=[{stat:'attack',value:1},{stat:'critRate',value:5},{stat:'speed',value:3}];
+  if (!effect) for (const item of [a,b])
+    Object.assign(item,{quality:5,specialEffect:null,effectParameters:{value:0,target:null}});
+  t.e.equipmentDominates=(x,y)=>x.affixes.length===y.affixes.length && x.score>=y.score;
+  return {...t,a,b};
+}
+
+test('keep a strict projected replacement for ordinary Q5 and single-effect Q4, even after native save',async()=>{
+  for (const effect of [false,true]) {
+    const {a,b,e,owner,poll,events}=extraPair(effect);
+    if (effect) a.quality=b.quality=4;
+    const plan=Function('return ('+bagPlan.toString()+')')()(e,'a',owner);
+    assert.deepEqual(plan.ids,['0']);
+    assert.deepEqual(plan.witnesses,['1']);
+    assert.equal(plan.extraCount,1);
+    assert.equal(e.equipmentDominates(a,b),false);
+    assert.equal(await poll(),true);
+    assert.equal(events[0].extraCount,1);
+    assert.ok(events[0].verified);
+    assert.ok(owner.items.includes(a));
+    assert.equal(a.affixes.length,3);
+  }
+});
+
+test('an extra affix cannot buy a lower roll, create a tie-break or change the protected family',()=>{
+  for (const effect of [false,true]) for (const change of [
+    (a,b)=>a.baseRoll.value=b.baseRoll.value,
+    (a,b)=>{a.baseRoll.value=b.baseRoll.value;a.affixes[1].stat='attack'},
+    a=>a.affixes[2].value--,a=>a.baseRoll.value=9,a=>a.baseRoll.stat='speed',
+    a=>a.affixes[1].value=0,a=>a.affixes[1].value=Infinity,a=>a.affixes[1].stat='unknown',
+    a=>a.affixes.push({stat:'speed',value:2}),a=>a.slot='jewel',a=>a.baseType='force',
+    a=>a.effectParameters.target='new',a=>a.quality--,a=>a.firstSpecial=true,
+    a=>a.specialEffect='echo',a=>a.secondSpecialEffect='echo',a=>a.reforge={},
+    a=>a.signature=1,a=>a.legacy=true,(a,b)=>b.locked=true,(a,b)=>b.quality=6,
+    (a,b)=>b.signature=0,(a,b)=>b.reforge={},(a,b)=>b.firstSpecial=true,
+    (a,b)=>b.affixes[1].stat='speed'
+  ]) {
+    const {a,b,e,owner}=extraPair(effect);
+    change(a,b);
+    assert.deepEqual(bagPlan(e,'a',owner).ids,[],String(change));
+  }
+});
+
+test('stop before commit when the extra roll or its receipt changes',async()=>{
+  for (const mismatch of [false,true]) {
+    const {api,poll,a,calls}=extraPair(true),step=api.bagStep;
+    api.bagStep=async req=>{
+      if (req.commit) a.affixes[1].value=-1;
+      const result=await step(req);
+      if (mismatch && result) result.summary.extraCount=0;
+      return result;
+    };
+    if (mismatch) await assert.rejects(poll(),/bag plan/);
+    else assert.equal(await poll(),false);
+    assert.deepEqual(calls,[]);
+  }
+});
+
+test('two successive extra rolls never count as one direct replacement',()=>{
+  const {a,b,list,e,owner}=extraPair(false);
+  const c=list[2];
+  Object.assign(c,structuredClone(a),{instanceId:'2',score:2,baseRoll:{stat:'attack',value:12}});
+  b.affixes.pop();
+  a.affixes.splice(1,1);
+  const plan=bagPlan(e,'a',owner);
+  assert.deepEqual(plan.ids,['1']);
+  assert.deepEqual(plan.witnesses,['2']);
+});

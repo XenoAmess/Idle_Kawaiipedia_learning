@@ -95,6 +95,8 @@ export class BagWatch {
         ![plan.coveredLow,plan.coveredQ5,plan.coveredSingle].every(n=>Number.isSafeInteger(n) && n>=0) ||
         plan.eligible!==plan.coveredLow+plan.coveredQ5+plan.coveredSingle ||
         plan.q5!==summary.q5 || plan.singleCount!==summary.singleCount ||
+        !Number.isSafeInteger(plan.extraCount) || plan.extraCount<0 || plan.extraCount>summary.count ||
+        plan.extraCount!==summary.extraCount ||
         summary.q5!==Math.min(plan.coveredQ5,Math.max(0,summary.count-plan.coveredLow)) ||
         summary.singleCount!==Math.max(0,summary.count-plan.coveredLow-plan.coveredQ5) ||
         summary.singleCount>plan.coveredSingle ||

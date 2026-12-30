@@ -35,6 +35,32 @@ export function bagPlan(e,id,owner,reportOnly=false) {
     return prior.every((r,i)=>rolls[i].stat===r.stat && rolls[i].value>=r.value) &&
       (a.effectParameters.value>b.effectParameters.value || prior.some((r,i)=>rolls[i].value>r.value));
   };
+  // Remove exactly one positive roll from a copy of the retained
+  // item. Its extra stat cannot cover a deficit or break a tie.
+  const stats={weapon:['attack','speed','critRate','critMult'],jewel:['proc','potency','duration']};
+  const plain=i=>!i.specialEffect && !i.secondSpecialEffect && !i.extraSpecialEffects?.length &&
+    !i.legacy && i.legacyBonuses==null && !i.firstSpecial && !i.reforge && i.signature==null &&
+    i.source==='battle' && !Object.keys(i.secondEffectParameters??{}).length &&
+    (i.effectParameters?.value??0)===0 && i.effectParameters?.target==null;
+  const native=(a,b)=>covers(a,b) && e.equipmentDominates(a,b) && !e.equipmentDominates(b,a);
+  const stronger=(a,b)=>{
+    if (a===b || a.slot!==b.slot || a.baseType!==b.baseType || !(a.quality>=b.quality)) return false;
+    const n=a.affixes?.length,m=b.affixes?.length;
+    if (n===m) return native(a,b);
+    if (n!==m+1 || !a.baseType || !Number.isSafeInteger(a.quality) || a.quality>6 ||
+        ![a,b].every(i=>Array.isArray(i.affixes) && roll(i.baseRoll) &&
+          i.affixes.every(r=>roll(r) && stats[i.slot].includes(r.stat))) ||
+        !(b.specialEffect ? single(a) && single(b) : plain(a) && plain(b))) return false;
+    const prior=ordered(b);
+    return a.affixes.some((extra,index)=>{
+      // If a stat repeats, discard its strongest surplus roll. An
+      // ambiguous extra cannot manufacture a strict improvement.
+      if (!(extra.value>0) || a.affixes.some(r=>r.stat===extra.stat && r.value>extra.value)) return false;
+      const reduced={...a,affixes:a.affixes.toSpliced(index,1)},rolls=ordered(reduced);
+      return prior.every((r,i)=>rolls[i].stat===r.stat && rolls[i].value>=r.value) &&
+        prior.some((r,i)=>rolls[i].value>r.value) && native(reduced,b);
+    });
+  };
   const pool=e.bulkSalvageCandidates(state,[id],[1,2,3,4,5]).map(x=>x.item)
     .filter(i=>Number.isInteger(i.quality) && i.quality>=1 && i.quality<=5 &&
       ['weapon','jewel'].includes(i.slot) && !saved.has(i.instanceId) && !i.locked && !i.legacy && !i.reforge &&
@@ -43,9 +69,17 @@ export function bagPlan(e,id,owner,reportOnly=false) {
       !Object.values(owner.equipped).includes(i.instanceId));
   const pairs=new Map();
   for (const item of pool) {
-    const better=all.find(k=>k!==item && k.slot===item.slot && k.quality>=item.quality &&
-      k.baseType===item.baseType && covers(k,item) && e.equipmentDominates(k,item) && !e.equipmentDominates(item,k));
+    const better=all.find(k=>stronger(k,item));
     if (better) pairs.set(item.instanceId,better.instanceId);
+  }
+  // One extra roll is not transitive. Require a direct replacement
+  // outside the whole eligible pool, even if only a subset will go.
+  const byId=new Map(all.map(i=>[i.instanceId,i]));
+  for (const [key,to] of pairs) {
+    if (!pairs.has(to)) continue;
+    const retained=all.find(i=>!pairs.has(i.instanceId) && stronger(i,byId.get(key)));
+    if (retained) pairs.set(key,retained.instanceId);
+    else pairs.delete(key);
   }
   // Signed overflow matters when a signature entered a full inbox.
   const total=e.equipmentFreeSpace({byUnit:{}},id);
@@ -73,20 +107,16 @@ export function bagPlan(e,id,owner,reportOnly=false) {
       a.quality-b.quality || a.createdAt-b.createdAt)
     .slice(0,need).map(i=>i.instanceId);
   const removed=new Set(ids);
-  const witnesses=ids.map(k=>{
-    let to=pairs.get(k);
-    for (let n=0;removed.has(to) && n<ids.length;n++) to=pairs.get(to);
-    return to;
-  });
-  const byId=new Map(all.map(i=>[i.instanceId,i]));
+  const witnesses=ids.map(k=>all.find(i=>!removed.has(i.instanceId) && stronger(i,byId.get(k)))?.instanceId);
   if (witnesses.some((k,index)=>{
     const a=byId.get(k),b=byId.get(ids[index]);
-    return !a || a.quality<b.quality || a.slot!==b.slot || a.baseType!==b.baseType || removed.has(k) || !covers(a,b) || !e.equipmentDominates(a,b) || e.equipmentDominates(b,a);
+    return !a || removed.has(k) || !stronger(a,b);
   })) throw Error('No retained witness');
+  const extraCount=witnesses.filter((k,i)=>byId.get(k).affixes?.length!==byId.get(ids[i]).affixes?.length).length;
   const q5=Math.min(coveredQ5,Math.max(0,ids.length-coveredLow));
   const singleCount=Math.max(0,ids.length-coveredLow-q5);
   return {id,used:all.length,free:cap,suspended:owner.suspended,eligible:pairs.size,
-    coveredLow,coveredQ5,coveredSingle,q5,singleCount,ids,witnesses};
+    coveredLow,coveredQ5,coveredSingle,q5,singleCount,extraCount,ids,witnesses};
 }
 
 export function bagWindow(s,target) {
@@ -164,7 +194,7 @@ export async function bagStep(state,e,req,planFor,allowed) {
   if (level===e.MAX_LEVEL) balance=e.getManaRequirement(level);
   if (req.steady && level!==unit.constellation) return req.commit?null:{id,name,wouldLevel:true};
   const summary={id,name,count:ids.length,used,freeAfter,baseMana:mana,credit,level,
-    highest:Math.max(...qualities),q5:plan.q5,singleCount:plan.singleCount,suspended:owner.suspended};
+    highest:Math.max(...qualities),extraCount:plan.extraCount,q5:plan.q5,singleCount:plan.singleCount,suspended:owner.suspended};
   if (!req.commit) return {plan,summary};
   if (!same(summary,req.summary) || !current()) return null;
 
