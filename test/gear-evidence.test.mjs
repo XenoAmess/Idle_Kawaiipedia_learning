@@ -463,6 +463,32 @@ test('a star during confirmation requeues only the Q6 identity twice, never acro
   assert.equal(attempt({...offer,pick:{...pick,quality:5}}),undefined);
 });
 
+test('board inventory may advance a gear confirmation without refreshing its deadline',async()=>{
+  const {GearWatch}=await import('../gear-watch.mjs');
+  const now=Date.now(),w=new GearWatch(),events=[],log=e=>events.push(e);
+  const review={at:now-179000,board:8,stars:2,epoch:4,formation:'f',equipped:'e',progress:'mounted'};
+  const s={mode:'normal',view:'home',epoch:4,formation:'f',equipped:'e',invites:[],fever:{charge:0},
+    collection:{revision:10,starRevision:2},progress:'mounted'};
+  w.review={...review};
+  const ready=w.ready={eligible:true};
+  assert.ok(w.protect(s,now,log));
+  assert.ok(w.protect(s,now+999,log));
+  assert.equal(w.ready,ready);
+  assert.deepEqual(events.map(e=>[e.event,e.from,e.to]),[['gear-review-kept',8,10]]);
+  assert.equal(w.protect(s,now+1000,log),false);
+  assert.equal(w.ready,undefined);
+  for (const diff of [{focused:true},{paused:true},{progress:'new mount'},{progress:undefined},
+    {collection:{revision:9,starRevision:3}},{collection:{revision:7,starRevision:2}},
+    {collection:{revision:10.5,starRevision:2}},{equipped:'other'},{formation:'other'},{epoch:5}]) {
+    w.review={...review};
+    assert.equal(w.protect({...s,...diff},now,log),false);
+  }
+  for (const progress of [undefined,'']) {
+    w.review={...review,progress};
+    assert.equal(w.protect({...s,progress},now,log),false);
+  }
+});
+
 test('an exact collection drop on the wear settlement invalidates even a finished price',async()=>{
   const {GearWatch}=await import('../gear-watch.mjs');
   for (const kind of ['sacrament','relic','star']) {

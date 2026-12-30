@@ -69,9 +69,20 @@ export class GearWatch {
     const drop=typeof q.progress==='string' && q.progress!==s.progress &&
       q.progress===s.beforeCollection && s.collectionDrops?.length>0 &&
       s.collectionDrops.every(k=>['relic','sacrament','star'].includes(k));
+    // Duplicate drops and freshness advance revision without touching the
+    // mounted pieces. The final evidence still compares the full placement.
+    const revision=s.collection?.revision;
+    const stockOnly=Number.isSafeInteger(q.board) && q.board>=0 && Number.isSafeInteger(revision) &&
+      revision>q.board && typeof q.progress==='string' && q.progress.length>0 && q.progress===s.progress;
     if (!expired && !drop && !s.focused && !s.paused && !s.fever.running && !s.fever.ready &&
         q.epoch===s.epoch && q.formation===s.formation && q.equipped===s.equipped &&
-        q.board===s.collection?.revision && q.stars===s.collection?.starRevision) return true;
+        (q.board===revision || stockOnly) && q.stars===s.collection?.starRevision) {
+      if (stockOnly) {
+        log({event:'gear-review-kept',name:q.offer?.pick?.name,from:q.board,to:revision,elapsed:now-q.at});
+        q.board=revision;
+      }
+      return true;
+    }
     this.close();
     const offer=q.offer;
     const retry=!expired && offer?.pick?.quality===6 && free(s) &&
