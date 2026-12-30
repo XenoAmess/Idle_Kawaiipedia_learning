@@ -1,3 +1,4 @@
+import {wellPlan} from './elixir-well.mjs';
 import {fitWeapon,staleRaidFit} from './qualification-gear.mjs';
 import {recordHealth} from './health.mjs';
 import {writeState} from './state-file.mjs';
@@ -57,6 +58,7 @@ async function run(expected,onReady,progress) {
   const stars=new StarFocus(fs.existsSync(starFile) ? JSON.parse(fs.readFileSync(starFile)) : null,state=>{
     writeState(starFile,state);
   });
+  let nextWell=0;
   const huntFile=file('hunts.json');
   const hunts=new HuntController(fs.existsSync(huntFile)?JSON.parse(fs.readFileSync(huntFile)):null,
     state=>writeState(huntFile,state,{flush:true}));
@@ -320,6 +322,22 @@ async function run(expected,onReady,progress) {
             } catch (error) {
               logEvent({event:'hunt-error',message:error.message.slice(0,120)});
               continue;
+            }
+          }
+          if (now>=nextWell && !advance && !policy.job && !placing && !gearReview && !batch &&
+              !speedReview.child && !dosing.saved.study && !dosing.saved.pending && !s.angelReady &&
+              performance.now()-started<300 && !fs.existsSync(stop)) {
+            const plan=wellPlan(s);
+            if (plan) {
+              nextWell=now+60000;
+              try {
+                const receipt=await api.collectWell(plan,()=>fs.existsSync(stop));
+                if (receipt) logEvent({event:'well-collected',endTick:s.endTick,before:plan.before,...receipt});
+                else logEvent({event:'well-deferred',endTick:s.endTick});
+              } catch (error) {
+                logEvent({event:'well-error',message:error.message.slice(0,100)});
+              }
+              continue; // Re-read stock and control even on a lost reply.
             }
           }
           // Two independent, high-margin support audits can justify using

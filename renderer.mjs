@@ -1,3 +1,4 @@
+import {takeWell,wellPlan} from './elixir-well.mjs';
 import {raidFitReady} from './qualification-gear.mjs';
 import {zenithRoll} from './zenith-odds.mjs';
 import {bagPlan,bagStep,bagWindow} from './bag-plan.mjs';
@@ -501,9 +502,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         const n=state.itemInventory?.[k];
         return Number.isSafeInteger(n) && n>=0 && (k==='speed_up' || k==='crit_rate_up' || n<=6);
       });
+    const well=state.elixirWell?.stock;
+    const firstOnly=well && !nextStage?.rewards &&
+      inherited(nextStage?.firstClearRewards,[['attack_up',150],['crit_rate_up',50],['crit_mult_up',150],['speed_up',113]]);
     const nextGenerated=next>20 && nextStage?.id===next && nextStage.generated===true &&
-      inherited(nextStage.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
-      inherited(nextStage.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]]);
+      (!!firstOnly || (inherited(nextStage.rewards,[['attack_up',50],['crit_rate_up',50],['crit_mult_up',50],['speed_up',13]]) &&
+        inherited(nextStage.firstClearRewards,[['attack_up',100],['crit_mult_up',100],['speed_up',100]])));
     const owned = Object.values(state.units).filter(u => u.constellation > 0);
     // A battle drop is automatically worn only when that slot was empty.
     const drops=state.lastBattleDrops;
@@ -581,7 +585,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     // three matching settlements may disregard that remainder.
     const power=supplyTable && state.itemInventory.attack_up+state.itemInventory.crit_mult_up;
     const mixed=supplyTable && power<=6 && power+state.itemInventory.crit_rate_up>6;
-    const surplusCarry=(surplus || mixed) && rateCapped && damageOf(rateCapped)>=total*.99 &&
+    const surplusCarry=(surplus || mixed || (well && state.itemInventory?.crit_rate_up>6)) && rateCapped && damageOf(rateCapped)>=total*.99 &&
       damageOf(rateCapped)<=total ? rateCapped : undefined;
     const supply20=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up<=26;
     const supply20Extra=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up>26;
@@ -641,7 +645,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       recommendations: view==='bulk' && bulk?.open && bulk.mode==='best' ? bulk.plan : null,
       equipped: equipmentKey(),
       beforeAutoEquip: filled.size ? equipmentKey(filled) : undefined,
-      items: state.itemInventory, gear: state.equipment.nextId,
+      items: state.itemInventory, well, gear: state.equipment.nextId,
       collection: collection(),platePlan:platePlan(),
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
         running: !!(state.fever.battles || state.battleFever), round: state.battleFever || 0 },
@@ -2151,6 +2155,43 @@ export async function bind(cdp) {
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || 'Snapshot error');
     return reply.result.value;
   }
+  // Resolve the same callbacks used by the well button, without opening
+  // a dialog or retaining a renderer reference across connections.
+  let wellHandlers;
+  async function wellBindings() {
+    const field=async(obj,key)=>(await props(obj)).result.find(p=>p.name===key)?.value;
+    async function captured(fn,factory,key) {
+      const ref=(await props(fn)).internalProperties?.find(p=>p.name==='[[Scopes]]');
+      if (!ref) return;
+      for (const {value} of (await props(ref.value)).result) {
+        if (!['Closure ('+factory+')','Block ('+factory+')'].includes(value.description)) continue;
+        const v=await field(value,key);
+        if (v?.objectId) return v;
+      }
+    }
+    const ui=vars.find(p=>p.name==='challengeUI')?.value;
+    const items=ui && await field(ui,'openItems');
+    const select=items && await captured(items,'createChallengeUI','select');
+    const open=select && await field(select,'open');
+    const well=open && await captured(open,'createChallengeSelect','well');
+    const entry=well && await field(well,'open');
+    const inputs=[];
+    for (const key of ['getView','onTake','onTaken']) {
+      const fn=entry && await captured(entry,'createElixirWell',key);
+      if (fn?.type!=='function') throw Error('Well callback unavailable');
+      inputs.push({objectId:fn.objectId});
+    }
+    return inputs;
+  }
+  async function collectWell(plan,stopped) {
+    wellHandlers??=await wellBindings();
+    if (stopped()) return null;
+    const reply=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
+      functionDeclaration:`function(view,take,save,plan){return (${takeWell.toString()}).call(this,view,take,save,${wellPlan.toString()},plan)}`,
+      arguments:[...wellHandlers,{value:plan}],returnByValue:true,userGesture:false,awaitPromise:true});
+    if (reply.exceptionDetails) throw Error('Well receipt unavailable');
+    return reply.result.value;
+  }
   let bagInputs;
   async function bagBindings() {
     const scope=scopes && (await props(scopes.value)).result.find(p=>
@@ -2208,6 +2249,7 @@ export async function bind(cdp) {
       if (r.exceptionDetails) throw Error('Cannot read equipment inventory');
       return r.result.value;
     },
+    collectWell,
     read: refill => call(function (input) { return this.snapshot(input); },refill),
     selectStar: async request=>{
       const vault=vars.find(p=>p.name==='starVault')?.value;
