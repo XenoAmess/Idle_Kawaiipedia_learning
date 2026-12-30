@@ -1,6 +1,6 @@
 # 实验交接
 
-12-30 16:34 用户要求收尾并交由本地独立运行。完成部署交接后停止模型跟踪。本地守护继续记录健康和实战，后续仅按需检查。下次维护先核实最近 hunt-review、hunt-selected 和 prescreen.remainder 回执，以及 speed-audit-small-hold 前后是否发生换装或升星。
+12-30 16:36 已交回本地独立游玩，用户要求结束模型跟踪，不安排模型巡检。691055d 已热重载，守护和执行进程正常。茨塔莉的遗物已获得，本地已重启满位收集复价。后续仅在用户要求维护时，先查 node health.mjs 和最新 hunt-review、hunt-selected，再核实 prescreen.remainder、speed-audit-small-hold 的实际触发，区分离线压力测试与真实回执。
 
 ## 实时核对
 
