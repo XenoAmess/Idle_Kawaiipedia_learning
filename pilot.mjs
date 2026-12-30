@@ -1,3 +1,4 @@
+import {Asterism} from './asterism.mjs';
 import {wellPlan} from './elixir-well.mjs';
 import {fitWeapon,staleRaidFit} from './qualification-gear.mjs';
 import {recordHealth} from './health.mjs';
@@ -113,6 +114,9 @@ async function run(expected,onReady,progress) {
       const zfile=file('zenith.json');
       const zenith=new Zenith(fs.existsSync(zfile)?JSON.parse(fs.readFileSync(zfile,'utf8')):null,
         state=>writeState(zfile,state,{flush:true}));
+      const starPath=file('asterism.json');
+      const lights=new Asterism(fs.existsSync(starPath)?JSON.parse(fs.readFileSync(starPath,'utf8')):{},
+        state=>writeState(starPath,state,{flush:true}));
       const projection=new SealProjection();
       try {
         const evidence = new Evidence();
@@ -331,6 +335,19 @@ async function run(expected,onReady,progress) {
               if (await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop))) continue;
             } catch (error) {
               logEvent({event:'hunt-error',message:error.message.slice(0,120)});
+              continue;
+            }
+          }
+          // Price during a battle or a study. Spend only at an ordinary
+          // settlement after all post-dose observations have closed.
+          if (s.paused || s.focused) lights.close();
+          if ((s.summit?.length || lights.job) && !advance && !policy.job && !placing &&
+              !gearReview && !batch && !speedReview.child && !zenith.child && !dosing.saved.pending &&
+              !s.angelReady && performance.now()-started<300 && !fs.existsSync(stop)) {
+            try {
+              if (await lights.poll(api,s,now,logEvent,()=>fs.existsSync(stop),!dosing.saved.study)) continue;
+            } catch (error) {
+              logEvent({event:'asterism-error',message:error.message.slice(0,100)});
               continue;
             }
           }
@@ -971,6 +988,7 @@ async function run(expected,onReady,progress) {
         hunts.close();
         zenith.close();
         formations.close();
+        lights.close();
         projection.close();
       }
     });

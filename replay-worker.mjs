@@ -121,6 +121,14 @@ if (!isMainThread && workerData?.snapshot) {
       parentPort.postMessage(options.speedId?{damage:result.damage}:result);
       return;
     }
+    if (options.light) {
+      const {id,lights}=options.light;
+      const prior=data.world.asterism.units;
+      const units={...prior,[id]:{...prior[id],lights}};
+      const trial={...data,world:{...data.world,asterism:{...data.world.asterism,units}}};
+      parentPort.postMessage(await replay(gearEstimate,trial,options));
+      return;
+    }
     const {speedId,amount,gear}=options;
     const snapshot=speedId!=null ? speedVariant(data,speedId,amount) : data;
     const trial=gear ? changeGear(snapshot,gear) : snapshot;

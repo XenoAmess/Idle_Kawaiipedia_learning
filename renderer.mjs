@@ -1,3 +1,4 @@
+import {lightOnce,affordable,lightWindow} from './asterism.mjs';
 import {takeWell,wellPlan} from './elixir-well.mjs';
 import {raidFitReady} from './qualification-gear.mjs';
 import {zenithRoll} from './zenith-odds.mjs';
@@ -24,7 +25,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   formationEstimator, impact=slotImpact, rateCheck=confirmedRateBatch,chanceCheck=worthSolo,
   speedCheck=matchesSpeedProof,frameFailure=speedAuditFailure,speedReady=speedBatchReady,
   allowedSeal=battleSeal,advanceSeal=firstClear,powerCheck=confirmedPowerBatch,readCounts=combatCounts,history=null,packCheck=worthPack,slotFloor=stickerFloor,nativeHuntLimit,nativeHuntIds,planRaid=raidPath,claimRecruit,refreshRecruit,canTrain=trainingReady,verifyTraining=verifiedTraining,confirmTraining=confirmTrainingDose,phaseReady=soloPhaseReady,tenRequest=tenTrainingDose,nativeBagSpace,
-  rates,chance,targetMultiplier,readRoll=zenithRoll,soloPool=soloRoster,raidFit=raidFitReady) {
+  rates,chance,targetMultiplier,readRoll=zenithRoll,soloPool=soloRoster,raidFit=raidFitReady,asterismView) {
   const key = Symbol.for('kawaiipedia.background.guard.v1');
   if (!window[key]) {
     const lock = window[key] = { focused: null, epoch: 0, idleAt: performance.now() + 2500 };
@@ -651,6 +652,11 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       recommendations: view==='bulk' && bulk?.open && bulk.mode==='best' ? bulk.plan : null,
       equipped: equipmentKey(),
       beforeAutoEquip: filled.size ? equipmentKey(filled) : undefined,
+      summit:asterismView && state.asterism?.version===1 ?
+        owned.filter(u=>u.constellation===999).map(u=>{
+          const {lights,lit,mana,size,cost,complete}=asterismView(state,u);
+          return {id:u.id,name:u.name,rare:u.rare,level:u.constellation,lights,lit,mana,size,cost,complete};
+        }):undefined,
       items: state.itemInventory, well, gear: state.equipment.nextId,
       collection: collection(),platePlan:platePlan(),
       fever: { ready: available(element('.fever-gauge.is-ready')), charge: Math.floor(state.fever.charge),
@@ -2121,13 +2127,13 @@ export async function bind(cdp) {
   const history=vars.find(p=>p.name==='damageLogState')?.value?.objectId;
   args.push(history?{objectId:history}:{value:null});
   for (const name of ['huntSlotLimit','huntSlotIds','claimRecruit','updateRecruitReadyChip','equipmentFreeSpace',
-      'zenithRates','zenithDropChance','getEquipmentTargetDropMultiplier']) {
+      'zenithRates','zenithDropChance','getEquipmentTargetDropMultiplier','asterismView']) {
     const objectId=[...huntScope,...vars].find(p=>p.name===name && p.value?.type==='function')?.value.objectId;
     args.push(objectId?{objectId}:{value:null});
   }
   const result = await cdp.send('Runtime.callFunctionOn', {
     objectId: f.result.objectId, arguments: args,
-    functionDeclaration: `function(...args){const target=args.pop(),chance=args.pop(),rates=args.pop(),space=args.pop(),refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()},space,rates,chance,target,${zenithRoll.toString()},${soloRoster.toString()},${raidFitReady.toString()});}`
+    functionDeclaration: `function(...args){const view=args.pop(),target=args.pop(),chance=args.pop(),rates=args.pop(),space=args.pop(),refresh=args.pop(),claim=args.pop(),ids=args.pop(),limit=args.pop(),history=args.pop();return (${observe.toString()})(...args,${slotImpact.toString()},${confirmedRateBatch.toString()},${worthSolo.toString()},${matchesSpeedProof.toString()},${speedAuditFailure.toString()},${speedBatchReady.toString()},${battleSeal.toString()},${firstClear.toString()},${confirmedPowerBatch.toString()},${combatCounts.toString()},history,${worthPack.toString()},${stickerFloor.toString()},limit,ids,${raidPath.toString()},claim,refresh,${trainingReady.toString()},${verifiedTraining.toString()},${confirmTrainingDose.toString()},${soloPhaseReady.toString()},${tenTrainingDose.toString()},space,rates,chance,target,${zenithRoll.toString()},${soloRoster.toString()},${raidFitReady.toString()},view);}`
   });
   if (result.exceptionDetails || !result.result.objectId) throw new Error('Cannot bind renderer');
   // The screen object is replaced on each open. Read its current binding
@@ -2163,6 +2169,28 @@ export async function bind(cdp) {
   }
   // Resolve the same callbacks used by the well button, without opening
   // a dialog or retaining a renderer reference across connections.
+  let starInputs;
+  async function light(request,stopped) {
+    const names=['gameState','asterismView','lightStar','applyActiveBuffs',
+      'markCollectionStatsDirty','refreshCollectionReach','noteMurmur','saveGame'];
+    if (!starInputs) {
+      const view=vars.find(q=>q.name==='asterismView')?.value;
+      if (!view?.objectId) throw Error('Missing Asterism view');
+      const scope=[...vars,...await moduleVars(view)];
+      starInputs=names.map(name=>{
+        const ref=scope.find(q=>q.name===name)?.value;
+        if (!ref?.objectId || (name!=='gameState' && ref.type!=='function')) throw Error('Missing Asterism callback '+name);
+        return {objectId:ref.objectId};
+      });
+    }
+    if (stopped()) return null;
+    const reply=await cdp.send('Runtime.callFunctionOn',{
+      objectId:result.result.objectId,
+      functionDeclaration:`function(${names},req){return (${lightOnce}).call(this,gameState,{${names.slice(1)}},req,${affordable},${lightWindow})}`,
+      arguments:[...starInputs,{value:request}],returnByValue:true,userGesture:false,awaitPromise:true});
+    if (reply.exceptionDetails) throw Error('Asterism receipt unavailable');
+    return reply.result.value;
+  }
   let wellHandlers;
   async function wellBindings() {
     const field=async(obj,key)=>(await props(obj)).result.find(p=>p.name===key)?.value;
@@ -2224,7 +2252,7 @@ export async function bind(cdp) {
       `function(${args},req){return (${bagStep}).call(this,gameState,{${args.slice(1)}},req,${bagPlan},${bagWindow})}`};
   }
   return {
-    checkGear,
+    checkGear,light,
     bagStep: async request=>{
       bagInputs??=await bagBindings();
       const r=await cdp.send('Runtime.callFunctionOn',{objectId:result.result.objectId,
