@@ -307,6 +307,17 @@ async function run(expected,onReady,progress) {
             elixirStatus:queue().reasons });
           if (!published && !statusBlocked) logEvent({event:'status-deferred'});
           statusBlocked=!published;
+          // A priced handoff changes only future drops. Complete it before
+          // a long comparison takes the result, then read the game again.
+          if (!advance && !policy.job && !placing && !gearReview && !zenith.child &&
+              !dosing.saved.pending && hunts.needsHandoff(s) && performance.now()-started<300) {
+            try {
+              if (await hunts.poll(api,s,now,logEvent,()=>fs.existsSync(stop))) continue;
+            } catch (error) {
+              logEvent({event:'hunt-error',message:error.message.slice(0,120)});
+              continue;
+            }
+          }
           // Two independent, high-margin support audits can justify using
           // one opening ahead of a routine refill. No unfinished study,
           // challenge, manual operation or other review is interrupted.

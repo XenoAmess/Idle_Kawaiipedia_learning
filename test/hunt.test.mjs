@@ -752,6 +752,50 @@ test('full boards survive duplicate stock but protect first copies, layout and f
   assert.equal(revision,4);
 });
 
+test('prioritize an empty guarantee with a prepared plan, never routine repricing or control changes',async()=>{
+  const {s,c,sim}=fixture();
+  c.huntLimit=2;
+  c.search=null;
+  const h=new HuntController(null,()=>{});
+  h.observe(c,1,3);
+  const child=new EventEmitter();
+  child.send=()=>{};
+  h.spawn=()=>child;
+  let writes=0;
+  const api={read:()=>s,capture:()=>({}),simulate:()=>sim,
+    encounters:()=>({capacity:2,hunted:c.huntIds,search:null,listed:[]}),
+    selectSearch:req=>{
+      writes++;
+      c.search=req.goal;
+      c.huntIds=req.next;
+      return {verified:true};
+    }};
+  const poll=at=>h.poll(api,s,at,()=>{},()=>false);
+  Object.assign(s,{phase:'battle',battleLeft:9});
+  await poll(100);
+  assert.equal(h.needsHandoff({...s,phase:'result'}),false);
+  const goal={id:'c',kind:'star'},current={ids:c.huntIds,score:1,queue:[]};
+  const best={ids:['a','c'],score:2,search:goal,queue:[{...goal,turns:1}]};
+  child.emit('message',{reviews:Array(3).fill({current,best,required:2,capacity:2})});
+  child.emit('exit',0);
+  assert.equal(h.needsHandoff(s),false);
+  s.phase='result';
+  for (const change of [{paused:true},{focused:true},{invites:[3]},{resultLeft:4.99},
+    {angelReady:{}},{collection:{...c,search:goal}},{collection:{...c,huntLimit:3}}])
+    assert.equal(h.needsHandoff({...s,...change}),false);
+  assert.ok(h.needsHandoff(s));
+  assert.equal(writes,0);
+  await poll(200);
+  assert.equal(writes,1);
+  assert.deepEqual(h.saved.search,goal);
+  assert.equal(h.needsHandoff(s),false);
+  h.ready={plan:{goal:{id:'a',kind:'pin'},next:c.huntIds}};
+  assert.equal(h.needsHandoff(s),false);
+  h.saved.capacity=c.huntLimit=3;
+  h.ready.plan.next=['a','c','b'];
+  assert.ok(h.needsHandoff(s));
+});
+
 test('a roster change waits out a short result and rechecks the quote at the next opening',async()=>{
   for (const scenario of ['ok','changed','refused']) {
     const {s,c,sim}=fixture(),logs=[];
@@ -1061,6 +1105,7 @@ test('two first copies in one FEVER retain only the one missing handoff until a 
     s.battleLeft=0;
     await poll(at+500);
     s.phase='result';
+    if (fault==='ok') assert.ok(h.needsHandoff(s));
     await poll(fault==='late'?301000:at+1000);
     assert.equal(calls.length,fault==='ok'?1:0,fault);
     if (fault==='ok') {

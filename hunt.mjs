@@ -238,6 +238,18 @@ export class HuntController {
     return !!(free(s) && state?.search && !state.pending && state.remaining!==0 &&
       state.ids.length===c.huntLimit && same(state.ids,c.huntIds) && same(state.search,target(c)));
   }
+  // An offline speed replay has no game write path. Give a vacant
+  // guarantee or newly unlocked slot one early result read, but never
+  // start a review, rotate a working schedule or trust an old quote here.
+  needsHandoff(s) {
+    const state=this.saved,c=s.collection;
+    if (!(this.follow || this.ready) || !state || state.pending || !free(s,this.follow?1790:1750) ||
+        s.phase!=='result' || !(s.resultLeft>=5) || s.invites?.length || s.angelReady ||
+        state.capacity!==c.huntLimit || !same(state.ids,c.huntIds) || !same(state.search,target(c))) return false;
+    const plan=this.ready?.plan;
+    return (!state.search && !!(this.follow?.goal || plan?.goal)) ||
+      (state.ids.length<state.capacity && plan?.next?.length>state.ids.length);
+  }
   // Protect only a live, unchanged quote, including the handoff to the
   // next result. A slow or abandoned worker cannot lock out upgrades.
   holdGear(s,now) {
