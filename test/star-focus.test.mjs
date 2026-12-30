@@ -550,3 +550,27 @@ test('a full well hunt can reprice a stranded star after two intervals, preservi
   for (const patch of [{manual:true},{pending:{}},{hunted:true}])
     assert.equal(check({},'attack_up',false,1800500,{...saved,...patch}),undefined);
 });
+
+test('after tier eighteen a rejected speed stack can yield one out-of-hunt well review',()=>{
+  const {s,rounds}=spareBattle();
+  for (const r of rounds) r.rateCapped='a';
+  const items={attack_up:14,crit_mult_up:95,crit_rate_up:2487,speed_up:45};
+  const collection={starId:'x',huntIds:['a','b','c'],huntLimit:3,search:{id:'b',kind:'sacrament'}};
+  Object.assign(s,{phase:'result',resultLeft:9.5,epoch:24,rateCapped:'a',surplusCarry:'a',raidBest:8,
+    well:{},stage20Pack:false,supply20:false,items,fever:{charge:800},collection});
+  const hint={at:1800000,epoch:24,gain:.00443,amount:45};
+  const saved={expected:'x',changed:100,reviewed:500,hunted:false};
+  const get=(diff={},item='speed_up',evidence=hint,protect=false,samples=rounds)=>
+    new StarFocus(saved,()=>{}).opening({...s,...diff},1900000,samples,item,undefined,protect,evidence);
+  for (const raidBest of [7,8,9,10]) for (const item of ['speed_up','crit_rate_up','attack_up',null])
+    assert.equal(get({raidBest},item),'outside-hunt-well');
+  assert.equal(get({items:{...items,speed_up:0}},'crit_rate_up',null),'outside-hunt-well');
+  for (const patch of [{raidBest:6},{well:null},{epoch:25},{items:{...items,speed_up:44}},
+      {items:{...items,crit_mult_up:97}},{collection:{...collection,huntLimit:4}},{focused:true}])
+    assert.equal(get(patch),undefined);
+  for (const patch of [{at:1780000},{at:1900001},{amount:44},{gain:.00501},{gain:0}])
+    assert.equal(get({},'speed_up',{...hint,...patch}),undefined);
+  assert.equal(get({},'speed_up',null),undefined);
+  assert.equal(get({},'speed_up',hint,true),undefined);
+  assert.equal(get({},'speed_up',hint,false,rounds.slice(-2)),undefined);
+});

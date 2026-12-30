@@ -509,7 +509,8 @@ async function run(expected,onReady,progress) {
               !refill && api.elixirControl && performance.now()-started<300 && !fs.existsSync(stop)) {
             const window=stars.opening(s,now,dosing.rounds,dosing.pick(s,now),
               waitSupply ? policy.lastSeal+180000-now : undefined,
-              !!(holdBoard || speedReview.child || policy.training || tenScout.child || dosing.powerWaitUntil || dosing.rateWaitUntil>now));
+              !!(holdBoard || speedReview.child || policy.training || tenScout.child || dosing.powerWaitUntil || dosing.rateWaitUntil>now),
+              speedReview.repeatHint);
             if (window) {
               try {
                 const choice=await stars.attempt(api,s,now,()=>fs.existsSync(stop),dosing.rounds);

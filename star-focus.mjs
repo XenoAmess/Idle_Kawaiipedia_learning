@@ -198,7 +198,7 @@ export class StarFocus {
   }
   // Use an already idle cooldown or the start of a low-priority
   // critical quote. Protect large stacks and imminent restocks.
-  opening(s,now,rounds,item,waitMs,protectPower=false) {
+  opening(s,now,rounds,item,waitMs,protectPower=false,rejectedSpeed) {
     const state=this.saved;
     if (!state?.expected || state.manual || state.pending || state.expected!==s.collection?.starId ||
         now<this.next || !ready(s) || !(rounds?.length>=3)) return;
@@ -220,12 +220,20 @@ export class StarFocus {
     // Give an out-of-hunt incumbent one review after two intervals,
     // without competing with large batches, speed or paid training.
     const last=Math.max(state.changed??0,state.reviewed??0);
+    // A weak speed stack can persist across several well collections.
+    // The prior rejection only schedules a fresh star comparison. It
+    // must not replace an active speed audit or a verified nomination.
+    const weak=!!rejectedSpeed && rejectedSpeed.epoch===s.epoch &&
+      now>=rejectedSpeed.at && now-rejectedSpeed.at<120000 &&
+      rejectedSpeed.amount===s.items?.speed_up && small('speed_up',51) && rejectedSpeed.amount>13 &&
+      rejectedSpeed.gain>0 && rejectedSpeed.gain<=.005;
     const wellGap=s.well && s.stage20Pack===false && s.supply20===false &&
       state.hunted===false && Number.isSafeInteger(last) && last>0 && now-last>=1800000 &&
-      (idle || item==='crit_rate_up') && small('attack_up',96) && small('crit_mult_up',96) &&
-      small('speed_up',0);
-    if ((outside || rate || wellGap) && !protectPower && s.raidBest===7 && s.resultLeft>=9 &&
-        s.fever.charge<1650 && small('speed_up',38) && Number.isSafeInteger(s.items.crit_rate_up) &&
+      (idle || item==='crit_rate_up' || (weak && item==='speed_up')) &&
+      small('attack_up',96) && small('crit_mult_up',96) && (small('speed_up',0) || weak);
+    const lateWell=wellGap && [7,8,9,10].includes(s.raidBest);
+    if ((lateWell || (s.raidBest===7 && (outside || rate) && small('speed_up',38))) &&
+        !protectPower && s.resultLeft>=9 && s.fever.charge<1650 && Number.isSafeInteger(s.items.crit_rate_up) &&
         s.items.crit_rate_up>=192 && huntingStar(s.collection)===false && carry &&
         s.surplusCarry===carry && observedStars(rounds) &&
         rounds.slice(-3).every(r=>r.rateCapped===carry && r.byUnit[carry]>=r.damage*.999999 &&
