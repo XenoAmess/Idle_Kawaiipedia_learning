@@ -775,3 +775,32 @@ test('a changed collection alone can retire the delay on a 39-bottle refill but 
     }
   }
 });
+
+test('unchanged well speed below 0.4% can yield a repeat, never a refill or a dose',async()=>{
+  const make=async(gain=.003449,speed=10151,amount=35,patch={})=>{
+    const {api,start,review,child}=fixture();
+    const state={...s,ranks:{a:999},rateCapped:'a',smallCarrySpeed:speed,items:{speed_up:amount},
+      well:{},stage20Pack:false,supply20:false,...patch};
+    api.read=async()=>state;
+    api.capture=async()=>({...structuredClone(data),stats:{a:{speed}}});
+    assert.ok(await start(state));
+    const block={failed:'fast-below-1pct',gain};
+    child.emit('message',{blocks:[block,block]});
+    child.emit('exit',0);
+    return {state,r:review,now:review.next};
+  };
+  const {r,state,now}=await make();
+  assert.equal(r.eligible(state,now),false);
+  assert.equal(r.eligible({...state,progress:'dose'},now+179999),false);
+  assert.equal(r.eligible(state,now+180000),true);
+  assert.equal(r.current(state,now),undefined);
+  assert.equal(r.refill(state,now,{}),undefined);
+  for (const diff of [{well:null},{stage20Pack:true},{supply20:true},{epoch:7},{items:{speed_up:36}},
+      {equipped:'new'},{rateCapped:'b'},{smallCarrySpeed:10152},{ranks:{a:900}},
+      {collection:{...s.collection,starRevision:4}}])
+    assert.equal(r.eligible({...state,...diff},now),true);
+  for (const args of [[.00401],[.003449,8749],[.003449,10151,40],[.003449,10151,35,{well:null}]]) {
+    const x=await make(...args);
+    assert.equal(x.r.eligible(x.state,x.now),true);
+  }
+});

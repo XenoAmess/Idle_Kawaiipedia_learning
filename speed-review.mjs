@@ -189,8 +189,10 @@ export class SpeedReview {
   // Never turn a rejected quote into a proof, or delay a larger refill.
   repeatedSmall(s,now) {
     const low=this.lowGain,a=this.starting;
-    return low && a && low.amount<=13 && low.amount===s.items.speed_up &&
-      now>=low.at && now-low.at<600000 && this.next===low.at+120000 &&
+    const well=low?.wellOnly && s.well && s.stage20Pack===false && s.supply20===false &&
+      s.rateCapped===this.id && s.smallCarrySpeed===low.speed;
+    return low && a && (low.amount<=13 || well) && low.amount===s.items.speed_up &&
+      now>=low.at && now-low.at<(well?300000:600000) && this.next===low.at+120000 &&
       Number.isSafeInteger(a.ranks?.[this.id]) && s.ranks?.[this.id]===a.ranks[this.id] &&
       ['epoch','formation','equipped'].every(k=>a[k]===s[k]) &&
       a.collection?.starRevision===s.collection?.starRevision && this.sameSmallBoard(s,now) &&
@@ -325,9 +327,14 @@ export class SpeedReview {
         // Other doses change progress. For a very weak small stack on
         // the same dominant carry, give the next supply five minutes.
         // This hint cannot create a refill quote or authorize spending.
-        if (amount<=13 && s.rateCapped===carry.id && s.smallCarrySpeed===speed &&
-            Number.isFinite(speed) && speed>=400*amount && gain>0 && gain<=.0025 &&
+        // Larger well drops can also be far below the 1% threshold.
+        // Revisit in five minutes at most, or on any new inventory.
+        const well=amount>13 && amount<=39 && s.well && s.stage20Pack===false &&
+          s.supply20===false && speed>=250*amount && gain<=.004;
+        if ((well || (amount<=13 && speed>=400*amount && gain<=.0025)) &&
+            s.rateCapped===carry.id && s.smallCarrySpeed===speed && Number.isFinite(speed) && gain>0 &&
             msg.blocks.every(b=>b.failed==='fast-below-1pct' && b.gain===gain)) {
+          if (well) this.lowGain.wellOnly=true;
           this.lowGain.weak=true;
           this.lowGain.speed=speed;
         }
