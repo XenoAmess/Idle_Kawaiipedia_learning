@@ -916,12 +916,29 @@ export class Dosing {
       // would waste safe openings for the other items.
       if (await settlementExpired(api,s,err)) {
         const {epoch,formation,equipped,progress,endTick:tick}=s,stock=s.items[item];
+        // A capped secondary quote can consume the entire result every
+        // round. Give it one fresh retry, then leave the next three
+        // settlements to other stacks. A new priced training plan can
+        // still use the existing secondaryTraining path.
+        let rateDelay;
+        if (item==='crit_rate_up' && s.rateCapped && s.surplusCarry===s.rateCapped &&
+            Number.isSafeInteger(stock) && stock>=48 && Number.isSafeInteger(tick) &&
+            (s.items.attack_up>=24 || s.items.crit_mult_up>=24)) {
+          const last=this.rateExpiry;
+          if (last?.tick+100===tick && last.epoch===epoch && last.carry===s.rateCapped &&
+              last.stock===stock && now>last.at && now-last.at<40000) {
+            rateDelay=70000;
+            this.hold[item]=now+rateDelay;
+            this.secondary={at:now,until:this.hold[item],epoch,carry:s.rateCapped};
+            this.rateExpiry=undefined;
+          } else this.rateExpiry={tick,at:now,epoch,stock,carry:s.rateCapped};
+        }
         const retry=prior?.item===item && prior.tick+100===tick;
         if (!retry && !early && ['attack_up','crit_mult_up'].includes(item) &&
             Number.isSafeInteger(stock) && stock>=24 && Number.isSafeInteger(tick))
           this.powerRetry={item,stock,tick,at:now,epoch,formation,equipped,progress};
         return {event:'elixir-deferred',item,reason:'Elixir settlement expired',endTick:tick,
-          stock,opening:s.resultLeft,...(Object.keys(trace).length?{timing:trace}:{})};
+          stock,opening:s.resultLeft,...(rateDelay?{rateDelay}:{}),...(Object.keys(trace).length?{timing:trace}:{})};
       }
       if (++this.failures >= 2) {
         this.next = now + 120000;

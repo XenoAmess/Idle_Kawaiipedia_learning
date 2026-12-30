@@ -1285,3 +1285,32 @@ test('a deferred speed nomination keeps a matching pair pause through the first 
   d.saved.study={};
   assert.equal(d.powerPairWindow(current,now,next),undefined);
 });
+
+test('two consecutive expired capped rate quotes free power turns without spending anything',async()=>{
+  for (const patch of [{},{epoch:2},{endTick:300},{rateCapped:'b',surplusCarry:'b'},
+      {surplusCarry:undefined},{items:{crit_rate_up:2664,attack_up:158}},
+      {items:{crit_rate_up:2663,attack_up:23}}]) {
+    const d=ready(),state={...s,rateCapped:'a',surplusCarry:'a',
+      items:{crit_rate_up:2663,attack_up:158,crit_mult_up:157,speed_up:0}};
+    const expire=async(q,now)=>{
+      let reads=0;
+      assert.equal(d.pick(q,now),'crit_rate_up');
+      const event=await d.attempt({...mock,read:async()=>reads++?{...q,resultLeft:1}:q,
+        simulate:async()=>null,dose:()=>assert.fail('expired')},q,now);
+      assert.equal(event.reason,'Elixir settlement expired');
+      assert.equal(d.saved.pending,undefined);
+      return event.rateDelay;
+    };
+    assert.equal(await expire(state,201000),undefined);
+    const second={...state,endTick:200,...patch};
+    const delay=await expire(second,221000);
+    if (Object.keys(patch).length) {
+      assert.equal(delay,undefined);
+      continue;
+    }
+    assert.equal(delay,70000);
+    for (const ms of [20000,40000,60000]) assert.equal(d.pick(state,221000+ms),'attack_up');
+    assert.equal(d.due(state,241000,0,false,false,true),'crit_rate_up');
+    assert.equal(d.pick(state,301000),'crit_rate_up');
+  }
+});
