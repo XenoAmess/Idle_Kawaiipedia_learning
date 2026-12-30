@@ -1877,3 +1877,48 @@ test('parallel tier eighteen seed blocks must match complete serial qualificatio
     await assert.rejects(auditTen({...engine,raidBlock:bad},control,offers),/Invalid raid qualification block/);
   }
 });
+
+test('cooperative reload keeps only confirmed cumulative goals for a fresh twenty-member audit',async()=>{
+  const {engine,snapshot,offers}=twentyFixture(),control=await tenControl(engine,snapshot);
+  const t=tenTargets(control,{...await auditTen(engine,control,offers),offers});
+  const s={mode:'normal',view:'home',epoch:6,raidBest:7,rateCapped:t.lead,items:{crit_rate_up:900}};
+  const next=1200000;
+  const source=Object.assign(new TenScout(),{targets:t,epoch:6,next,lead:t.lead});
+  assert.equal(source.handoff(s,321,1000),undefined);
+  source.reviewed(t,{passes:true});
+  const raidGoals=source.handoff(s,321,1000);
+  const past=[{event:'maintenance',raidGoals},{event:'stopped'}];
+  assert.deepEqual(Object.keys(raidGoals).sort(),['at','epoch','lead','owners','pid','until']);
+  const resume=(state=s,pid=321,now=5000,history=past)=>{
+    const worker=new TenScout(()=>assert.fail('unexpected full search'));
+    worker.resume(state,pid,now,structuredClone(history));
+    return worker;
+  };
+  const scout=resume(),logs=[];
+  const request=(r,now=6000)=>r.request(snapshot,40,s,now,e=>logs.push(e),{});
+  assert.equal(scout.targets,undefined);
+  assert.equal(scout.next,0);
+  const pending=request(scout);
+  assert.deepEqual(pending,t);
+  assert.equal(logs[0].event,'raid-search-resumed');
+  assert.equal(scout.rateWait(s,6000),0);
+  assert.equal(scout.handoff(s,321,6000),undefined);
+  assert.equal(scout.next,66000);
+  const quote=await repriceTen(engine,snapshot,40,pending);
+  assert.equal(quote.passes,true);
+  scout.reviewed(pending,quote);
+  assert.equal(scout.next,next);
+  assert.equal(scout.handoff(s,321,9000).until,next);
+  const bad=resume();
+  bad.reviewed(request(bad),{passes:false});
+  assert.equal(bad.targets,undefined);
+  assert.equal(bad.next,0);
+  assert.equal(bad.observe(s,7000),true);
+  const lost=resume();
+  lost.observe({...s,focused:true},5200);
+  assert.equal(lost.savedRoute,undefined);
+  for(const args of [[{...s,focused:true}],[{...s,epoch:7}],[{...s,raidBest:6}],[s,123],
+      [s,321,999],[s,321,91000],[s,321,5000,[...past,{event:'attached'}]],
+      [s,321,5000,[{event:'maintenance',raidGoals:{...raidGoals,owners:[t.owners[0],t.owners[0]]}}]]])
+    assert.equal(resume(...args).savedRoute,undefined);
+});

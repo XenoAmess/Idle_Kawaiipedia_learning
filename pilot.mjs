@@ -120,6 +120,7 @@ async function run(expected,onReady,progress) {
         let lastEquipment;
         let lastProgress, lastEpoch, recheck, supplyWaitTick;
         const history=recentEvents();
+        tenScout.resume(initial,attachedPid,Date.now(),history);
         const lastHeld=new Map(),retentionRetries=new WeakMap(),rowPrices=new RowGearPrices();
         for (const t of gearTrials(trial)) {
           const hold=history.findLast(e=>e.event==='gear-reversal-check' && heldPair(t,e));
@@ -216,7 +217,8 @@ async function run(expected,onReady,progress) {
           dosing.auditingSpeed=speedReview.child ? speedReview.amount : undefined;
           if (!evidence.pending.length && maintenanceWindow(s,policy.job,dosing,!!(speedReview.child || batch || gearReview),rounds.lastEnd,policy,now) &&
               acceptMaintenance(local,now,s.phase==='result',formations.finishingAudit(s,now))) {
-            logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft});
+            logEvent({event:'maintenance',endTick:s.endTick,phase:s.phase,battleLeft:s.battleLeft,resultLeft:s.resultLeft,
+              raidGoals:tenScout.handoff(s,attachedPid,now)});
             return;
           }
           const state = publicState.paused ? 'paused' : s.mode;

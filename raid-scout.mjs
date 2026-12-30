@@ -118,13 +118,36 @@ export class TenScout {
     const child=this.child;
     this.child=undefined;
     child?.kill();
-    this.targets=this.trimBase=undefined;
+    this.targets=this.trimBase=this.confirmed=this.repricing=this.savedRoute=undefined;
     this.won=undefined;
     this.wake=false;
     this.refreshedAt=this.collectionRefresh=undefined;
     this.powerReview=this.powerWindow=undefined;
     this.waitUntil=0;
     this.next=0;
+  }
+  // A cooperative handoff may keep cumulative goals, never an old
+  // qualification, spending decision, or the search's original prices.
+  handoff(s,pid,now) {
+    const t=this.targets;
+    if (!t || this.confirmed!==t || t.weapons || t.tryTrim || this.child ||
+        t.won!==7 || s.raidBest!==7 || s.epoch!==this.epoch || s.focused || s.paused ||
+        !(this.next>now+60000 && this.next<=now+1800000)) return;
+    return {pid,epoch:this.epoch,at:now,until:this.next,lead:t.lead,owners:t.owners};
+  }
+  resume(s,pid,now,history) {
+    const last=history.findLast(e=>['maintenance','attached','control-change','paused','disconnected'].includes(e.event));
+    const r=last?.event==='maintenance' && last.raidGoals;
+    if (!r || this.targets || this.child || s.focused || s.paused || s.mode!=='normal' || s.view!=='home' ||
+        !Number.isSafeInteger(pid) || pid<=0 || pid!==r.pid || !Number.isSafeInteger(s.epoch) ||
+        s.epoch!==r.epoch || s.raidBest!==7 || !r.lead || !Number.isSafeInteger(r.at) ||
+        !Number.isSafeInteger(r.until) || !(now>=r.at && now-r.at<90000 && r.until>now+45000 &&
+          r.until<=r.at+1800000) || !Array.isArray(r.owners) || ![1,2,3,4].includes(r.owners.length) ||
+        new Set([r.lead,...r.owners.map(o=>o?.id)]).size!==1+r.owners.length ||
+        !r.owners.every(o=>o?.id && o.name && Object.keys(fields).every(k=>
+          Number.isSafeInteger(o.goal?.[k]) && o.goal[k]>=0))) return;
+    this.epoch=s.epoch;
+    this.savedRoute=r;
   }
   observe(s,now) {
     if (s.epoch!==this.epoch || s.paused || s.focused) {
@@ -260,7 +283,17 @@ export class TenScout {
   }
   reviewed(targets,quote) {
     if (targets && targets===this.targets) {
+      if (this.repricing===targets) {
+        if (!quote?.passes) {
+          this.close();
+          this.wake=true;
+          return;
+        }
+        this.next=this.previousExpiry;
+        this.repricing=undefined;
+      }
       if (targets.tryTrim && quote?.passes && quote.reduced) this.targets=quote.reduced;
+      this.confirmed=quote?.passes ? this.targets : undefined;
       this.waitUntil=0;
       this.powerReview=undefined;
     }
@@ -273,7 +306,23 @@ export class TenScout {
     if ((this.won!==undefined && this.won!==won) || (this.targets && (this.targets.won??4)!==won))
       this.close();
     this.won=won;
+    if (this.savedRoute) {
+      const {lead,owners,until,at}=this.savedRoute;
+      this.savedRoute=undefined;
+      const targets={lead,owners,won};
+      if (won===7 && now>=at && now-at<120000 && until>now+45000 &&
+          snapshot.rateCapped===lead && s.rateCapped===lead && remainingTen(snapshot,targets)) {
+        this.lead=lead;
+        this.trimBase={paid:paidRate(spent),at:now};
+        this.previousExpiry=until;
+        this.next=Math.min(until,now+60000);
+        this.repricing=this.targets=targets;
+        log({event:'raid-search-resumed',owners:owners.length,age:now-at,remaining:until-now});
+        return targets;
+      }
+    }
     if (now<this.next) {
+      if (this.repricing) return this.lead===snapshot.rateCapped ? this.targets : undefined;
       if (this.targets?.weapons) {
         // No dose reservation during an equipment review. A new tier,
         // paid stock or a change of carry invalidates the whole route.
@@ -316,7 +365,7 @@ export class TenScout {
       return this.targets;
     }
     if (this.child) return;
-    this.targets=undefined;
+    this.targets=this.repricing=this.confirmed=undefined;
     this.started=now;
     this.lead=snapshot.rateCapped;
     this.waitUntil=won===7?0:now+90000;
