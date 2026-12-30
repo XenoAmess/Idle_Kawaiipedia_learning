@@ -1,6 +1,6 @@
 import os from 'node:os';
 import {isMainThread,parentPort,workerData,Worker} from 'node:worker_threads';
-import {loadEstimator} from './replay.mjs';
+import {loadEstimator,workerEstimator} from './replay.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
 import {measureValues} from './hunt-value.mjs';
 
@@ -34,12 +34,18 @@ export function huntPartitions(listed,cores=os.availableParallelism()) {
   return parts.map(part=>part.rares);
 }
 
+// Both paths run outside the pilot. Yield to pending work between
+// native slices without waiting for the next timer tick.
+function measureDetached(engine,m,p) {
+  return measureValues({...engine,estimate:workerEstimator(engine.estimate)},m,p);
+}
+
 if (!isMainThread && workerData?.huntQuote) {
   const {m,p}=workerData.huntQuote;
   const engine=await loadEstimator({collection:true});
   parentPort.on('message',async rares=>{
     const listed=p.listed.filter(u=>rares.includes(u.rare));
-    parentPort.postMessage(await measureValues(engine,m,{...p,listed}));
+    parentPort.postMessage(await measureDetached(engine,m,{...p,listed}));
   });
 }
 
@@ -51,7 +57,7 @@ function parallel(m,p,parts) {
   });
 }
 
-export async function priceRoster(engine,m,p,cores,run=parallel,price=measureValues) {
+export async function priceRoster(engine,m,p,cores,run=parallel,price=measureDetached) {
   const listed=p.listed.filter(u=>m.world.units[u.id]);
   const parts=huntPartitions(listed,cores);
   let fallback=false;

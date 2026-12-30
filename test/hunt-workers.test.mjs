@@ -36,3 +36,24 @@ test('discard all results on worker failure, missing or misplaced values or a cr
     await assert.rejects(priceRoster(null,m,p,32,broken,()=>{throw Error('control')}),/control/);
   }
 });
+
+test('serial hunt pricing yields between slices and still rejects an unmatched native control',async()=>{
+  const samples=[];
+  const engine={estimate:async (_w,seconds,opts,_helpers,budget)=>{
+    assert.equal(seconds,30);
+    assert.equal(budget.sliceMs,25);
+    assert.equal(typeof budget.yieldControl,'function');
+    await budget.yieldControl();
+    samples.push(opts.samples);
+    return new Map([['a',10]]);
+  }};
+  const original=engine.estimate;
+  const world={units:{a:{id:'a',position:0,favoriteSeconds:0}}};
+  const snapshot={rows:[],world,reference:{damage:300,dps:{a:10}}};
+  const result=await priceRoster(engine,snapshot,{listed:[]},8);
+  assert.deepEqual(result,{workers:1,fallback:false,values:{},tiers:{}});
+  assert.equal(engine.estimate,original);
+  assert.deepEqual(samples,[2,8,40]);
+  snapshot.reference.damage++;
+  await assert.rejects(priceRoster(engine,snapshot,{listed:[]},8),/Hunt replay mismatch/);
+});
