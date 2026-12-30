@@ -501,3 +501,27 @@ test('an idle reservation or tiny unprotected remainder can review a star outsid
   focus.observe({...c,starId:'b'});
   assert.equal(check(),undefined);
 });
+
+test('an out-of-hunt star can move to the best feasible search when the raw winner hurts it',()=>{
+  const listed=['a','b','c','d'].map((id,i)=>({id,name:id,count:200,
+    global:[.001,.002,.004,.002][i],drops:Array(3).fill([.02,.03])}));
+  const p={active:'a',hunted:['b','c','d'],search:{id:'b',kind:'relic'},listed,
+    damageLevels:[650,1000,1350],cases:[
+      {id:'a',odds:[.7,.15,.10,.05]}, {id:'b',odds:[.40,.45,.1,.05]},
+      {id:'c',odds:[.40,.13,.40,.07]}, {id:'d',odds:[.50,.14,.09,.27]}]};
+  const pick=q=>starPlan(q,[sim,sim]);
+  assert.equal(rankStars(p,sim)[0].id,'c');
+  assert.equal(pick(p).to.id,'b');
+  assert.equal(pick(p).to.searchChance,.45);
+  for(const hunted of [['b'],['a','b'],['b','b'],['b','unknown'],['c','d']])
+    assert.equal(pick({...p,hunted}),undefined);
+  const cost=structuredClone(p);
+  cost.cases[0].odds=[.30,.15,.05,.50];
+  assert.equal(pick(cost),undefined);
+  const disputed=structuredClone(p);
+  disputed.listed[1].drops[0]=[.02,.001];
+  assert.equal(pick(disputed),undefined);
+  const competitor=structuredClone(p);
+  competitor.cases[3].odds=[.40,.16,.09,.35];
+  assert.equal(pick(competitor),undefined);
+});

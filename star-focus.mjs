@@ -97,6 +97,26 @@ export function observedRanking(profile,sample) {
   return rankStars(profile,sample,'observed');
 }
 
+// When our selection has left a multi-unit hunt, first exclude
+// choices that slow the active guarantee. Only switch to its exact
+// owner if the combined chance of the whole hunt improves as well.
+function searchAlternative(profile,list,current) {
+  const {active,hunted,search,listed,cases}=profile;
+  if (!profile.damageLevels || !Array.isArray(hunted) || hunted.length<2 ||
+      new Set(hunted).size!==hunted.length || hunted.includes(active) ||
+      !hunted.includes(search?.id) || !search.kind || !(current.searchChance>0)) return;
+  const [best,next]=list.filter(q=>q.searchChance>=current.searchChance);
+  if (best?.id!==search.id || !next || !(best.score>next.score*1.1) ||
+      !(best.searchChance>current.searchChance)) return;
+  const indexes=hunted.map(id=>listed.findIndex(u=>u.id===id));
+  if (indexes.some(i=>i<0)) return;
+  const total=id=>{
+    const odds=cases.find(c=>c.id===id)?.odds;
+    return indexes.reduce((sum,i)=>sum+odds?.[i],0);
+  };
+  if (total(best.id)>total(active)+1e-12) return best;
+}
+
 // Equal global increments can put every hunted unit at the top. Odds
 // are summed in roster order, so resolve floating-point ties as a group.
 // Only break one for a strict improvement to the active collectible.
@@ -104,6 +124,8 @@ function preferredStar(profile,list) {
   const current=list.find(x=>x.id===profile.active),[leader,runner]=list;
   if (!current || !runner || !(leader.score>current.score*1.1)) return;
   const tied=list.filter(x=>leader.score-x.score<=leader.score*1e-12);
+  if (tied.length===1 && profile.search && leader.searchChance<current.searchChance)
+    return searchAlternative(profile,list,current);
   let winner=leader;
   if (tied.length>1) {
     winner=tied.find(x=>x.id===profile.search?.id);
