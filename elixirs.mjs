@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { doseTarget } from './elixir-flow.mjs';
 import { samePanels } from './power-preview.mjs';
+import { confirmedRateBatch } from './rate-batch.mjs';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { attach } from './game.mjs';
@@ -331,7 +332,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     .catch(()=>undefined) : undefined;
   if (api.elixirControl && resultTick!=null && (!rate || split)) {
     control=await api.elixirControl(first.favoriteTimes,resultTick,!!(split || power || speed));
-    if (power) timing.control=Math.round(performance.now()-begin);
+    if (power || split) timing.control=Math.round(performance.now()-begin);
     if (!control || control.epoch!==first.epoch || !control.units?.length ||
         ![control.screen,control.damage].every(n=>Number.isInteger(n) && n>0 && Number.isFinite(n*8*5000)) ||
         !Array.isArray(control.prefixDps) || control.prefixDps.length!==control.units.length ||
@@ -386,16 +387,25 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     if (trials) {
       const {amount,pool}=trials;
       const prices=[];
-      for (const {unit,expectedGain} of pool) {
-        const sim=await panels({id:unit.id,item,amount},!!control);
+      const requests=pool.map(({unit})=>({id:unit.id,item,amount}));
+      // Run the first live challenger alongside four independent full
+      // trajectories. Check both native prefixes per unit, even if the
+      // rounded team totals are indistinguishable.
+      const attempt=control && api.previewRate && amount>=48 && first.resultLeft>=8 &&
+        first.roster===control.units.length;
+      const parallel=attempt ? Promise.resolve().then(()=>api.previewRate(first,requests,stock))
+        .catch(()=>undefined) : undefined;
+      const live=await panels(requests[0],!!control);
+      const copy=await parallel;
+      if (copy && (copy.length!==4 || !samePanels(control,copy[0],first.roster) ||
+          !samePanels(live,copy[1],first.roster))) throw Error('Rate replay mismatch');
+      if (attempt) timing.rate=copy?'matched':'unavailable';
+      for (const [i,{unit,expectedGain}] of pool.entries()) {
+        const sim=i===0 ? live : copy ? copy[i+1] : await panels(requests[i],!!control);
         prices.push({id:unit.id,amount,expectedGain,
           screen:control ? matchedGain(control,sim,8) : gainOver(sim.screen,start.damage),
           gain:control ? matchedGain(control,sim,40) : gainOver(sim.damage,base)});
       }
-      const end=await api.read();
-      if (busy(end) || end.items[item]!==stock || end.phase!=='result' || end.endTick!==resultTick ||
-          end.rateCapped!==carry.id || end.levels!==first.levels || !(end.resultLeft>=1.2))
-        throw new Error('Elixir settlement expired');
       const finalists=pool.map(({unit:u,intervals,windows},i)=>{
         const {id,expectedGain,screen,gain}=prices[i];
         const total=rounds.reduce((sum,r)=>sum+r.damage,0);
@@ -405,6 +415,17 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           curve:{trials:prices,intervals,windows,perUnit:!!control,capped:{id:carry.id,rate:carry.base.critRate,room:carry.rateRoom,
             native:[base,carry.dps*30,u.dps*30],rounds:rounds.map(r=>[r.damage,r.byUnit[carry.id],r.byUnit[id]])}}};
       });
+      if (copy) {
+        // A different winner must also pass a full native live check.
+        const winner=finalists.findIndex(confirmedRateBatch);
+        if (winner>0 && !samePanels(await panels(requests[winner],true),copy[winner+1],first.roster))
+          throw Error('Rate winner mismatch');
+        timing.liveRate=winner>0?2:1;
+      }
+      const end=await api.read();
+      if (busy(end) || end.items[item]!==stock || end.phase!=='result' || end.endTick!==resultTick ||
+          end.rateCapped!==carry.id || end.levels!==first.levels || !(end.resultLeft>=1.2))
+        throw new Error('Elixir settlement expired');
       return {item,stock,samples:40,baseline:base,roster:end.roster,levels:end.levels,finalists};
     }
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import os from 'node:os';
-import {powerBudget,powerSeries,powerSession,previewPower,previewSpeed,samePanels} from '../power-preview.mjs';
+import {powerBudget,powerSeries,powerSession,previewPower,previewRate,previewSpeed,samePanels} from '../power-preview.mjs';
 
 test('keep a full native power trajectory per worker and validate every counter',async()=>{
   const snapshot={world:{units:{a:{id:'a',position:1},b:{id:'b',position:2},c:{id:'c',position:3}}},
@@ -160,4 +160,31 @@ test('reserve five seconds for the final small dose after a slow quarter-step qu
   assert.equal(quote,undefined);
   assert.equal(trace.timeout,true);
   assert.equal(trace.valid,undefined);
+});
+
+test('validate full rate control and three same-size challengers against the settlement',async()=>{
+  const plans=['a','b','c'].map(id=>({id,amount:192,item:'crit_rate_up'}));
+  const variants=plans.map(p=>({...p,base:{critRate:50}}));
+  const snapshot={stats:{a:{},b:{},c:{}}};
+  const panel={screen:90,damage:90,counters:{8:[],40:[]}};
+  for (const n of [8,40]) panel.counters[n]=plans.map(p=>[p.id,30*n]);
+  const input={snapshot,variants,remaining:6};
+  const first={roster:3,epoch:1,endTick:13,favoriteTimes:{}};
+  const prices=Array.from({length:4},()=>structuredClone(panel));
+  const quote=(source=input,rows=prices)=>previewRate(async()=>source,first,plans,2663,
+    async(s,v,budget)=>{
+      assert.equal(s,snapshot);
+      assert.deepEqual(v,[{},...variants]);
+      assert.equal(budget,4000);
+      return rows;
+    });
+  assert.deepEqual(await quote(),prices);
+  assert.equal(await quote({...input,remaining:3}),undefined);
+  assert.equal(await quote({...input,variants:variants.toReversed()}),undefined);
+  assert.equal(await quote(input,prices.slice(1)),undefined);
+  for (const n of [8,40]) {
+    const bad=structuredClone(prices);
+    bad[3].counters[n][1][0]='unknown';
+    assert.equal(await quote(input,bad),undefined);
+  }
 });

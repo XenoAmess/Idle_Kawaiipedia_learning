@@ -1590,6 +1590,17 @@ test('price the original quarters above 192 only for the exact power stock and t
   const q=api.powerInputs(input);
   assert.deepEqual(q.variants.map(v=>v.base.attack),[21095,21095,21095,21144,21196]);
   assert.equal(units.a.permanentItemUses.attack_up,21092);
+  state.itemInventory.crit_rate_up=2663;
+  const batch={...input,stock:2663,plans:['a','b','c'].map(id=>({id,item:'crit_rate_up',amount:192}))};
+  assert.equal(api.powerInputs(batch).variants.length,3);
+  for (const patch of [{id:'a'},{id:'z'},{item:'attack_up'},{amount:48}]) {
+    const invalid=structuredClone(batch);
+    Object.assign(invalid.plans[2],patch);
+    assert.equal(api.powerInputs(invalid),undefined);
+  }
+  units.a.permanentItemUses.crit_rate_up=4809;
+  assert.equal(api.powerInputs(batch),undefined);
+  assert.equal(units.a.permanentItemUses.crit_rate_up,4809);
   for(const change of [{endTick:endTick+1},{stock:211},{plans:plans.slice(0,-1)},
     {plans:plans.with(2,plans[1])},{plans:plans.with(3,{...plans[3],id:'b'})},
     {plans:plans.with(4,{...plans[4],amount:105})},{plans:[{id:'a',item:'speed_up',amount:210}]}])

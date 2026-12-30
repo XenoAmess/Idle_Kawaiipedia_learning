@@ -411,13 +411,17 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
   function powerInputs({epoch,endTick,favoriteTimes,plans,stock,target=stock}) {
     const speed=plans?.length===1 && plans[0]?.item==='speed_up' &&
       plans[0].amount===stock && stock>=20;
-    if (!Array.isArray(plans) || (!speed && ![4,5].includes(plans.length)) || !favoriteTimes ||
+    const rate=Array.isArray(plans) && plans.length===3 && target===stock &&
+      [48,96,192].includes(plans[0]?.amount) && stock>=plans[0].amount &&
+      plans.every(p=>p?.item==='crit_rate_up' && p.amount===plans[0].amount) &&
+      new Set(plans.map(p=>p.id)).size===3;
+    if (!Array.isArray(plans) || (!rate && !speed && ![4,5].includes(plans.length)) || !favoriteTimes ||
         !Number.isSafeInteger(stock) || stock<4 || (speed && stock>192)) return;
     // A shrinking well queue can price a partial batch. Only the
     // quarter steps use target. The inventory must still equal stock.
     if (target!==stock && !(!speed && Number.isSafeInteger(target) &&
         target>=Math.max(48,stock/2) && target<stock && target%12===0)) return;
-    const quarters=!speed && (stock<24 || stock>192 || target<stock);
+    const quarters=!speed && !rate && (stock<24 || stock>192 || target<stock);
     if (quarters) {
       const step=Math.floor(target/4);
       const doses=[3,3,3,...[step,2*step].filter(n=>n!==3)];
@@ -431,11 +435,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (!snapshotData) return;
     const variants=[];
     for (const {id,item,amount} of plans) {
-      if (!Object.hasOwn(snapshotData.stats,id) || (!speed && !['attack_up','crit_mult_up'].includes(item)) ||
+      if (!Object.hasOwn(snapshotData.stats,id) || (!speed && !rate && !['attack_up','crit_mult_up'].includes(item)) ||
           item!==plans[0].item || stock!==state.itemInventory[item] ||
-          (!quarters && stock>=24 && amount!==3 && amount!==Math.floor(stock/2) && amount!==stock)) return;
+          (!rate && !quarters && stock>=24 && amount!==3 && amount!==Math.floor(stock/2) && amount!==stock)) return;
       const u=state.units[id],used=u.permanentItemUses?.[item]??0;
       if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return;
+      if (rate && !(used+amount<=rateLimit(u))) return;
       const base=getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,[item]:used+amount}});
       variants.push({id,item,amount,base});
     }
@@ -2425,6 +2430,10 @@ export async function bind(cdp) {
       const {previewPower,powerSession}=await import('./power-preview.mjs');
       quote??=powerSession();
       return previewPower(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock,quote,trace,target);
+    } : undefined,
+    previewRate: factory?.objectId ? async (first,plans,stock)=>{
+      const {previewRate}=await import('./power-preview.mjs');
+      return previewRate(q=>call(function (input) { return this.powerInputs(input); },q),first,plans,stock);
     } : undefined,
     previewSpeed: factory?.objectId ? async (first,plan)=>{
       const {previewSpeed}=await import('./power-preview.mjs');

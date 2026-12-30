@@ -969,7 +969,7 @@ export class Dosing {
           [plan.gain,plan.expectedGain].every(n=>n>=0 && n<comparison.baseline*1e-10)
           ? {candidate:this.rateReserve.id}:{}),
         ...(secondary.endsWith('-member qualification')?{stock:s.items.crit_rate_up}:{})};
-      return {event:'elixir-deferred',item,reason:secondary,...(recheck?{
+      return {event:'elixir-deferred',item,reason:secondary,...(trace.rate?{timing:trace}:{}),...(recheck?{
         reserveIssue:reserveIssue(s,this.rateReserve,now),stock:s.items[item],amount:plan.amount,
         expectedShare:plan.expectedGain/comparison.baseline,observedShare:plan.observedShare}: {})};
     }

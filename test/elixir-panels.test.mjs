@@ -193,6 +193,44 @@ test('price small critical gains against matched counters, including all teammat
   assert.deepEqual(finalists.map(p=>[p.id,p.screen,p.gain]),[['b',96e6,96e6],['c',-1e7,-1e7],['d',0,0]]);
   assert.ok(finalists[0].curve.perUnit);
   assert.ok(!JSON.stringify(finalists).includes('counters'));
+  s.roster=4;
+  const calls=[];
+  const native=api.elixirPanels;
+  api.elixirPanels=async(...args)=>{
+    calls.push(args[0].id);
+    return native(...args);
+  };
+  const replay=()=>[panel(),...['b','c','d'].map(id=>panel(changes[id]))];
+  api.previewRate=async(_,plans,stock)=>{
+    assert.equal(stock,500);
+    assert.deepEqual(plans.map(p=>[p.id,p.amount]),[['b',192],['c',192],['d',192]]);
+    return replay();
+  };
+  assert.deepEqual((await run()).finalists,finalists);
+  assert.deepEqual(calls.splice(0),['b']);
+  for (const n of [8,40]) for (const i of [0,1]) {
+    const copy=replay();
+    copy[i].counters[n][1][1]++;
+    api.previewRate=async()=>copy;
+    await assert.rejects(run(),/Rate replay mismatch/);
+  }
+  changes.b={b:50e6};
+  changes.c={c:96e6};
+  api.previewRate=async()=>replay();
+  calls.length=0;
+  const changed=await run();
+  assert.equal(changed.finalists.find(confirmedRateBatch)?.id,'c');
+  assert.deepEqual(calls.splice(0),['b','c']);
+  api.previewRate=async()=>{
+    const copy=replay();
+    copy[2].counters[40][2][1]+=40;
+    return copy;
+  };
+  await assert.rejects(run(),/Rate winner mismatch/);
+  api.previewRate=async()=>undefined;
+  assert.deepEqual((await run()).finalists,changed.finalists);
+  delete api.previewRate;
+  delete s.roster;
   for (const corrupt of [p=>p.counters[8].pop(),p=>p.counters[40][1][0]='a',
     p=>p.counters[8][1][1]=NaN,p=>p.counters[40][1][1]=-1,p=>p.counters[8][1][0]='unknown',
     p=>p.damage*=2,p=>delete p.counters]) {
