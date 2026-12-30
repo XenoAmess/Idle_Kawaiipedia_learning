@@ -405,13 +405,26 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         prepared.ids : !early ? ids : undefined;
       const checkFull=!!order && fullCheck;
       const check=checkFull ? {...carry,amount:stock} : carry;
-      const [copy,actual]=await Promise.all([order && (early ?? preview(order)),panels(check,true).then(result=>{
-        timing.live=Math.round(performance.now()-begin);
+      // Run only one renderer trial at a time. If the detached workers
+      // are still busy after the first full dose trial, use their tail
+      // for the independent small-dose check. Both matches remain mandatory.
+      let finished,small;
+      const local=order && (early ?? preview(order)).then(result=>{
+        finished=performance.now();
+        return result;
+      });
+      const [copy,actual]=await Promise.all([local,panels(check,true).then(async result=>{
+        const at=performance.now();
+        timing.live=Math.round(at-begin);
+        if (checkFull && !secondPower && first.items[other]>=24 && finished===undefined) {
+          small=await sample(8,carry);
+          timing.overlap=Math.round((finished??performance.now())-at);
+        }
         return result;
       })]);
       if (!checkFull) cached.set(carry.id,actual);
       const match=copy && samePanels(actual,copy.panels[checkFull?4:0],baseline.units.length) &&
-        (!checkFull || (await sample(8,carry)).damage===copy.panels[0]?.screen);
+        (!checkFull || (small ?? await sample(8,carry)).damage===copy.panels[0]?.screen);
       parallel={status:match?'matched':copy?'mismatch':order?'unavailable':'shortlist changed',
         elapsed:copy?.elapsed,early:!!early,checked:check.amount,...timing,
         ...(screened && prepared.afterSpeed?{afterSpeed:true}:{})};

@@ -336,6 +336,43 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.deepEqual(priced.sort(),fault?['a','d','e']:['a']);
       assert.deepEqual(order,['preview','control']);
     }
+    // A slow offline panel must not delay the eight-seed renderer check.
+    // Releasing the worker from that check also detects serial deadlocks.
+    const oldPreview=api.previewPower,oldSim=api.simulate;
+    for(const fault of [false,'full','small']) {
+      const barrier=Promise.withResolvers();
+      let settled=false,extra=0;
+      const timeout=setTimeout(()=>{settled=true;barrier.resolve();},2000);
+      api.previewPower=async(...args)=>{
+        const result=await oldPreview(...args);
+        await barrier.promise;
+        settled=true;
+        return result;
+      };
+      api.simulate=async(...args)=>{
+        if (!extra++) {
+          assert.equal(settled,false);
+          assert.deepEqual(carry,[50]);
+          barrier.resolve();
+        }
+        return oldSim(...args);
+      };
+      full=true;drift=fault;priced=[];carry=[];s.resultLeft=9;
+      try {
+        const {finalists}=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared);
+        const best=selectRecipient(finalists,rounds);
+        assert.equal(best.amount,50);
+        assert.equal(best.batchReview.parallel.status,fault?'mismatch':'matched');
+        assert.ok(Number.isFinite(best.batchReview.parallel.overlap));
+        assert.equal(extra,1);
+        assert.deepEqual(carry,fault?[50,3,25,50]:[50]);
+      } finally {
+        clearTimeout(timeout);
+        barrier.resolve();
+        api.previewPower=oldPreview;
+        api.simulate=oldSim;
+      }
+    }
     // Reproduce the short window after the first item has been spent.
     // No cached price can rescue a mismatched live panel or an expired tick.
     s.items[other]=0;
