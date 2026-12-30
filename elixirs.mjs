@@ -158,9 +158,16 @@ export async function screenPower(api,s,item,stopped,report={}) {
   // points. Finish its ID screen in battle with at least four seconds
   // budgeted for the last in-flight trial and the settlement transition.
   const small=s.items[item]>=4 && s.items[item]<24;
+  // With a single medium well stack the settlement depends on this
+  // shortlist to start its parallel trial. Keep four seconds for the
+  // last in-flight sample, the final read and any player handoff.
+  const medium=s.well && s.stage20Pack===false && s.supply20===false &&
+    s.items[item]>=24 && s.items[item]<=96 && s.items[other]>=0 && s.items[other]<24 &&
+    s.battleLeft>=7;
   const budget=pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
+    medium ? Math.min(3600,Math.floor(s.battleLeft*1000)-4000) :
     s.battleLeft>=7 ? (small ? 3000 : 2400) : 1550;
-  if (pair || s.items[item]<24) report.budget=budget;
+  if (pair || medium || s.items[item]<24) report.budget=budget;
   const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (base?.epoch!==s.epoch) return reject('control');
   const plans=choices(base.units,{[item]:Math.min(3,s.items[item])},item);
