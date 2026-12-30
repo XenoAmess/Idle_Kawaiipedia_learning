@@ -153,8 +153,12 @@ export async function screenPower(api,s,item,stopped,report={}) {
   const pair=s.items[item]>=24 && s.items[other]>=24 && s.battleLeft>=4.8;
   // Small remainders still screen the full recipient pool. Never quote
   // a three-bottle comparison when only two bottles are available.
+  // A small stack needs a separate full live trial after both quarter
+  // points. Finish its ID screen in battle with at least four seconds
+  // budgeted for the last in-flight trial and the settlement transition.
+  const small=s.items[item]>=4 && s.items[item]<24;
   const budget=pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
-    s.battleLeft>=7 ? 2400 : 1550;
+    s.battleLeft>=7 ? (small ? 3000 : 2400) : 1550;
   if (pair || s.items[item]<24) report.budget=budget;
   const base=await api.simulate([],8,null,null,30,null,s.favoriteTimes);
   if (base?.epoch!==s.epoch) return reject('control');

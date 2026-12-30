@@ -149,14 +149,16 @@ test('finish a slow single-stack preview early in battle, keep the shorter budge
   t.mock.method(performance,'now',()=>elapsed);
   for (const [battleLeft,stock,delay,ready] of [[7,52,335,true],[6.9,52,335,false],
       [8,23,335,true],[9,52,490,false],[8,52,300,true],
-      [7,6,390,true],[7,4,480,true],[6.9,6,390,false],[9,6,490,false]]) {
+      [7,6,390,true],[7,4,480,true],[6.9,6,390,false],[9,6,490,true],
+      [7,15,512,true],[7,15,600,true],[7,15,601,false],[6.99,15,512,false],
+      [9,3,490,false],[9,24,490,false]]) {
     const {api,calls}=fixture(),simulate=api.simulate;
     const state={...s,battleLeft,items:{crit_mult_up:stock,attack_up:0}};
     api.state=state;
     api.simulate=async(...args)=>{elapsed+=delay;return simulate(...args);};
     const report={};
     const offer=await screenPower(api,state,'crit_mult_up',()=>false,report);
-    if (stock<24) assert.equal(report.budget,battleLeft>=7?2400:1550);
+    if (stock<24) assert.equal(report.budget,battleLeft<7?1550:stock<4?2400:3000);
     assert.equal(!!offer,ready);
     if (ready) {
       assert.equal(calls.length,6);
