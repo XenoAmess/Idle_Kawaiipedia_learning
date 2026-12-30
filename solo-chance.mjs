@@ -1,7 +1,7 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import os from 'node:os';
 import {changeGear,loadEstimator,replay,sameForecast,workerEstimator} from './replay.mjs';
-import {lateSize} from './raid-plan.mjs';
+import {expansionSize,lateSize} from './raid-plan.mjs';
 import {reserveForTwenty} from './raid-reserve.mjs';
 import {tenTrainingPlan} from './ten-dose.mjs';
 import {repriceTen} from './raid-scout.mjs';
@@ -281,6 +281,8 @@ async function evaluateSolo(engine,snapshot,watch,samples,path) {
 // battle cycle. The live controls and power reservation never extend.
 export function soloReviewBudget({training,path,targets,snapshot,rateReview,reserveRate,free}) {
   if (free && !path && !training && [8,9].includes(snapshot?.world?.satellite?.raid?.best)) return 45000;
+  if (training && !path && expansionSize(targets?.won) &&
+      snapshot?.world?.satellite?.raid?.best===targets.won && targets.lead===snapshot.rateCapped) return 80000;
   if (rateReview) return 20000;
   if ((reserveRate || training) && !path && snapshot?.world?.satellite?.raid?.best===7 &&
       snapshot.rateCapped && targets?.lead===snapshot.rateCapped && targets.won===7 &&
@@ -342,6 +344,10 @@ export async function qualificationGear(engine,snapshot,path,samples) {
 
 export async function reviewSolo(engine,{snapshot,watch,samples,path,training,spent,targets,rateReview,reserveRate,free}) {
   if (rateReview) return (await priceRateOnly(engine,snapshot,samples,rateReview))??{};
+  if (training && !path && expansionSize(snapshot?.world?.satellite?.raid?.best)) {
+    const tenQuote=await repriceTen(engine,snapshot,samples,targets);
+    return {evaluated:[],tenQuote,training:tenTrainingPlan(snapshot,tenQuote)};
+  }
   if (free && !training && !path && !reserveRate) {
     const admission=await freeAdmission(engine,snapshot,samples);
     return {admission,...(watch.length ? await evaluateSolo(engine,snapshot,watch,samples) : {evaluated:[]})};

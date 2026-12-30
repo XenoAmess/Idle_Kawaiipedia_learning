@@ -1,4 +1,4 @@
-import {lateParty,lateSize} from './raid-plan.mjs';
+import {expansionSize,lateParty,lateSize} from './raid-plan.mjs';
 import {fork} from 'node:child_process';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -34,9 +34,10 @@ export function tenTargets(control,result) {
 
 export function remainingTen(source,targets) {
   const w=source.world;
-  if (targets?.weapons || !lateSize(w.satellite.raid?.best) || w.satellite.raid.best!==(targets?.won??4) ||
+  const extra=expansionSize(w.satellite.raid?.best);
+  if (targets?.weapons || !(extra || lateSize(w.satellite.raid?.best)) || w.satellite.raid.best!==(targets?.won??4) ||
       !source.rateCapped || source.rateCapped!==targets?.lead ||
-      !targets.owners?.length || targets.owners.length>(targets.won===7?4:3)) return;
+      !targets.owners?.length || targets.owners.length>(extra?5:targets.won===7?4:3)) return;
   const remaining=[];
   for (const {name,id,goal} of targets.owners) {
     const unit=w.units[id],entry=w.satellite.byUnit[id];
@@ -96,7 +97,7 @@ function paidRate(spent) {
 export async function repriceTen(engine,source,samples,targets) {
   const offers=remainingTen(source,targets);
   if (!offers) return;
-  const control=await tenControl(engine,source,{samples});
+  const control=await tenControl(engine,source,{samples,expansion:!!expansionSize(targets.won)});
   if (control.missing!==offers.length) return;
   const original=await auditTen(engine,control,offers);
   const trimmed=targets.tryTrim && await trimTen(engine,control,offers,original);
@@ -153,7 +154,7 @@ export class TenScout {
     if (s.epoch!==this.epoch || s.paused || s.focused) {
       this.close();
       this.epoch=s.epoch;
-    } else if (this.child && now-this.started>=180000) {
+    } else if (this.child && now-this.started>=(expansionSize(this.won)?360000:180000)) {
       this.close();
       this.next=now+60000;
       this.log({event:'raid-search-error',reason:'timeout'});
@@ -167,8 +168,9 @@ export class TenScout {
   refreshTraining(s,now,proof) {
     const p=proof?.plan;
     const rate=p?.cost?.rate>0 && s.items?.crit_rate_up>0;
-    const power=(p?.cost?.attack>0 && s.items?.attack_up>0) || (p?.cost?.mult>0 && s.items?.crit_mult_up>0);
-    if (!this.targets || !lateParty(p) || p.won!==(this.targets.won??4) || (!rate && !power) ||
+    const power=!expansionSize(p?.won) && ((p?.cost?.attack>0 && s.items?.attack_up>0) ||
+      (p?.cost?.mult>0 && s.items?.crit_mult_up>0));
+    if (!this.targets || !(lateParty(p) || (expansionSize(p?.won) && expansionSize(p.won)===p.need)) || p.won!==(this.targets.won??4) || (!rate && !power) ||
         this.refreshedAt===proof.at || !(now>=proof.at && now-proof.at<120000) ||
         this.epoch!==s.epoch || proof.epoch!==s.epoch || s.paused || s.focused ||
         s.view!=='home' || s.mode!=='normal' || s.fever?.running || s.fever?.ready ||
@@ -321,7 +323,8 @@ export class TenScout {
     if (s.paused || s.focused || s.epoch!==this.epoch || s.mode!=='normal' ||
         s.view!=='home' || !snapshot.rateCapped) return;
     const won=snapshot.world.satellite.raid?.best;
-    if (!lateSize(won)) return;
+    const extra=expansionSize(won);
+    if (!lateSize(won) && !extra) return;
     if ((this.won!==undefined && this.won!==won) || (this.targets && (this.targets.won??4)!==won))
       this.close();
     this.won=won;
@@ -341,6 +344,7 @@ export class TenScout {
       }
     }
     if (now<this.next) {
+      if (extra) return this.lead===snapshot.rateCapped ? this.targets : undefined;
       if (this.repricing) return this.lead===snapshot.rateCapped ? this.targets : undefined;
       if (this.targets?.weapons) {
         // No dose reservation during an equipment review. A new tier,
@@ -387,7 +391,7 @@ export class TenScout {
     this.targets=this.repricing=this.confirmed=undefined;
     this.started=now;
     this.lead=snapshot.rateCapped;
-    this.waitUntil=won===7?0:now+90000;
+    this.waitUntil=won>=7?0:now+90000;
     this.log=log;
     let child;
     const fail=error=>{
@@ -405,7 +409,7 @@ export class TenScout {
       const at=Date.now();
       if (msg.targets && (msg.targets.won??4)!==won)
         return fail('wrong rematch');
-      if (msg.error || at<now || at-now>=180000) return fail(msg.error || 'stale');
+      if (msg.error || at<now || at-now>=(extra?360000:180000)) return fail(msg.error || 'stale');
       this.child=undefined;
       this.targets=msg.targets;
       this.trimBase={paid:paidRate(spent),at:now};
@@ -423,12 +427,17 @@ export class TenScout {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.send) {
   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
   analysisChild(async ({snapshot,samples,spent})=>{
-    if (!lateSize(snapshot.world.satellite.raid.best)) throw Error('Need a supported late rematch');
+    const extra=expansionSize(snapshot.world.satellite.raid.best);
+    if (!extra && !lateSize(snapshot.world.satellite.raid.best)) throw Error('Need a supported late rematch');
     const native=await loadEstimator({solo:true});
     const engine={...native,estimateDpsByUnit:workerEstimator(native.estimateDpsByUnit)};
-    const control=await tenControl(engine,snapshot,{samples});
+    const control=await tenControl(engine,snapshot,{samples,expansion:!!extra});
     const {best,results,...counts}=await scoutRematch(engine,control,spent,control.won===6?4:6);
-    const targets=tenTargets(control,best) ?? weaponRoute(control,best);
+    // A late search only nominates cumulative goals on worn gear. A
+    // new control and a complete rerun still have to price the entire party.
+    const direct=!extra || best?.offers.some(o=>!o.attack && !o.mult && o.rate>0 && o.rate<=192 &&
+      Object.values(snapshot.world.units).some(u=>u.name===o.name && snapshot.world.satellite.byUnit[u.id]?.best===9));
+    const targets=direct ? tenTargets(control,best) ?? weaponRoute(control,best) : undefined;
     return {targets,summary:{...counts,need:control.need,offers:best?.offers?.map(({weapon,outfit,...row})=>
       outfit?{...row,slots:outfit.map(c=>c.slot)}:weapon?{...row,change:'weapon'}:row),packs:best?.packs,expected:best?.expected}};
   });

@@ -13,7 +13,7 @@ import { acceptMaintenance,maintenanceWindow,requestMaintenance,running,withPilo
 import { bind } from './renderer.mjs';
 import { superviseConnection } from './connection.mjs';
 import { watchPilot,managedPilot,supervising,waitForMonitor } from './supervisor.mjs';
-import {lateSize,raidLedger,soloTrainingIds} from './raid-plan.mjs';
+import {expansionSize,lateSize,raidLedger,soloTrainingIds} from './raid-plan.mjs';
 import { Policy, rankRecruits, directChallenge, qualifySupply, followsBlockedPhase, tenQualificationOpening, wellRematchOpening } from './policy.mjs';
 import { previewRecruits } from './recruit-preview.mjs';
 import { Journal, publicStatus, publishStatus, elixirReport } from './journal.mjs';
@@ -469,7 +469,7 @@ async function run(expected,onReady,progress) {
             !(dosing.rateWaitUntil>now) && !waitSupply && !refill &&
             {rounds:dosing.rounds,item:dosing.pick(s,now)};
           const prepWindow=spare && !dosing.pick(s,now) &&
-            (policy.raid?.route.kind==='free' ? !holdBoard && !waitSupply && !tenScout.child &&
+            (policy.raid?.route.kind==='free' ? !holdBoard && !waitSupply &&
               !dosing.powerWaitUntil && !(dosing.rateWaitUntil>now) : dosing.rounds.length<=1 || (dosing.rounds.length===2 &&
               (followsBlockedPhase(policy.raid,s.soloClock) || tenQualificationOpening(policy.raid,s,now) ||
                wellRematchOpening(policy.raid,s,now))));
@@ -712,6 +712,18 @@ async function run(expected,onReady,progress) {
                     if (admission) {
                       policy.raid={...admission,epoch:s.epoch,at:now};
                       forecastAt=Math.min(forecastAt,now+120000);
+                    } else if (expansionSize(won) && s.well && !s.stage20Pack && !s.supply20 &&
+                        s.surplusCarry===snapshot.rateCapped && s.items.crit_rate_up>=24 &&
+                        Object.values(snapshot.world.satellite.byUnit).some(q=>q.best===9 && q.equipped===9)) {
+                      // Start only after the cheaper no-dose check missed.
+                      // No equipment pool or reservation on this path.
+                      partySize=expansionSize(won);
+                      targets=tenScout.request(snapshot,samples,s,now,logEvent,
+                        dosing.saved.raidSpend?.[raidLedger(partySize)]);
+                      if (targets) {
+                        ({training,tenQuote}=await reviewOdds({snapshot,samples,watch:[],targets,training:true}));
+                        if (policy.candidates!==target || policy.forecast!==damage) return;
+                      }
                     }
                   }
                   if (sim.reserveRate) {

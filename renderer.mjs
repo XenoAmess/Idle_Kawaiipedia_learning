@@ -1173,7 +1173,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const u = state.units[id];
     if (!(u.constellation > 0) || u.permanentItemUses?.[item] !== used) return null;
     if (item==='crit_rate_up') {
-      const solo=plan.training===true && [7,10,13,16,20].includes(plan.party);
+      const solo=plan.training===true && [7,10,13,16,20,25,30].includes(plan.party);
       const room=rateRoom(u,false,stock,solo);
       if (used+amount>rateLimit(u) || amount>(room??(solo?0:Infinity))) return null;
     }
@@ -1182,7 +1182,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
         s.skillActive || s.fever.running || s.fever.ready || s.invites.length || s.resultLeft < 1 ||
         s.endTick !== endTick || s.formation !== formation || s.equipped !== equipped || s.levels !== levels ||
         s.progress !== plan.progress) return null;
-    if (plan.training && [10,13,16,20].includes(plan.party)) {
+    if (plan.training && [10,13,16,20,25,30].includes(plan.party)) {
       const request=tenRequest(plan.proof,s,item,Date.now(),plan.tenSpent,undefined,
         {state,angel:satelliteAngel,price:soloReach,stats:getBaseStats});
       if (!request || request.party!==plan.party || request.id!==id || request.amount!==amount || request.used!==used) return null;

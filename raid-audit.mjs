@@ -1,5 +1,5 @@
 // Offline only. A projected seventh member never counts as a live qualification.
-import {freeAdmissionReady,lateParty,lateSize} from './raid-plan.mjs';
+import {expansionSize,freeAdmissionReady,lateParty,lateSize} from './raid-plan.mjs';
 import fs from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import os from 'node:os';
@@ -36,7 +36,6 @@ function promote(engine,s,lead,won,need) {
 
 // Expansion controls also serve zero-cost qualification. Paid training
 // still needs a supported ledger and the full route in raid-plan.mjs.
-const expansionSize=won=>won===8?25:won===9?30:undefined;
 export function expansionParty(p) {
   return !!(p?.expansion===true && !p.projectedSeven && p.need &&
     expansionSize(p.won)===p.need && p.snapshot?.world?.satellite?.raid?.best===p.won);

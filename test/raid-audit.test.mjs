@@ -2166,6 +2166,31 @@ test('late well gear competes with a viable worn route on the same clock, offlin
     assert.deepEqual(tuned.saving,{name:'j',before:200,after:144});
     assert.equal(tuned.best.cost.rate,144);
     assert.equal(tuned.timing.wellMinutes,75);
+    const targets=tenTargets(direct,tuned.best);
+    const {training:plan}=await reviewSolo(engine,{snapshot,watch:[],samples:24,targets,training:true});
+    assert.equal(plan.need,need);
+    const proof={plan,formation:'row',equipped:'gear',progress:'stats',epoch:3,at:100,revision:2,star:4};
+    const s={formation:'row',equipped:'gear',progress:'stats',epoch:3,collection:{revision:2,starRevision:4},
+      mode:'normal',phase:'result',view:'home',fever:{charge:700},resultLeft:8,rateCapped:'a',surplusCarry:'a',
+      raidBest:won,well:{},stage20Pack:false,supply20:false,ranks:{a:1,j:1},items:{crit_rate_up:2500,attack_up:50}};
+    const live={state:w,stats:permanentStats,price:engine.soloReach,angel:n=>engine.satelliteDefinition().angels[n-1]};
+    engine.satelliteDefinition().angels.forEach((a,i)=>a.unitId='angel'+i);
+    const get=(diff={},spent={})=>tenTrainingDose(proof,{...s,...diff},'crit_rate_up',1000,spent,{},live);
+    assert.equal(get()?.amount,144);
+    assert.deepEqual(trainingPlan(proof,s,'crit_rate_up',1000),get());
+    assert.equal(trainingPlan(proof,s,'attack_up',1000),undefined);
+    for(const patch of [{epoch:4},{paused:true},{focused:true},{raidBest:won-1},{well:undefined},
+        {supply20:true},{surplusCarry:'j'},{items:{crit_rate_up:143}},{fever:{charge:1650}},{resultLeft:3}])
+      assert.equal(get(patch),undefined);
+    const saved={};
+    noteTraining(saved,get());
+    assert.equal(trainingPlan(proof,s,'crit_rate_up',1000,saved.raidSpend),undefined);
+    by.j.equipped=8;
+    assert.equal(get(),undefined);
+    by.j.equipped=9;
+    const q=plan.picks[0];
+    q.steps[0].holdout[6]--;
+    assert.equal(get(),undefined);
     const fight=engine.soloFight;
     for (const bad of ['preparation:470000','preparation:213000']) {
       engine.soloFight=(world,u,stats,seed)=>seed===bad && stats.critRate<24?0:fight(world,u,stats);
@@ -2174,5 +2199,35 @@ test('late well gear competes with a viable worn route on the same clock, offlin
       assert.equal(failed.best.cost.rate,200);
     }
     assert.equal(snapshot.world.units.j.permanentItemUses.crit_rate_up,0);
+  }
+});
+
+test('detached final well searches reserve no stock and die on takeover or a six-minute timeout',()=>{
+  for (const won of [8,9]) {
+    const state={epoch:2,mode:'normal',view:'home',rateCapped:'a',raidBest:won};
+    const {snapshot}=twentyFixture();
+    snapshot.world.satellite.raid.best=won;
+    const setup=()=>{
+      const child=new EventEmitter(),events=[];
+      child.send=data=>{assert.equal(data.snapshot,snapshot);};
+      child.kill=()=>child.killed=true;
+      const scout=new TenScout(()=>child);
+      scout.observe(state,0);
+      scout.request(snapshot,24,state,1000,e=>events.push(e));
+      assert.equal(scout.child,child);
+      assert.equal(scout.rateWait(state,1100),0);
+      return {child,scout,events};
+    };
+    const a=setup();
+    a.scout.observe(state,360999);
+    assert.equal(a.scout.child,a.child);
+    a.scout.observe(state,361000);
+    assert.ok(a.child.killed);
+    assert.equal(a.events.at(-1).reason,'timeout');
+    const b=setup();
+    b.scout.observe({...state,focused:true},1100);
+    assert.ok(b.child.killed);
+    b.child.emit('message',{targets:{won,lead:'a'}});
+    assert.equal(b.scout.targets,undefined);
   }
 });

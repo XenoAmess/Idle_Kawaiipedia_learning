@@ -1,8 +1,10 @@
 // Rematches add three or four allies. Keep receipts and goals
 // tied to one completed tier, including during partial qualifications.
 const sizes=new Map([[4,10],[5,13],[6,16],[7,20]]);
-const ledgers=new Map([[7,'seven'],[10,'ten'],[13,'thirteen'],[16,'sixteen'],[20,'twenty']]);
+const ledgers=new Map([[7,'seven'],[10,'ten'],[13,'thirteen'],[16,'sixteen'],[20,'twenty'],[25,'twentyFive'],[30,'thirty']]);
 export const lateSize=won=>sizes.get(won);
+// Only consumers with explicit expansion checks may accept five vacancies.
+export const expansionSize=won=>won===8?25:won===9?30:undefined;
 export const raidLedger=need=>ledgers.get(need);
 export function lateParty(p) {
   return sizes.has(p?.won) && p.need===lateSize(p.won);

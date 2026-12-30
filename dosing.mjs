@@ -1070,7 +1070,7 @@ export class Dosing {
       return {event:'elixir-deferred',item,endTick,reason:'stopped before submission'};
     }
     const result = await api.dose({...pending,epoch,formation,equipped,levels,progress:s.progress,
-      ...(training?{proof:training}:{}),...([10,13,16,20].includes(plan.party)?
+      ...(training?{proof:training}:{}),...([10,13,16,20,25,30].includes(plan.party)?
         {tenSpent:this.saved.raidSpend?.[raidLedger(plan.party)]}:{}),
       expectedGain:plan.expectedGain,observedShare:plan.observedShare,share:plan.share,curve:plan.curve,
       ...(plan.amount>=12 || plan.curve?.step?{screen:plan.screen,gain:plan.gain}:{}),
