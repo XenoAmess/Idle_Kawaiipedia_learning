@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { auditGearFrames,compareGear,gearOptions,compareGearFrames } from '../gear-scout.mjs';
+import { nominateGear } from '../gear-watch.mjs';
 import { pairedDamage } from '../rounds.mjs';
 
 function data() {
@@ -110,4 +111,50 @@ test('a strong short candidate survives a low rank in the first 30s screen',asyn
   assert.equal(report.screened,25);
   assert.equal(report.results[0].change.to,'new');
   assert.ok(report.results[0].qualifies);
+});
+
+test('skip only irrecoverable 160-sample gear panels in automatic nominations',async()=>{
+  for (const [miss,skip] of [['10s80',3],['30s80',3],['10s160',2],['30s160',1],['60s160',0],['none',0]]) {
+    const s=data();
+    const panels=[];
+    const price=async (snapshot,h,n)=>{
+      if(snapshot===s) return s.reference;
+      if(n===160) panels.push(h);
+      // A 1% tie can still win through the alternate path, and a weak
+      // eight- or forty-sample opening cannot decide either path.
+      return {damage:n<80?980:h+'s'+n===miss?1009:1010};
+    };
+    const full=await compareGear(s,price);
+    assert.deepEqual(panels,[10,30,60]);
+    panels.length=0;
+    const fast=await compareGear(s,price,{nominateOnly:true});
+    assert.equal(fast.skipped??0,skip);
+    assert.deepEqual(panels,[10,30,60].slice(0,3-skip));
+    assert.deepEqual(nominateGear(fast.results),nominateGear(full.results));
+    assert.equal(!!nominateGear(fast.results),miss==='none');
+  }
+});
+
+test('pruning preserves strict winners with sub-1% long gains, tie order and the top-six cutoff',async()=>{
+  const s=data();
+  for (let i=1;i<=7;i++) s.pool.a.push({...s.pool.a[0],instanceId:'other'+i});
+  const seen=[];
+  const price=async (snapshot,h,n)=>{
+    if(snapshot===s) return s.reference;
+    const id=snapshot.world.equipment.byUnit.a.equipped.jewel;
+    if(n===160) seen.push(id);
+    if(n<80) return {damage:1010};
+    if(n===80 && id==='new') return {damage:1000};
+    if(n===80 && id==='other5') return {damage:h===10?1050:1008};
+    if(n===80 && ['other6','other7'].includes(id)) return {damage:1001};
+    return {damage:h===60?1001:1070};
+  };
+  const full=await compareGear(s,price);
+  seen.length=0;
+  const fast=await compareGear(s,price,{nominateOnly:true});
+  assert.equal(nominateGear(fast.results).to,'other1');
+  assert.deepEqual(nominateGear(fast.results),nominateGear(full.results));
+  assert.deepEqual(fast.results,full.results.filter(r=>r.qualifies));
+  assert.equal(fast.skipped,6);
+  assert.ok(!seen.includes('other5') && !seen.includes('other7'));
 });

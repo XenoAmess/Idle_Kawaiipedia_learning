@@ -6,7 +6,7 @@ import {nearRecruit} from './rounds.mjs';
 import {canPairGear,carriesTeam,doubleCarry,gearTrials,tryGear} from './gear-trial.mjs';
 import {gearPanelIssues,reviewGear} from './gear-evidence.mjs';
 import {isDeepStrictEqual} from 'node:util';
-import {gearFocus,compareGear,gearOptions} from './gear-scout.mjs';
+import {gearFocus,compareGear,gearOptions,gearFloor} from './gear-scout.mjs';
 import {equippedReach} from './support.mjs';
 import {loadEstimator,sameForecast} from './replay.mjs';
 import {withReplayWorkers} from './replay-worker.mjs';
@@ -18,7 +18,7 @@ const free=s=>!s.focused && !s.paused && !s.skillActive && s.view==='home' &&
 export function nominateGear(results) {
   return results.find(p=>p.qualifies)?.change ?? results.find(p=>
     ['10s80','30s80','10s160','30s160','60s160'].every(k=>
-      Number.isFinite(p.gains?.[k]) && p.gains[k]>=.01))?.change;
+      gearFloor(p.gains?.[k])))?.change;
 }
 export function carrySixPool({pool,reference},anchor) {
   const winner=Object.entries(reference.dps).sort((a,b)=>b[1]-a[1])[0];
@@ -191,11 +191,12 @@ export class GearWatch {
       if (!offer) {
         this.last=input;
         this.next=now+(carry?900000:3600000);
+        const saved=msg.skipped?{skippedPanels:msg.skipped}:{};
         if (msg.pick) {
           this.nominee={at:now,nominated:Date.now(),epoch:s.epoch,formation:s.formation,
             pick:msg.pick,checked:msg.checked,best:msg.best,gains:msg.gains};
-          log({event:'gear-shortlist',name:msg.pick.name,slot:msg.pick.slot,checked:msg.checked,elapsed:Date.now()-now,...(msg.short?{short:true}:{})});
-        } else log({event:'gear-scan',checked:msg.checked,best:msg.best,eligible:false});
+          log({event:'gear-shortlist',...saved,name:msg.pick.name,slot:msg.pick.slot,checked:msg.checked,elapsed:Date.now()-now,...(msg.short?{short:true}:{})});
+        } else log({event:'gear-scan',...saved,checked:msg.checked,best:msg.best,eligible:false,elapsed:Date.now()-now});
         return;
       }
       if (msg.report?.eligible && msg.report.time===snapshot.time && msg.report.epoch===s.epoch &&
@@ -239,8 +240,8 @@ if (process.send && import.meta.url===pathToFileURL(process.argv[1]).href) {
       if (large) return large;
       if (rolling) return {checked:gearOptions(snapshot).length};
     }
-    const {screened,results}=await compareGear(snapshot);
+    const {screened,results,skipped}=await compareGear(snapshot,undefined,{nominateOnly:true});
     const selected=nominateGear(results);
-    return {checked:screened,best:results[0]?.gains,pick:selected,gains:results.find(r=>r.change===selected)?.gains};
+    return {checked:screened,skipped,best:results[0]?.gains,pick:selected,gains:results.find(r=>r.change===selected)?.gains};
   });
 }

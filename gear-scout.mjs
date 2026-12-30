@@ -68,21 +68,37 @@ export async function compareGearFrames(engine,snapshot,name,slot,to,holdout=fal
     full:pairedDamage(a.results,b.results)};
 }
 
-export async function compareGear(snapshot,measure) {
-  if (measure) return screenGear(snapshot,(change,h,n)=>measure(change?changeGear(snapshot,change):snapshot,h,n));
-  return withReplayWorkers(snapshot,send=>screenGear(snapshot,(gear,seconds,samples)=>send({gear,seconds,samples})));
+// The ordinary nomination requires 5% and 2% at ten and thirty seconds.
+// The alternate nomination needs at least 1% on both. Keep the manual
+// comparison exhaustive, including its diagnostics for losing candidates.
+export const gearFloor=gain=>Number.isFinite(gain) && gain>=.01;
+
+export async function compareGear(snapshot,measure,{nominateOnly=false}={}) {
+  if (measure) return screenGear(snapshot,(change,h,n)=>measure(change?changeGear(snapshot,change):snapshot,h,n),nominateOnly);
+  return withReplayWorkers(snapshot,send=>screenGear(snapshot,(gear,seconds,samples)=>send({gear,seconds,samples}),nominateOnly));
 }
 
-async function screenGear(snapshot,measure) {
+async function screenGear(snapshot,measure,nominateOnly) {
   const options=gearOptions(snapshot);
   if (!snapshot.reference || !sameForecast(snapshot.reference,await measure(null,30,40)))
     throw new Error('Native gear control mismatch');
   const controls={};
   const score=(entry,n)=>Math.min(entry.gains['10s'+n]/0.05,entry.gains['30s'+n]/0.02);
   let list=options.map(change=>({change,gains:{},delta:{}}));
+  let skipped=0;
   for (const n of [8,40,80,160]) {
     if (!list.length) break;
-    for (const h of n===160?[10,30,60]:[10,30]) {
+    const horizons=n===160?[10,30,60]:[10,30];
+    for (const [index,h] of horizons.entries()) {
+      // Preserve the original top six and tie order. Never promote a
+      // seventh item or discard one on a noisy eight- or forty-seed rank.
+      if (nominateOnly && n===160) {
+        const before=list.length;
+        const required=index===0?['10s80','30s80']:[horizons[index-1]+'s160'];
+        list=list.filter(({gains})=>required.every(k=>gearFloor(gains[k])));
+        skipped+=(before-list.length)*(horizons.length-index);
+        if (!list.length) break;
+      }
       const key=h+'s'+n;
       const base=controls[key]=h===30 && n===40?snapshot.reference.damage:(await measure(null,h,n)).damage;
       await Promise.all(list.map(async entry=>{
@@ -104,7 +120,7 @@ async function screenGear(snapshot,measure) {
     entry.qualifies=score(entry,80)>=1 && score(entry,160)>=1 && d['60s160']>0 &&
       [10,30].every(h=>2*d[h+'s160']>d[h+'s80']);
   }
-  return {time:snapshot.time,screened:options.length,controls,results:list};
+  return {time:snapshot.time,screened:options.length,controls,results:list,...(skipped?{skipped}:{})};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
