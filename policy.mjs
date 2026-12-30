@@ -5,6 +5,22 @@ import { retryQualified,worthSolo } from './solo-chance.mjs';
 import { battleSeal,firstClear } from './seals.mjs';
 import { matchSealPrediction } from './seal-audit.mjs';
 
+// A small automatic drop after an empty attack stack should not let a
+// stage 7 quote displace a waiting multiplier batch. Require the actual
+// debit and every subsequent credit on one continuous observation ledger.
+function attackRemainder(s,{flow,last,recent},now) {
+  const stock=s.items.attack_up;
+  if (stock===0) return true;
+  if (!(Number.isSafeInteger(stock) && stock>0 && stock<6 && Number.isSafeInteger(s.epoch) &&
+      flow?.epoch===s.epoch && flow.stock?.attack_up===stock && Array.isArray(flow.changes) &&
+      last>=flow.since && last<=flow.last && flow.last<=now && now-last<300000 &&
+      Number.isSafeInteger(recent.amount) && recent.amount>0)) return false;
+  const [debit,...drops]=flow.changes.filter(e=>e.item==='attack_up' && e.at>=last);
+  return debit?.at===last && debit.count===-recent.amount &&
+    drops.every(e=>e.at>last && e.at<=flow.last && Number.isSafeInteger(e.count) && e.count>0) &&
+    drops.reduce((n,e)=>n+e.count,0)===stock;
+}
+
 const sealDamage=(native,observed,weight)=>Math.round(native*(1-weight)+observed*weight);
 
 // Estimate shared progress per remaining fight, including the rematch.
@@ -305,8 +321,8 @@ export class Policy {
         (s.resultLeft<7 || now-this.review?.at<120000)) return false;
     // After a verified attack stockout, use the next settlement for
     // the matching multiplier stack. Stage 20 still has its own window.
-    if (s.seals[19]?.[0]>0 && s.items.attack_up===0 && s.items.crit_mult_up>=24 &&
-        ledger.recent.verified && ledger.recent.after?.stock===0) return false;
+    if (s.seals[19]?.[0]>0 && s.items.crit_mult_up>=24 && ledger.recent.verified &&
+        ledger.recent.after?.stock===0 && attackRemainder(s,ledger,now)) return false;
     return this.repeats(s).some(t=>this.refillTarget(s,t));
   }
   pricing(s, now, refill=false) {

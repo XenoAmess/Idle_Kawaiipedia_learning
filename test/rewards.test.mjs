@@ -661,6 +661,21 @@ test('reserve an emptied attack stack for the waiting multiplier and only quote 
   assert.equal(p.refillWindow(state,now,{...ledger,recent:{...ledger.recent,amount:4}}),false);
   for (const diff of [{verified:false},{after:{stock:1}}])
     assert.equal(p.refillWindow(state,now,{...ledger,recent:{...ledger.recent,...diff}}),true);
+  const credited={...state,epoch:80,items:{...state.items,attack_up:4,crit_mult_up:50}};
+  const changes=[{at:420000,count:-50},{at:436000,count:4}].map(e=>({...e,item:'attack_up'}));
+  const flow={epoch:80,since:300000,last:450000,stock:credited.items,changes};
+  const receipt={...ledger,last:420000,flow};
+  assert.equal(p.refillWindow(credited,now,receipt),false);
+  assert.equal(p.challengeRecheck({...credited,canChallenge:false},now,receipt,true),undefined);
+  const split=[changes[0],{...changes[1],count:1},{...changes[1],count:3,at:441000}];
+  assert.equal(p.refillWindow(credited,now,{...receipt,flow:{...flow,changes:split}}),false);
+  for(const diff of [{epoch:81},{since:420001},{last:now+1},{last:435999},{stock:{attack_up:3}},
+    {changes:[]},{changes:changes.slice(1)},{changes:[changes[0],{...changes[1],count:3}]},
+    {changes:[changes[0],{...changes[1],count:-1},{...changes[1],count:5}]}])
+    assert.equal(p.refillWindow(credited,now,{...receipt,flow:{...flow,...diff}}),true);
+  assert.equal(p.refillWindow(credited,720000,receipt),true);
+  assert.equal(p.refillWindow(credited,now,ledger),true);
+  assert.equal(p.refillWindow({...credited,items:{...credited.items,crit_mult_up:23}},now,receipt),true);
   const low={...state,items:{...state.items,crit_mult_up:2}};
   assert.equal(p.refillWindow(low,now,ledger),true);
   assert.deepEqual(p.pricing(low,now,true).map(t=>t.id),[7]);
