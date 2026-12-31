@@ -91,6 +91,20 @@ function backlogHead(order,s,saved,now) {
   return s.items[second]-added>=4 ? second : first;
 }
 
+// A verified drop does not erase the two missed turns. Transfer only
+// scheduling priority, never a shortlist, price or dose amount.
+function samePowerQueue(previous,s,flow,now) {
+  const {item,stock,at,epoch,pid}=previous;
+  const current=s.items[item];
+  if (stock===current) return true;
+  if (!Number.isSafeInteger(current) || current<=stock || !Number.isSafeInteger(pid) ||
+      flow?.pid!==pid || flow.epoch!==epoch || flow.stock?.[item]!==current ||
+      !(flow.since<=at && flow.last>at && flow.last<=now) || !Array.isArray(flow.changes)) return false;
+  const changes=flow.changes.filter(e=>e.item===item && e.at>at);
+  return changes.every(e=>e.at<=flow.last && Number.isSafeInteger(e.count) && e.count>0) &&
+    changes.reduce((n,e)=>n+e.count,stock)===current;
+}
+
 // A battle screen ranks the same three-bottle probes even when the
 // settlement adds more stock. Refresh only the ID list's inventory guard
 // on a verified credit. compareElixirs still rebuilds the entire live pool,
@@ -586,7 +600,7 @@ export class Dosing {
       const turn=this.rateTurn;
       if (turn && order[0]===turn.item && order.includes('crit_rate_up') &&
           s.endTick===turn.tick+100 && now>=turn.at && now-turn.at<30000 &&
-          s.items[turn.item]===turn.stock && s.items.crit_rate_up>=192 &&
+          samePowerQueue(turn,s,this.saved.flow,now) && s.items.crit_rate_up>=192 &&
           ['epoch','formation','equipped','progress'].every(k=>s[k]===turn[k]))
         return 'crit_rate_up';
       return freshPowerPair(order,s,this.saved,now,this.rounds,lookahead>0,this.speedProof,this.auditingSpeed,
@@ -777,7 +791,7 @@ export class Dosing {
   // its own item and builds a new native comparison from scratch.
   powerRetryWindow(s,now) {
     const r=this.powerRetry;
-    if (!r || !(now>=r.at && now-r.at<25000) || s.endTick!==r.tick+100 ||
+    if (!r || !(r.stock>=24) || !(now>=r.at && now-r.at<25000) || s.endTick!==r.tick+100 ||
         s.phase!=='battle' || !(s.battleLeft>0 && s.battleLeft<=4) ||
         ['epoch','formation','equipped','progress'].some(k=>r[k]!==s[k]) ||
         s.items[r.item]!==r.stock || this.saved.study || s.waiting?.some(([,left])=>left<=15) ||
@@ -958,13 +972,15 @@ export class Dosing {
           } else this.rateExpiry={tick,at:now,epoch,stock,carry:s.rateCapped};
         }
         const retry=prior?.item===item && prior.tick+100===tick;
-        if (retry && !early && s.items.crit_rate_up>=192 && prior.stock===stock &&
+        const pid=this.saved.flow?.pid;
+        if (retry && !early && s.items.crit_rate_up>=192 && samePowerQueue(prior,s,this.saved.flow,now) &&
             now>prior.at && now-prior.at<30000 &&
             ['epoch','formation','equipped','progress'].every(k=>prior[k]===s[k]))
-          this.rateTurn={item,stock,tick,at:now,epoch,formation,equipped,progress};
+          this.rateTurn={item,stock,tick,at:now,epoch,formation,equipped,progress,pid};
         if (!retry && !early && ['attack_up','crit_mult_up'].includes(item) &&
-            Number.isSafeInteger(stock) && stock>=24 && Number.isSafeInteger(tick))
-          this.powerRetry={item,stock,tick,at:now,epoch,formation,equipped,progress};
+            Number.isSafeInteger(stock) && (stock>=24 || (stock>0 && s.items.crit_rate_up>=192)) &&
+            Number.isSafeInteger(tick))
+          this.powerRetry={item,stock,tick,at:now,epoch,formation,equipped,progress,pid};
         return {event:'elixir-deferred',item,reason:'Elixir settlement expired',endTick:tick,
           stock,opening:s.resultLeft,...(this.rateTurn?{yieldRate:true}:{}),...(rateDelay?{rateDelay}:{}),...(Object.keys(trace).length?{timing:trace}:{})};
       }

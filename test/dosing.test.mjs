@@ -1086,6 +1086,34 @@ test('two matching power expiries give one opening to a waiting large rate stack
   }
 });
 
+test('small stalled power batches and verified credits yield without reusing their stale prices',async()=>{
+  for(const [item,count] of [['attack_up',34],['crit_mult_up',4]]){
+    const d=ready();
+    d.saved.usedAt={crit_rate_up:500};
+    const at=(tick,stock)=>({...s,endTick:tick,items:{attack_up:0,crit_rate_up:4959,crit_mult_up:0,speed_up:0,[item]:stock}});
+    for (const [tick,now,stock] of [[100,1000,count],[200,21000,count+2]]) {
+      const current=at(tick,stock);
+      d.track(current,42,now);
+      let reads=0;
+      const result=await d.attempt({...mock,read:async()=>reads++?{...current,resultLeft:1}:current,
+        simulate:async()=>null,dose:()=>assert.fail('expired')},current,now);
+      assert.equal(result.reason,'Elixir settlement expired');
+      assert.equal(result.yieldRate,tick===200?true:undefined);
+      if (count<24) assert.equal(d.powerRetryWindow({...current,endTick:tick+100,phase:'battle',battleLeft:2},now+18000),undefined);
+    }
+    const third=at(300,count+8);
+    assert.equal(d.pick(third,41000),item);
+    d.track(third,42,41000);
+    assert.equal(d.pick(third,41000),'crit_rate_up');
+    const flow=d.saved.flow;
+    for(const changes of [{pid:43},{since:22000},{changes:[]},{changes:[{item,at:40000,count:-1},{item,at:41000,count:7}]}]){
+      d.saved.flow={...flow,...changes};
+      assert.equal(d.pick(third,41000),item);
+    }
+    assert.equal(d.saved.pending,undefined);
+  }
+});
+
 test('a recent ten-member qualification bridges the training gap after a direct tier-ten clear',()=>{
   const build={formation:'rows',progress:'trained',equipped:'gear',epoch:60};
   const state={...build,rateCapped:'a',items:{crit_rate_up:206}};
