@@ -28,8 +28,11 @@ export function confirmedRateBatch(plan) {
   if (trials!=null) {
     const intervals=curve.intervals;
     // Only matched raw counters can confirm a larger or odd batch.
+    const fill=curve.toRoom!=null;
+    if (fill && !(curve.perUnit===true && Number.isSafeInteger(amount) && stock>amount &&
+        amount>=12 && amount<1536 && amount===curve.toRoom && trials?.[0]?.id===plan.id)) return false;
     const measured=curve.perUnit===true && amount>=12 && amount<=1536 &&
-      (amount===stock || [384,768,1536].includes(amount) || (stock<48 && [12,24].includes(amount)));
+      (fill || amount===stock || [384,768,1536].includes(amount) || (stock<48 && [12,24].includes(amount)));
     if (!dominantRate || (!measured && ![48,96,192].includes(amount)) || !Number.isSafeInteger(stock) || stock<amount ||
         !Number.isSafeInteger(used) || used<0 || !Array.isArray(intervals) || intervals.length!==3 ||
         !intervals.every(v=>Number.isFinite(v) && v>0) ||

@@ -215,8 +215,16 @@ function splitTrials(baseline,rounds,carry,stock,perUnit=false) {
   let best;
   const tiers=stock<48 ? new Set([stock,24,12]) : perUnit
     ? new Set([...(stock<=1536?[stock]:[]),1536,768,384,192,96,48]) : [192,96,48];
-  for (const amount of tiers) {
+  // Only the first-ranked near-cap unit can take a custom fill. Every
+  // rival needs the same exact dose in all three settlement snapshots.
+  const edges=new Set();
+  if (perUnit && stock>=48) for (const {rateRoom:n} of ranked) {
+    if (Number.isSafeInteger(n) && n>=12 && n<stock && n<1536 && !tiers.has(n) &&
+        recent.every(r=>r.rateEdges?.[n])) edges.add(n);
+  }
+  for (const amount of [...tiers,...edges]) {
     if (amount>stock) continue;
+    const fill=edges.has(amount);
     const index=Math.log2(amount/3);
     const pool=[];
     for (const unit of ranked) {
@@ -224,7 +232,8 @@ function splitTrials(baseline,rounds,carry,stock,perUnit=false) {
       const quotes=recent.map(r=>r.settledRates?.[unit.id]);
       // A growing inventory may leave older quotes for different counts.
       // Never scale those prices or use a fractional index into a curve.
-      const intervals=Number.isInteger(index) ? recent.map((r,i)=>r.rateCurves?.[unit.id]?.[index] ??
+      const intervals=fill ? recent.map(r=>r.rateEdges[amount][unit.id]) :
+        Number.isInteger(index) ? recent.map((r,i)=>r.rateCurves?.[unit.id]?.[index] ??
         (quotes[i]?.primary??quotes[i])?.[index]) :
         quotes.map(q=>q?.stack?.amount===amount ? q.stack.gain : undefined);
       if (!intervals.every(v=>Number.isFinite(v) && v>0)) continue;
@@ -233,9 +242,14 @@ function splitTrials(baseline,rounds,carry,stock,perUnit=false) {
     }
     if (pool.length<3) continue;
     pool.sort((a,b)=>b.expectedGain-a.expectedGain);
-    if (!best || pool[0].expectedGain>best.pool[0].expectedGain) best={amount,pool:pool.slice(0,3)};
+    if (fill && pool[0].unit.rateRoom!==amount) continue;
+    if (!best || pool[0].expectedGain>best.pool[0].expectedGain) best={amount,pool:pool.slice(0,3),fill};
   }
   return best;
+}
+
+function rateRequests({pool,amount,fill}) {
+  return pool.map(({unit},i)=>({id:unit.id,item:'crit_rate_up',amount,...(fill && !i?{toRoom:amount}:{})}));
 }
 
 // Only speculate on identities and amount. Rebuild the entire ranking
@@ -359,7 +373,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   };
   const predicted=split && api.elixirControl && api.previewRate && first.resultLeft>=8 &&
     os.availableParallelism()>=16 && rateHint(first,rounds,stock);
-  const ahead=predicted && predicted.pool.map(({unit})=>({id:unit.id,item,amount:predicted.amount}));
+  const ahead=predicted && rateRequests(predicted);
   const rateWork=ahead && ratePreview(ahead);
   // A remainder has no intermediate doses. Reprice all three exact
   // amounts and an unmodified control during the two live panels.
@@ -432,13 +446,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     if (trials) {
       const {amount,pool}=trials;
       const prices=[];
-      const requests=pool.map(({unit})=>({id:unit.id,item,amount}));
+      const requests=rateRequests(trials);
       // Run the first live challenger alongside four independent full
       // trajectories. Check both native prefixes per unit, even if the
       // rounded team totals are indistinguishable.
-      const attempt=control && api.previewRate && (amount>=48 || amount===stock) && first.resultLeft>=8 &&
+      const attempt=control && api.previewRate && (amount>=48 || amount===stock || trials.fill) && first.resultLeft>=8 &&
         first.roster===control.units.length;
-      const match=ahead && ahead.every(p=>p.amount===amount && requests.some(q=>q.id===p.id));
+      const match=ahead && ahead.every(p=>p.amount===amount &&
+        requests.some(q=>q.id===p.id && q.toRoom===p.toRoom));
       if (attempt) timing.rateStart=match?'overlap':ahead?'reranked':'control';
       const parallel=attempt ? match ? rateWork : ratePreview(requests) : undefined;
       const live=await panels(requests[0],!!control);
@@ -460,7 +475,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         return {id,name:u.name,item,amount,stock,used:u.uses[item]||0,screen,gain,expectedGain,
           share:u.dps*30/base,observedShare:rounds.reduce((sum,r)=>sum+r.byUnit[id],0)/total,
           damage:base+gain,gainPercent:100*gain/base,expectedPercent:100*expectedGain/base,
-          curve:{trials:prices,intervals,windows,perUnit:!!control,capped:{id:carry.id,rate:carry.base.critRate,room:carry.rateRoom,
+          curve:{trials:prices,intervals,windows,perUnit:!!control,...(trials.fill?{toRoom:amount}:{}),capped:{id:carry.id,rate:carry.base.critRate,room:carry.rateRoom,
             native:[base,carry.dps*30,u.dps*30],rounds:rounds.map(r=>[r.damage,r.byUnit[carry.id],r.byUnit[id]])}}};
       });
       if (copy) {

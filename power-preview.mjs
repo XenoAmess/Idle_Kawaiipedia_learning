@@ -204,7 +204,8 @@ export async function previewSpeed(capture,first,plan,run=parallelPanels) {
 export async function previewRate(capture,first,plans,stock,run=parallelPanels) {
   const amount=plans?.[0]?.amount;
   if (plans?.length!==3 || !([48,96,192,384,768,1536].includes(amount) ||
-        (amount===stock && stock>=12 && stock<=1536)) ||
+        (amount===stock && stock>=12 && stock<=1536) ||
+        (Number.isSafeInteger(amount) && amount>=12 && amount<1536 && stock>amount && plans[0]?.toRoom===amount)) ||
       !Number.isSafeInteger(stock) || stock<plans[0].amount ||
       !plans.every(p=>p?.item==='crit_rate_up' && p.amount===plans[0].amount) ||
       new Set(plans.map(p=>p.id)).size!==3) return;

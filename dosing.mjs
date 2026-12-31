@@ -511,7 +511,7 @@ export class Dosing {
     // Settlement prices are distinct from fully covered combat windows.
     // They can nominate equal-stack comparisons, never extrapolate a carry.
     const settledRates=s.rateCapped && s.items?.crit_rate_up>=12 ? s.rateCurves : undefined;
-    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns,rateCurves,settledRates,rateSeries:estimates,rateCapped:s.rateCapped,
+    this.rounds.push({ damage:sample.damage, byUnit:s.contributions, critReturns,rateCurves,settledRates,rateEdges:s.rateEdges,rateSeries:estimates,rateCapped:s.rateCapped,
       combatCounts:s.combatCounts,
       ranks:sample.opening?.ranks ?? s.ranks, favoriteTimes:sample.opening?.favoriteTimes ?? s.favoriteTimes });
     if (this.rounds.length > 6) this.rounds.shift();

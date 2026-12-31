@@ -269,6 +269,29 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (damage>=total*.9 && limit>=84) result.upper=series(21);
     return result;
   }
+  // Quote the exact useful remainder on the leading near-cap units,
+  // including same-size prices on their rivals. No live units are changed.
+  function rateEdges(rooms,damageOf) {
+    const stock=state.itemInventory?.crit_rate_up;
+    if (!rooms || !(stock>=48)) return;
+    const ids=Object.keys(rooms).filter(id=>rooms[id].room>=12);
+    if (ids.length<3) return;
+    const sizes=new Set();
+    for (const id of ids.sort((a,b)=>damageOf(b)-damageOf(a))) {
+      const amount=rooms[id].room;
+      if (!Number.isSafeInteger(amount) || amount>=stock || amount>=1536 ||
+          [48,96,192,384,768].includes(amount)) continue;
+      sizes.add(amount);
+      if (sizes.size===4) break;
+    }
+    const quotes={};
+    for (const n of sizes) {
+      const eligible=ids.filter(id=>rooms[id].room>=n);
+      if (eligible.length>=3)
+        quotes[n]=Object.fromEntries(eligible.map(id=>[id,critMarginal(state.units[id],n)]));
+    }
+    return quotes;
+  }
   function progress(owned,prior={}) {
     // Automatic level-ups are tracked per recipient, separately from changes to the whole build.
     const earned=state.achievements?.earned || {};
@@ -433,7 +456,9 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       plans[0].amount===stock && stock>=20;
     const rate=Array.isArray(plans) && plans.length===3 && target===stock &&
       ([48,96,192,384,768,1536].includes(plans[0]?.amount) ||
-        (stock>=12 && stock<=1536 && plans[0]?.amount===stock)) && stock>=plans[0].amount &&
+        (stock>=12 && stock<=1536 && plans[0]?.amount===stock) ||
+        (Number.isSafeInteger(plans[0]?.amount) && plans[0].amount>=12 && plans[0].amount<1536 &&
+          plans[0].toRoom===plans[0].amount && stock>plans[0].amount)) && stock>=plans[0].amount &&
       plans.every(p=>p?.item==='crit_rate_up' && p.amount===plans[0].amount) &&
       new Set(plans.map(p=>p.id)).size===3;
     const remainder=Array.isArray(plans) && plans.length===3 && target===stock && [2,3].includes(stock) &&
@@ -465,7 +490,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           (!rate && !quarters && stock>=24 && amount!==3 && amount!==Math.floor(stock/2) && amount!==stock)) return;
       const u=state.units[id],used=u.permanentItemUses?.[item]??0;
       if (!Number.isSafeInteger(used) || used<0 || !Number.isSafeInteger(used+amount)) return;
-      if (rate && !(used+amount<=rateLimit(u))) return;
+      if (rate && (!(used+amount<=rateLimit(u)) ||
+          (id===plans[0].id && plans[0].toRoom!=null && rateRoom(u)!==amount))) return;
       const base=getBaseStats({...u,permanentItemUses:{...u.permanentItemUses,[item]:used+amount}});
       variants.push({id,item,amount,base});
     }
@@ -671,6 +697,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           if (curve && rateRooms) rateRooms[u.id]={room:rateRoom(u),rate:getBaseStats(u).critRate};
           return curve ? [[u.id,curve]] : [];
         })) : null,
+      rateEdges: rateEdges(rateRooms,damageOf),
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.map(u=>[u.id,critMarginal(u)])) : null,
       angelReady:readyAngel(),
@@ -1204,7 +1231,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (item==='crit_rate_up') {
       const solo=plan.training===true && [7,10,13,16,20,25,30].includes(plan.party);
       const room=rateRoom(u,false,stock,solo);
-      if (used+amount>rateLimit(u) || amount>(room??(solo?0:Infinity))) return null;
+      if (used+amount>rateLimit(u) || amount>(room??(solo?0:Infinity)) ||
+          (plan.curve?.toRoom!=null && (amount!==plan.curve.toRoom || room!==amount))) return null;
     }
     const s = snapshot();
     if (s.paused || s.view !== 'home' || s.mode !== 'normal' || s.phase !== 'result' ||

@@ -996,6 +996,40 @@ test('replay 2, 2 and 4 new critical bottles at settlement with the real interva
   assert.equal(items.crit_rate_up,0);
 });
 
+test('price exact permanent room for three rivals and reject an outdated fill even when it still fits',t=>{
+  const {state,lock}=setup(t);
+  const item='crit_rate_up',units={};
+  for(const [i,id] of ['a','b','c','d'].entries())
+    units[id]={id,constellation:1,position:i+1,element:'water',baseCritRate:10,
+      permanentItemUses:{[item]:[4500,3948,100,200][i]}};
+  Object.assign(state,{battlePhase:'result',damageClockSeconds:10,battleTimer:0,resultTimer:8,fever:{},
+    units,equipment:{byUnit:{}},itemInventory:{[item]:4959},
+    lastBattleDamage:{byUnit:{a:990,b:8,c:1,d:1},total:1000},challengeProgress:{stages:{}}});
+  const base=u=>({critRate:u.baseCritRate+u.permanentItemUses[item]/50,critMult:3});
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,base,null,null,null,null,null,null,
+    (id,key,n)=>{state.itemInventory[key]-=n;units[id].permanentItemUses[key]+=n;return true;},stats=>stats);
+  lock.idleAt=0;
+  const s=api.snapshot(),edges=s.rateEdges[552];
+  assert.deepEqual(Object.keys(edges),['b','c','d']);
+  assert.ok(Object.values(edges).every(n=>n>0));
+  const capped={id:'a',rate:100,native:[3000000,2970000,24000],rounds:Array(3).fill([1000,990,8])};
+  const expectedGain=Math.round(24000*(3*edges.b/3));
+  const trials=['b','c','d'].map(id=>{
+    const gain=id==='b'?expectedGain:1;
+    return {id,amount:552,gain,screen:gain,expectedGain:gain};
+  });
+  const curve={trials,intervals:Array(3).fill(edges.b),perUnit:true,toRoom:552,capped};
+  const plan={...s,...trials[0],item,stock:4959,used:3948,observedShare:.008,share:.008,curve};
+  assert.ok(confirmedRateBatch(plan));
+  units.b.baseCritRate=9;
+  assert.equal(api.dose(plan),null);
+  assert.equal(state.itemInventory[item],4959);
+  units.b.baseCritRate=10;
+  assert.equal(api.dose(plan).verified,true);
+  assert.equal(state.itemInventory[item],4407);
+  assert.equal(api.snapshot().rateEdges?.[552],undefined);
+});
+
 test('only a permanently capped carry can leave the critical denominator, never the absolute damage',t=>{
   const {state,lock}=setup(t);
   const a={id:'a',constellation:1,position:1,element:'water',baseCritRate:10,permanentItemUses:{crit_rate_up:4500}};

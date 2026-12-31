@@ -271,6 +271,12 @@ test('overlap equal rate trials, rebuild the ranking and recheck large doses eve
     assert.equal(guard(plan),true);
     assert.equal(guard({...plan,stock:amount-1}),false);
     assert.equal(guard({...plan,curve:{...plan.curve,perUnit:false}}),false);
+    if (amount===552) {
+      assert.equal(plan.curve.toRoom,552);
+      for (const toRoom of [undefined,551,553])
+        assert.equal(guard({...plan,curve:{...plan.curve,toRoom}}),false);
+      assert.equal(guard({...plan,curve:{...plan.curve,trials:plan.curve.trials.toReversed()}}),false);
+    }
     assert.equal(timing.rateStart,route);
     assert.equal(timing.rate,'matched');
     return events.splice(0);
@@ -287,6 +293,16 @@ test('overlap equal rate trials, rebuild the ranking and recheck large doses eve
   assert.deepEqual(await run(521),['cbd521','control','live b']);
   rounds[0].settledRates.d.stack.amount=520;
   assert.deepEqual(await run(384),['cbd384','control','live b']);
+  state.items[item]=4959;
+  state.contributions=byUnit;
+  rateRooms.b.room=units[1].rateRoom=552;
+  for (const r of rounds) r.rateEdges={552:{b:.0552,c:.0552,d:.0552}};
+  assert.deepEqual(await run(552),['bcd552','control','live b']);
+  delete rounds[0].rateEdges[552].d;
+  assert.deepEqual(await run(384),['bcd384','control','live b']);
+  rounds[0].rateEdges[552].d=.0552;
+  rateRooms.b.room=units[1].rateRoom=551;
+  assert.deepEqual(await run(384),['bcd384','control','live b']);
 });
 
 test('use three matching stack quotes below 48, otherwise fall back to a measured tier',async()=>{
