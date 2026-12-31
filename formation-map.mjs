@@ -2,15 +2,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {local} from './game.mjs';
-import {rowElement,reaches} from './elements.mjs';
+import {rowElement,reaches,replayRows} from './elements.mjs';
 
 // Export a small, read-only projection. Do not embed the combat snapshot,
 // equipment inventory or connection details in the local HTML file.
-const effects={
-  fire:['attack',1.5,'攻击 ×1.5'],water:['critRate',2,'暴击率 ×2'],
-  wind:['speed',1.2,'速度 ×1.2'],dark:['critMult',2,'暴击倍率 ×2']
-};
-export function formationData({time,world,rows,reference}) {
+const defaults={fire:['attack',1.5],water:['critRate',2],wind:['speed',1.2],dark:['critMult',2]};
+const stats={attack:'攻击',speed:'速度',critRate:'暴击率',critMult:'暴击倍率',damage:'伤害'};
+function effectLabels(rules) {
+  const labels={};
+  for (const [color,[stat,base]] of Object.entries(defaults)) for (const light of ['', '+']) {
+    const key=color+light;
+    const values=rules ? rules[key]?.multipliers : {[stat]:base};
+    if (!(values?.[stat]>=base) || Object.entries(values).some(([name,n])=>
+      !Object.hasOwn(stats,name) || !Number.isFinite(n) || n<1 || (name==='damage' && !light && n!==1)))
+      throw new Error('Unexpected native row multiplier');
+    labels[key]=Object.entries(values).filter(([,n])=>n>1)
+      .map(([name,n])=>stats[name]+' ×'+Number(n.toPrecision(8))).join(' · ');
+  }
+  return labels;
+}
+
+export function formationData({time,world,rows,reference,rowRules}) {
   const slots=new Map(),size=Object.keys(world.units).length;
   for (const u of Object.values(world.units)) {
     const {position:p,name,element,elementOptions:options,trait}=u;
@@ -20,18 +32,23 @@ export function formationData({time,world,rows,reference}) {
       dps:reference?.dps[u.id] || 0});
   }
   const units=Array.from({length:slots.size},(_,i)=>slots.get(i));
+  const effects=effectLabels(rowRules);
+  if (rowRules) {
+    const original=Object.values(world.units);
+    replayRows(original,new Map(original.map(u=>[u.id,u.position])),rows,original,rowRules);
+  }
   const bonuses=new Map(rows);
   let active=0;
   for (let i=0;i<units.length;i+=5) {
     const e=rowElement(units.slice(i,i+5));
     const mult=bonuses.get(i/5)?.multipliers;
     if (!e && !mult) continue;
-    const type=effects[e];
-    if (!type || !mult || mult[type[0]]!==type[1]) throw new Error('Unexpected native row multiplier');
+    const type=defaults[e];
+    if (!type || !mult || (!rowRules && mult[type[0]]!==type[1])) throw new Error('Unexpected native row multiplier');
     active++;
   }
   if (active!==rows.length) throw new Error('Invalid native row count');
-  return {time,units,active,effects:Object.fromEntries(Object.entries(effects).map(([e,m])=>[e,m[2]]))};
+  return {time,units,active,effects};
 }
 
 function render({time,units,active,effects},colorOf,inRange) {
@@ -113,7 +130,7 @@ function render({time,units,active,effects},colorOf,inRange) {
       const el=create('div','','line');
       const summary=create('div','','summary '+(e||'mixed'));
       summary.append(create('b',(i+1)+' · '+(e?names[e]:line.length<5?'未满':'混合')),
-        create('small',effects[e]||'无同行加成'));
+        create('small',e?effects[e+(line.some(u=>u.element==='light')?'+':'')]:'无同行加成'));
       if (e!==original[i]) summary.append(create('small','原为 '+(names[original[i]]||'混合')));
       el.append(summary);
       for (const u of line) {

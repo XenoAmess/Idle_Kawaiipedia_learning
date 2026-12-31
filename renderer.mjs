@@ -380,6 +380,26 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     }
     return data;
   }
+  // Ask the live row calculator about each color both with and without
+  // light. Only synthetic cells are passed in. No unit changes position.
+  function rowRules() {
+    const colors=['fire','water','wind','dark'];
+    const cells=Array.from({length:40},(_,position)=>{
+      const row=Math.floor(position/5);
+      return {position,element:row%2 && position%5===4?'light':colors[Math.floor(row/2)]};
+    });
+    const board=new Map(cells.map(u=>[u.position,u]));
+    board.elements=new Map(cells.map(u=>[u,u.element]));
+    const bonuses=getRowBonuses(cells,board);
+    if (bonuses?.size!==8) return;
+    const rules={};
+    for (let i=0;i<8;i++) {
+      const color=colors[Math.floor(i/2)],bonus=bonuses.get(i);
+      if (bonus?.element!==color || !bonus.multipliers) return;
+      rules[color+(i%2?'+':'')]={multipliers:{...bonus.multipliers}};
+    }
+    return rules;
+  }
   function copyCombat(source,includeGear=false) {
     const owned = Object.values(source.units).filter(u=>u.constellation>0);
     const rows = [...getRowBonuses(owned,new Map(owned.map(u=>[u.position,u])))]
@@ -402,7 +422,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
       }
     }
     const {relics,sacraments,stars,pinboard,satellite,achievements,itemInventory,asterism} = source;
-    return { rows,stats,pool,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
+    return { rows,rowRules:rowRules(),stats,pool,world:{units,equipment:{byUnit},relics,sacraments,stars,pinboard,satellite,
       ...(asterism?.units?{asterism:{units:asterism.units}}:{}),
       achievements:{earned:achievements.earned},room:{lamps:source.room.lamps},itemInventory} };
   }

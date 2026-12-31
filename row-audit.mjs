@@ -25,7 +25,7 @@ export function rowVariant(source,plan) {
     after.push({id,position:unit.position,element:unit.element});
   }
   if (new Set(positions.values()).size!==original.length) throw new Error('Occupied position');
-  next.rows=[...replayRows(original,positions,source.rows,Object.values(next.world.units))];
+  next.rows=[...replayRows(original,positions,source.rows,Object.values(next.world.units),source.rowRules)];
   if (plan.rows!==next.rows.length) throw new Error('Wrong number of active rows');
   return {before,after,next};
 }

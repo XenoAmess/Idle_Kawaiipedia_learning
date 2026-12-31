@@ -16,7 +16,7 @@ export function rowElement(row) {
   if (colors.size===1) return colors.values().next().value;
 }
 
-export function elementRows(units, positions) {
+export function elementRows(units, positions, distinguishLight=false) {
   const grouped=new Map();
   for (const u of units) {
     const i=Math.floor(positions.get(u.id)/5);
@@ -26,24 +26,26 @@ export function elementRows(units, positions) {
   const rows=new Map();
   for (const [i,group] of grouped) {
     const element=rowElement(group);
-    if (element) rows.set(i,element);
+    if (element) rows.set(i,distinguishLight && group.some(u=>u.element==='light') ? element+'+' : element);
   }
   return rows;
 }
 
 // Learn the exact multipliers from the native rows in this snapshot and reject any unsupported change.
-export function replayRows(units, positions, captured, proposed=units) {
-  const original=elementRows(units,new Map(units.map(u=>[u.id,u.position])));
+export function replayRows(units, positions, captured, proposed=units, rules) {
+  const original=elementRows(units,new Map(units.map(u=>[u.id,u.position])),!!rules);
   const bonuses=new Map(captured);
   if (bonuses.size!==original.size) throw new Error('Original row count mismatch');
-  const byColor=new Map();
+  // Old captures can only supply colors observed on the board. New
+  // captures also cover previously missing colors and light variants.
+  const byColor=new Map(Object.entries(rules??{}));
   for (const [i,element] of original) {
     const bonus=bonuses.get(i);
-    if (!bonus?.multipliers || (byColor.has(element) &&
+    if (!bonus?.multipliers || (rules && !byColor.has(element)) || (byColor.has(element) &&
         JSON.stringify(bonus)!==JSON.stringify(byColor.get(element)))) throw new Error('Original row mismatch');
     byColor.set(element,bonus);
   }
-  const next=elementRows(proposed,positions);
+  const next=elementRows(proposed,positions,!!rules);
   return new Map([...next].map(([i,element])=>{
     if (!byColor.has(element)) throw new Error('Missing native bonus for '+element);
     return [i,byColor.get(element)];

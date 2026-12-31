@@ -26,7 +26,7 @@ export function planFormation(snapshot,names) {
     [a.position,b.position]=[b.position,a.position];
   }
   const positions=new Map(Object.values(next.world.units).map(u=>[u.id,u.position]));
-  next.rows=[...replayRows(units,positions,snapshot.rows)];
+  next.rows=[...replayRows(units,positions,snapshot.rows,units,snapshot.rowRules)];
   delete next.reference;
   return {swaps,next};
 }

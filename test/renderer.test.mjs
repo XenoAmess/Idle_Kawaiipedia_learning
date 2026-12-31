@@ -1574,6 +1574,34 @@ test('Q6 inbox candidate is simulated as worn on a private copy and needs a live
   assert.equal(owner.equipped.jewel,'b');
 });
 
+test('capture native row effects for pure and light groups without moving the real roster',t=>{
+  const {state,lock}=setup(t);
+  const unit={id:'x',constellation:1,position:0,element:'water'};
+  Object.assign(state,{units:{x:unit},equipment:{byUnit:{}},fever:{},room:{},achievements:{}});
+  const initial=structuredClone(state);
+  const bonuses=(units,board)=>{
+    if (units.length===1) return new Map();
+    const rows=new Map();
+    assert.equal(units.length,40);
+    assert.equal(board.places,undefined);
+    for (let i=0;i<8;i++) {
+      const element=board.elements.get(board.get(5*i));
+      const light=board.elements.get(board.get(5*i+4))==='light';
+      assert.equal(light,i%2===1);
+      rows.set(i,{element,multipliers:{speed:element==='wind'?2.0736:1,...(light?{damage:1.1}:{})}});
+    }
+    return rows;
+  };
+  const api=observe(state,()=>[],null,()=>false,()=>null,()=>1,null,()=>({}),bonuses);
+  lock.idleAt=0;
+  const snap=api.combatSnapshot();
+  assert.deepEqual(snap.rows,[]);
+  assert.equal(Object.keys(snap.rowRules).length,8);
+  assert.deepEqual(snap.rowRules.wind.multipliers,{speed:2.0736});
+  assert.deepEqual(snap.rowRules['wind+'].multipliers,{speed:2.0736,damage:1.1});
+  assert.deepEqual(state,initial);
+});
+
 test('remainder variants must spend the entire small stack on three distinct private copies',t=>{
   const {state,lock}=setup(t);
   const units=Object.fromEntries(['a','b','c'].map((id,i)=>[id,{id,position:i+1,constellation:1,

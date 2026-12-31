@@ -180,7 +180,7 @@ export async function replay(estimate, snapshot, {seconds=30,samples=40,speedId,
     }
   }
   const bonuses=swaps.length || proposed!==world ?
-    replayRows(units,positions,rows,Object.values(proposed.units)) : new Map(rows);
+    replayRows(units,positions,rows,Object.values(proposed.units),snapshot.rowRules) : new Map(rows);
   const output=await estimate(proposed,seconds,{positions,samples},{
     getBaseStats:u=>u.id===speedId?{...stats[u.id],speed:stats[u.id].speed+1}:stats[u.id],
     getRowBonuses:()=>bonuses
