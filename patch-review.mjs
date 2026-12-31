@@ -34,13 +34,38 @@ export function changes(before,after) {
 
 export function inspectPackage(open=archive,stat=()=>fs.statSync(path.join(dir,'resources','app.asar'))) {
   const before=stat(),bundle=open();
-  let hashes;
-  try { hashes=fingerprints(bundle); }
+  let hashes,version;
+  try {
+    hashes=fingerprints(bundle);
+    // The Electron package version can stay at 1.0.0 across Steam updates.
+    const name='src/main/game-version.cjs';
+    if (hashes[name]) version=bundle.get(name).match(/\bGAME_VERSION["']?\s*:\s*["'](\d+\.\d+\.\d+)["']/)?.[1];
+  }
   finally { bundle.close(); }
   const after=stat();
   if (['size','mtimeMs','ino','dev'].some(key=>after[key]!==before[key]))
     throw new Error('Game package changed during inspection');
-  return {size:after.size,mtime:after.mtimeMs,hashes};
+  return {size:after.size,mtime:after.mtimeMs,hashes,version};
+}
+
+export function compareBaseline(name,after,read=file=>fs.readFileSync(path.join(local,file),'utf8')) {
+  if (!/^[a-zA-Z0-9_-]{1,60}$/.test(name)) throw Error('Invalid baseline label');
+  let current;
+  try { current=read('package-'+name+'.json'); }
+  catch (e) { if (e.code!=='ENOENT') throw e; }
+  if (current!==undefined) return changes(JSON.parse(current).hashes,after);
+
+  // The 1.3.0 baseline is a flat map of scripts and JSON. HTML had
+  // no baseline, so its presence alone is not evidence of a new page.
+  const before=JSON.parse(read('version-'+name+'.json'));
+  if (!before?.['main.js'] || !before['src/renderer/systems/offline.js'] || !before['data/challenges.json'])
+    throw Error('Incomplete legacy baseline');
+  const diff=changes(before,after);
+  if (!Object.keys(before).some(k=>k.endsWith('.html'))) {
+    diff.untracked=diff.added.filter(k=>k.endsWith('.html'));
+    diff.added=diff.added.filter(k=>!k.endsWith('.html'));
+  }
+  return diff;
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
@@ -54,9 +79,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   if (mode==='save') {
     fs.mkdirSync(local,{recursive:true});
     fs.writeFileSync(dest,JSON.stringify(info),{flag:'wx'});
-    console.log({count,size:info.size});
+    console.log({count,size:info.size,version:info.version});
   } else {
-    const prior=JSON.parse(fs.readFileSync(dest,'utf8'));
-    console.log(JSON.stringify({count,...changes(prior.hashes,info.hashes)},null,2));
+    console.log(JSON.stringify({count,version:info.version,...compareBaseline(name,info.hashes)},null,2));
   }
 }
