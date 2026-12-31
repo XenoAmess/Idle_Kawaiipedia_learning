@@ -47,6 +47,10 @@ export function powerBudget(first,remaining,stock,count,overlap=false) {
       count===(Math.floor(stock/4)===3?4:5))
     return Math.min(4400,Math.floor(left*1000)-5000);
   if (count!==5 || !(stock>=24)) return 3000;
+  // The live control, full stack and eight-draw check run alongside
+  // these five panels. Reserve 2.5 s on the shorter settlement clock.
+  if (overlap && first>=9 && stock<=96 && Number.isSafeInteger(stock))
+    return Math.min(7200,Math.floor(left*1000)-2500);
   return Math.min(5200,Math.floor(left*1000)-3600);
 }
 

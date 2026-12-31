@@ -374,6 +374,23 @@ test('a dominant power batch still needs a live positive rival when the team tot
       assert.deepEqual(priced.sort(),fault?['a','d','e']:['a']);
       assert.deepEqual(order,['preview','control']);
     }
+    // Slow 1.3.1 result. The full amount and small live check both
+    // have to match before the two-second final budget can apply.
+    const beforeSlow=api.read;
+    for (const [left,fault,started] of [[2.2,false,true],[2,false,true],[1.95,false,false],
+        [2.2,'small',false],[2.2,'full',false]]) {
+      let reads=0;
+      full=true;drift=fault;priced=[];carry=[];
+      api.read=async()=>({...s,resultLeft:reads++?left:9.75});
+      const trace={};
+      const q=await compareElixirs(api,item,3,rounds,true,[],true,0,prepared,false,trace);
+      assert.equal(trace.preview.overlapFull,true);
+      const leader=q.finalists.find(p=>p.id==='a');
+      assert.equal(leader.batchReview.started,started);
+      assert.equal(!!leader.largePower,started);
+      if (started) assert.equal(selectRecipient(q.finalists,rounds).amount,50);
+    }
+    api.read=beforeSlow;
     // Opening freshness, clock reversal, and fallback after a failed
     // detached comparison must not skip a live safety check.
     const priorPoll=api.read;

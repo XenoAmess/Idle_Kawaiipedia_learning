@@ -95,6 +95,14 @@ test('allow a slow full control only when both opening and capture have ample ti
       [9,undefined,52,5],[NaN,9,52,5]]) assert.equal(powerBudget(...args),3000);
 });
 
+test('a parallel full stack can use the tail of a slow live control only with both clocks intact',()=>{
+  assert.equal(powerBudget(9.75,9.65,73,5,true),7150);
+  assert.equal(powerBudget(9.95,9.95,55,5,true),7200);
+  assert.equal(powerBudget(9,8.1,24,5,true),5600);
+  for (const args of [[8.99,9.4,73,5],[9.75,7.99,73,5],[9,9,73,4],[9,9,97,5],[9,NaN,73,5]])
+    assert.equal(powerBudget(...args,true),powerBudget(...args));
+});
+
 test('reuse workers once only after the first power stack, with a brand new world in every message',async t=>{
   t.mock.method(os,'availableParallelism',()=>32);
   const first={epoch:2,endTick:40,formation:'layout',equipped:'gear',progress:'before',resultLeft:9,

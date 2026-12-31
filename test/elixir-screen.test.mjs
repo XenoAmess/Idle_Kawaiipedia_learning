@@ -420,7 +420,11 @@ test('reserve four seconds for handoff across all isolated well shortlist sizes'
   t.mock.method(performance,'now',()=>elapsed);
   for (const [diff,delay,budget] of [[{},537,3600],[{battleLeft:7},600,3000],
       [{battleLeft:7},601,3000],[{battleLeft:6.99},537,1550],[{stage20Pack:true},537,2400],
-      [{well:null},537,2400],[{items:{attack_up:24,crit_mult_up:95}},537,3200],
+      [{well:null},537,2400],[{items:{attack_up:24,crit_mult_up:95}},537,4400],
+      [{items:{attack_up:73,crit_mult_up:55}},828,4400],
+      [{items:{attack_up:73,crit_mult_up:55},battleLeft:8},801,4000],
+      [{items:{attack_up:73,crit_mult_up:55},battleLeft:7.1},645,3200],
+      [{items:{attack_up:97,crit_mult_up:55}},645,3200],
       [{items:{attack_up:0,crit_mult_up:97}},537,2400],
       [{items:{attack_up:0,crit_mult_up:2}},630,3600],
       [{items:{attack_up:0,crit_mult_up:4}},630,3600],

@@ -164,7 +164,12 @@ export async function screenPower(api,s,item,stopped,report={}) {
   const isolated=s.well && s.stage20Pack===false && s.supply20===false &&
     s.items[item]<=96 && s.items[other]>=0 && s.items[other]<24 &&
     s.battleLeft>=7;
-  const budget=pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
+  // Two well drops can need more than 3.2 s just to shortlist the
+  // first stack. Only borrow surplus time in a long battle opening.
+  const wellPair=pair && s.well && s.stage20Pack===false && s.supply20===false &&
+    s.battleLeft>=7.2 && s.items[item]<=96 && s.items[other]<=96;
+  const budget=wellPair ? Math.min(4400,Math.floor(s.battleLeft*1000)-4000) :
+    pair ? Math.min(3200,Math.floor(s.battleLeft*1000)-3000) :
     isolated ? Math.min(3600,Math.floor(s.battleLeft*1000)-4000) :
     s.battleLeft>=7 ? (small ? 3000 : 2400) : 1550;
   if (pair || isolated || s.items[item]<24) report.budget=budget;
@@ -325,7 +330,8 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const step=Math.floor(target/4);
       const doses=quartersPower ? [step,2*step].filter(n=>n!==3) :
         [Math.floor(stock/2),...(fullCheck?[stock]:[])];
-      timing.preview=smallPower && first.resultLeft>=9?{overlapFull:true}:{};
+      const overlap=smallPower || (screened && fullCheck && !secondPower && stock<=96);
+      timing.preview=overlap && first.resultLeft>=9?{overlapFull:true}:{};
       return await api.previewPower(first,[...ids.map(id=>({id,item,amount:3})),
         ...doses.map(amount=>({id:ids[0],item,amount}))],stock,timing.preview,target);
     } catch { return; }
@@ -501,7 +507,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
           completeDose=await panels({...carry,amount:stock});
           timing.fullOverlap=Math.round((finished??performance.now())-at);
         }
-        if (checkFull && !secondPower && first.items[other]>=24 && finished===undefined) {
+        if (checkFull && !secondPower && (first.items[other]>=24 || timing.preview?.overlapFull) && finished===undefined) {
           small=await sample(8,carry);
           timing.overlap=Math.round((finished??performance.now())-at);
         }
@@ -698,10 +704,11 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     const pricedSteps=quartersPower && amount===target && quarter?.id===leader.id &&
       quarter.amount===Math.floor(amount/4) && half?.id===leader.id && half.amount===2*quarter.amount;
     const midpoint=pricedSteps || (compact && half?.id===leader.id && half.amount===Math.floor(amount/2));
-    // With all three points measured, a second full-stack check only
-    // needs time for the guards. Keep the independent final 1.2s gate.
+    // A fully matched first or second stack needs no more simulations.
+    // Keep the independent final 1.2s gate even with all three points.
     const complete=midpoint && full?.id===leader.id && full.amount===amount &&
       parallel?.status==='matched' && ((secondPower && parallel.early) ||
+        (parallel.early && parallel.checked===amount && fullCheck && timing.preview?.overlapFull) ||
         (smallPower && Number.isFinite(parallel.fullOverlap)));
     if (shortPair && !complete) throw Error('Incomplete short pair curve');
     const required=complete ? 2 : midpoint ? 3 : timed ? Math.min(4.2,Math.max(3.3,1.5+(compact ? .55 : .8)*spent)) :
