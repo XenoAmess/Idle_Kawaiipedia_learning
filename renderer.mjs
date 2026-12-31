@@ -216,7 +216,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const stock=state.itemInventory?.crit_rate_up??0;
     // Split trials can use a wider pool at settlement without increasing
     // the number of in-battle samples or expanding the carry curves.
-    if (!(total>0 && damage>=total*(split ? .0005 : .005) && Number.isSafeInteger(stock) && stock>=0) || !getBaseStats) return;
+    const floor=split ? .000001 : .005;
+    if (!(total>0 && damage>=total*floor && Number.isSafeInteger(stock) && stock>=0) || !getBaseStats) return;
     // Sample the next doubling tier on the dominant unit before more drops
     // arrive. Only hypothetical stat copies use this horizon. The live panel
     // and final receipt still require the actual, unchanged inventory.
@@ -251,11 +252,10 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     if (limit<12) return tails.length?{tails}:undefined;
     const sizes=[3,6,12];
     if (damage>=total*0.8) for (let n=24;n<=limit;n*=2) sizes.push(n);
-    else if (split) for (let n=24;n<=Math.min(limit,192);n*=2) sizes.push(n);
+    else if (split) for (let n=24;n<=Math.min(limit,1536);n*=2) sizes.push(n);
     const primary=sizes.map(price);
-    // A small residual can be odd. Quote that exact count once at
-    // settlement, independently of the indexed doubling series.
-    const stack=split && state.battlePhase==='result' && stock<48 && stock<=limit && stock>=12 &&
+    // Quote the exact inventory separately from the doubling tiers.
+    const stack=split && state.battlePhase==='result' && stock<=1536 && stock<=limit && stock>=12 &&
       !sizes.includes(stock) ? {amount:stock,gain:price(stock)} : undefined;
     if (damage<total*.8 || limit<36) return stack ? {primary,tails,stack} : tails.length?{primary,tails}:primary;
     const series=start=>{
@@ -432,7 +432,8 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const speed=plans?.length===1 && plans[0]?.item==='speed_up' &&
       plans[0].amount===stock && stock>=20;
     const rate=Array.isArray(plans) && plans.length===3 && target===stock &&
-      [48,96,192].includes(plans[0]?.amount) && stock>=plans[0].amount &&
+      ([48,96,192,384,768,1536].includes(plans[0]?.amount) ||
+        (stock>=12 && stock<=1536 && plans[0]?.amount===stock)) && stock>=plans[0].amount &&
       plans.every(p=>p?.item==='crit_rate_up' && p.amount===plans[0].amount) &&
       new Set(plans.map(p=>p.id)).size===3;
     const remainder=Array.isArray(plans) && plans.length===3 && target===stock && [2,3].includes(stock) &&
@@ -628,6 +629,7 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
     const supply20Extra=supplyTable && (!surplus || !!surplusCarry) && state.itemInventory.speed_up>26;
     const splitRate=rateCapped && damageOf(rateCapped)>=total*.99 && state.itemInventory?.crit_rate_up>=12;
     const rateTotal=rateCapped?total-damageOf(rateCapped):total;
+    const rateRooms=splitRate && !battle && !blocked() && !state.battleFever ? {} : undefined;
     return {
       view, epoch: lock.epoch, paused: !!blocked(), focused, reason,rateCapped,smallCarrySpeed,doseTicket:lock.doseTicket,
       mode: state.battleMode, phase: state.battlePhase, play: Math.floor(state.totalPlayTimeSeconds),
@@ -661,10 +663,12 @@ export function observe(state, invitations, joinLevel, modalOpen, challenge, unl
           return rateTotal>0 && u.id!==rateCapped && damage>=rateTotal*0.005 ?
             [[u.id,[Math.round(damage),critMarginal(u),rateCurve(u,damage,rateTotal,refill,splitRate)]]] : [];
         })) : null,
+      rateRooms,
       rateCurves: state.battlePhase==='result' && state.battleMode==='normal' && !blocked() &&
         !state.battleFever && calculateStats ? Object.fromEntries(owned.flatMap(u=>{
           if (u.id===rateCapped) return [];
           const curve=rateCurve(u,damageOf(u.id),rateTotal,refill,splitRate);
+          if (curve && rateRooms) rateRooms[u.id]={room:rateRoom(u),rate:getBaseStats(u).critRate};
           return curve ? [[u.id,curve]] : [];
         })) : null,
       critReturns: state.battlePhase === 'result' && state.battleMode === 'normal' && !blocked() &&

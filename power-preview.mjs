@@ -202,11 +202,15 @@ export async function previewSpeed(capture,first,plan,run=parallelPanels) {
 // Keep one complete 40-seed run per worker. The first variant is an
 // unmodified control, independent of the three equal-size rate trials.
 export async function previewRate(capture,first,plans,stock,run=parallelPanels) {
-  if (plans?.length!==3 || ![48,96,192].includes(plans[0]?.amount) ||
+  const amount=plans?.[0]?.amount;
+  if (plans?.length!==3 || !([48,96,192,384,768,1536].includes(amount) ||
+        (amount===stock && stock>=12 && stock<=1536)) ||
       !Number.isSafeInteger(stock) || stock<plans[0].amount ||
       !plans.every(p=>p?.item==='crit_rate_up' && p.amount===plans[0].amount) ||
       new Set(plans.map(p=>p.id)).size!==3) return;
-  return equalPanels(capture,first,plans,stock,run,4000);
+  // A speculative opening starts before the live control. The capture
+  // also bounds the budget by the actual remaining time minus 1.8 s.
+  return equalPanels(capture,first,plans,stock,run,first.resultLeft>=8 ? 7200 : 4000);
 }
 
 // No dose expansion for a remainder. Keep the live control and live

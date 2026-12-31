@@ -16,7 +16,7 @@ export function confirmedRateBatch(plan) {
   if (capped!=null) {
     const eligible=row=>Array.isArray(row) && row.length===3 && row.every(Number.isFinite) &&
       row[0]>0 && row[1]>=(comparison!=null || trials ? .99 : .9)*row[0] && row[1]<row[0] &&
-      row[2]>=(trials ? .0005 : comparison!=null ? .1 : .9)*(row[0]-row[1]) && row[2]<=row[0]-row[1];
+      row[2]>=(trials ? (curve.perUnit===true ? .000001 : .0005) : comparison!=null ? .1 : .9)*(row[0]-row[1]) && row[2]<=row[0]-row[1];
     if (item!=='crit_rate_up' || typeof capped.id!=='string' || !capped.id || capped.id===plan.id ||
         !Number.isFinite(capped.rate) || capped.rate<0 || (capped.rate<100 && capped.room!==0) ||
         !eligible(capped.native) || share!==capped.native[2]/capped.native[0] ||
@@ -27,9 +27,10 @@ export function confirmedRateBatch(plan) {
   }
   if (trials!=null) {
     const intervals=curve.intervals;
-    const residual=stock<48 && curve.perUnit===true && amount>=12 &&
-      (amount===stock || amount===24 || amount===12);
-    if (!dominantRate || (!residual && ![48,96,192].includes(amount)) || !Number.isSafeInteger(stock) || stock<amount ||
+    // Only matched raw counters can confirm a larger or odd batch.
+    const measured=curve.perUnit===true && amount>=12 && amount<=1536 &&
+      (amount===stock || [384,768,1536].includes(amount) || (stock<48 && [12,24].includes(amount)));
+    if (!dominantRate || (!measured && ![48,96,192].includes(amount)) || !Number.isSafeInteger(stock) || stock<amount ||
         !Number.isSafeInteger(used) || used<0 || !Array.isArray(intervals) || intervals.length!==3 ||
         !intervals.every(v=>Number.isFinite(v) && v>0) ||
         expectedGain!==Math.round(capped.native[2]*(intervals.reduce((a,b)=>a+b,0)/3)) ||

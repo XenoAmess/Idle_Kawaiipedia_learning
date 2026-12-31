@@ -356,11 +356,10 @@ export function secondaryDelay(s,plan,baseline,training,now,spent,qualification,
   // A stale qualification estimate does not make a negligible secondary
   // dose worthwhile. Recheck after the next forecast without treating
   // the old rank, loadout or amount as an active reservation.
-  // The last two well gates each add five members. Do not discard
-  // surplus as rounding-scale secondary gains after tier eighteen.
-  // This is a bounded scheduling hold, never a training price.
-  const lateWell=lateWellCarry(s);
-  const keep=lateWell?5000:s.raidBest===7?2500:0;
+  // For 25/30 members, 5000 is a search budget, not stock to bank.
+  // A verified direct promotion (or its timing hold) already takes
+  // precedence in attempt(). No speculative floor after tier eighteen.
+  const keep=s.raidBest===7?2500:0;
   if (issue && !s.focused && !s.paused && Number.isSafeInteger(stock) && stock>=48 &&
       Number.isSafeInteger(plan.amount) && plan.amount>0 && plan.amount<=stock && stock-plan.amount<keep &&
       [plan.share,plan.observedShare].every(v=>Number.isFinite(v) && v>=0 && v<1e-6) &&
@@ -971,7 +970,7 @@ export class Dosing {
       secondaryDelay(s,plan,comparison.baseline,training,now,this.saved.raidSpend,this.qualification,this.rateReserve);
     if (secondary) {
       const recheck=secondary==='recheck negligible secondary rate';
-      this.hold[item]=recheck ? now+(s.raidBest>=8?300000:90000) : secondary.endsWith('-member qualification') ?
+      this.hold[item]=recheck ? now+90000 : secondary.endsWith('-member qualification') ?
         this.qualification.at+120000 : secondary==='preserving rate for twenty-member candidate' ?
           Math.min(now+180000,this.rateReserve.at+300000) : now+180000;
       this.secondary={at:now,until:this.hold[item],epoch:s.epoch,carry:s.rateCapped,
@@ -988,9 +987,10 @@ export class Dosing {
     const rejection={reason:'insufficient evidence'};
     if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan,rejection))) {
       this.hold[item] = now + 300000;
-      return {event:'elixir-deferred',item,...rejection};
+      return {event:'elixir-deferred',item,...rejection,...(trace.rateStart?{timing:trace}:{})};
     }
     const result=await this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated,stopped});
+    if (trace.rateStart) result.timing=trace;
     if (afterRate && result.verified) {
       if (twenty) result.beforeSurplusRate=s.items.crit_rate_up;
       else result.afterRateHold=held.stock;

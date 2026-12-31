@@ -224,6 +224,16 @@ test('validate full rate control and three same-size challengers against the set
       return rows;
     });
   assert.deepEqual(await quote(),prices);
+  for (const [stock,amount,budget] of [[5727,768,7200],[586,586,7200],[5727,1536,7200],[5727,1537,0]]) {
+    let used=0;
+    const batch=plans.map(p=>({...p,amount}));
+    const run=remaining=>previewRate(async()=>({snapshot,remaining,variants:batch.map(p=>({...p,base:{}}))}),
+      {...first,resultLeft:9.75},batch,stock,async(s,v,millis)=>{used=millis;return prices;});
+    await run(9.5);
+    assert.equal(used,budget);
+    await run(6);
+    assert.equal(used,budget?4200:0);
+  }
   assert.equal(await quote({...input,remaining:3}),undefined);
   assert.equal(await quote({...input,variants:variants.toReversed()}),undefined);
   assert.equal(await quote(input,prices.slice(1)),undefined);

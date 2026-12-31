@@ -199,18 +199,22 @@ export async function screenPower(api,s,item,stopped,report={}) {
     pool,ids:plans.slice(0,3).map(p=>p.id),elapsed:Math.round(performance.now()-tick)};
 }
 
-function splitTrials(baseline,rounds,carry,stock) {
+function splitTrials(baseline,rounds,carry,stock,perUnit=false) {
   const recent=rounds.slice(-3);
   const residual=baseline.damage-carry.dps*30;
   // A new Zenith unit can take over nearly all remaining damage at
   // zero prior doses. Do not exclude it or require a prior small dose.
-  const ranked=baseline.units.filter(u=>u!==carry && u.dps*30>=residual*.0005 &&
-    rounds.every(r=>r.byUnit[u.id]>=(r.damage-r.byUnit[carry.id])*.0005));
+  // A tiny third contributor can fall below the old cutoff and block
+  // *all* comparisons. Only widen when every counter will be checked.
+  const floor=perUnit ? .000001 : .0005;
+  const ranked=baseline.units.filter(u=>u!==carry && u.dps*30>=residual*floor &&
+    rounds.every(r=>r.byUnit[u.id]>=(r.damage-r.byUnit[carry.id])*floor));
   // The strongest recipient may have only one small tier left before
   // saturation. Choose by expected total gain per settlement, then do
   // three equal live comparisons at that size, never mix their returns.
   let best;
-  const tiers=stock<48 ? new Set([stock,24,12]) : [192,96,48];
+  const tiers=stock<48 ? new Set([stock,24,12]) : perUnit
+    ? new Set([...(stock<=1536?[stock]:[]),1536,768,384,192,96,48]) : [192,96,48];
   for (const amount of tiers) {
     if (amount>stock) continue;
     const index=Math.log2(amount/3);
@@ -232,6 +236,18 @@ function splitTrials(baseline,rounds,carry,stock) {
     if (!best || pool[0].expectedGain>best.pool[0].expectedGain) best={amount,pool:pool.slice(0,3)};
   }
   return best;
+}
+
+// Only speculate on identities and amount. Rebuild the entire ranking
+// from the live control before using any of the four worker prices.
+function rateHint(first,rounds,stock) {
+  if (!first.rateRooms || !first.contributions || !(first.lastDamage>0)) return;
+  const carry={id:first.rateCapped,dps:first.contributions[first.rateCapped]/30};
+  if (!(carry.dps>0 && carry.dps*30<first.lastDamage)) return;
+  const units=Object.entries(first.rateRooms).map(([id,{room,rate}])=>({
+    id,rateRoom:room,dps:first.contributions[id]/30,base:{critRate:rate}
+  }));
+  return splitTrials({units,damage:first.lastDamage},rounds,carry,stock,true);
 }
 
 export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false, timing={}, opening) {
@@ -337,6 +353,14 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     } catch { return; }
   };
   const early=screened ? preview(prepared.ids) : undefined;
+  const ratePreview=async requests=>{
+    try { return await api.previewRate(first,requests,stock); }
+    catch { return; }
+  };
+  const predicted=split && api.elixirControl && api.previewRate && first.resultLeft>=8 &&
+    os.availableParallelism()>=16 && rateHint(first,rounds,stock);
+  const ahead=predicted && predicted.pool.map(({unit})=>({id:unit.id,item,amount:predicted.amount}));
+  const rateWork=ahead && ratePreview(ahead);
   // A remainder has no intermediate doses. Reprice all three exact
   // amounts and an unmodified control during the two live panels.
   const remainder=smallRemainder && currentScreen && new Set(prepared.ids).size===3 ?
@@ -404,7 +428,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const carry=rate && baseline.units.find(u=>u.id===first.rateCapped &&
     (u.rateRoom===0 || u.base.critRate>=100) && u.dps*30>=base*.99 && u.dps*30<base);
   if (carry && split) {
-    const trials=splitTrials(baseline,rounds,carry,stock);
+    const trials=splitTrials(baseline,rounds,carry,stock,!!control);
     if (trials) {
       const {amount,pool}=trials;
       const prices=[];
@@ -412,12 +436,15 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       // Run the first live challenger alongside four independent full
       // trajectories. Check both native prefixes per unit, even if the
       // rounded team totals are indistinguishable.
-      const attempt=control && api.previewRate && amount>=48 && first.resultLeft>=8 &&
+      const attempt=control && api.previewRate && (amount>=48 || amount===stock) && first.resultLeft>=8 &&
         first.roster===control.units.length;
-      const parallel=attempt ? Promise.resolve().then(()=>api.previewRate(first,requests,stock))
-        .catch(()=>undefined) : undefined;
+      const match=ahead && ahead.every(p=>p.amount===amount && requests.some(q=>q.id===p.id));
+      if (attempt) timing.rateStart=match?'overlap':ahead?'reranked':'control';
+      const parallel=attempt ? match ? rateWork : ratePreview(requests) : undefined;
       const live=await panels(requests[0],!!control);
-      const copy=await parallel;
+      const raw=await parallel;
+      const copy=match && raw?.length===4 ?
+        [raw[0],...requests.map(q=>raw[1+ahead.findIndex(p=>p.id===q.id)])] : raw;
       if (copy && (copy.length!==4 || !samePanels(control,copy[0],first.roster) ||
           !samePanels(live,copy[1],first.roster))) throw Error('Rate replay mismatch');
       if (attempt) timing.rate=copy?'matched':'unavailable';

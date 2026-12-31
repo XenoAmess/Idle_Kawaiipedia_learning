@@ -1315,13 +1315,16 @@ test('two consecutive expired capped rate quotes free power turns without spendi
   }
 });
 
-test('a new well rematch must not release negligible secondary chance doses into the next five slots',()=>{
+test('the expansion search ceiling never banks idle well stock in the absence of a priced promotion',()=>{
   const state={...s,raidBest:8,well:{},stage20Pack:false,supply20:false,
     rateCapped:'a',surplusCarry:'a',items:{crit_rate_up:2669}};
   const x={amount:192,share:7.51e-15,observedShare:6.86e-15,gain:4.05e14,expectedGain:3.84e14};
   const check=(patch={},plan={})=>secondaryDelay({...state,...patch},{...x,...plan},9.77e29,null,1000);
-  for (const patch of [{},{raidBest:9},{items:{crit_rate_up:5191}}])
-    assert.equal(check(patch),'recheck negligible secondary rate');
+  for (const raidBest of [8,9]) for (const crit_rate_up of [192,2669,5000,5191,5727]) {
+    const patch={raidBest,items:{crit_rate_up}};
+    assert.equal(check(patch),undefined);
+    assert.equal(check(patch,{amount:3}),'waiting for measured secondary batch');
+  }
   for (const patch of [{raidBest:10},{well:null},{stage20Pack:true},{supply20:true},{surplusCarry:'x'},
       {focused:true},{paused:true},{items:{crit_rate_up:5192}}])
     assert.equal(check(patch),undefined);

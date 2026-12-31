@@ -1014,6 +1014,15 @@ test('only a permanently capped carry can leave the critical denominator, never 
   assert.equal(s.contributions.a,990);
   assert.equal(s.rateCurves.b.primary.length,5);
   assert.equal(s.rateCurves.a,undefined);
+  assert.deepEqual(s.rateRooms.b,{room:4400,rate:12});
+  state.itemInventory.crit_rate_up=5727;
+  state.lastBattleDamage.byUnit.b=.0001;
+  const thin=api.snapshot().rateCurves.b;
+  assert.equal(thin.length,10);
+  assert.ok(thin[9]>thin[8]);
+  state.itemInventory.crit_rate_up=767;
+  assert.ok(api.snapshot().rateCurves.b.stack.gain>thin[7]);
+  state.lastBattleDamage.byUnit.b=9;
   state.itemInventory.crit_rate_up=43;
   const quote=api.snapshot().rateCurves.b;
   assert.equal(quote.stack.amount,43);

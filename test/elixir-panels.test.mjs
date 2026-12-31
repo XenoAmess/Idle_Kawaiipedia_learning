@@ -239,6 +239,56 @@ test('price small critical gains against matched counters, including all teammat
   }
 });
 
+test('overlap equal rate trials, rebuild the ranking and recheck large doses even with a thin third ally',async t=>{
+  t.mock.method(os,'availableParallelism',()=>24);
+  const item='crit_rate_up',guard=Function('return ('+confirmedRateBatch.toString()+')')();
+  const byUnit={a:999000000,b:600000,c:399990,d:10};
+  const units=Object.entries(byUnit).map(([id,dps])=>({id,dps,rateRoom:id==='a'?0:1800,
+    base:{critRate:40,critMult:5},uses:{[item]:0}}));
+  const curve=[3,6,12,24,48,96,192,384,768,1536].map(n=>n/10000);
+  const rateRooms=Object.fromEntries(['b','c','d'].map(id=>[id,{room:1800,rate:40}]));
+  const state={epoch:8,endTick:100,roster:4,items:{[item]:5727},mode:'normal',phase:'result',
+    resultLeft:9.75,view:'home',fever:{},rateCapped:'a',lastDamage:1e9,rateRooms,
+    contributions:{...byUnit,b:399990,c:600000}};
+  const rounds=Array.from({length:3},()=>({byUnit,damage:1e9,rateCapped:'a',
+    settledRates:{b:curve,c:curve,d:curve}}));
+  const panel=(p={})=>{
+    const counters={},delta=Math.round((byUnit[p.id]||0)*30*(p.amount||0)/10000);
+    for(const n of [8,40]) counters[n]=units.map(({id,dps})=>[id,(30*dps+(id===p.id?delta:0))*n]);
+    return {epoch:8,units,prefixDps:units.map(u=>u.dps),damage:3e10+delta,screen:3e10+delta,counters};
+  };
+  const events=[];
+  const api={read:async()=>state,elixirControl:async()=>{events.push('control');return panel();},
+    elixirPanels:async p=>{events.push('live '+p.id);return panel(p);},
+    previewRate:async(s,plans)=>{events.push(plans.map(p=>p.id).join('')+plans[0].amount);
+      return [panel(),...plans.map(panel)];}};
+  const run=async(amount,route='overlap')=>{
+    const timing={};
+    const result=await compareElixirs(api,item,3,rounds,true,[],true,0,null,false,timing);
+    const plan=selectRecipient(result.finalists,rounds);
+    assert.equal(plan.id,'b');
+    assert.equal(plan.amount,amount);
+    assert.equal(guard(plan),true);
+    assert.equal(guard({...plan,stock:amount-1}),false);
+    assert.equal(guard({...plan,curve:{...plan.curve,perUnit:false}}),false);
+    assert.equal(timing.rateStart,route);
+    assert.equal(timing.rate,'matched');
+    return events.splice(0);
+  };
+  assert.deepEqual(await run(1536),['cbd1536','control','live b']);
+  units[1].rateRoom=1016;
+  assert.deepEqual(await run(768,'reranked'),['cbd1536','control','bcd768','live b']);
+  rateRooms.b.room=1016;
+  rounds[0].settledRates.d=curve.slice(0,8);
+  assert.deepEqual(await run(384),['cbd384','control','live b']);
+  state.items[item]=521;
+  for (const r of rounds) for(const id of ['b','c','d'])
+    r.settledRates[id]={primary:curve,stack:{amount:521,gain:.0521}};
+  assert.deepEqual(await run(521),['cbd521','control','live b']);
+  rounds[0].settledRates.d.stack.amount=520;
+  assert.deepEqual(await run(384),['cbd384','control','live b']);
+});
+
 test('use three matching stack quotes below 48, otherwise fall back to a measured tier',async()=>{
   const guard=Function('return ('+confirmedRateBatch.toString()+')')();
   const s={epoch:8,endTick:100,items:{},mode:'normal',phase:'result',
