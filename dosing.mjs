@@ -480,6 +480,7 @@ export class Dosing {
     if (s.paused || s.focused || s.mode!=='normal' || s.fever?.running) {
       this.powerRetry=undefined;
       this.rateTurn=undefined;
+      this.smallerRate=undefined;
     }
     const estimates=this.critical.observe(s,sample);
     if (this.formation !== s.formation || this.equipped !== s.equipped ||
@@ -946,7 +947,15 @@ export class Dosing {
     const trace={};
     let comparison;
     const early=!accelerated && now-this.saved.last<120000;
-    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared,false,trace,{state:s,at:now}); }
+    // A noisy high tier can repeat indefinitely with fixed seeds. Carry
+    // only a smaller ceiling into the next identical opening, no prices.
+    const retry=this.smallerRate;
+    this.smallerRate=undefined;
+    const rateCeiling=item==='crit_rate_up' && retry && s.items[item]===retry.stock &&
+      now>retry.at && now-retry.at<30000 && s.endTick===retry.tick+100 &&
+      ['epoch','formation','progress','equipped','rateCapped'].every(k=>retry[k]===s[k]) ?
+      retry.ceiling : undefined;
+    try { comparison = await compareElixirs(api,item,item === 'speed_up' ? 1 : 3,this.rounds,true,speedHints,!early,supplyRates(this.saved.flow,now)?.items[item].rate,this.prepared,false,trace,{state:s,at:now,rateCeiling}); }
     catch (err) {
       // An expired quote has no pending mutation. A longer global cooldown
       // would waste safe openings for the other items.
@@ -1019,11 +1028,22 @@ export class Dosing {
     }
     const rejection={reason:'insufficient evidence'};
     if (!plan || (item==='speed_up' && plan.amount>1 && !speedBatchReady(plan,rejection))) {
+      const top=comparison.finalists?.[0];
+      if (!rateCeiling && !plan && item==='crit_rate_up' && s.rateCapped &&
+          top?.curve?.perUnit && top.curve.trials?.length===3 && top.amount>192 &&
+          top.screen>0 && top.gain>0 && (top.screen*2<top.gain || top.gain*2<top.screen)) {
+        const {epoch,formation,progress,equipped,rateCapped}=s;
+        const ceiling=Math.floor(top.amount/2);
+        this.smallerRate={epoch,formation,progress,equipped,rateCapped,stock:s.items[item],
+          tick:s.endTick,at:now,ceiling};
+        return {event:'elixir-deferred',item,reason:'unstable rate comparison',amount:top.amount,
+          ceiling,screen:top.screen,gain:top.gain,timing:trace};
+      }
       this.hold[item] = now + 300000;
       return {event:'elixir-deferred',item,...rejection,...(trace.rateStart?{timing:trace}:{})};
     }
     const result=await this.commitDose(api,s,now,plan,comparison,{early,promoted,accelerated,stopped});
-    if (trace.rateStart) result.timing=trace;
+    if (trace.rateStart || rateCeiling) result.timing={...trace,...(rateCeiling?{rateCeiling}:{})};
     if (afterRate && result.verified) {
       if (twenty) result.beforeSurplusRate=s.items.crit_rate_up;
       else result.afterRateHold=held.stock;

@@ -3,7 +3,7 @@ import os from 'node:os';
 import assert from 'node:assert/strict';
 import {observe} from '../renderer.mjs';
 import {compareElixirs,screenPower} from '../elixirs.mjs';
-import {selectRecipient} from '../dosing.mjs';
+import {Dosing,selectRecipient} from '../dosing.mjs';
 import {confirmedRateBatch} from '../rate-batch.mjs';
 
 test('read the first eight samples and all forty in order from one hypothetical trial',async t=>{
@@ -303,6 +303,47 @@ test('overlap equal rate trials, rebuild the ranking and recheck large doses eve
   rounds[0].rateEdges[552].d=.0552;
   rateRooms.b.room=units[1].rateRoom=551;
   assert.deepEqual(await run(384),['bcd384','control','live b']);
+});
+
+test('retry a noisy large rate comparison exactly once with fresh smaller trials on the same build',async()=>{
+  const item='crit_rate_up',byUnit={a:999000,b:600,c:300,d:100};
+  const units=Object.entries(byUnit).map(([id,dps])=>({id,dps,rateRoom:id==='a'?0:1800,
+    base:{critRate:40,critMult:5},uses:{[item]:0}}));
+  const curve=[3,6,12,24,48,96,192,384,768,1536].map(n=>n/10000);
+  const s={epoch:8,endTick:100,roster:4,items:{[item]:3431},mode:'normal',phase:'result',invites:[],
+    resultLeft:9.75,view:'home',fever:{},rateCapped:'a',formation:'f',progress:'p',equipped:'e'};
+  for (const mode of ['valid','changed','still noisy']) {
+    const d=new Dosing(),calls=[];
+    d.rounds=Array.from({length:3},()=>({byUnit,damage:1e6,rateCapped:'a',settledRates:{b:curve,c:curve,d:curve}}));
+    let live=s;
+    const panel=(p={})=>{
+      const counters={},amount=p.amount||0,delta=Math.round((byUnit[p.id]||0)*30*amount/10000);
+      const noisy=p.id==='b' && (amount===1536 || mode==='still noisy');
+      for(const n of [8,40]) counters[n]=units.map(({id,dps})=>
+        [id,(30*dps+(id===p.id?delta*(noisy && n===40?100:1):0))*n]);
+      return {epoch:8,units,prefixDps:units.map(u=>u.dps),damage:3e7+delta*(noisy?100:1),screen:3e7+delta,counters};
+    };
+    const api={canDose:true,read:async()=>live,elixirControl:async()=>{calls.push(0);return panel();},
+      elixirPanels:async p=>{calls.push(p.amount);return panel(p);},
+      dose:async p=>{
+        assert.equal(mode,'valid');
+        assert.equal(p.amount,768);
+        return {verified:confirmedRateBatch(p)};
+      }};
+    const first=await d.attempt(api,s,5000);
+    assert.equal(first.reason,'unstable rate comparison');
+    assert.equal(first.ceiling,768);
+    assert.equal(d.saved.pending,undefined);
+    live={...s,endTick:200,progress:mode==='changed'?'updated':'p'};
+    const second=await d.attempt(api,live,25000);
+    const n=mode==='changed'?1536:768;
+    assert.deepEqual(calls,[0,1536,1536,1536,0,n,n,n]);
+    if (mode==='valid') assert.equal(second.verified,true);
+    if (mode==='still noisy') {
+      assert.equal(second.reason,'insufficient evidence');
+      assert.equal(d.pick({...live,endTick:300},45000),undefined);
+    }
+  }
 });
 
 test('use three matching stack quotes below 48, otherwise fall back to a measured tier',async()=>{

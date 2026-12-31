@@ -199,7 +199,7 @@ export async function screenPower(api,s,item,stopped,report={}) {
     pool,ids:plans.slice(0,3).map(p=>p.id),elapsed:Math.round(performance.now()-tick)};
 }
 
-function splitTrials(baseline,rounds,carry,stock,perUnit=false) {
+function splitTrials(baseline,rounds,carry,stock,perUnit=false,ceiling=Infinity) {
   const recent=rounds.slice(-3);
   const residual=baseline.damage-carry.dps*30;
   // A new Zenith unit can take over nearly all remaining damage at
@@ -223,7 +223,7 @@ function splitTrials(baseline,rounds,carry,stock,perUnit=false) {
         recent.every(r=>r.rateEdges?.[n])) edges.add(n);
   }
   for (const amount of [...tiers,...edges]) {
-    if (amount>stock) continue;
+    if (amount>stock || amount>ceiling) continue;
     const fill=edges.has(amount);
     const index=Math.log2(amount/3);
     const pool=[];
@@ -254,14 +254,14 @@ function rateRequests({pool,amount,fill}) {
 
 // Only speculate on identities and amount. Rebuild the entire ranking
 // from the live control before using any of the four worker prices.
-function rateHint(first,rounds,stock) {
+function rateHint(first,rounds,stock,ceiling) {
   if (!first.rateRooms || !first.contributions || !(first.lastDamage>0)) return;
   const carry={id:first.rateCapped,dps:first.contributions[first.rateCapped]/30};
   if (!(carry.dps>0 && carry.dps*30<first.lastDamage)) return;
   const units=Object.entries(first.rateRooms).map(([id,{room,rate}])=>({
     id,rateRoom:room,dps:first.contributions[id]/30,base:{critRate:rate}
   }));
-  return splitTrials({units,damage:first.lastDamage},rounds,carry,stock,true);
+  return splitTrials({units,damage:first.lastDamage},rounds,carry,stock,true,ceiling);
 }
 
 export async function compareElixirs(api, item, limit = Infinity, rounds = [], expand = false, hints, allowPower = false, supply=0, prepared, secondPower=false, timing={}, opening) {
@@ -372,7 +372,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
     catch { return; }
   };
   const predicted=split && api.elixirControl && api.previewRate && first.resultLeft>=8 &&
-    os.availableParallelism()>=16 && rateHint(first,rounds,stock);
+    os.availableParallelism()>=16 && rateHint(first,rounds,stock,opening?.rateCeiling);
   const ahead=predicted && rateRequests(predicted);
   const rateWork=ahead && ratePreview(ahead);
   // A remainder has no intermediate doses. Reprice all three exact
@@ -442,7 +442,7 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
   const carry=rate && baseline.units.find(u=>u.id===first.rateCapped &&
     (u.rateRoom===0 || u.base.critRate>=100) && u.dps*30>=base*.99 && u.dps*30<base);
   if (carry && split) {
-    const trials=splitTrials(baseline,rounds,carry,stock,!!control);
+    const trials=splitTrials(baseline,rounds,carry,stock,!!control,opening?.rateCeiling);
     if (trials) {
       const {amount,pool}=trials;
       const prices=[];
