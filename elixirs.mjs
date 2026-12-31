@@ -1,6 +1,6 @@
 import os from 'node:os';
 import { doseTarget } from './elixir-flow.mjs';
-import { samePanels } from './power-preview.mjs';
+import { constantBystander, samePanels } from './power-preview.mjs';
 import { confirmedRateBatch } from './rate-batch.mjs';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -458,8 +458,12 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
       const parallel=attempt ? match ? rateWork : ratePreview(requests) : undefined;
       const live=await panels(requests[0],!!control);
       const raw=await parallel;
-      const copy=match && raw?.length===4 ?
+      let copy=match && raw?.length===4 ?
         [raw[0],...requests.map(q=>raw[1+ahead.findIndex(p=>p.id===q.id)])] : raw;
+      if (copy && !samePanels(live,copy[1],first.roster)) {
+        const aligned=constantBystander(control,live,copy,1,requests.map(p=>p.id),first.roster);
+        if (aligned) { copy=aligned;timing.constantMatched=true; }
+      }
       if (copy && (copy.length!==4 || !samePanels(control,copy[0],first.roster) ||
           !samePanels(live,copy[1],first.roster))) throw Error('Rate replay mismatch');
       if (attempt) timing.rate=copy?'matched':'unavailable';
@@ -556,6 +560,10 @@ export async function compareElixirs(api, item, limit = Infinity, rounds = [], e
         return result;
       })]);
       if (!checkFull) cached.set(carry.id,actual);
+      if (copy && !samePanels(actual,copy.panels[checkFull?4:0],baseline.units.length)) {
+        const aligned=constantBystander(control,actual,copy.panels,checkFull?4:0,ids,baseline.units.length);
+        if (aligned) { copy.panels=aligned;timing.constantMatched=true; }
+      }
       const match=copy && samePanels(actual,copy.panels[checkFull?4:0],baseline.units.length) &&
         (!checkFull || (small ?? await sample(8,carry)).damage===copy.panels[0]?.screen);
       parallel={status:match?'matched':copy?'mismatch':order?'unavailable':'shortlist changed',

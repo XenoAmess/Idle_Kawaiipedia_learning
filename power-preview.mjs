@@ -139,10 +139,38 @@ function validPrice(panel,roster,seconds=30,samples=40) {
   return [8,samples].every(n=>{
     const total=panel?.[n===8?'screen':'damage'],rows=panel?.counters?.[n];
     return Number.isInteger(total) && total>0 && Array.isArray(rows) && rows.length===roster &&
-      rows.every(([id,v])=>typeof id==='string' && Number.isFinite(v) && v>=0) &&
+      rows.every(row=>Array.isArray(row) && row.length===2 && typeof row[0]==='string' &&
+        Number.isFinite(row[1]) && row[1]>=0) &&
       new Set(rows.map(([id])=>id)).size===roster &&
       Math.round(rows.reduce((sum,[,v])=>sum+v/n/seconds,0)*seconds)===total;
   });
+}
+
+// Different runtimes can round a constant bystander one representable
+// double apart. Only substitute a single unchanged, untargeted unit,
+// with identical 8-seed counters, identical rounded DPS and exactly zero
+// delta on both sides. Recompute every team total before and after.
+export function constantBystander(control,live,prices,index,ids,size) {
+  const rows=p=>p?.counters?.[40];
+  const checked=prices?.[index];
+  if (!Array.isArray(prices) || prices.length<4 || !checked ||
+      !Array.isArray(ids) || ids.length!==3 || new Set(ids).size!==3 ||
+      !Number.isSafeInteger(size) || size<4 ||
+      ![control,live,...prices].every(p=>validPrice(p,size)) ||
+      !ids.every(id=>rows(live).some(([key])=>key===id))) return;
+  const differences=rows(live).flatMap(([id,v],i)=>
+    rows(checked)[i][0]!==id || rows(checked)[i][1]!==v ? [i] : []);
+  if (differences.length!==1) return;
+  const i=differences[0],[id,v]=rows(live)[i],u=rows(checked)[i][1];
+  if (ids.includes(id) || !(v>0 && u>0) || Math.round(v/40/30)!==Math.round(u/40/30)) return;
+  const [a,b]=new BigUint64Array(new Float64Array([v,u]).buffer);
+  if (a-b!==1n && b-a!==1n) return;
+  const prefix=live.counters[8][i][1];
+  const fixed=(p,value)=>rows(p)[i][0]===id && rows(p)[i][1]===value &&
+    p.counters[8][i][0]===id && p.counters[8][i][1]===prefix;
+  if (!fixed(control,v) || !fixed(live,v) || !prices.every(p=>fixed(p,u))) return;
+  const resolved=prices.map(p=>({...p,counters:{...p.counters,40:rows(p).with(i,[id,v])}}));
+  if (resolved.every(p=>validPrice(p,size)) && samePanels(live,resolved[index],size)) return resolved;
 }
 
 export async function previewPower(capture,first,plans,stock,run=parallelPanels,trace={},target=stock) {

@@ -1,7 +1,43 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import os from 'node:os';
-import {powerBudget,powerSeries,powerSession,previewPower,previewRate,previewRemainder,previewSpeed,samePanels} from '../power-preview.mjs';
+import {constantBystander,powerBudget,powerSeries,powerSession,previewPower,previewRate,previewRemainder,previewSpeed,samePanels} from '../power-preview.mjs';
+
+test('only a constant non-recipient one double away can be reconciled without changing any gain',()=>{
+  const observed=431869365449616.94,local=431869365449616.9;
+  const ids=['a','b','c'];
+  const panel=(extra,v)=>{
+    const counters={};
+    for (const n of [8,40]) counters[n]=[['lead',1e32*n],['a',(1000+extra)*n],['b',400*n],
+      ['c',100*n],['other',n===8?84869624237579.97:v]];
+    return {counters,damage:1e32,screen:1e32};
+  };
+  const control=panel(0,observed),live=panel(1,observed);
+  const prices=[0,1,2,3].map(k=>panel(k,local));
+  assert.equal(samePanels(live,prices[1],5),false);
+  const fixed=constantBystander(control,live,prices,1,ids,5);
+  assert.ok(samePanels(control,fixed[0],5) && samePanels(live,fixed[1],5));
+  assert.equal(prices[1].counters[40][4][1],local);
+  for(const n of [8,40]) for (const i of [1,2,3]) {
+    const delta=p=>p[i].counters[n].map(([,v],k)=>v-p[0].counters[n][k][1]);
+    assert.deepEqual(delta(fixed),delta(prices));
+  }
+  for (const mutate of [
+    p=>p[2].counters[40][4][1]=observed,
+    p=>p.forEach(q=>q.counters[40][4][1]-=.0625),
+    p=>p[1].counters[40][1][1]++,
+    p=>p[2].counters[8][4][1]++,
+    p=>p[1].counters[8][1][1]++,
+    p=>p[3].damage*=2,
+    p=>p[3].counters[8][4]=null
+  ]) {
+    const copy=structuredClone(prices);
+    mutate(copy);
+    assert.equal(constantBystander(control,live,copy,1,ids,5),undefined);
+  }
+  assert.equal(constantBystander(control,live,prices,1,['a','b','other'],5),undefined);
+  assert.equal(constantBystander(panel(0,local),live,prices,1,ids,5),undefined);
+});
 
 test('keep a full native power trajectory per worker and validate every counter',async()=>{
   const snapshot={world:{units:{a:{id:'a',position:1},b:{id:'b',position:2},c:{id:'c',position:3}}},
