@@ -463,7 +463,10 @@ export class Dosing {
     return supplyRates(flow,now);
   }
   record(s, sample) {
-    if (s.paused || s.focused || s.mode!=='normal' || s.fever?.running) this.powerRetry=undefined;
+    if (s.paused || s.focused || s.mode!=='normal' || s.fever?.running) {
+      this.powerRetry=undefined;
+      this.rateTurn=undefined;
+    }
     const estimates=this.critical.observe(s,sample);
     if (this.formation !== s.formation || this.equipped !== s.equipped ||
         this.epoch !== s.epoch || this.progress !== s.progress) {
@@ -577,6 +580,15 @@ export class Dosing {
       if (elapsed+lookahead<interval || (!lookahead && this.saved.study)) return;
       const order=rotation.filter(eligible).sort((a,b)=>
         (this.saved.usedAt?.[a]??0)-(this.saved.usedAt?.[b]??0) || s.items[b]-s.items[a]);
+      // Two consecutive power timeouts can otherwise take every opening.
+      // Offer one turn to an eligible rate batch, never bypass speed,
+      // training holds, a different build or any live comparison.
+      const turn=this.rateTurn;
+      if (turn && order[0]===turn.item && order.includes('crit_rate_up') &&
+          s.endTick===turn.tick+100 && now>=turn.at && now-turn.at<30000 &&
+          s.items[turn.item]===turn.stock && s.items.crit_rate_up>=192 &&
+          ['epoch','formation','equipped','progress'].every(k=>s[k]===turn[k]))
+        return 'crit_rate_up';
       return freshPowerPair(order,s,this.saved,now,this.rounds,lookahead>0,this.speedProof,this.auditingSpeed,
         trainingRate?undefined:this.rateReserve) ??
         backlogHead(order,s,this.saved,now);
@@ -916,6 +928,7 @@ export class Dosing {
     this.next = now + 12000;
     const prior=this.powerRetry;
     this.powerRetry=undefined;
+    this.rateTurn=undefined;
     const trace={};
     let comparison;
     const early=!accelerated && now-this.saved.last<120000;
@@ -945,11 +958,15 @@ export class Dosing {
           } else this.rateExpiry={tick,at:now,epoch,stock,carry:s.rateCapped};
         }
         const retry=prior?.item===item && prior.tick+100===tick;
+        if (retry && !early && s.items.crit_rate_up>=192 && prior.stock===stock &&
+            now>prior.at && now-prior.at<30000 &&
+            ['epoch','formation','equipped','progress'].every(k=>prior[k]===s[k]))
+          this.rateTurn={item,stock,tick,at:now,epoch,formation,equipped,progress};
         if (!retry && !early && ['attack_up','crit_mult_up'].includes(item) &&
             Number.isSafeInteger(stock) && stock>=24 && Number.isSafeInteger(tick))
           this.powerRetry={item,stock,tick,at:now,epoch,formation,equipped,progress};
         return {event:'elixir-deferred',item,reason:'Elixir settlement expired',endTick:tick,
-          stock,opening:s.resultLeft,...(rateDelay?{rateDelay}:{}),...(Object.keys(trace).length?{timing:trace}:{})};
+          stock,opening:s.resultLeft,...(this.rateTurn?{yieldRate:true}:{}),...(rateDelay?{rateDelay}:{}),...(Object.keys(trace).length?{timing:trace}:{})};
       }
       if (++this.failures >= 2) {
         this.next = now + 120000;

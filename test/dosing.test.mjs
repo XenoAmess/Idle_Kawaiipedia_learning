@@ -1060,6 +1060,32 @@ test('a large expired power quote may reserve CPU for one matching opening only'
   }
 });
 
+test('two matching power expiries give one opening to a waiting large rate stack',async()=>{
+  for(const item of ['attack_up','crit_mult_up']){
+    const d=ready(),state={...s,items:{[item]:34,crit_rate_up:4959}};
+    d.saved.usedAt={crit_rate_up:500};
+    const expire=async(endTick,now)=>{
+      const current={...state,endTick};
+      assert.equal(d.pick(current,now),item);
+      let reads=0;
+      return d.attempt({...mock,read:async()=>reads++?{...current,resultLeft:1}:current,
+        simulate:async()=>null,dose:()=>assert.fail('expired')},current,now);
+    };
+    assert.equal((await expire(100,1000)).yieldRate,undefined);
+    assert.equal((await expire(200,21000)).yieldRate,true);
+    const third={...state,endTick:300};
+    assert.equal(d.pick(third,41000),'crit_rate_up');
+    assert.equal(d.pick({...third,items:{...third.items,speed_up:60}},41000),'speed_up');
+    for (const patch of [{epoch:2},{endTick:400},{formation:'new'},{equipped:'new'},{progress:'new'},
+        {items:{[item]:35,crit_rate_up:4959}},{items:{[item]:34,crit_rate_up:191}}])
+      assert.equal(d.pick({...third,...patch},41000),item);
+    assert.equal(d.pick(third,51000),item);
+    d.hold.crit_rate_up=60000;
+    assert.equal(d.pick(third,41000),item);
+    assert.equal(d.saved.pending,undefined);
+  }
+});
+
 test('a recent ten-member qualification bridges the training gap after a direct tier-ten clear',()=>{
   const build={formation:'rows',progress:'trained',equipped:'gear',epoch:60};
   const state={...build,rateCapped:'a',items:{crit_rate_up:206}};
