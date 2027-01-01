@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {changes,compareBaseline,fingerprints,inspectPackage} from '../patch-review.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {exe} from '../game.mjs';
+import {changes,compareBaseline,fingerprints,inspectInstallation,inspectPackage} from '../patch-review.mjs';
 
 function fixture(diff={},close=()=>{}) {
   const files={'main.js':'main','src/renderer/systems/offline.js':'calc',
@@ -39,6 +44,36 @@ test('report the native version without executing the main process module',()=>{
   assert.equal(inspect('throw Error(); module.exports={GAME_VERSION:"1.3.1"};').version,'1.3.1');
   assert.equal(inspect('{"GAME_VERSION": "1.10.21"}').version,'1.10.21');
   assert.equal(inspect('const OLD_GAME_VERSION="1.0.0"').version,undefined);
+});
+
+test('detect an executable-only update and distinguish missing entry point coverage',t=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'pilot-patch-'));
+  const file=path.join(tmp,exe);
+  t.after(()=>{fs.rmSync(file,{force:true});fs.rmdirSync(tmp);});
+  const content=Buffer.alloc(1024*1024+13,13);
+  fs.writeFileSync(file,content);
+  const open=()=>fixture({'preload.js':'bridge','package.json':'{}'});
+  const scan=()=>inspectInstallation(file,open,()=>({size:1})).hashes;
+  const before=scan();
+  assert.equal(before[exe],createHash('sha256').update(content).digest('hex'));
+  const old=fingerprints(fixture());
+  const expected={added:[],removed:[],modified:[],untracked:[exe,'package.json','preload.js'].sort()};
+  assert.deepEqual(compareBaseline('old',before,()=>JSON.stringify({hashes:old})),expected);
+  delete old['src/renderer/index.html'];
+  const legacy=file=>{
+    if (file.startsWith('package-')) throw Object.assign(Error('missing'),{code:'ENOENT'});
+    return JSON.stringify(old);
+  };
+  assert.deepEqual(compareBaseline('old',before,legacy).untracked,
+    [...expected.untracked,'src/renderer/index.html'].sort());
+  content[content.length-1]++;
+  fs.writeFileSync(file,content);
+  assert.deepEqual(compareBaseline('old',scan(),()=>JSON.stringify({hashes:before})),
+    {added:[],removed:[],modified:[exe]});
+  assert.throws(()=>inspectInstallation(file,()=>fixture({},()=>fs.appendFileSync(file,'x')),()=>({})),
+    /executable changed/);
+  fs.truncateSync(file,0);
+  assert.throws(scan,/Missing game executable/);
 });
 
 test('compare a pre-HTML flat baseline without reporting pages as new code',()=>{
